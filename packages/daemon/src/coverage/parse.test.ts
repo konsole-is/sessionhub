@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import {
+  detectFormat,
+  parseCobertura,
+  parseCoverage,
+  parseGoProfile,
+  parseLcov,
+  toRanges,
+} from './parse.ts';
+
+describe('coverage parsers', () => {
+  it('reads LCOV line hits relative to the repository root', () => {
+    const report =
+      'TN:\nSF:/repo/src/a.ts\nDA:1,3\nDA:2,0\nend_of_record\nSF:src/b.ts\nDA:5,1\nend_of_record\n';
+    expect(parseLcov(report, '/repo')).toEqual({
+      'src/a.ts': { ran: [1], missed: [2] },
+      'src/b.ts': { ran: [5], missed: [] },
+    });
+  });
+
+  it('reads Cobertura line hits below its source folder', () => {
+    const report = `<?xml version="1.0"?><coverage><sources><source>/repo/pkg</source></sources>
+      <packages><package><classes><class name="m" filename="m.py"><lines>
+      <line number="3" hits="0"/><line number="4" hits="2"/></lines></class></classes></package></packages></coverage>`;
+    expect(parseCobertura(report, '/repo')).toEqual({ 'pkg/m.py': { ran: [4], missed: [3] } });
+  });
+
+  it('reads a Go profile and strips the module path', () => {
+    const report =
+      'mode: set\nexample.com/app/internal/restore.go:10.2,12.3 2 1\nexample.com/app/internal/restore.go:14.2,14.9 1 0\n';
+    expect(parseGoProfile(report, 'example.com/app')).toEqual({
+      'internal/restore.go': { ran: [10, 11, 12], missed: [14] },
+    });
+  });
+
+  it('counts a line as run when any block covering it ran', () => {
+    const report = 'mode: count\nm/a.go:1.1,2.1 1 0\nm/a.go:2.1,3.1 1 4\n';
+    expect(parseGoProfile(report, 'm')['a.go']).toEqual({ ran: [2, 3], missed: [1] });
+  });
+
+  it('detects each format from its content', () => {
+    expect(detectFormat('mode: set\n')).toBe('go');
+    expect(detectFormat('<?xml version="1.0"?><coverage>')).toBe('cobertura');
+    expect(detectFormat('TN:\nSF:a\n')).toBe('lcov');
+    expect(detectFormat('hello')).toBeNull();
+  });
+
+  it('refuses a file in no known format', () => {
+    expect(() => parseCoverage('hello', '/repo', null)).toThrow(/not an LCOV report/);
+  });
+
+  it('merges consecutive lines into ranges', () => {
+    expect(toRanges([1, 2, 3, 7, 9, 10])).toEqual([
+      [1, 3],
+      [7, 7],
+      [9, 10],
+    ]);
+    expect(toRanges([])).toEqual([]);
+  });
+});

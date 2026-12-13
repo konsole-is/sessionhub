@@ -1,0 +1,124 @@
+import { isAbsolute, join, normalize, relative } from 'node:path';
+
+export type CoverageFormat = 'lcov' | 'cobertura' | 'go';
+
+/** Lines that ran and lines that did not, for one file. */
+export interface FileCoverage {
+  ran: number[];
+  missed: number[];
+}
+
+/** Coverage per path relative to the repository root. */
+export type Coverage = Record<string, FileCoverage>;
+
+export function detectFormat(text: string): CoverageFormat | null {
+  const start = text.trimStart();
+  if (start.startsWith('mode:')) return 'go';
+  if (start.startsWith('<?xml') || start.startsWith('<coverage')) return 'cobertura';
+  if (/^(TN:|SF:)/m.test(start)) return 'lcov';
+  return null;
+}
+
+class Collector {
+  private readonly files = new Map<string, { ran: Set<number>; missed: Set<number> }>();
+
+  add(path: string, line: number, hits: number): void {
+    const entry = this.files.get(path) ?? { ran: new Set(), missed: new Set() };
+    this.files.set(path, entry);
+    if (hits > 0) {
+      entry.ran.add(line);
+      entry.missed.delete(line);
+    } else if (!entry.ran.has(line)) {
+      entry.missed.add(line);
+    }
+  }
+
+  result(): Coverage {
+    const coverage: Coverage = {};
+    for (const [path, entry] of this.files) {
+      coverage[path] = {
+        ran: [...entry.ran].sort((a, b) => a - b),
+        missed: [...entry.missed].sort((a, b) => a - b),
+      };
+    }
+    return coverage;
+  }
+}
+
+/** Makes a path from a report relative to the repository root. */
+function toRepoPath(path: string, root: string, base = root): string {
+  const absolute = isAbsolute(path) ? path : join(base, path);
+  return normalize(relative(root, absolute));
+}
+
+export function parseLcov(text: string, root: string): Coverage {
+  const collector = new Collector();
+  let file: string | null = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('SF:')) file = toRepoPath(line.slice(3), root);
+    else if (line.startsWith('DA:') && file) {
+      const [lineNo, hits] = line.slice(3).split(',');
+      collector.add(file, Number(lineNo), Number(hits));
+    } else if (line === 'end_of_record') file = null;
+  }
+  return collector.result();
+}
+
+export function parseCobertura(text: string, root: string): Coverage {
+  const collector = new Collector();
+  const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((match) => match[1]!.trim());
+  const base =
+    sources.find((source) => isAbsolute(source)) ?? (sources[0] ? join(root, sources[0]) : root);
+  const classPattern = /<class\b[^>]*\bfilename="([^"]+)"[^>]*>([\s\S]*?)<\/class>/g;
+  for (const match of text.matchAll(classPattern)) {
+    const file = toRepoPath(match[1]!, root, base);
+    for (const line of match[2]!.matchAll(/<line\b[^>]*\bnumber="(\d+)"[^>]*\bhits="(\d+)"/g)) {
+      collector.add(file, Number(line[1]), Number(line[2]));
+    }
+  }
+  return collector.result();
+}
+
+/**
+ * Parses a Go cover profile. Its paths start with the module path from go.mod,
+ * which `modulePath` removes.
+ */
+export function parseGoProfile(text: string, modulePath: string | null): Coverage {
+  const collector = new Collector();
+  const entry = /^(.+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/;
+  for (const raw of text.split('\n').slice(1)) {
+    const match = raw.trim().match(entry);
+    if (!match) continue;
+    let file = match[1]!;
+    if (modulePath && file.startsWith(modulePath + '/')) file = file.slice(modulePath.length + 1);
+    const start = Number(match[2]);
+    const end = Number(match[3]);
+    const hits = Number(match[4]);
+    for (let line = start; line <= end; line++) collector.add(file, line, hits);
+  }
+  return collector.result();
+}
+
+export function parseCoverage(
+  text: string,
+  root: string,
+  modulePath: string | null,
+): { format: CoverageFormat; coverage: Coverage } {
+  const format = detectFormat(text);
+  if (format === 'go') return { format, coverage: parseGoProfile(text, modulePath) };
+  if (format === 'cobertura') return { format, coverage: parseCobertura(text, root) };
+  if (format === 'lcov') return { format, coverage: parseLcov(text, root) };
+  throw new Error('the file is not an LCOV report, a Cobertura XML report or a Go cover profile');
+}
+
+/** Turns sorted line numbers into ranges of consecutive lines. */
+export function toRanges(lines: number[]): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const line of lines) {
+    const last = ranges.at(-1);
+    if (last && line === last[1] + 1) last[1] = line;
+    else ranges.push([line, line]);
+  }
+  return ranges;
+}
