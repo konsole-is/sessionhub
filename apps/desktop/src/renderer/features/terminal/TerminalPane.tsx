@@ -1,0 +1,121 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { useEffect, useRef } from 'react';
+import { bridge, request } from '../../api/bridge.ts';
+import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
+import styles from './Terminal.module.css';
+
+interface TerminalPaneProps {
+  terminalId: string;
+  fontSize: number;
+  scrollback: number;
+  rightClick: 'paste' | 'menu';
+  /** Changes when the app reconnects to the daemon, so the pane attaches again. */
+  connectionEpoch: number;
+  autoFocus?: boolean;
+}
+
+const theme = {
+  background: '#0e0e10',
+  foreground: '#ededf0',
+  cursor: '#ededf0',
+  selectionBackground: 'rgba(143, 180, 255, 0.3)',
+};
+
+/** One terminal of the daemon, shown with xterm.js. */
+export function TerminalPane({
+  terminalId,
+  fontSize,
+  scrollback,
+  rightClick,
+  connectionEpoch,
+  autoFocus = false,
+}: TerminalPaneProps) {
+  const host = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = host.current!;
+    const term = new Terminal({
+      fontFamily: "'Geist Mono', 'JetBrains Mono', monospace",
+      fontSize,
+      scrollback,
+      theme,
+      cursorBlink: true,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(element);
+
+    const write = (data: string) =>
+      void request('terminals.write', { terminalId, data }).catch(() => {});
+    const copy = () => {
+      const text = term.getSelection();
+      if (text) void bridge().clipboard.writeText(text);
+      term.clearSelection();
+    };
+    const paste = async () => {
+      if (await bridge().clipboard.hasOnlyImage()) write(RAW_CTRL_V);
+      else term.paste(await bridge().clipboard.readText());
+    };
+
+    term.attachCustomKeyEventHandler((event) => {
+      const action = terminalKeyAction(event, term.hasSelection());
+      if (action.kind === 'default') return true;
+      if (event.type === 'keydown') {
+        event.preventDefault();
+        if (action.kind === 'send') write(action.data);
+        else if (action.kind === 'copy') copy();
+        else void paste();
+      }
+      return false;
+    });
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      if (term.hasSelection()) copy();
+      else if (rightClick === 'paste') void paste();
+    };
+    element.addEventListener('contextmenu', onContextMenu);
+
+    // Output that arrives before the scrollback is written waits, so it keeps its order.
+    let pending: string[] | null = [];
+    const offData = bridge().on('terminal.data', (event) => {
+      if (event.terminalId !== terminalId) return;
+      if (pending) pending.push(event.data);
+      else term.write(event.data);
+    });
+    const offExit = bridge().on('terminal.exit', (event) => {
+      if (event.terminalId === terminalId) term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+    });
+    void request('terminals.attach', { terminalId })
+      .then(({ buffer }) => {
+        term.write(buffer);
+        for (const data of pending ?? []) term.write(data);
+        pending = null;
+      })
+      .catch(() => (pending = null));
+
+    term.onData(write);
+    term.onResize(
+      ({ cols, rows }) =>
+        void request('terminals.resize', { terminalId, cols, rows }).catch(() => {}),
+    );
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
+    });
+    observer.observe(element);
+    fit.fit();
+    if (autoFocus) term.focus();
+
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('contextmenu', onContextMenu);
+      offData();
+      offExit();
+      void request('terminals.detach', { terminalId }).catch(() => {});
+      term.dispose();
+    };
+  }, [terminalId, fontSize, scrollback, rightClick, connectionEpoch, autoFocus]);
+
+  return <div ref={host} className={styles.pane} />;
+}

@@ -1,0 +1,133 @@
+# sessionhub
+
+sessionhub is a desktop app for people who run many AI coding agents at once. Each agent session gets a tab with its terminal, an overview of what it did, and a review view of what it changed. Comments that you write on its code go straight back to the session as a chat.
+
+It runs on Linux only, not on macOS or Windows. Claude Code is the first supported agent. Codex and Gemini start and resume in the same tabs, but they do not report status yet.
+
+## What you get
+
+- A launcher (Ctrl+Space) that finds your repositories and starts an agent in one.
+- Agent terminals that a background daemon owns. When you close the window, the sessions keep running.
+- An overview per session: a summary, phases, an optional diagram, and the pull requests, issues and documents that the session made. Pull requests show their checks, review decision and unresolved review threads.
+- A changes view that groups the diff as the agent explained it, folds generated files, and shows which tests run the changed lines. GitHub review threads appear in the same view, as a chat with the session.
+- A floating panel that stays above other windows and lists the sessions that wait for you.
+- A restart check that tells you if a session is in the middle of a turn before you restart the computer, and reopens every session after the restart.
+
+## Requirements
+
+- Linux with a desktop session (X11 or Wayland).
+- Node.js 26.13 or later and pnpm 12.16 or later. The repository pins both in `.tool-versions`.
+- git and make.
+- Claude Code (`claude` on your `PATH`). Another agent, and the editor and terminal commands in the configuration, must be on your `PATH` too.
+- Optional: the GitHub CLI (`gh`), logged in, for pull request status and review threads.
+
+## Install and start
+
+Clone the repository, install the dependencies, and start the app:
+
+```sh
+git clone https://github.com/konsole-is/sessionhub.git
+cd sessionhub
+make deps
+make start
+```
+
+The first start downloads the Electron binary. The app then starts the daemon in the background. When you close the window, the app quits, but the daemon and its sessions keep running. Start the app again to see them.
+
+The app does not need the `sessionhub` command. To use the command line examples below, put the command on your `PATH` (in `~/.local/bin`) with `make link-cli`, or run `node packages/cli/bin/sessionhub.js` in place of `sessionhub`.
+
+## Connect Claude Code
+
+sessionhub learns what a Claude session does from Claude Code hooks and from an MCP server. Both are installed per Claude configuration folder, `~/.claude` by default.
+
+1. If you use more than one configuration folder, add each one to `claudeConfigDirs` in the configuration (see [Configuration](#configuration)).
+2. Open the app. For each folder that lacks the hooks or the MCP server, the sidebar shows a notice with an Install button.
+3. Click Install.
+
+You can also run `sessionhub install --config-dir <folder>`. Without `--config-dir`, it installs into `$CLAUDE_CONFIG_DIR`, or into `~/.claude` when that variable is not set. The install keeps the hooks of other tools in `settings.json`, and you can run it again safely.
+
+After the install, Claude sessions that you start in another terminal also appear in sessionhub, marked "outside". sessionhub cannot type comments into such a session. To move it into sessionhub, exit Claude in the other terminal. Then open the session in sessionhub and click Take over on its Terminal tab: sessionhub resumes the session in its own terminal.
+
+## Use it
+
+Press Ctrl+Space, type part of a repository name or a path, and press Enter. The launcher finds repositories below the folders in `roots`, and a path that starts with `/`, `~` or `.` lists the folders there. Before you press Enter, Tab cycles through the agents in your configuration, starting with `defaultAgent`. The footer of the launcher names the agent that Enter starts.
+
+| Key                    | Action                                     |
+| ---------------------- | ------------------------------------------ |
+| Ctrl+Space             | Open the launcher                          |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Show the Terminal, Overview or Changes tab |
+| Ctrl+`                 | Open a shell in the session folder         |
+| Alt+Up, Alt+Down       | Go to the previous or next session         |
+
+In a terminal:
+
+| Key                        | Action                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| Shift+Enter                | New line in the agent prompt, without sending                                 |
+| Ctrl+C                     | Copy the selection. With no selection, interrupt.                             |
+| Ctrl+V                     | Paste. With only an image on the clipboard, the agent reads the image itself. |
+| Ctrl+Shift+C, Ctrl+Shift+V | Copy and paste                                                                |
+| Right-click                | Copy the selection. With no selection, paste.                                 |
+
+To comment on code, open the Changes tab and click a line number. Shift+click extends the selection. Type your comment and press Enter: sessionhub types it into the session with a reference to the lines. The agent does the work you asked for, such as a change to those lines, and answers in the same thread. "Comment on file" comments on the whole file.
+
+## Configuration
+
+The configuration file is `~/.config/sessionhub/config.json`. Every key is optional. The daemon reads the file again within a few seconds of a change, so you do not need to restart anything. The one exception is `floatingPanelX11`, which applies when the app starts. This example changes the most common keys:
+
+```json
+{
+  "roots": ["~/Documents", "~/src"],
+  "pinned": ["~/notes"],
+  "editor": "zed {file}:{line}",
+  "externalTerminal": "gnome-terminal --working-directory={dir}",
+  "claudeConfigDirs": ["~/.claude", "~/.claude-work"]
+}
+```
+
+| Key                          | Default                                           | Meaning                                                                                                            |
+| ---------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `roots`                      | `["~/Documents"]`                                 | Folders that the launcher searches for git repositories                                                            |
+| `scanDepth`                  | `3`                                               | How many folder levels below a root the launcher searches                                                          |
+| `pinned`                     | `[]`                                              | Folders that the launcher always lists, git repositories or not                                                    |
+| `agents`                     | `claude`, `codex`, `gemini`                       | Per agent: `command` starts it, `resume` resumes a session (`{id}` is the session id)                              |
+| `defaultAgent`               | `"claude"`                                        | The agent that Enter starts in the launcher                                                                        |
+| `editor`                     | `"code -g {file}:{line}"`                         | The command for "Open in editor". `{file}` is the full path, `{line}` the line number.                             |
+| `externalTerminal`           | `"x-terminal-emulator --working-directory={dir}"` | The command for "External terminal". `{dir}` is the session folder.                                                |
+| `claudeConfigDirs`           | `["~/.claude"]`                                   | Claude configuration folders that the install notice checks. Folders that running sessions report are checked too. |
+| `github.enabled`             | `true`                                            | Read pull request status with `gh`                                                                                 |
+| `github.liveIntervalMinutes` | `2`                                               | How often a pull request of a running session is read                                                              |
+| `github.idleIntervalMinutes` | `15`                                              | How often other open pull requests are read                                                                        |
+| `terminal.fontSize`          | `13`                                              | Terminal font size                                                                                                 |
+| `terminal.rightClick`        | `"paste"`                                         | Right-click with a selection always copies. Without a selection, `"paste"` pastes and `"menu"` does nothing.       |
+| `terminal.scrollback`        | `10000`                                           | Lines that each terminal keeps                                                                                     |
+| `floatingPanelX11`           | `true`                                            | On Wayland, run the app under XWayland so that the floating panel can stay on top                                  |
+
+## Command line
+
+```text
+sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
+sessionhub status
+sessionhub install [--config-dir <folder>]
+sessionhub daemon start|stop|status|run
+```
+
+`--agent` takes a name from `agents`: `claude`, `codex` or `gemini` by default. `sessionhub daemon stop` stops the daemon and every session that it hosts.
+
+## Where sessionhub keeps its data
+
+| Path                                      | Content                                               |
+| ----------------------------------------- | ----------------------------------------------------- |
+| `~/.config/sessionhub/config.json`        | Configuration                                         |
+| `~/.local/state/sessionhub/sessionhub.db` | Sessions, comments and reports (SQLite)               |
+| `~/.local/state/sessionhub/daemon.log`    | Daemon log                                            |
+| `$XDG_RUNTIME_DIR/sessionhub/daemon.sock` | The socket of the daemon. Only your user can open it. |
+
+## More
+
+- [Architecture](docs/architecture.md): how the daemon, the app, the hooks and the MCP server work together.
+- [Development](docs/development.md): the repository layout, the checks, and how to add an agent.
+
+## License
+
+No license file exists yet, so all rights are reserved by the authors.

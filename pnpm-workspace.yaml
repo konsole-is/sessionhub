@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - apps/*
+allowBuilds:
+  # The daemon needs the native PTY binding of node-pty.
+  node-pty: true
+  # vite runs esbuild from its platform package; its install script only adds
+  # a fallback download.
+  esbuild: false

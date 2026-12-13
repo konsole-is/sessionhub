@@ -1,0 +1,207 @@
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: var(--space-4);
+  height: 100%;
+  padding: var(--space-4);
+  overflow: auto;
+  align-items: start;
+}
+
+.main,
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.card {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.heading {
+  margin: 0 0 var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.summary {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-lg);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.muted {
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.attention {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--attention-line);
+  border-radius: var(--radius-lg);
+  background: var(--attention-tint);
+  color: var(--attention);
+}
+
+.attention p {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.phases,
+.activity,
+.artifacts,
+.children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phase {
+  display: flex;
+  gap: var(--space-3);
+  padding: 6px 0;
+}
+
+.phaseMark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.phase[data-state='done'] .phaseMark {
+  border-color: var(--done);
+  background: var(--done);
+}
+
+.phase[data-state='doing'] .phaseMark {
+  border-color: var(--accent);
+}
+
+.phase[data-state='waiting'] .phaseMark {
+  border-color: var(--attention);
+}
+
+.phaseTitle {
+  color: var(--text);
+}
+
+.diagram {
+  overflow: auto;
+}
+
+.diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.diagramSource {
+  margin: 0;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--space-2);
+}
+
+.artifact {
+  display: flex;
+  gap: var(--space-2);
+  padding: 6px 0;
+  border-top: 1px solid var(--surface-hover);
+}
+
+.artifact:first-child {
+  border-top: 0;
+}
+
+.kind {
+  flex: none;
+  width: 52px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: 20px;
+}
+
+.artifactMain {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.badgeButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.children button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.children button:hover span:nth-child(2) {
+  color: var(--accent);
+}
+
+.activity li {
+  display: flex;
+  gap: var(--space-3);
+  padding: 3px 0;
+  color: var(--text-soft);
+}
+
+.activity li[data-tone='attention'] {
+  color: var(--attention);
+}
+
+.activity li[data-tone='done'] {
+  color: var(--done);
+}
+
+.time {
+  flex: none;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 20px;
+}

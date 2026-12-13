@@ -1,0 +1,240 @@
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import type { z } from 'zod';
+import type { McpCaller } from '@sessionhub/protocol';
+import { RpcError } from '@sessionhub/protocol';
+import type { ChangesService } from '../changes/changes-service.ts';
+import { workspaceDiff } from '../changes/changes-service.ts';
+import { parseCoverage } from '../coverage/parse.ts';
+import { addedLines } from '../git/diff-parser.ts';
+import type { Notifier } from '../notifier.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import type { ThreadService } from '../sessions/thread-service.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import { toolSchemas, type ToolName } from './tool-schemas.ts';
+
+export interface McpToolsOptions {
+  store: Store;
+  sessions: SessionService;
+  threads: ThreadService;
+  changes: ChangesService;
+  notifier: Notifier;
+}
+
+function readModulePath(root: string): string | null {
+  try {
+    return readFileSync(join(root, 'go.mod'), 'utf8').match(/^module\s+(\S+)/m)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export class McpTools {
+  private readonly store: Store;
+  private readonly sessions: SessionService;
+  private readonly threads: ThreadService;
+  private readonly changes: ChangesService;
+  private readonly notifier: Notifier;
+
+  constructor(options: McpToolsOptions) {
+    this.store = options.store;
+    this.sessions = options.sessions;
+    this.threads = options.threads;
+    this.changes = options.changes;
+    this.notifier = options.notifier;
+  }
+
+  /** Finds the caller's session by its environment, or by the agent process that started the MCP server. */
+  resolveCaller(caller: McpCaller): SessionRecord {
+    if (caller.sessionEnv) {
+      const session = this.store.getSession(caller.sessionEnv);
+      if (session) return session;
+    }
+    const match = this.store
+      .listSessions()
+      .filter((session) => session.ancestors.includes(caller.parentPid))
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!match) {
+      throw new RpcError(
+        'sessionhub does not know this session yet. Its hooks report it after the first prompt; try again then.',
+        'unknown_session',
+      );
+    }
+    return match;
+  }
+
+  async call(caller: McpCaller, tool: string, rawArgs: unknown): Promise<string> {
+    if (!(tool in toolSchemas)) throw new RpcError(`unknown tool ${tool}`, 'invalid');
+    const name = tool as ToolName;
+    const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
+    if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
+    const session = this.resolveCaller(caller);
+    const args = parsed.data as never;
+    switch (name) {
+      case 'report_status':
+        return this.reportStatus(session, args);
+      case 'explain_changes':
+        return this.explainChanges(session, args);
+      case 'link_tests':
+        return this.linkTests(session, args);
+      case 'report_coverage':
+        return this.reportCoverage(session, args);
+      case 'add_artifact':
+        return this.addArtifact(session, args);
+      case 'reply_to_comment':
+        return this.replyToComment(session, args);
+      case 'spawn_session':
+        return this.spawnSession(session, args);
+      case 'declare_workspace':
+        return this.declareWorkspace(session, args);
+    }
+  }
+
+  private reportStatus(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.report_status>,
+  ): string {
+    this.store.setStatus(session.id, args.summary, args.phases ?? [], args.diagram ?? null);
+    this.notifier.changed('overview', session.id);
+    return 'Status recorded.';
+  }
+
+  private async explainChanges(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.explain_changes>,
+  ): Promise<string> {
+    const root = await this.changes.rootOf(session, args.root);
+    this.store.replaceExplanations(
+      session.id,
+      root,
+      args.changes.map((change) => ({
+        title: change.title,
+        summary: change.summary,
+        files: change.files.map((file) => ({
+          path: file.path,
+          readOrder: file.read_order,
+          note: file.note,
+        })),
+      })),
+    );
+    this.notifier.changed('changes', session.id);
+    const files = args.changes.reduce((count, change) => count + change.files.length, 0);
+    return `Recorded ${args.changes.length} changes covering ${files} files.`;
+  }
+
+  private async linkTests(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.link_tests>,
+  ): Promise<string> {
+    const root = await this.changes.rootOf(session, args.root);
+    const coveragePath = args.coverage_file ? this.absolute(root, args.coverage_file) : null;
+    this.store.upsertTestLink(session.id, {
+      root,
+      codePath: args.code_path,
+      testPath: args.test_path,
+      notes: args.tests.map((test) => ({ line: test.line, text: test.text })),
+      coveragePath,
+    });
+    let result = `Linked ${args.test_path} to ${args.code_path}.`;
+    if (coveragePath) {
+      const { coverage } = parseCoverage(
+        readFileSync(coveragePath, 'utf8'),
+        root,
+        readModulePath(root),
+      );
+      const { files } = await workspaceDiff(root);
+      const file = files.find((candidate) => candidate.path === args.code_path);
+      const changed = file ? addedLines(file) : [];
+      const ran = new Set(coverage[args.code_path]?.ran ?? []);
+      const confirmed = changed.length === 0 ? ran.size > 0 : changed.some((line) => ran.has(line));
+      this.store.setTestLinkCheck(
+        session.id,
+        root,
+        args.code_path,
+        args.test_path,
+        confirmed ? 'confirmed' : 'missed',
+      );
+      result += confirmed
+        ? ' The coverage report shows that the tests run the changed code.'
+        : ' The coverage report shows that the tests do not run the changed lines of this file.';
+    }
+    this.notifier.changed('changes', session.id);
+    return result;
+  }
+
+  private async reportCoverage(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.report_coverage>,
+  ): Promise<string> {
+    const root = await this.changes.rootOf(session, args.root);
+    const path = this.absolute(root, args.path);
+    const { format, coverage } = parseCoverage(
+      readFileSync(path, 'utf8'),
+      root,
+      readModulePath(root),
+    );
+    const fileTimes: Record<string, number> = {};
+    for (const file of Object.keys(coverage)) {
+      try {
+        fileTimes[file] = statSync(join(root, file)).mtimeMs;
+      } catch {
+        // A file in the report that no longer exists cannot turn stale.
+      }
+    }
+    this.store.addCoverage(session.id, { root, path, format, fileTimes, lines: coverage });
+    this.notifier.changed('changes', session.id);
+    return `Read a ${format} report with ${Object.keys(coverage).length} files.`;
+  }
+
+  private addArtifact(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.add_artifact>,
+  ): string {
+    if (!args.url && !args.path) throw new RpcError('give a url or a path', 'invalid');
+    const { created } = this.store.addArtifact(session.id, args);
+    if (created) this.store.addActivity(session.id, `Added ${args.title}`);
+    this.notifier.changed('overview', session.id);
+    return created ? 'Artifact added.' : 'The artifact was already listed.';
+  }
+
+  private replyToComment(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.reply_to_comment>,
+  ): string {
+    this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
+    return 'Reply recorded.';
+  }
+
+  private async spawnSession(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.spawn_session>,
+  ): Promise<string> {
+    const child = await this.sessions.create({
+      cwd: args.cwd,
+      prompt: args.prompt,
+      parentId: session.id,
+      ...(args.title ? { title: args.title } : {}),
+    });
+    return `Started session ${child.id} in ${child.cwd}.`;
+  }
+
+  private declareWorkspace(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.declare_workspace>,
+  ): string {
+    const path = this.absolute(session.cwd, args.path);
+    if (!session.workspaces.includes(path)) {
+      this.store.updateSession(session.id, { workspaces: [...session.workspaces, path] });
+      this.store.addActivity(
+        session.id,
+        `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
+      );
+    }
+    this.notifier.changed('changes', session.id);
+    return `Recorded ${path}.`;
+  }
+
+  private absolute(base: string, path: string): string {
+    return isAbsolute(path) ? path : join(base, path);
+  }
+}

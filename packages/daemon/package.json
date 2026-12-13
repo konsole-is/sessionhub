@@ -1,0 +1,23 @@
+{
+  "name": "@sessionhub/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./main": "./src/main.ts",
+    "./tool-schemas": "./src/agents/tool-schemas.ts",
+    "./spool": "./src/spool.ts"
+  },
+  "bin": {
+    "sessionhubd": "./bin/sessionhubd.js"
+  },
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@sessionhub/protocol": "workspace:*",
+    "node-pty": "1.1.0",
+    "zod": "4.6.7"
+  }
+}

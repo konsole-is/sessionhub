@@ -1,0 +1,36 @@
+{
+  "name": "@sessionhub/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
+  },
+  "dependencies": {
+    "@sessionhub/cli": "workspace:*",
+    "@sessionhub/protocol": "workspace:*",
+    "@tanstack/react-query": "5.108.7",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "mermaid": "12.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "shiki": "4.6.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.7.0",
+    "electron-vite": "6.0.0",
+    "jsdom": "31.0.1",
+    "vite": "8.4.2"
+  }
+}

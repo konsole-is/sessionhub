@@ -1,0 +1,56 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { Composer } from './Composer.tsx';
+
+function setup(onSend = vi.fn(), props: { allowEmpty?: boolean } = {}) {
+  render(<Composer placeholder="Reply to the session" onSend={onSend} {...props} />);
+  return {
+    onSend,
+    field: screen.getByRole('textbox', { name: 'Reply to the session' }),
+    user: userEvent.setup(),
+  };
+}
+
+describe('Composer', () => {
+  it('sends the text on Enter and clears the field', async () => {
+    const { onSend, field, user } = setup();
+    await user.type(field, 'Return the error{Enter}');
+    expect(onSend).toHaveBeenCalledWith('Return the error');
+    expect(field).toHaveValue('');
+  });
+
+  it('adds a new line on Shift+Enter instead of sending', async () => {
+    const { onSend, field, user } = setup();
+    await user.type(field, 'one{Shift>}{Enter}{/Shift}two');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveValue('one\ntwo');
+  });
+
+  it('does not send an empty message', async () => {
+    const { onSend, field, user } = setup();
+    await user.type(field, '   {Enter}');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('sends an empty message when the thread allows it', async () => {
+    const { onSend, field, user } = setup(vi.fn(), { allowEmpty: true });
+    await user.type(field, '{Enter}');
+    expect(onSend).toHaveBeenCalledWith('');
+  });
+
+  it('keeps the text and shows the reason when sending fails', async () => {
+    const { field, user } = setup(
+      vi.fn().mockRejectedValue(new Error('the session has no running terminal')),
+    );
+    await user.type(field, 'Why?{Enter}');
+    expect(await screen.findByText('the session has no running terminal')).toBeInTheDocument();
+    expect(field).toHaveValue('Why?');
+  });
+
+  it('tells the owner how to send and how to add a line', () => {
+    setup();
+    expect(screen.getByText('Enter to send, Shift + Enter for newline')).toBeInTheDocument();
+  });
+});

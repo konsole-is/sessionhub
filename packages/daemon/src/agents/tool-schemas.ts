@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+/**
+ * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
+ * forwards each call; the daemon validates the arguments again and runs the tool.
+ */
+export const toolSchemas = {
+  report_status: z.object({
+    summary: z
+      .string()
+      .min(1)
+      .describe(
+        'Two to four plain sentences: what is done, what is next, what waits for the owner.',
+      ),
+    phases: z
+      .array(
+        z.object({
+          title: z.string(),
+          state: z.enum(['done', 'doing', 'waiting', 'next']),
+          note: z.string().optional(),
+        }),
+      )
+      .optional()
+      .describe('Optional phases of the work, in order.'),
+    diagram: z
+      .string()
+      .optional()
+      .describe('Optional Mermaid source. Draw one only when a flow is hard to see in the code.'),
+  }),
+  explain_changes: z.object({
+    root: z
+      .string()
+      .optional()
+      .describe('Repository root. Defaults to the repository of the session folder.'),
+    changes: z
+      .array(
+        z.object({
+          title: z.string().describe('A few words that name the change.'),
+          summary: z.string().describe('What the change does and why, in plain sentences.'),
+          files: z.array(
+            z.object({
+              path: z.string().describe('Path relative to the repository root.'),
+              read_order: z.number().int().positive().optional(),
+              note: z
+                .string()
+                .optional()
+                .describe('One or two sentences for the reviewer of this file.'),
+            }),
+          ),
+        }),
+      )
+      .min(1),
+  }),
+  link_tests: z.object({
+    root: z.string().optional(),
+    code_path: z
+      .string()
+      .describe('The code file the tests cover, relative to the repository root.'),
+    test_path: z.string().describe('The test file, relative to the repository root.'),
+    tests: z
+      .array(
+        z.object({
+          line: z.number().int().positive(),
+          text: z.string().describe('One plain line: what this test checks.'),
+        }),
+      )
+      .min(1)
+      .describe('One entry per new or changed test, with the line where it starts.'),
+    coverage_file: z
+      .string()
+      .optional()
+      .describe('A coverage report from running only these tests.'),
+  }),
+  report_coverage: z.object({
+    root: z.string().optional(),
+    path: z
+      .string()
+      .describe('An LCOV, Cobertura XML or Go cover profile from the full test suite.'),
+  }),
+  add_artifact: z.object({
+    kind: z.enum(['pr', 'issue', 'claude', 'file', 'other']),
+    title: z.string(),
+    url: z.string().optional(),
+    path: z.string().optional(),
+  }),
+  reply_to_comment: z.object({
+    comment_id: z.number().int().positive(),
+    text: z.string().min(1),
+    resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
+  }),
+  spawn_session: z.object({
+    cwd: z.string().describe('The folder of the new session.'),
+    prompt: z.string().describe('The first message for the new session.'),
+    title: z.string().optional().describe('A short task name, not a branch name.'),
+  }),
+  declare_workspace: z.object({
+    path: z.string().describe('Another folder this session changes.'),
+    purpose: z.string().optional(),
+  }),
+} as const;
+
+export type ToolName = keyof typeof toolSchemas;
+
+export const toolDescriptions: Record<ToolName, string> = {
+  report_status: 'Report what the session did and what comes next, for the sessionhub overview.',
+  explain_changes:
+    'Group the changed files into changes a person can review, with a summary and notes.',
+  link_tests: 'Link a test file to the code it covers, with one line per new test.',
+  report_coverage: 'Give sessionhub a coverage report from the full test suite.',
+  add_artifact: 'Show a pull request, issue, document or other result in the overview.',
+  reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
+  spawn_session: 'Start a child session in another folder, for work across repositories.',
+  declare_workspace: 'Tell sessionhub about another folder this session changes.',
+};
+
+export const serverInstructions = [
+  'sessionhub shows the owner what this session does. Keep it current:',
+  '- When a turn ends with progress, call report_status with a short summary.',
+  '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
+  '- When you add or change tests, call link_tests with one plain line per test.',
+  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
+  '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
+].join('\n');

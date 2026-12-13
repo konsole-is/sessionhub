@@ -1,0 +1,142 @@
+import type { Activity, Phase, Session } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useOverview } from '../../api/queries.ts';
+import { Button } from '../../components/Button.tsx';
+import { StateDot, stateLabel } from '../../components/StateDot.tsx';
+import { ago, clock } from '../../components/format.ts';
+import { Artifacts } from './Artifacts.tsx';
+import { Diagram } from './Diagram.tsx';
+import styles from './Overview.module.css';
+
+interface OverviewProps {
+  sessionId: string;
+  onShowSession: (sessionId: string) => void;
+  onOpenThreads: (prUrl: string) => void;
+}
+
+const phaseLabel: Record<Phase['state'], string> = {
+  done: 'Done',
+  doing: 'Doing',
+  waiting: 'Waits for you',
+  next: 'Next',
+};
+
+function Attention({ session }: { session: Session }) {
+  if (session.state !== 'needs_you' || !session.attention) return null;
+  const isPermission = /^Wants to /.test(session.attention);
+  const answer = (allow: boolean) =>
+    void request('sessions.answer', { sessionId: session.id, allow });
+  return (
+    <section className={styles.attention} aria-label="Needs you">
+      <p>{session.attention}</p>
+      {isPermission && !session.outside && (
+        <div className={styles.actions}>
+          <Button variant="primary" onClick={() => answer(true)}>
+            Allow once
+          </Button>
+          <Button onClick={() => answer(false)}>Deny</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Phases({ phases }: { phases: Phase[] }) {
+  return (
+    <ol className={styles.phases}>
+      {phases.map((phase, index) => (
+        <li key={`${index}-${phase.title}`} className={styles.phase} data-state={phase.state}>
+          <span className={styles.phaseMark} aria-hidden="true" />
+          <div>
+            <div className={styles.phaseTitle}>
+              {phase.title} <span className={styles.muted}>· {phaseLabel[phase.state]}</span>
+            </div>
+            {phase.note && <div className={styles.muted}>{phase.note}</div>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ActivityList({ activity }: { activity: Activity[] }) {
+  return (
+    <ol className={styles.activity}>
+      {activity.map((entry) => (
+        <li key={entry.id} data-tone={entry.tone}>
+          <span className={styles.time}>{clock(entry.at)}</span>
+          <span>{entry.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** What the session did, what comes next, and what it produced. */
+export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
+  const { data: overview, error } = useOverview(sessionId);
+  if (error) return <p className={styles.empty}>{error.message}</p>;
+  if (!overview) return null;
+  const { session, status, lastMessage, children, artifacts, activity } = overview;
+
+  return (
+    <div className={styles.grid}>
+      <div className={styles.main}>
+        <Attention session={session} />
+        <section className={styles.card} aria-label="Summary">
+          <h2 className={styles.heading}>
+            Summary{' '}
+            {status && <span className={styles.muted}>· reported {ago(status.at)} ago</span>}
+          </h2>
+          {status ? (
+            <p className={styles.summary}>{status.summary}</p>
+          ) : lastMessage ? (
+            <>
+              <p className={styles.summary}>{lastMessage}</p>
+              <p className={styles.muted}>
+                The last message of the session. It has not reported a summary yet.
+              </p>
+            </>
+          ) : (
+            <p className={styles.empty}>The session reports a summary here when a turn ends.</p>
+          )}
+        </section>
+        {status && status.phases.length > 0 && (
+          <section className={styles.card} aria-label="Phases">
+            <h2 className={styles.heading}>Phases</h2>
+            <Phases phases={status.phases} />
+          </section>
+        )}
+        {status?.diagram && (
+          <section className={styles.card} aria-label="Diagram">
+            <h2 className={styles.heading}>Diagram</h2>
+            <Diagram source={status.diagram} />
+          </section>
+        )}
+      </div>
+      <div className={styles.side}>
+        <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+        {children.length > 0 && (
+          <section className={styles.card} aria-label="Sessions">
+            <h2 className={styles.heading}>Sessions it started</h2>
+            <ul className={styles.children}>
+              {children.map((child) => (
+                <li key={child.id}>
+                  <button type="button" onClick={() => onShowSession(child.id)}>
+                    <StateDot state={child.state} />
+                    <span>{child.title}</span>
+                    <span className={styles.muted}>{stateLabel[child.state]}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section className={styles.card} aria-label="Activity">
+          <h2 className={styles.heading}>Activity</h2>
+          <ActivityList activity={activity} />
+        </section>
+      </div>
+    </div>
+  );
+}

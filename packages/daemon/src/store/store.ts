@@ -1,0 +1,665 @@
+import type {
+  Activity,
+  ActivityTone,
+  Artifact,
+  ArtifactKind,
+  LineNote,
+  Message,
+  MessageAuthor,
+  Phase,
+  PullRequestStatus,
+  Session,
+  SessionState,
+  StatusReport,
+  TestLinkCheck,
+  Thread,
+  GithubThreadRef,
+} from '@sessionhub/protocol';
+import { json, type Database } from './db.ts';
+
+type Row = Record<string, unknown>;
+
+export interface SessionRecord extends Session {
+  ancestors: number[];
+}
+
+export interface TerminalRecord {
+  id: string;
+  sessionId: string;
+  kind: 'agent' | 'shell';
+  title: string;
+  cwd: string;
+}
+
+export interface ExplanationFile {
+  path: string;
+  role?: 'core' | 'generated' | 'mechanical' | 'test' | undefined;
+  readOrder?: number | undefined;
+  note?: string | undefined;
+}
+
+export interface Explanation {
+  id: number;
+  root: string;
+  position: number;
+  title: string;
+  summary: string;
+  files: ExplanationFile[];
+}
+
+export interface TestLinkRecord {
+  root: string;
+  codePath: string;
+  testPath: string;
+  notes: LineNote[];
+  coveragePath: string | null;
+  check: TestLinkCheck;
+  checkedAt: number | null;
+}
+
+export interface CoverageRecord {
+  id: number;
+  root: string;
+  path: string;
+  format: string;
+  /** Modification time of each covered file when the report was read. */
+  fileTimes: Record<string, number>;
+  /** Lines that ran and lines that did not, per path relative to the root. */
+  lines: Record<string, { ran: number[]; missed: number[] }>;
+  at: number;
+}
+
+const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+function toSession(row: Row): SessionRecord {
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    cwd: row.cwd as string,
+    agent: row.agent as string,
+    state: row.state as SessionState,
+    outside: row.outside === 1,
+    parentId: str(row.parent_id),
+    agentSessionId: str(row.agent_session_id),
+    configDir: str(row.config_dir),
+    transcriptPath: str(row.transcript_path),
+    attention: str(row.attention),
+    needsReopen: row.needs_reopen === 1,
+    hooksSeen: row.hooks_seen === 1,
+    workspaces: json<string[]>(row.workspaces, []),
+    ancestors: json<number[]>(row.ancestors, []),
+    createdAt: row.created_at as number,
+    updatedAt: row.updated_at as number,
+    endedAt: (row.ended_at as number | null) ?? null,
+  };
+}
+
+const sessionColumns: Record<keyof Omit<SessionRecord, 'id'>, string> = {
+  title: 'title',
+  cwd: 'cwd',
+  agent: 'agent',
+  state: 'state',
+  outside: 'outside',
+  parentId: 'parent_id',
+  agentSessionId: 'agent_session_id',
+  configDir: 'config_dir',
+  transcriptPath: 'transcript_path',
+  attention: 'attention',
+  needsReopen: 'needs_reopen',
+  hooksSeen: 'hooks_seen',
+  workspaces: 'workspaces',
+  ancestors: 'ancestors',
+  createdAt: 'created_at',
+  updatedAt: 'updated_at',
+  endedAt: 'ended_at',
+};
+
+function toColumnValue(value: unknown): string | number | null {
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (Array.isArray(value)) return JSON.stringify(value);
+  if (value === undefined) return null;
+  return value as string | number | null;
+}
+
+function toMessage(row: Row): Message {
+  return {
+    id: row.id as number,
+    threadId: row.thread_id as number,
+    author: row.author as MessageAuthor,
+    authorName: row.author_name as string,
+    body: row.body as string,
+    at: row.at as number,
+    postedToGithub: row.posted === 1,
+    fromTranscript: row.from_transcript === 1,
+  };
+}
+
+/** All reads and writes of the database. Only the daemon opens it. */
+export class Store {
+  readonly db: Database;
+
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  // Sessions
+
+  insertSession(session: SessionRecord): void {
+    const keys = Object.keys(sessionColumns) as Array<keyof typeof sessionColumns>;
+    const columns = ['id', ...keys.map((key) => sessionColumns[key])];
+    const values = [session.id, ...keys.map((key) => toColumnValue(session[key]))];
+    this.db
+      .prepare(
+        `INSERT INTO sessions (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      )
+      .run(...values);
+  }
+
+  updateSession(id: string, patch: Partial<Omit<SessionRecord, 'id'>>): void {
+    const entries = Object.entries({ ...patch, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
+      [keyof typeof sessionColumns, unknown]
+    >;
+    const sets = entries.map(([key]) => `${sessionColumns[key]} = ?`).join(', ');
+    this.db
+      .prepare(`UPDATE sessions SET ${sets} WHERE id = ?`)
+      .run(...entries.map(([, value]) => toColumnValue(value)), id);
+  }
+
+  getSession(id: string): SessionRecord | null {
+    const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row | undefined;
+    return row ? toSession(row) : null;
+  }
+
+  findSessionByAgentId(agent: string, agentSessionId: string): SessionRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM sessions WHERE agent = ? AND agent_session_id = ?')
+      .get(agent, agentSessionId) as Row | undefined;
+    return row ? toSession(row) : null;
+  }
+
+  listSessions(): SessionRecord[] {
+    return (this.db.prepare('SELECT * FROM sessions ORDER BY created_at').all() as Row[]).map(
+      toSession,
+    );
+  }
+
+  childrenOf(parentId: string): SessionRecord[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM sessions WHERE parent_id = ? ORDER BY created_at')
+        .all(parentId) as Row[]
+    ).map(toSession);
+  }
+
+  deleteSession(id: string): void {
+    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  }
+
+  // Terminals
+
+  insertTerminal(terminal: TerminalRecord): void {
+    this.db
+      .prepare(
+        'INSERT INTO terminals (id, session_id, kind, title, cwd, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        terminal.id,
+        terminal.sessionId,
+        terminal.kind,
+        terminal.title,
+        terminal.cwd,
+        Date.now(),
+      );
+  }
+
+  terminalsOf(sessionId: string): TerminalRecord[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM terminals WHERE session_id = ? ORDER BY created_at')
+        .all(sessionId) as Row[]
+    ).map((row) => ({
+      id: row.id as string,
+      sessionId: row.session_id as string,
+      kind: row.kind as 'agent' | 'shell',
+      title: row.title as string,
+      cwd: row.cwd as string,
+    }));
+  }
+
+  deleteTerminal(id: string): void {
+    this.db.prepare('DELETE FROM terminals WHERE id = ?').run(id);
+  }
+
+  // Status and activity
+
+  setStatus(sessionId: string, summary: string, phases: Phase[], diagram: string | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO status_reports (session_id, summary, phases, diagram, at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (session_id) DO UPDATE SET summary = excluded.summary, phases = excluded.phases,
+         diagram = COALESCE(excluded.diagram, status_reports.diagram), at = excluded.at`,
+      )
+      .run(sessionId, summary, JSON.stringify(phases), diagram, Date.now());
+  }
+
+  getStatus(sessionId: string): StatusReport | null {
+    const row = this.db
+      .prepare('SELECT * FROM status_reports WHERE session_id = ?')
+      .get(sessionId) as Row | undefined;
+    if (!row) return null;
+    return {
+      summary: row.summary as string,
+      phases: json<Phase[]>(row.phases, []),
+      diagram: str(row.diagram),
+      at: row.at as number,
+    };
+  }
+
+  addActivity(sessionId: string, text: string, tone: ActivityTone = 'info', at = Date.now()): void {
+    this.db
+      .prepare('INSERT INTO activity (session_id, at, text, tone) VALUES (?, ?, ?, ?)')
+      .run(sessionId, at, text, tone);
+  }
+
+  activityOf(sessionIds: string[], limit = 50): Activity[] {
+    if (sessionIds.length === 0) return [];
+    const marks = sessionIds.map(() => '?').join(', ');
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM activity WHERE session_id IN (${marks}) ORDER BY at DESC, id DESC LIMIT ?`,
+        )
+        .all(...sessionIds, limit) as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      at: row.at as number,
+      text: row.text as string,
+      tone: row.tone as ActivityTone,
+    }));
+  }
+
+  // Artifacts
+
+  /** Adds an artifact unless the session already has one with the same URL or path. */
+  addArtifact(
+    sessionId: string,
+    artifact: {
+      kind: ArtifactKind;
+      title: string;
+      url?: string | null;
+      path?: string | null;
+      savedCopy?: boolean;
+    },
+  ): { id: number; created: boolean } {
+    const result = this.db
+      .prepare(
+        `INSERT INTO artifacts (session_id, kind, title, url, path, saved_copy, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      )
+      .run(
+        sessionId,
+        artifact.kind,
+        artifact.title,
+        artifact.url ?? null,
+        artifact.path ?? null,
+        artifact.savedCopy ? 1 : 0,
+        Date.now(),
+      );
+    if (result.changes > 0) return { id: Number(result.lastInsertRowid), created: true };
+    const existing = this.db
+      .prepare('SELECT id FROM artifacts WHERE session_id = ? AND (url = ? OR path = ?)')
+      .get(sessionId, artifact.url ?? null, artifact.path ?? null) as Row | undefined;
+    return { id: (existing?.id as number) ?? 0, created: false };
+  }
+
+  artifactsOf(sessionIds: string[]): Artifact[] {
+    if (sessionIds.length === 0) return [];
+    const marks = sessionIds.map(() => '?').join(', ');
+    return (
+      this.db
+        .prepare(`SELECT * FROM artifacts WHERE session_id IN (${marks}) ORDER BY created_at DESC`)
+        .all(...sessionIds) as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      kind: row.kind as ArtifactKind,
+      title: row.title as string,
+      url: str(row.url),
+      path: str(row.path),
+      savedCopy: row.saved_copy === 1,
+      createdAt: row.created_at as number,
+      pr: json<PullRequestStatus | null>(row.pr, null),
+    }));
+  }
+
+  /** Pull request artifacts of sessions that are not archived. */
+  trackedPullRequests(): Array<{
+    id: number;
+    sessionId: string;
+    url: string;
+    pr: PullRequestStatus | null;
+  }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT a.id, a.session_id, a.url, a.pr FROM artifacts a JOIN sessions s ON s.id = a.session_id
+           WHERE a.kind = 'pr' AND a.url IS NOT NULL AND s.state != 'archived'`,
+        )
+        .all() as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      url: row.url as string,
+      pr: json<PullRequestStatus | null>(row.pr, null),
+    }));
+  }
+
+  setPullRequest(artifactId: number, title: string, pr: PullRequestStatus): void {
+    this.db
+      .prepare('UPDATE artifacts SET pr = ?, title = ? WHERE id = ?')
+      .run(JSON.stringify(pr), title, artifactId);
+  }
+
+  // Explanations
+
+  replaceExplanations(
+    sessionId: string,
+    root: string,
+    changes: Array<{ title: string; summary: string; files: ExplanationFile[] }>,
+  ): void {
+    this.transaction(() => {
+      this.db
+        .prepare('DELETE FROM explanations WHERE session_id = ? AND root = ?')
+        .run(sessionId, root);
+      const insert = this.db.prepare(
+        'INSERT INTO explanations (session_id, root, position, title, summary, files, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      );
+      changes.forEach((change, position) =>
+        insert.run(
+          sessionId,
+          root,
+          position,
+          change.title,
+          change.summary,
+          JSON.stringify(change.files),
+          Date.now(),
+        ),
+      );
+    });
+  }
+
+  explanationsOf(sessionId: string, root: string): Explanation[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM explanations WHERE session_id = ? AND root = ? ORDER BY position')
+        .all(sessionId, root) as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      root: row.root as string,
+      position: row.position as number,
+      title: row.title as string,
+      summary: row.summary as string,
+      files: json<ExplanationFile[]>(row.files, []),
+    }));
+  }
+
+  // Test links and coverage
+
+  upsertTestLink(sessionId: string, link: Omit<TestLinkRecord, 'check' | 'checkedAt'>): void {
+    this.db
+      .prepare(
+        `INSERT INTO test_links (session_id, root, code_path, test_path, notes, coverage_path)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (session_id, root, code_path, test_path) DO UPDATE SET notes = excluded.notes,
+         coverage_path = excluded.coverage_path, "check" = 'unchecked', checked_at = NULL`,
+      )
+      .run(
+        sessionId,
+        link.root,
+        link.codePath,
+        link.testPath,
+        JSON.stringify(link.notes),
+        link.coveragePath,
+      );
+  }
+
+  setTestLinkCheck(
+    sessionId: string,
+    root: string,
+    codePath: string,
+    testPath: string,
+    check: TestLinkCheck,
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE test_links SET "check" = ?, checked_at = ? WHERE session_id = ? AND root = ? AND code_path = ? AND test_path = ?`,
+      )
+      .run(check, Date.now(), sessionId, root, codePath, testPath);
+  }
+
+  testLinksOf(sessionId: string, root: string): TestLinkRecord[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM test_links WHERE session_id = ? AND root = ?')
+        .all(sessionId, root) as Row[]
+    ).map((row) => ({
+      root: row.root as string,
+      codePath: row.code_path as string,
+      testPath: row.test_path as string,
+      notes: json<LineNote[]>(row.notes, []),
+      coveragePath: str(row.coverage_path),
+      check: row.check as TestLinkCheck,
+      checkedAt: (row.checked_at as number | null) ?? null,
+    }));
+  }
+
+  addCoverage(sessionId: string, report: Omit<CoverageRecord, 'id' | 'at'>): number {
+    const result = this.db
+      .prepare(
+        'INSERT INTO coverage_reports (session_id, root, path, format, file_times, lines, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        sessionId,
+        report.root,
+        report.path,
+        report.format,
+        JSON.stringify(report.fileTimes),
+        JSON.stringify(report.lines),
+        Date.now(),
+      );
+    return Number(result.lastInsertRowid);
+  }
+
+  latestCoverage(sessionId: string, root: string): CoverageRecord | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM coverage_reports WHERE session_id = ? AND root = ? ORDER BY at DESC, id DESC LIMIT 1',
+      )
+      .get(sessionId, root) as Row | undefined;
+    if (!row) return null;
+    return {
+      id: row.id as number,
+      root: row.root as string,
+      path: row.path as string,
+      format: row.format as string,
+      fileTimes: json<Record<string, number>>(row.file_times, {}),
+      lines: json<Record<string, { ran: number[]; missed: number[] }>>(row.lines, {}),
+      at: row.at as number,
+    };
+  }
+
+  // Threads
+
+  createThread(input: {
+    sessionId: string;
+    root: string;
+    path: string;
+    fromLine: number | null;
+    toLine: number | null;
+    github?: GithubThreadRef | null;
+    resolved?: boolean;
+  }): number {
+    const result = this.db
+      .prepare(
+        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, github, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        input.sessionId,
+        input.root,
+        input.path,
+        input.fromLine,
+        input.toLine,
+        input.resolved ? 1 : 0,
+        input.github ? JSON.stringify(input.github) : null,
+        Date.now(),
+      );
+    return Number(result.lastInsertRowid);
+  }
+
+  findGithubThread(sessionId: string, threadId: string): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM threads WHERE session_id = ? AND json_extract(github, '$.threadId') = ?`,
+      )
+      .get(sessionId, threadId) as Row | undefined;
+    return (row?.id as number | undefined) ?? null;
+  }
+
+  updateThread(
+    id: number,
+    patch: {
+      resolved?: boolean;
+      github?: GithubThreadRef;
+      fromLine?: number | null;
+      toLine?: number | null;
+    },
+  ): void {
+    const columns: Array<[string, string | number | null]> = [];
+    if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
+    if (patch.github !== undefined) columns.push(['github', JSON.stringify(patch.github)]);
+    if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
+    if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
+    if (columns.length === 0) return;
+    const sets = columns.map(([column]) => `${column} = ?`).join(', ');
+    this.db
+      .prepare(`UPDATE threads SET ${sets} WHERE id = ?`)
+      .run(...columns.map(([, value]) => value), id);
+  }
+
+  addMessage(input: {
+    threadId: number;
+    author: MessageAuthor;
+    authorName: string;
+    body: string;
+    at?: number;
+    posted?: boolean;
+    fromTranscript?: boolean;
+    githubId?: string | null;
+  }): number {
+    const result = this.db
+      .prepare(
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, github_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      )
+      .run(
+        input.threadId,
+        input.author,
+        input.authorName,
+        input.body,
+        input.at ?? Date.now(),
+        input.posted ? 1 : 0,
+        input.fromTranscript ? 1 : 0,
+        input.githubId ?? null,
+      );
+    return Number(result.lastInsertRowid);
+  }
+
+  markPosted(messageId: number, githubId: string): void {
+    this.db
+      .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
+      .run(githubId, messageId);
+  }
+
+  getMessage(messageId: number): Message | null {
+    const row = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId) as
+      Row | undefined;
+    return row ? toMessage(row) : null;
+  }
+
+  getThread(id: number): Thread | null {
+    const row = this.db.prepare('SELECT * FROM threads WHERE id = ?').get(id) as Row | undefined;
+    return row ? this.toThread(row) : null;
+  }
+
+  threadsOf(sessionId: string): Thread[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM threads WHERE session_id = ? ORDER BY created_at')
+        .all(sessionId) as Row[]
+    ).map((row) => this.toThread(row));
+  }
+
+  /** Threads whose last message is from the owner and still waits for the agent. */
+  threadsAwaitingAgent(sessionId: string): Thread[] {
+    return this.threadsOf(sessionId).filter((thread) => {
+      const last = thread.messages.at(-1);
+      return !thread.resolved && last !== undefined && last.author === 'you';
+    });
+  }
+
+  private toThread(row: Row): Thread {
+    const messages = (
+      this.db
+        .prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY at, id')
+        .all(row.id as number) as Row[]
+    ).map(toMessage);
+    return {
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      root: row.root as string,
+      path: row.path as string,
+      fromLine: (row.from_line as number | null) ?? null,
+      toLine: (row.to_line as number | null) ?? null,
+      resolved: row.resolved === 1,
+      github: json<GithubThreadRef | null>(row.github, null),
+      createdAt: row.created_at as number,
+      messages,
+    };
+  }
+
+  // Review marks
+
+  setReviewed(sessionId: string, root: string, path: string, reviewed: boolean): void {
+    if (reviewed) {
+      this.db
+        .prepare(
+          'INSERT INTO reviewed (session_id, root, path) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+        )
+        .run(sessionId, root, path);
+    } else {
+      this.db
+        .prepare('DELETE FROM reviewed WHERE session_id = ? AND root = ? AND path = ?')
+        .run(sessionId, root, path);
+    }
+  }
+
+  reviewedOf(sessionId: string, root: string): Set<string> {
+    const rows = this.db
+      .prepare('SELECT path FROM reviewed WHERE session_id = ? AND root = ?')
+      .all(sessionId, root) as Row[];
+    return new Set(rows.map((row) => row.path as string));
+  }
+}

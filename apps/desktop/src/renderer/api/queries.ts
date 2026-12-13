@@ -1,0 +1,93 @@
+import { useQuery, type QueryClient } from '@tanstack/react-query';
+import type { LauncherEntry, Topic } from '@sessionhub/protocol';
+import { bridge, request } from './bridge.ts';
+
+export const keys = {
+  sessions: ['sessions'] as const,
+  overview: (sessionId: string) => ['overview', sessionId] as const,
+  changes: (sessionId: string) => ['changes', sessionId] as const,
+  terminals: (sessionId: string) => ['terminals', sessionId] as const,
+  file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
+  restart: ['restart'] as const,
+  install: ['install'] as const,
+  config: ['config'] as const,
+  launcher: (query: string) => ['launcher', query] as const,
+};
+
+export const useSessions = () =>
+  useQuery({ queryKey: keys.sessions, queryFn: () => request('sessions.list', {}) });
+
+export const useOverview = (sessionId: string) =>
+  useQuery({
+    queryKey: keys.overview(sessionId),
+    queryFn: () => request('overview.get', { sessionId }),
+  });
+
+export const useChanges = (sessionId: string) =>
+  useQuery({
+    queryKey: keys.changes(sessionId),
+    queryFn: () => request('changes.get', { sessionId }),
+  });
+
+export const useTerminals = (sessionId: string) =>
+  useQuery({
+    queryKey: keys.terminals(sessionId),
+    queryFn: () => request('terminals.list', { sessionId }),
+  });
+
+/** The current content of a file. Null while it loads or when `path` is null. */
+export const useFile = (sessionId: string, root: string, path: string | null) =>
+  useQuery({
+    queryKey: keys.file(sessionId, root, path ?? ''),
+    queryFn: () =>
+      request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
+    enabled: path !== null,
+  });
+
+export const useRestartStatus = () =>
+  useQuery({ queryKey: keys.restart, queryFn: () => request('restart.status', {}) });
+
+export const useInstallStatus = () =>
+  useQuery({ queryKey: keys.install, queryFn: () => request('install.status', {}) });
+
+export const useConfig = () =>
+  useQuery({ queryKey: keys.config, queryFn: () => request('config.get', {}) });
+
+export const useLauncher = (query: string) =>
+  useQuery({
+    queryKey: keys.launcher(query),
+    queryFn: () => request('launcher.search', { query }),
+    placeholderData: (previous: LauncherEntry[] | undefined) => previous,
+  });
+
+/** Marks the queries of a topic stale when the daemon says that its data changed. */
+export function invalidateTopic(
+  client: QueryClient,
+  topic: Topic,
+  sessionId?: string | null,
+): void {
+  if (topic === 'sessions') {
+    void client.invalidateQueries({ queryKey: keys.sessions });
+    void client.invalidateQueries({ queryKey: keys.restart });
+    void client.invalidateQueries({ queryKey: ['overview'] });
+    void client.invalidateQueries({ queryKey: keys.config });
+    void client.invalidateQueries({ queryKey: keys.install });
+    return;
+  }
+  void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
+  if (topic === 'changes') void client.invalidateQueries({ queryKey: ['file'] });
+}
+
+/** Keeps every query current: the daemon pushes a notice when data changes. */
+export function connectQueries(client: QueryClient): () => void {
+  const offChanged = bridge().on('changed', ({ topic, sessionId }) =>
+    invalidateTopic(client, topic, sessionId),
+  );
+  const offConnection = bridge().onConnection((state) => {
+    if (state === 'connected') void client.invalidateQueries();
+  });
+  return () => {
+    offChanged();
+    offConnection();
+  };
+}

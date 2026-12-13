@@ -1,0 +1,73 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { Artifact } from '@sessionhub/protocol';
+import { Artifacts } from './Artifacts.tsx';
+
+const artifacts: Artifact[] = [
+  {
+    id: 1,
+    sessionId: 's',
+    kind: 'pr',
+    title: '#7 · Add restore',
+    url: 'https://github.com/acme/app/pull/7',
+    path: null,
+    savedCopy: false,
+    createdAt: 0,
+    pr: {
+      state: 'open',
+      reviewDecision: 'approved',
+      checks: { total: 2, passed: 2, failed: 0, running: 0, failing: [] },
+      unresolvedThreads: 2,
+      fetchedAt: 0,
+    },
+  },
+  {
+    id: 2,
+    sessionId: 's',
+    kind: 'file',
+    title: 'plan.md',
+    url: null,
+    path: '/tmp/plan.md',
+    savedCopy: true,
+    createdAt: 0,
+    pr: null,
+  },
+  {
+    id: 3,
+    sessionId: 's',
+    kind: 'issue',
+    title: 'app #3',
+    url: 'https://github.com/acme/app/issues/3',
+    path: null,
+    savedCopy: false,
+    createdAt: 0,
+    pr: null,
+  },
+];
+
+describe('Artifacts', () => {
+  it('filters the list by kind', async () => {
+    render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Files' }));
+    expect(screen.getByText('plan.md')).toBeInTheDocument();
+    expect(screen.queryByText('#7 · Add restore')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Files' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows the status of a pull request and opens its unresolved threads', async () => {
+    const onOpenThreads = vi.fn();
+    render(<Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />);
+    expect(screen.getByText('Checks pass')).toBeInTheDocument();
+    expect(screen.getByText('Approved')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '2 unresolved threads' }));
+    expect(onOpenThreads).toHaveBeenCalledWith('https://github.com/acme/app/pull/7');
+  });
+
+  it('explains what appears when the session has no artifacts', () => {
+    render(<Artifacts artifacts={[]} onOpenThreads={vi.fn()} />);
+    expect(
+      screen.getByText(/pull requests, issues and documents of the session appear here/),
+    ).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,36 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.accent {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+}
+
+.done {
+  color: var(--done);
+  border-color: rgba(111, 207, 151, 0.28);
+  background: var(--done-tint);
+}
+
+.attention {
+  color: var(--attention);
+  border-color: var(--attention-line);
+  background: var(--attention-tint);
+}
+
+.danger {
+  color: var(--danger);
+  border-color: rgba(255, 155, 155, 0.28);
+  background: var(--danger-tint);
+}

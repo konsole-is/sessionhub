@@ -1,0 +1,174 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+/**
+ * Each entry moves the schema one version forward. Never edit an entry that has
+ * shipped: add a new one.
+ */
+const migrations: string[] = [
+  `
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    state TEXT NOT NULL,
+    outside INTEGER NOT NULL DEFAULT 0,
+    parent_id TEXT,
+    agent_session_id TEXT,
+    config_dir TEXT,
+    transcript_path TEXT,
+    attention TEXT,
+    needs_reopen INTEGER NOT NULL DEFAULT 0,
+    hooks_seen INTEGER NOT NULL DEFAULT 0,
+    workspaces TEXT NOT NULL DEFAULT '[]',
+    ancestors TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    ended_at INTEGER
+  );
+  CREATE UNIQUE INDEX sessions_agent_session ON sessions (agent, agent_session_id);
+
+  CREATE TABLE terminals (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE status_reports (
+    session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+    summary TEXT NOT NULL,
+    phases TEXT NOT NULL,
+    diagram TEXT,
+    at INTEGER NOT NULL
+  );
+
+  CREATE TABLE activity (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    tone TEXT NOT NULL
+  );
+  CREATE INDEX activity_session ON activity (session_id, at);
+
+  CREATE TABLE artifacts (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT,
+    path TEXT,
+    saved_copy INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    pr TEXT,
+    UNIQUE (session_id, url),
+    UNIQUE (session_id, path)
+  );
+
+  CREATE TABLE explanations (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    files TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+
+  CREATE TABLE test_links (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    code_path TEXT NOT NULL,
+    test_path TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    coverage_path TEXT,
+    "check" TEXT NOT NULL DEFAULT 'unchecked',
+    checked_at INTEGER,
+    PRIMARY KEY (session_id, root, code_path, test_path)
+  );
+
+  CREATE TABLE coverage_reports (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    path TEXT NOT NULL,
+    format TEXT NOT NULL,
+    file_times TEXT NOT NULL,
+    lines TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+
+  CREATE TABLE threads (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    path TEXT NOT NULL,
+    from_line INTEGER,
+    to_line INTEGER,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    github TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
+
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    author TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    posted INTEGER NOT NULL DEFAULT 0,
+    from_transcript INTEGER NOT NULL DEFAULT 0,
+    github_id TEXT,
+    UNIQUE (thread_id, github_id)
+  );
+
+  CREATE TABLE reviewed (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (session_id, root, path)
+  );
+  `,
+];
+
+export type Database = DatabaseSync;
+
+export function openDatabase(file: string): Database {
+  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
+  migrate(db);
+  return db;
+}
+
+function migrate(db: Database): void {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  for (let version = row.user_version; version < migrations.length; version++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(migrations[version]!);
+      db.exec(`PRAGMA user_version = ${version + 1}`);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+
+export function json<T>(value: unknown, fallback: T): T {
+  if (typeof value !== 'string') return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}

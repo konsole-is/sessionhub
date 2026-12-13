@@ -1,0 +1,85 @@
+# Architecture
+
+sessionhub has three programs. The daemon owns the sessions and the data. The desktop app shows them. The command line tool connects agents to the daemon.
+
+```mermaid
+flowchart LR
+  subgraph agent["Agent session (Claude Code)"]
+    claude[claude]
+    hook["sessionhub hook"]
+    mcp["sessionhub mcp"]
+  end
+  daemon["Daemon (sessionhubd)"]
+  db[(SQLite)]
+  app["Desktop app (Electron)"]
+  gh["gh api graphql"]
+
+  claude -- "hook events on stdin" --> hook
+  claude -- "MCP tool calls (stdio)" --> mcp
+  hook -- "hooks.event" --> daemon
+  mcp -- "mcp.call" --> daemon
+  daemon -- "PTY: types comments, reads output" --> claude
+  daemon --- db
+  daemon -- "polls pull requests" --> gh
+  app <-- "JSON-RPC over a Unix socket" --> daemon
+```
+
+## The daemon
+
+The daemon (`packages/daemon`) is a Node.js process that runs on the system Node, not inside Electron. It owns:
+
+- One pseudo-terminal (PTY) per agent and per shell, through node-pty. An agent terminal starts your login shell and types the agent command into it, so your shell profile, direnv and shell functions apply. A ring buffer keeps the output, so a client that attaches later sees the screen.
+- A SQLite database (`node:sqlite`) with sessions, status reports, activity, artifacts, explanations, test links, coverage reports, comment threads and review marks.
+- A poller that reads linked pull requests with one GraphQL query through `gh`. It reads the pull requests of running sessions more often than the others.
+
+Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes three notifications: `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
+
+When the daemon starts, it marks sessions that ran before as "needs reopen", because their processes did not survive. The owner reopens them with the agent's resume command.
+
+## The command line tool
+
+`packages/cli` holds the `sessionhub` command.
+
+- `sessionhub hook claude <event>` runs for every Claude Code hook. It reads the event from stdin and sends it to the daemon over the same Unix socket. It prints nothing and always exits 0, so it never blocks the agent. When the daemon does not run, or does not answer within two seconds, the hook appends the event to `~/.local/state/sessionhub/spool.jsonl`, and the daemon reads that file when it starts.
+- `sessionhub mcp` is the MCP server that each Claude session starts. It lists the tools and forwards every call to the daemon. When the daemon does not run, it starts the daemon first.
+
+## How the daemon finds the session of a hook or a tool call
+
+A session that sessionhub starts gets `SESSIONHUB_SESSION` in its environment, and hooks and the MCP server pass it on. A session that started in another terminal has no such variable. The hook then sends the chain of its parent process ids, which includes the agent process, and the daemon creates an "outside" session for the agent's session id. The agent also starts the MCP server, so the parent process id of the MCP server is the agent process. An MCP call carries that id, and the daemon finds the session whose chain contains it. This lookup reads `/proc`, so it works on Linux only.
+
+## The agent tools
+
+The MCP server gives the agent these tools. Their schemas are in `packages/daemon/src/agents/tool-schemas.ts`.
+
+| Tool                | Purpose                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `report_status`     | A short summary, optional phases and an optional Mermaid diagram for the overview                                                                                                                |
+| `explain_changes`   | Groups changed files into changes with a summary and a note per file                                                                                                                             |
+| `link_tests`        | Links a test file to the code it covers, with one line per test. With a coverage report from running only those tests (`coverage_file`), sessionhub checks that the tests run the changed lines. |
+| `report_coverage`   | A coverage report of the full suite: LCOV, Cobertura XML or a Go cover profile                                                                                                                   |
+| `add_artifact`      | A pull request, issue, document or link for the overview                                                                                                                                         |
+| `reply_to_comment`  | The agent's answer to a comment thread                                                                                                                                                           |
+| `spawn_session`     | Starts a child session in another folder                                                                                                                                                         |
+| `declare_workspace` | Adds another folder that the session changes                                                                                                                                                     |
+
+Hooks also collect artifacts without the agent's help: pull request, issue and Claude artifact links in tool output, and Markdown files that the agent writes.
+
+## Comments
+
+When you comment on code, the daemon types the comment into the agent terminal. It starts with a reference such as `[sessionhub comment 12 · internal/restore.go lines 52-53]`. The agent answers with `reply_to_comment`. When it answers in plain text instead, the daemon reads the answer from the transcript (the JSONL log that Claude Code writes for each session) when the agent's turn ends, that is, on the `Stop` hook.
+
+A GitHub review thread is a thread like any other. Your first message also carries the reviewer's comment to the agent. Each message of the session in the thread has a "Post to GitHub" button, which posts that message as a reply on GitHub. "Resolve on GitHub" resolves the thread there.
+
+## The changes view
+
+For each folder of a session, the daemon diffs the working tree against the merge base with the default branch, and adds untracked files. It folds (collapses) a file only when it can check a fact about the file: a lockfile name, `linguist-generated` in `.gitattributes`, a "Code generated ... DO NOT EDIT" header, a pure rename, or a change that only swaps import paths. Files that the agent did not explain appear first, under "Not explained".
+
+## The desktop app
+
+`apps/desktop` is an Electron app built with electron-vite.
+
+- The main process keeps one connection to the daemon for all windows, starts the daemon when it does not answer, and reconnects when the daemon restarts.
+- The preload script gives the page a small typed API (`src/shared/bridge.ts`): requests, notifications, the clipboard and opening links. The page has no Node.js access.
+- The renderer is React with TanStack Query. A `changed` notification marks the queries of its topic stale, so the page never polls.
+
+On Wayland, no window can keep itself above other windows. To keep the floating panel on top, the app runs under XWayland when the `floatingPanelX11` setting is true, which is the default. The [README](../README.md#configuration) lists every setting.

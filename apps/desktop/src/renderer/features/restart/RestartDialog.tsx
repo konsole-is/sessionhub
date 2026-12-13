@@ -1,0 +1,57 @@
+import type { Session } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useRestartStatus } from '../../api/queries.ts';
+import { Button } from '../../components/Button.tsx';
+import { Dialog } from '../../components/Dialog.tsx';
+import styles from './RestartDialog.module.css';
+
+function List({ sessions }: { sessions: Session[] }) {
+  return (
+    <ul className={styles.list}>
+      {sessions.map((session) => (
+        <li key={session.id}>
+          {session.title} <span className={styles.muted}>· {session.cwd}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Whether the computer can restart without cutting a session off mid-turn, and the sessions to reopen after it. */
+export function RestartDialog({ onClose }: { onClose: () => void }) {
+  const status = useRestartStatus().data;
+  if (!status) return null;
+  return (
+    <Dialog label="Restart" onClose={onClose} width={520}>
+      <div className={styles.body}>
+        {status.needsReopen.length > 0 ? (
+          <>
+            <h2 className={styles.title}>Reopen after the restart</h2>
+            <p>These sessions ran before the computer restarted. Each resumes where it stopped.</p>
+            <List sessions={status.needsReopen} />
+            <Button
+              variant="primary"
+              onClick={() => void request('sessions.reopenAll', {}).then(onClose)}
+            >
+              Reopen all
+            </Button>
+          </>
+        ) : status.safe ? (
+          <>
+            <h2 className={styles.title}>Safe to restart</h2>
+            <p>
+              No session is in the middle of a turn. After the restart, sessionhub offers to reopen{' '}
+              {status.live.length} sessions.
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className={styles.title}>Not safe to restart</h2>
+            <p>These sessions are in the middle of a turn. A restart now cuts them off.</p>
+            <List sessions={status.midTurn} />
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}

@@ -1,0 +1,30 @@
+.notice {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--attention-line);
+  border-radius: var(--radius);
+  background: var(--attention-tint);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.row + .row {
+  margin-top: var(--space-2);
+}
+
+.row code {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 6px 0 0;
+  color: var(--danger);
+}

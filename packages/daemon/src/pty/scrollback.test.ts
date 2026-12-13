@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { Scrollback, stripAnsi } from './scrollback.ts';
+
+describe('Scrollback', () => {
+  it('keeps all output below the limit', () => {
+    const scrollback = new Scrollback(100);
+    scrollback.append('one ');
+    scrollback.append('two');
+    expect(scrollback.text()).toBe('one two');
+  });
+
+  it('drops the oldest output past the limit and keeps the newest', () => {
+    const scrollback = new Scrollback(10);
+    scrollback.append('aaaaaaaa');
+    scrollback.append('bbbbbbbb');
+    expect(scrollback.text()).toBe('bbbbbbbb');
+    scrollback.append('c'.repeat(25));
+    expect(scrollback.text()).toBe('c'.repeat(10));
+  });
+
+  it('gives the last lines of the screen without escape sequences', () => {
+    const scrollback = new Scrollback();
+    scrollback.append('\x1b[32mfirst\x1b[0m\r\nsecond\r\n\x1b[1mDo you want to proceed?\x1b[0m');
+    expect(scrollback.tail(2)).toBe('second\nDo you want to proceed?');
+  });
+
+  it('removes colour, cursor and title sequences', () => {
+    expect(stripAnsi('\x1b[1;31mred\x1b[0m \x1b[?25l\x1b]0;title\x07done')).toBe('red done');
+  });
+});

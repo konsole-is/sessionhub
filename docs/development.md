@@ -1,0 +1,54 @@
+# Development
+
+## Layout
+
+| Folder              | Content                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/protocol` | Types shared by every program: the data model, the JSON-RPC methods, the configuration schema, and the socket client                    |
+| `packages/daemon`   | The daemon: PTYs, the SQLite store, the Claude adapter, the MCP tool logic, git and coverage parsing, GitHub polling, the socket server |
+| `packages/cli`      | The `sessionhub` command: hooks, the MCP server, install and daemon control                                                             |
+| `apps/desktop`      | The Electron app: `src/main`, `src/preload`, and the React page in `src/renderer`                                                       |
+| `docs`              | These documents                                                                                                                         |
+
+Inside the renderer, `components` holds shared UI parts, and `features` holds one folder per area of the app (sidebar, launcher, terminal, overview, changes, restart, panel). Each test sits next to the file it tests: `rows.test.ts` beside `rows.ts`, `Artifacts.test.tsx` beside `Artifacts.tsx`. Logic without React, such as `features/changes/rows.ts`, lives in its own module so that a test needs no rendering.
+
+## Run the checks
+
+The Makefile is the one entry point, and CI runs the same targets. Run `make` to list them.
+
+```sh
+make deps        # install the dependencies from the lockfile
+make check       # lint, typecheck, test and build, as CI does
+make dev         # run the desktop app with hot reload
+```
+
+Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
+
+## Tests
+
+Vitest runs every package as a project. To run one project, pass its name:
+
+```sh
+pnpm exec vitest run --project @sessionhub/daemon
+```
+
+The project names are `@sessionhub/protocol`, `@sessionhub/daemon` and `@sessionhub/cli`, from their package names, and `desktop`, which `apps/desktop/vitest.config.ts` names.
+
+`packages/daemon/test/daemon.test.ts` starts a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drives it over the socket. The renderer tests run in jsdom with Testing Library.
+
+## Run the daemon on its own
+
+To run a second daemon beside the one you use, point it at other folders:
+
+```sh
+SESSIONHUB_RUNTIME_DIR=/tmp/sh-run SESSIONHUB_STATE_DIR=/tmp/sh-state SESSIONHUB_CONFIG_DIR=/tmp/sh-config \
+  node packages/cli/bin/sessionhub.js daemon run
+```
+
+The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
+
+## Add an agent
+
+An agent that only needs a terminal needs no code. Add it to `agents` in the configuration with a `command` and a `resume` template. It then starts, resumes and takes comments in its terminal, but sessionhub shows no status for it.
+
+For status and artifacts, an agent needs hooks that run `sessionhub hook <agent> <event>`, and an adapter like `packages/daemon/src/agents/claude-adapter.ts`. The adapter has one method, `handle(event: HookEventParams)`, which turns a hook event into session updates. `HookEventParams` is declared in `packages/protocol/src/methods.ts`, and its `event` field holds the hook name that the agent passed to `sessionhub hook`. `Daemon.handleHook` in `packages/daemon/src/daemon.ts` sends each event to the adapter of its agent, so add the new adapter there. The folder `packages/daemon/src/install` holds the code that installs the Claude hooks. Add the installer of the new agent beside it. The MCP tools work for any agent that can start an MCP server.

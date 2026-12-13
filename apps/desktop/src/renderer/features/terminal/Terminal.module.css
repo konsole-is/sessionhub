@@ -1,0 +1,56 @@
+.layout {
+  display: flex;
+  gap: 1px;
+  height: 100%;
+  background: var(--border);
+}
+
+.column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.shells {
+  display: flex;
+  flex: 0 0 40%;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 30px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.bar > :last-child {
+  margin-left: auto;
+}
+
+.cwd {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2) 0 0 var(--space-3);
+}
+
+.notice {
+  max-width: 520px;
+  padding: var(--space-5);
+  color: var(--text-muted);
+}

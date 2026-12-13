@@ -1,0 +1,120 @@
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.you {
+  margin-left: 28px;
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+}
+
+.github {
+  border-color: var(--border-strong);
+  background: transparent;
+}
+
+.meta {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.sender {
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.you .sender {
+  color: var(--accent);
+}
+
+.agent .sender {
+  color: var(--agent);
+}
+
+.body {
+  margin-top: 2px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.post {
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.composer {
+  margin-top: var(--space-2);
+}
+
+.field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.field:focus-within {
+  border-color: var(--accent-line);
+}
+
+.field textarea {
+  flex: 1;
+  min-height: 20px;
+  max-height: 180px;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  line-height: 20px;
+}
+
+.send {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.send:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.hint {
+  margin-top: 3px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.error {
+  color: var(--danger);
+}

@@ -1,0 +1,162 @@
+import { useEffect, useState } from 'react';
+import type { Change, ChangeFile, ChangesView as View, Workspace } from '@sessionhub/protocol';
+import { useChanges } from '../../api/queries.ts';
+import { basename } from '../../components/format.ts';
+import { FileNav, type FileRef } from './FileNav.tsx';
+import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
+import { findFocusedThread, type ThreadFocus } from './focus.ts';
+import { ThreadBlock } from './ThreadBlock.tsx';
+import styles from './Changes.module.css';
+
+interface Located {
+  workspace: Workspace;
+  change: Change;
+  file: ChangeFile;
+}
+
+function locate(view: View, ref: FileRef | null): Located | null {
+  if (!ref) return null;
+  for (const workspace of view.workspaces) {
+    if (workspace.root !== ref.root) continue;
+    for (const change of workspace.changes) {
+      const file = change.files.find((candidate) => candidate.path === ref.path);
+      if (file) return { workspace, change, file };
+    }
+  }
+  return null;
+}
+
+function firstFile(view: View): FileRef | null {
+  for (const workspace of view.workspaces) {
+    const file = workspace.changes[0]?.files[0];
+    if (file) return { root: workspace.root, path: file.path };
+  }
+  return null;
+}
+
+/** The test file a path belongs to, when the path is a test linked to a changed file. */
+function testOwner(
+  view: View,
+  ref: FileRef,
+): { located: Located; notes: ChangeFile['tests'][number]['notes'] } | null {
+  for (const workspace of view.workspaces) {
+    if (workspace.root !== ref.root) continue;
+    for (const change of workspace.changes) {
+      for (const file of change.files) {
+        const test = file.tests.find((link) => link.testPath === ref.path);
+        if (test) return { located: { workspace, change, file }, notes: test.notes };
+      }
+    }
+  }
+  return null;
+}
+
+/** What the session changed, grouped as it explained it, with comments and tests. */
+export function ChangesView({
+  sessionId,
+  focus,
+}: {
+  sessionId: string;
+  focus: ThreadFocus | null;
+}) {
+  const { data: view, error } = useChanges(sessionId);
+  const [selected, setSelected] = useState<FileRef | null>(null);
+  const [mode, setMode] = useState<ViewMode>('diff');
+  const [testPath, setTestPath] = useState<string | null>(null);
+  const [focusedThread, setFocusedThread] = useState<number | null>(null);
+  const [handledFocus, setHandledFocus] = useState<number | null>(null);
+
+  // Only a new request moves the view. Later data updates keep the owner's place.
+  if (view && focus && handledFocus !== focus.nonce) {
+    setHandledFocus(focus.nonce);
+    const thread = findFocusedThread(view.threads, focus);
+    if (thread) {
+      const owner = testOwner(view, thread);
+      setSelected(
+        owner
+          ? { root: owner.located.workspace.root, path: owner.located.file.path }
+          : { root: thread.root, path: thread.path },
+      );
+      setTestPath(owner ? thread.path : null);
+      setFocusedThread(thread.id);
+    }
+  }
+
+  useEffect(() => {
+    if (focusedThread === null) return;
+    const frame = requestAnimationFrame(() =>
+      document.getElementById(`thread-${focusedThread}`)?.scrollIntoView({ block: 'center' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [focusedThread, selected, testPath, view]);
+
+  if (error) return <p className={styles.empty}>{error.message}</p>;
+  if (!view) return null;
+
+  const ref = selected ?? firstFile(view);
+  const located = locate(view, ref);
+  const threadsOf = (root: string, path: string) =>
+    view.threads.filter((thread) => thread.root === root && thread.path === path);
+  const select = (file: FileRef) => {
+    setSelected(file);
+    setTestPath(null);
+    setFocusedThread(null);
+  };
+
+  let main;
+  if (located && testPath) {
+    const link = located.file.tests.find((test) => test.testPath === testPath);
+    main = (
+      <TestFileView
+        workspace={located.workspace}
+        testPath={testPath}
+        notes={link?.notes ?? []}
+        threads={threadsOf(located.workspace.root, testPath)}
+        backLabel={basename(located.file.path)}
+        onBack={() => setTestPath(null)}
+        focusedThread={focusedThread}
+      />
+    );
+  } else if (located) {
+    main = (
+      <FileView
+        key={`${located.workspace.root}/${located.file.path}`}
+        workspace={located.workspace}
+        change={located.change}
+        file={located.file}
+        threads={threadsOf(located.workspace.root, located.file.path)}
+        mode={mode}
+        onModeChange={setMode}
+        focusedThread={focusedThread}
+        onOpenTest={setTestPath}
+      />
+    );
+  } else if (ref) {
+    // A comment on a file that has no changes any more.
+    main = (
+      <article className={styles.file}>
+        <div className={styles.fileHeader}>
+          <code className={styles.filePath}>{ref.path}</code>
+        </div>
+        <p className={styles.muted}>This file has no changes now.</p>
+        {threadsOf(ref.root, ref.path).map((thread) => (
+          <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
+        ))}
+      </article>
+    );
+  } else {
+    main = <p className={styles.empty}>The session has not changed any files yet.</p>;
+  }
+
+  return (
+    <div className={styles.layout}>
+      <FileNav
+        workspaces={view.workspaces}
+        threads={view.threads}
+        selected={located ? { root: located.workspace.root, path: located.file.path } : null}
+        onSelect={select}
+      />
+      <div className={styles.main}>{main}</div>
+    </div>
+  );
+}

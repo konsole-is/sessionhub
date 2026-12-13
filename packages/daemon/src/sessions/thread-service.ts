@@ -1,0 +1,113 @@
+import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
+import { RpcError } from '@sessionhub/protocol';
+import type { GithubService } from '../github/github-service.ts';
+import type { Notifier } from '../notifier.ts';
+import type { Store } from '../store/store.ts';
+import type { SessionService } from './session-service.ts';
+import { formatComment } from './terminal-input.ts';
+
+export interface ThreadServiceOptions {
+  store: Store;
+  sessions: SessionService;
+  github: GithubService;
+  notifier: Notifier;
+}
+
+/** Comment threads on code: the owner's own and those mirrored from GitHub. */
+export class ThreadService {
+  private readonly store: Store;
+  private readonly sessions: SessionService;
+  private readonly github: GithubService;
+  private readonly notifier: Notifier;
+
+  constructor(options: ThreadServiceOptions) {
+    this.store = options.store;
+    this.sessions = options.sessions;
+    this.github = options.github;
+    this.notifier = options.notifier;
+  }
+
+  create(params: CreateThreadParams): Thread {
+    if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
+    this.sessions.get(params.sessionId);
+    const threadId = this.store.createThread({
+      sessionId: params.sessionId,
+      root: params.root,
+      path: params.path,
+      fromLine: params.fromLine,
+      toLine: params.toLine,
+    });
+    return this.reply(threadId, params.body);
+  }
+
+  /**
+   * Adds the owner's message and types it into the session. On a GitHub thread the
+   * first message also carries the reviewer's comment, so the agent sees it.
+   */
+  reply(threadId: number, body: string): Thread {
+    const thread = this.get(threadId);
+    const firstToAgent = !thread.messages.some((message) => message.author === 'you');
+    const reviewer = thread.github
+      ? thread.messages.find((message) => message.author === 'github')
+      : undefined;
+    if (!body.trim() && !(reviewer && firstToAgent))
+      throw new RpcError('the message is empty', 'invalid');
+    const session = this.sessions.get(thread.sessionId);
+    if (session.outside) {
+      throw new RpcError(
+        'this session runs in a terminal outside sessionhub, so a comment cannot reach it',
+        'invalid',
+      );
+    }
+    const text = formatComment(
+      thread,
+      body,
+      reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+    );
+    if (!this.sessions.sendToAgent(thread.sessionId, text)) {
+      throw new RpcError('the session has no running terminal; reopen it first', 'invalid');
+    }
+    this.store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: body.trim() || 'Look at this review comment.',
+    });
+    if (thread.resolved) this.store.updateThread(threadId, { resolved: false });
+    this.notifier.changed('changes', thread.sessionId);
+    return this.get(threadId);
+  }
+
+  /** The agent's answer through reply_to_comment. */
+  agentReply(sessionId: string, threadId: number, text: string, resolve: boolean): Thread {
+    const thread = this.get(threadId);
+    if (thread.sessionId !== sessionId)
+      throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
+    const session = this.sessions.get(sessionId);
+    const name = session.agent === 'claude' ? 'Claude' : session.agent;
+    this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
+    if (resolve && !thread.github) this.store.updateThread(threadId, { resolved: true });
+    this.notifier.changed('changes', sessionId);
+    return this.get(threadId);
+  }
+
+  async resolve(threadId: number, resolved: boolean): Promise<Thread> {
+    const thread = this.get(threadId);
+    if (thread.github) await this.github.setResolved(threadId, resolved);
+    this.store.updateThread(threadId, { resolved });
+    this.notifier.changed('changes', thread.sessionId);
+    return this.get(threadId);
+  }
+
+  async postToGithub(messageId: number): Promise<Thread> {
+    await this.github.postReply(messageId);
+    const message = this.store.getMessage(messageId)!;
+    return this.get(message.threadId);
+  }
+
+  private get(threadId: number): Thread {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new RpcError(`no comment ${threadId}`, 'not_found');
+    return thread;
+  }
+}

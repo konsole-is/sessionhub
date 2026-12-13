@@ -1,0 +1,41 @@
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.starting,
+.working {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.needs_you {
+  background: var(--attention);
+}
+
+.idle {
+  background: var(--done);
+}
+
+.ended,
+.archived {
+  background: transparent;
+  border: 1px solid var(--text-faint);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working,
+  .starting {
+    animation: none;
+  }
+}

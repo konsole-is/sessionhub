@@ -1,0 +1,120 @@
+import type { Config } from './config.ts';
+import type {
+  ChangesView,
+  InstallStatus,
+  LauncherEntry,
+  Overview,
+  RestartStatus,
+  Session,
+  Terminal,
+  Thread,
+} from './model.ts';
+
+/** What a hook process sends for each agent hook event. */
+export interface HookEventParams {
+  agent: string;
+  event: string;
+  payload: Record<string, unknown>;
+  sessionEnv: string | null;
+  configDir: string | null;
+  /** Process ids from the hook's parent up to init. */
+  ancestors: number[];
+  at: number;
+}
+
+/** What the MCP process sends to identify its session. */
+export interface McpCaller {
+  sessionEnv: string | null;
+  parentPid: number;
+}
+
+export interface McpCallParams {
+  caller: McpCaller;
+  tool: string;
+  args: unknown;
+}
+
+export interface CreateSessionParams {
+  cwd: string;
+  agent?: string;
+  title?: string;
+  prompt?: string;
+  parentId?: string;
+}
+
+export interface CreateThreadParams {
+  sessionId: string;
+  root: string;
+  path: string;
+  fromLine: number | null;
+  toLine: number | null;
+  body: string;
+}
+
+export interface ReadFileParams {
+  sessionId: string;
+  root: string;
+  path: string;
+}
+
+/**
+ * Every request a client can send to the daemon, with its parameters and its result.
+ * The daemon and the clients share this map, so both sides type-check each call.
+ */
+export interface Methods {
+  hello: { params: { client: string }; result: { version: string; pid: number } };
+  'sessions.list': { params: Record<string, never>; result: Session[] };
+  'sessions.create': { params: CreateSessionParams; result: Session };
+  'sessions.rename': { params: { sessionId: string; title: string }; result: null };
+  'sessions.archive': { params: { sessionId: string }; result: null };
+  'sessions.stop': { params: { sessionId: string }; result: null };
+  'sessions.reopen': { params: { sessionId: string }; result: Session };
+  'sessions.reopenAll': { params: Record<string, never>; result: number };
+  'sessions.takeOver': { params: { sessionId: string }; result: Session };
+  'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };
+  'terminals.list': { params: { sessionId: string }; result: Terminal[] };
+  'terminals.openShell': { params: { sessionId: string }; result: Terminal };
+  'terminals.close': { params: { terminalId: string }; result: null };
+  'terminals.attach': { params: { terminalId: string }; result: { buffer: string } };
+  'terminals.detach': { params: { terminalId: string }; result: null };
+  'terminals.write': { params: { terminalId: string; data: string }; result: null };
+  'terminals.resize': { params: { terminalId: string; cols: number; rows: number }; result: null };
+  'terminals.openExternal': { params: { sessionId: string }; result: null };
+  'overview.get': { params: { sessionId: string }; result: Overview };
+  'changes.get': { params: { sessionId: string }; result: ChangesView };
+  'files.read': { params: ReadFileParams; result: { content: string } };
+  'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
+  'files.setReviewed': {
+    params: { sessionId: string; root: string; path: string; reviewed: boolean };
+    result: null;
+  };
+  'threads.create': { params: CreateThreadParams; result: Thread };
+  'threads.reply': { params: { threadId: number; body: string }; result: Thread };
+  'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
+  'threads.postToGithub': { params: { messageId: number }; result: Thread };
+  'restart.status': { params: Record<string, never>; result: RestartStatus };
+  'launcher.search': { params: { query: string }; result: LauncherEntry[] };
+  'config.get': { params: Record<string, never>; result: Config };
+  'config.set': { params: { config: Config }; result: Config };
+  'install.status': { params: { configDir?: string }; result: InstallStatus[] };
+  'install.run': { params: { configDir: string }; result: InstallStatus };
+  'github.refresh': { params: { sessionId?: string }; result: null };
+  'hooks.event': { params: HookEventParams; result: null };
+  'mcp.call': { params: McpCallParams; result: { text: string } };
+  'daemon.stop': { params: Record<string, never>; result: null };
+}
+
+export type MethodName = keyof Methods;
+export type ParamsOf<M extends MethodName> = Methods[M]['params'];
+export type ResultOf<M extends MethodName> = Methods[M]['result'];
+
+/** Topics of change events. A client refetches the data of a topic when it hears it. */
+export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals';
+
+export interface Notifications {
+  changed: { topic: Topic; sessionId: string | null };
+  'terminal.data': { terminalId: string; data: string };
+  'terminal.exit': { terminalId: string; code: number | null };
+}
+
+export type NotificationName = keyof Notifications;

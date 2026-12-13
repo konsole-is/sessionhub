@@ -1,0 +1,53 @@
+import { z } from 'zod';
+
+export const agentConfigSchema = z.object({
+  /** The command typed into the shell to start the agent. */
+  command: z.string().min(1),
+  /** The command that resumes a session. `{id}` is the agent's session id. */
+  resume: z.string().nullable().default(null),
+});
+
+export const configSchema = z.object({
+  /** Folders that the launcher searches for repositories. */
+  roots: z.array(z.string()).default(['~/Documents']),
+  /** How many folder levels below a root the launcher searches. */
+  scanDepth: z.number().int().min(1).max(6).default(3),
+  /** Folders that the launcher always lists, git repositories or not. */
+  pinned: z.array(z.string()).default([]),
+  agents: z.record(z.string(), agentConfigSchema).default({
+    claude: { command: 'claude', resume: 'claude --resume {id}' },
+    codex: { command: 'codex', resume: 'codex resume {id}' },
+    gemini: { command: 'gemini', resume: null },
+  }),
+  defaultAgent: z.string().default('claude'),
+  /** `{file}` and `{line}` are replaced. */
+  editor: z.string().default('code -g {file}:{line}'),
+  /** `{dir}` is replaced. */
+  externalTerminal: z.string().default('x-terminal-emulator --working-directory={dir}'),
+  /** Claude configuration folders whose sessions sessionhub reads. */
+  claudeConfigDirs: z.array(z.string()).default(['~/.claude']),
+  github: z
+    .object({
+      enabled: z.boolean().default(true),
+      liveIntervalMinutes: z.number().positive().default(2),
+      idleIntervalMinutes: z.number().positive().default(15),
+    })
+    .default({ enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 }),
+  terminal: z
+    .object({
+      fontSize: z.number().int().min(8).max(32).default(13),
+      /** "paste" pastes on right-click without a selection. "menu" shows a menu. */
+      rightClick: z.enum(['paste', 'menu']).default('paste'),
+      scrollback: z.number().int().min(1000).max(200000).default(10000),
+    })
+    .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000 }),
+  /** Run the app under XWayland, so the floating panel can stay on top. */
+  floatingPanelX11: z.boolean().default(true),
+});
+
+export type AgentConfig = z.infer<typeof agentConfigSchema>;
+export type Config = z.infer<typeof configSchema>;
+
+export function defaultConfig(): Config {
+  return configSchema.parse({});
+}

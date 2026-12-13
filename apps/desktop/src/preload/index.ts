@@ -1,0 +1,51 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { Bridge, ConnectionState } from '../shared/bridge.ts';
+import { channels } from '../shared/bridge.ts';
+
+function subscribe<A extends unknown[]>(
+  channel: string,
+  listener: (...args: A) => void,
+): () => void {
+  const handler = (_event: IpcRendererEvent, ...args: unknown[]) => listener(...(args as A));
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.off(channel, handler);
+}
+
+class BridgeError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const bridge: Bridge = {
+  async request(method, params) {
+    const reply = (await ipcRenderer.invoke(channels.request, method, params)) as
+      { ok: true; result: never } | { ok: false; error: { message: string; code: string } };
+    if (!reply.ok) throw new BridgeError(reply.error.message, reply.error.code);
+    return reply.result;
+  },
+  on(name, listener) {
+    return subscribe(channels.notification, (event: string, params: never) => {
+      if (event === name) listener(params);
+    });
+  },
+  onConnection(listener) {
+    void (ipcRenderer.invoke(channels.connectionState) as Promise<ConnectionState>).then(listener);
+    return subscribe(channels.connection, listener);
+  },
+  clipboard: {
+    readText: () => ipcRenderer.invoke(channels.clipboardRead),
+    writeText: (text) => ipcRenderer.invoke(channels.clipboardWrite, text),
+    hasOnlyImage: () => ipcRenderer.invoke(channels.clipboardOnlyImage),
+  },
+  openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
+  openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
+  openPanel: () => ipcRenderer.invoke(channels.openPanel),
+  showSession: (sessionId) => ipcRenderer.invoke(channels.showSession, sessionId),
+  onShowSession: (listener) => subscribe(channels.showSession, listener),
+};
+
+contextBridge.exposeInMainWorld('sessionhub', bridge);

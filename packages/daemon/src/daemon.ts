@@ -1,0 +1,258 @@
+import { spawn } from 'node:child_process';
+import { unwatchFile, watchFile } from 'node:fs';
+import type { Config, Overview } from '@sessionhub/protocol';
+import type { Paths } from '@sessionhub/protocol/node';
+import { RpcError, VERSION } from '@sessionhub/protocol';
+import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { McpTools } from './agents/mcp-tools.ts';
+import { lastAssistantMessage } from './agents/transcript.ts';
+import { ChangesService } from './changes/changes-service.ts';
+import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+import { GithubService, type GraphqlRunner } from './github/github-service.ts';
+import { install, installStatus } from './install/claude-install.ts';
+import { Launcher } from './launcher/launcher.ts';
+import { Notifier } from './notifier.ts';
+import { TerminalHost } from './pty/terminal-host.ts';
+import type { Handlers } from './server/socket-server.ts';
+import { SocketServer } from './server/socket-server.ts';
+import { publicSession, SessionService } from './sessions/session-service.ts';
+import { ThreadService } from './sessions/thread-service.ts';
+import { drainSpool } from './spool.ts';
+import { openDatabase } from './store/db.ts';
+import { Store } from './store/store.ts';
+
+export interface DaemonOptions {
+  paths: Paths;
+  env?: NodeJS.ProcessEnv;
+  graphql?: GraphqlRunner;
+  /** The command that runs the sessionhub CLI, written into Claude's hooks. */
+  cliCommand?: string;
+  /** Starts GitHub polling. Tests turn it off. */
+  pollGithub?: boolean;
+}
+
+/** Builds every service of the daemon and serves them on the socket. */
+export class Daemon {
+  readonly store: Store;
+  readonly host = new TerminalHost();
+  readonly notifier = new Notifier();
+  readonly sessions: SessionService;
+  readonly threads: ThreadService;
+  readonly changes: ChangesService;
+  readonly github: GithubService;
+  readonly mcp: McpTools;
+  readonly claude: ClaudeAdapter;
+  readonly launcher: Launcher;
+  private readonly server: SocketServer;
+  private readonly paths: Paths;
+  private readonly cliCommand: string;
+  private readonly pollGithub: boolean;
+  private config: Config;
+  private stopping: Promise<void> | null = null;
+
+  constructor(options: DaemonOptions) {
+    this.paths = options.paths;
+    this.cliCommand = options.cliCommand ?? 'sessionhub';
+    this.pollGithub = options.pollGithub ?? true;
+    this.config = loadConfig(this.paths.config);
+    const config = () => this.config;
+    this.store = new Store(openDatabase(this.paths.database));
+    this.sessions = new SessionService({
+      store: this.store,
+      host: this.host,
+      notifier: this.notifier,
+      config,
+      ...(options.env ? { env: options.env } : {}),
+    });
+    this.github = new GithubService({
+      store: this.store,
+      notifier: this.notifier,
+      config,
+      ...(options.graphql ? { graphql: options.graphql } : {}),
+    });
+    this.threads = new ThreadService({
+      store: this.store,
+      sessions: this.sessions,
+      github: this.github,
+      notifier: this.notifier,
+    });
+    this.changes = new ChangesService(this.store);
+    this.mcp = new McpTools({
+      store: this.store,
+      sessions: this.sessions,
+      threads: this.threads,
+      changes: this.changes,
+      notifier: this.notifier,
+    });
+    this.claude = new ClaudeAdapter({
+      store: this.store,
+      notifier: this.notifier,
+      savedCopiesDir: this.paths.savedCopies,
+      onTurnEnd: (session) => {
+        if (collectTranscriptReplies(this.store, session) > 0)
+          this.notifier.changed('changes', session.id);
+      },
+    });
+    this.launcher = new Launcher(config);
+    this.server = new SocketServer(this.handlers());
+
+    this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
+    this.host.on('data', (terminalId, data) =>
+      this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data }),
+    );
+    this.host.on('exit', (terminalId, code) =>
+      this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code }),
+    );
+  }
+
+  async start(): Promise<void> {
+    this.sessions.recoverAfterStart();
+    await this.server.listen(this.paths.socket);
+    for (const event of drainSpool(this.paths.spool)) this.handleHook(event);
+    if (this.pollGithub) this.github.start();
+    watchFile(this.paths.config, { interval: 1000 }, () => this.reloadConfig());
+  }
+
+  /** Reads the configuration file again. A file that does not parse leaves the current configuration. */
+  reloadConfig(): void {
+    try {
+      this.config = loadConfig(this.paths.config);
+      this.launcher.invalidate();
+      this.notifier.changed('sessions');
+    } catch (error) {
+      process.stderr.write(`kept the previous configuration: ${(error as Error).message}\n`);
+    }
+  }
+
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      unwatchFile(this.paths.config);
+      this.github.stop();
+      this.host.killAll();
+      await this.server.close();
+      this.store.db.close();
+    })();
+    return this.stopping;
+  }
+
+  overview(sessionId: string): Overview {
+    const session = this.sessions.get(sessionId);
+    const children = this.store.childrenOf(sessionId);
+    const ids = [sessionId, ...children.map((child) => child.id)];
+    const status = this.store.getStatus(sessionId);
+    return {
+      session: publicSession(session),
+      status,
+      lastMessage:
+        !status && session.transcriptPath
+          ? (lastAssistantMessage(session.transcriptPath)?.text ?? null)
+          : null,
+      children: children.map(publicSession),
+      artifacts: this.store.artifactsOf(ids),
+      activity: this.store.activityOf(ids),
+    };
+  }
+
+  private handleHook(event: Parameters<Handlers['hooks.event']>[0]): null {
+    if (event.agent !== 'claude')
+      throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
+    this.claude.handle(event);
+    return null;
+  }
+
+  private async openInEditor(
+    sessionId: string,
+    root: string,
+    path: string,
+    line: number,
+  ): Promise<void> {
+    const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
+    const [command, ...args] = fillTemplate(this.config.editor, {
+      file,
+      line: String(line),
+      dir: root,
+    });
+    if (!command) throw new RpcError('the editor command is empty', 'invalid');
+    spawn(command, args, { cwd: root, detached: true, stdio: 'ignore' }).unref();
+  }
+
+  private handlers(): Handlers {
+    return {
+      hello: () => ({ version: VERSION, pid: process.pid }),
+      'sessions.list': () => this.sessions.list(),
+      'sessions.create': (params) => this.sessions.create(params),
+      'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
+      'sessions.archive': ({ sessionId }) => (this.sessions.archive(sessionId), null),
+      'sessions.stop': ({ sessionId }) => (this.sessions.stop(sessionId), null),
+      'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
+      'sessions.reopenAll': () => this.sessions.reopenAll(),
+      'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
+      'sessions.answer': ({ sessionId, allow }) => this.sessions.answerPermission(sessionId, allow),
+      'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
+      'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
+      'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
+      'terminals.attach': ({ terminalId }, connection) => {
+        connection.attached.add(terminalId);
+        return { buffer: this.host.buffer(terminalId) };
+      },
+      'terminals.detach': ({ terminalId }, connection) => (
+        connection.attached.delete(terminalId),
+        null
+      ),
+      'terminals.write': ({ terminalId, data }) => (this.host.write(terminalId, data), null),
+      'terminals.resize': ({ terminalId, cols, rows }) => (
+        this.host.resize(terminalId, cols, rows),
+        null
+      ),
+      'terminals.openExternal': ({ sessionId }) => (this.sessions.openExternal(sessionId), null),
+      'overview.get': ({ sessionId }) => this.overview(sessionId),
+      'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
+      'files.read': async ({ sessionId, root, path }) => ({
+        content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
+      }),
+      'files.openInEditor': async ({ sessionId, root, path, line }) => (
+        await this.openInEditor(sessionId, root, path, line),
+        null
+      ),
+      'files.setReviewed': ({ sessionId, root, path, reviewed }) => {
+        this.store.setReviewed(sessionId, root, path, reviewed);
+        this.notifier.changed('changes', sessionId);
+        return null;
+      },
+      'threads.create': (params) => this.threads.create(params),
+      'threads.reply': ({ threadId, body }) => this.threads.reply(threadId, body),
+      'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
+      'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
+      'restart.status': () => this.sessions.restartStatus(),
+      'launcher.search': ({ query }) => this.launcher.search(query),
+      'config.get': () => this.config,
+      'config.set': ({ config }) => {
+        this.config = saveConfig(this.paths.config, config);
+        this.launcher.invalidate();
+        return this.config;
+      },
+      'install.status': ({ configDir }) => {
+        const dirs = configDir ? [configDir] : this.knownConfigDirs();
+        return dirs.map((dir) => installStatus(dir));
+      },
+      'install.run': ({ configDir }) => install(configDir, this.cliCommand),
+      'github.refresh': async ({ sessionId }) => (await this.github.poll(true, sessionId), null),
+      'hooks.event': (event) => this.handleHook(event),
+      'mcp.call': async ({ caller, tool, args }) => ({
+        text: await this.mcp.call(caller, tool, args),
+      }),
+      'daemon.stop': () => {
+        setImmediate(() => void this.stop().then(() => process.exit(0)));
+        return null;
+      },
+    };
+  }
+
+  /** Configuration folders from the settings and from sessions that reported one. */
+  private knownConfigDirs(): string[] {
+    const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir)));
+    for (const session of this.store.listSessions())
+      if (session.configDir) dirs.add(session.configDir);
+    return [...dirs];
+  }
+}

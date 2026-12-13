@@ -1,0 +1,83 @@
+import { useState, type KeyboardEvent } from 'react';
+import { Icon } from '../Icon.tsx';
+import styles from './Chat.module.css';
+
+interface ComposerProps {
+  placeholder: string;
+  /** Resolves when the message is sent. The text stays when it rejects. */
+  onSend: (text: string) => Promise<unknown> | void;
+  /** Lets an empty message be sent, for a GitHub comment that speaks for itself. */
+  allowEmpty?: boolean;
+  autoFocus?: boolean;
+  onCancel?: () => void;
+}
+
+/** A message field that grows with its text. Enter sends, Shift+Enter adds a new line. */
+export function Composer({
+  placeholder,
+  onSend,
+  allowEmpty = false,
+  autoFocus = false,
+  onCancel,
+}: ComposerProps) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canSend = !sending && (allowEmpty || text.trim().length > 0);
+
+  const send = async () => {
+    if (!canSend) return;
+    setSending(true);
+    setError(null);
+    try {
+      await onSend(text.trim());
+      setText('');
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void send();
+    } else if (event.key === 'Escape' && onCancel) {
+      event.preventDefault();
+      onCancel();
+    }
+  };
+
+  return (
+    <div className={styles.composer}>
+      <div className={styles.field}>
+        <textarea
+          rows={1}
+          value={text}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          autoFocus={autoFocus}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <button
+          type="button"
+          className={styles.send}
+          aria-label="Send"
+          disabled={!canSend}
+          onClick={() => void send()}
+        >
+          <Icon name="send" size={14} />
+        </button>
+      </div>
+      <div className={styles.hint}>
+        {error ? (
+          <span className={styles.error}>{error}</span>
+        ) : (
+          'Enter to send, Shift + Enter for newline'
+        )}
+      </div>
+    </div>
+  );
+}

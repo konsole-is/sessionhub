@@ -1,0 +1,316 @@
+import { useMemo, useState } from 'react';
+import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useFile } from '../../api/queries.ts';
+import { Badge } from '../../components/Badge.tsx';
+import { Button } from '../../components/Button.tsx';
+import { Composer } from '../../components/chat/Composer.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import { CodeView, type LineRange } from './CodeView.tsx';
+import { useTokens } from './highlight.ts';
+import { diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
+import { TestsDrawer } from './TestsDrawer.tsx';
+import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
+import styles from './Changes.module.css';
+
+export type ViewMode = 'diff' | 'file';
+
+function firstLine(rows: Row[]): number {
+  for (const row of rows) if (row.kind === 'line' && row.newNo !== null) return row.newNo;
+  return 1;
+}
+
+function visibleLines(rows: Row[]): Set<number> {
+  const lines = new Set<number>();
+  for (const row of rows)
+    if (row.kind === 'line' && row.newNo !== null && row.type !== 'del') lines.add(row.newNo);
+  return lines;
+}
+
+interface CommentableCodeProps {
+  sessionId: string;
+  root: string;
+  path: string;
+  rows: Row[];
+  content: string | null;
+  threads: Thread[];
+  focusedThread: number | null;
+  notes?: LineNote[];
+  uncovered?: Array<[number, number]> | null;
+  onExpandGap?: (from: number, to: number) => void;
+  /** Switches to the whole file, for comments on lines that the diff hides. */
+  onShowWholeFile?: () => void;
+}
+
+/** Code that the owner can comment on: whole-file comments on top, line comments under their lines. */
+function CommentableCode({
+  sessionId,
+  root,
+  path,
+  rows,
+  content,
+  threads,
+  focusedThread,
+  notes,
+  uncovered,
+  onExpandGap,
+  onShowWholeFile,
+}: CommentableCodeProps) {
+  const [selection, setSelection] = useState<LineRange | null>(null);
+  const [commentOnFile, setCommentOnFile] = useState(false);
+  const tokens = useTokens(content, path);
+  const shown = visibleLines(rows);
+  const fileThreads = threads.filter((thread) => thread.toLine === null);
+  const hidden = threads.filter((thread) => thread.toLine !== null && !shown.has(thread.toLine));
+
+  const create = (fromLine: number | null, toLine: number | null, body: string) =>
+    request('threads.create', { sessionId, root, path, fromLine, toLine, body });
+
+  return (
+    <>
+      <div className={styles.fileActions}>
+        <Button size="sm" onClick={() => setCommentOnFile(true)}>
+          <Icon name="comment" size={13} /> Comment on file
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            void request('files.openInEditor', {
+              sessionId,
+              root,
+              path,
+              line: selection?.from ?? firstLine(rows),
+            })
+          }
+        >
+          <Icon name="external" size={13} /> Open in editor
+        </Button>
+      </div>
+      {(fileThreads.length > 0 || commentOnFile) && (
+        <div className={styles.fileThreads}>
+          {fileThreads.map((thread) => (
+            <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
+          ))}
+          {commentOnFile && (
+            <Composer
+              autoFocus
+              placeholder="Comment to the session on the whole file"
+              onCancel={() => setCommentOnFile(false)}
+              onSend={async (body) => {
+                await create(null, null, body);
+                setCommentOnFile(false);
+              }}
+            />
+          )}
+        </div>
+      )}
+      {hidden.length > 0 && (
+        <div className={styles.fileThreads}>
+          <div className={styles.muted}>
+            Comments on lines that the diff does not show.{' '}
+            {onShowWholeFile && (
+              <button type="button" className={styles.link} onClick={onShowWholeFile}>
+                Show the whole file
+              </button>
+            )}
+          </div>
+          {hidden.map((thread) => (
+            <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
+          ))}
+        </div>
+      )}
+      <CodeView
+        rows={rows}
+        tokens={tokens}
+        threads={threads}
+        selection={selection}
+        onSelect={setSelection}
+        focusedThread={focusedThread}
+        {...(notes ? { notes } : {})}
+        {...(uncovered !== undefined ? { uncovered } : {})}
+        {...(onExpandGap ? { onExpandGap } : {})}
+        composer={
+          selection && (
+            <Composer
+              key={`${selection.from}-${selection.to}`}
+              autoFocus
+              placeholder={`Comment to the session on ${rangeLabel({ fromLine: selection.from, toLine: selection.to }).toLowerCase()}`}
+              onCancel={() => setSelection(null)}
+              onSend={async (body) => {
+                await create(selection.from, selection.to, body);
+                setSelection(null);
+              }}
+            />
+          )
+        }
+      />
+    </>
+  );
+}
+
+interface FileViewProps {
+  workspace: Workspace;
+  change: Change;
+  file: ChangeFile;
+  threads: Thread[];
+  mode: ViewMode;
+  onModeChange: (mode: ViewMode) => void;
+  focusedThread: number | null;
+  onOpenTest: (testPath: string) => void;
+}
+
+const roleLabel = {
+  core: null,
+  generated: 'generated',
+  mechanical: 'mechanical',
+  test: 'test',
+} as const;
+
+/** One changed file: its change, its diff or whole content, its comments and its tests. */
+export function FileView({
+  workspace,
+  change,
+  file,
+  threads,
+  mode,
+  onModeChange,
+  focusedThread,
+  onOpenTest,
+}: FileViewProps) {
+  const diff = workspace.diff.find((candidate) => candidate.path === file.path);
+  const deleted = diff?.status === 'deleted';
+  const { data: content = null } = useFile(
+    workspace.sessionId,
+    workspace.root,
+    deleted ? null : file.path,
+  );
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
+  const rows = useMemo(() => {
+    if (mode === 'file' && lines) return fileRows(lines);
+    return diffRows(diff?.hunks ?? [], lines, expanded);
+  }, [mode, lines, diff, expanded]);
+  const role = roleLabel[file.role];
+
+  return (
+    <article className={styles.file}>
+      <header className={styles.changeBox}>
+        <div className={styles.changeTitle}>{change.title}</div>
+        <p className={styles.changeSummary}>{change.summary}</p>
+        {file.note && (
+          <p className={styles.fileNote}>
+            <span className={file.noteBy === 'agent' ? styles.agentName : styles.muted}>
+              {file.noteBy === 'agent' ? 'Agent' : 'sessionhub'}:
+            </span>{' '}
+            {file.note}
+          </p>
+        )}
+      </header>
+      <div className={styles.fileHeader}>
+        <code className={styles.filePath}>{file.path}</code>
+        {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
+        {diff && (
+          <span className={styles.navStat}>
+            <span className={styles.plus}>+{diff.additions}</span>{' '}
+            <span className={styles.minus}>-{diff.deletions}</span>
+          </span>
+        )}
+        <div className={styles.segmented} role="group" aria-label="View">
+          <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
+            Diff
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'file'}
+            disabled={deleted}
+            onClick={() => onModeChange('file')}
+          >
+            Whole file
+          </button>
+        </div>
+        <label className={styles.reviewed}>
+          <input
+            type="checkbox"
+            checked={file.reviewed}
+            onChange={(event) =>
+              void request('files.setReviewed', {
+                sessionId: workspace.sessionId,
+                root: workspace.root,
+                path: file.path,
+                reviewed: event.target.checked,
+              })
+            }
+          />
+          Reviewed
+        </label>
+      </div>
+      {diff?.binary ? (
+        <p className={styles.muted}>A binary file changed.</p>
+      ) : (
+        <CommentableCode
+          key={`${workspace.root}/${file.path}`}
+          sessionId={workspace.sessionId}
+          root={workspace.root}
+          path={file.path}
+          rows={rows}
+          content={content}
+          threads={threads}
+          focusedThread={focusedThread}
+          uncovered={file.uncovered}
+          onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
+          {...(deleted ? {} : { onShowWholeFile: () => onModeChange('file') })}
+        />
+      )}
+      <TestsDrawer workspace={workspace} file={file} onOpenTest={onOpenTest} />
+    </article>
+  );
+}
+
+interface TestFileViewProps {
+  workspace: Workspace;
+  testPath: string;
+  notes: LineNote[];
+  threads: Thread[];
+  backLabel: string;
+  onBack: () => void;
+  focusedThread: number | null;
+}
+
+/** A test file in full, with the agent's line for each test, open to comments. */
+export function TestFileView({
+  workspace,
+  testPath,
+  notes,
+  threads,
+  backLabel,
+  onBack,
+  focusedThread,
+}: TestFileViewProps) {
+  const { data: content = null, error } = useFile(workspace.sessionId, workspace.root, testPath);
+  const rows = useMemo(() => (content === null ? [] : fileRows(splitLines(content))), [content]);
+  return (
+    <article className={styles.file}>
+      <div className={styles.fileHeader}>
+        <Button size="sm" variant="ghost" onClick={onBack}>
+          <Icon name="back" size={13} /> Back to {backLabel}
+        </Button>
+        <code className={styles.filePath}>{testPath}</code>
+      </div>
+      {error ? (
+        <p className={styles.muted}>{error.message}</p>
+      ) : (
+        <CommentableCode
+          sessionId={workspace.sessionId}
+          root={workspace.root}
+          path={testPath}
+          rows={rows}
+          content={content}
+          threads={threads}
+          focusedThread={focusedThread}
+          notes={notes}
+        />
+      )}
+    </article>
+  );
+}
