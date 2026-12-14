@@ -153,13 +153,15 @@ sessionhub daemon start|stop|status|run
 
 ## Where sessionhub keeps its data
 
-| Path                                      | Content                                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.config/sessionhub/config.json`        | Configuration                                                                                                                          |
-| `~/.local/state/sessionhub/sessionhub.db` | Sessions, comments and reports (SQLite)                                                                                                |
-| `~/.local/state/sessionhub/spool.jsonl`   | Hook events that arrived while the daemon did not run. The daemon reads them when it starts.                                           |
-| `~/.local/state/sessionhub/daemon.log`    | Daemon log                                                                                                                             |
-| `$XDG_RUNTIME_DIR/sessionhub/daemon.sock` | The socket of the daemon. Only your user can open it. Without `XDG_RUNTIME_DIR`, as on macOS, it is `~/.cache/sessionhub/daemon.sock`. |
+| Path                                            | Content                                                                                                                                |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/sessionhub/config.json`              | Configuration                                                                                                                          |
+| `~/.local/state/sessionhub/sessionhub.db`       | Sessions, comments and reports (SQLite)                                                                                                |
+| `~/.local/state/sessionhub/spool.jsonl`         | Hook events that arrived while the daemon did not run. The daemon reads them when it starts.                                           |
+| `~/.local/state/sessionhub/spool.jsonl.dropped` | One line for each hook event that the hook dropped because the spool was full. The daemon logs the count when it starts.               |
+| `~/.local/state/sessionhub/spool.jsonl.bad`     | The spool of a daemon that stopped while it read the spool, handled events included. The daemon does not read it again.                |
+| `~/.local/state/sessionhub/daemon.log`          | Daemon log                                                                                                                             |
+| `$XDG_RUNTIME_DIR/sessionhub/daemon.sock`       | The socket of the daemon. Only your user can open it. Without `XDG_RUNTIME_DIR`, as on macOS, it is `~/.cache/sessionhub/daemon.sock`. |
 
 ## More
 
