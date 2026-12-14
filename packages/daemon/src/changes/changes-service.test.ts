@@ -128,9 +128,23 @@ describe('ChangesService.readFile', () => {
       code: 'not_found',
     });
   });
+
+  it('reads a symlink that points to a file in the folder', async () => {
+    const { dir } = repo();
+    symlinkSync('base.txt', join(dir, 'link.txt'));
+    const { changes, session } = service(dir);
+    expect(await changes.readFile(session, dir, 'link.txt')).toBe('base\n');
+  });
 });
 
 describe('ChangesService.rootOf', () => {
+  it('turns a subfolder of a folder outside git into that folder', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')));
+    mkdirSync(join(dir, 'src', 'deep'), { recursive: true });
+    const { changes, session } = service(dir);
+    expect(await changes.rootOf(session, 'src/deep')).toBe(dir);
+  });
+
   it('turns a subfolder or a path with a trailing slash into the repository root', async () => {
     const { dir } = repo();
     mkdirSync(join(dir, 'src'));

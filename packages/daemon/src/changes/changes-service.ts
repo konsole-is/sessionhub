@@ -27,7 +27,7 @@ import {
 } from '../git/git.ts';
 import { parsePullRequestUrl } from '../github/pull-requests.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
-import { readRegularFile } from '../fs/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
@@ -56,7 +56,13 @@ function untrackedContent(full: string): string | null | undefined {
   } catch {
     return undefined;
   }
-  if (stat.isSymbolicLink()) return readlinkSync(full, 'utf8');
+  if (stat.isSymbolicLink()) {
+    try {
+      return readlinkSync(full, 'utf8');
+    } catch {
+      return undefined;
+    }
+  }
   if (!stat.isFile()) return undefined;
   const start = readRegularFile(full, MAX_UNTRACKED_BYTES);
   if (!start) return undefined;
@@ -177,18 +183,24 @@ export class ChangesService {
 
   /**
    * The folder of the session that `root` names, as `view` lists it: the repository that
-   * holds it, or the folder itself outside git. A relative `root` starts at the session's
+   * holds it, or outside git, the session folder that holds it. A relative `root` starts at the session's
    * folder. Without `root`, the folder of the session's own working directory. Throws when
    * the folder is not one of the session's own folders.
    */
   async rootOf(session: SessionRecord, root?: string): Promise<string> {
     if (!root) return (await repoRoot(session.cwd)) ?? session.cwd;
     const dir = resolve(session.cwd, root);
-    const real = realPath((await repoRoot(dir)) ?? dir);
+    const gitRoot = await repoRoot(dir);
     const own = (await this.roots(session)).filter((ref) => ref.sessionId === session.id);
-    const match = real === null ? undefined : own.find((ref) => realPath(ref.root) === real);
-    if (!match) throw new RpcError(`${root} is not a folder of this session`, 'invalid');
-    return match.root;
+    let real = realPath(gitRoot ?? dir);
+    while (real !== null) {
+      const match = own.find((ref) => realPath(ref.root) === real);
+      if (match) return match.root;
+      // A folder outside git can be named by any folder below it.
+      const parent = gitRoot === null ? dirname(real) : real;
+      real = parent === real ? null : parent;
+    }
+    throw new RpcError(`${root} is not a folder of this session`, 'invalid');
   }
 
   async view(session: SessionRecord): Promise<ChangesView> {
@@ -220,10 +232,10 @@ export class ChangesService {
     return full;
   }
 
-  /** Reads a regular file in one of the session's folders. A symlink is not read. */
+  /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
   async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const full = await this.resolveFile(session, root, path);
-    const start = readRegularFile(full, MAX_READ_BYTES);
+    const start = await readRegularFileAsync(realPath(full) ?? full, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
     return start.bytes.toString('utf8');
