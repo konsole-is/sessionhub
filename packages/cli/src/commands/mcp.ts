@@ -26,7 +26,7 @@ export async function mcpCommand(): Promise<number> {
       { description: toolDescriptions[name], inputSchema: toolSchemas[name].shape },
       async (args: unknown) => {
         try {
-          const client = await ensureDaemon();
+          const client = await ensureDaemon(undefined, undefined, { timeoutMs: 120_000 });
           try {
             const { text } = await client.request('mcp.call', { caller, tool: name, args });
             return { content: [{ type: 'text' as const, text }] };
