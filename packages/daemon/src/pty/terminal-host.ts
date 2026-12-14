@@ -1,5 +1,10 @@
 import { EventEmitter } from 'node:events';
 import * as pty from 'node-pty';
+import {
+  type ForegroundGroupReader,
+  foregroundGroupFromProc,
+  foregroundGroupsFromPs,
+} from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
@@ -25,13 +30,38 @@ export interface TerminalHostEvents {
   exit: [id: string, code: number | null];
 }
 
+const GROUPS_REFRESH_MS = 1000;
+
+export interface TerminalHostOptions {
+  /**
+   * Reads the foreground process groups of the shells. Without it, Linux reads /proc for
+   * each question, and other systems run `ps` for all shells every second.
+   */
+  readForegroundGroups?: ForegroundGroupReader;
+}
+
 /** Runs the pseudo-terminals of all sessions and keeps their recent output. */
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
   private checkedHelper = false;
+  private readonly readGroups: ForegroundGroupReader | null;
+  /** The last foreground process group read for each terminal. */
+  private readonly groups = new Map<string, number>();
+  private groupsTimer: NodeJS.Timeout | null = null;
+  private groupsReads = 0;
+  private groupsApplied = 0;
+  private groupsReading = false;
+
+  constructor(options: TerminalHostOptions = {}) {
+    super();
+    this.readGroups =
+      options.readForegroundGroups ??
+      (process.platform === 'linux' ? null : foregroundGroupsFromPs);
+  }
 
   /** Kills a process that still runs with the same id, and keeps only the new one. */
   spawn(options: SpawnOptions): void {
+    this.groups.delete(options.id);
     const previous = this.running.get(options.id);
     if (previous) {
       this.running.delete(options.id);
@@ -54,6 +84,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = { process: child, scrollback: new Scrollback(), exited };
     this.running.set(options.id, entry);
+    if (this.readGroups && !this.groupsTimer) {
+      this.groupsTimer = setInterval(() => {
+        if (!this.groupsReading) void this.refreshForeground();
+      }, GROUPS_REFRESH_MS);
+      this.groupsTimer.unref();
+    }
     child.onData((data) => {
       if (this.running.get(options.id) !== entry) return;
       const start = entry.scrollback.end;
@@ -65,6 +101,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       // A shell tab that reopens keeps its id, so a new process can hold it by now.
       if (this.running.get(options.id) !== entry) return;
       this.running.delete(options.id);
+      this.groups.delete(options.id);
+      if (this.running.size === 0 && this.groupsTimer) {
+        clearInterval(this.groupsTimer);
+        this.groupsTimer = null;
+      }
       this.emit('exit', options.id, exitCode);
     });
   }
@@ -94,6 +135,47 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   screenTail(id: string, lines = 30): string {
     return this.running.get(id)?.scrollback.tail(lines) ?? '';
+  }
+
+  /** The name of the foreground process of the terminal, or null when it is not running. */
+  foreground(id: string): string | null {
+    return this.running.get(id)?.process.process ?? null;
+  }
+
+  /**
+   * True when the shell of the terminal runs a job in the foreground, such as an agent
+   * or a script that starts one. Off Linux the answer can be old; await refreshForeground
+   * first for a fresh one. Null when the terminal is not running or its process groups
+   * cannot be read.
+   */
+  runsJob(id: string): boolean | null {
+    const pid = this.pid(id);
+    if (pid === null) return null;
+    const group = this.readGroups ? this.groups.get(id) : foregroundGroupFromProc(pid);
+    return group === undefined || group === null ? null : group !== pid;
+  }
+
+  /** Resolves once runsJob answers from a read that started after this call. */
+  async refreshForeground(): Promise<void> {
+    const read = this.readGroups;
+    if (!read) return;
+    const number = ++this.groupsReads;
+    const shells = [...this.running].map(([id, entry]) => [id, entry.process.pid] as const);
+    this.groupsReading = true;
+    let groups: Map<number, number>;
+    try {
+      groups = shells.length ? await read(shells.map(([, pid]) => pid)) : new Map();
+    } finally {
+      if (number === this.groupsReads) this.groupsReading = false;
+    }
+    // A read that started earlier can end later.
+    if (number < this.groupsApplied) return;
+    this.groupsApplied = number;
+    for (const [id, pid] of shells) {
+      const group = groups.get(pid);
+      if (group === undefined || this.pid(id) !== pid) this.groups.delete(id);
+      else this.groups.set(id, group);
+    }
   }
 
   pid(id: string): number | null {

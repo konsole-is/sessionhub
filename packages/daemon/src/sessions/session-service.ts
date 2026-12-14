@@ -36,15 +36,17 @@ function rejectControlCharacters(text: string, what: string): void {
 
 /**
  * Throws for a start prompt that the agent command can read as an option or a
- * subcommand, or that is too large to start the agent.
+ * subcommand, or that is too large to start the agent. `afterOptions` is true when the
+ * agent's prompt template puts the prompt after `--`.
  */
-function rejectUnsafePrompt(prompt: string): void {
+function rejectUnsafePrompt(prompt: string, afterOptions: boolean): void {
   if (prompt.includes('\0')) throw new RpcError('the prompt must not hold NUL', 'invalid');
   if (Buffer.byteLength(prompt) > PROMPT_LIMIT_BYTES)
     throw new RpcError(`the prompt must not be larger than ${PROMPT_LIMIT_BYTES} bytes`, 'invalid');
   // Not every agent accepts `--` before its prompt, so a prompt that an agent can
   // read as an option, such as --settings=<file>, is refused.
-  if (prompt.startsWith('-')) throw new RpcError('the prompt must not start with "-"', 'invalid');
+  if (!afterOptions && prompt.startsWith('-'))
+    throw new RpcError('the prompt must not start with "-"', 'invalid');
   // A word such as "logout" or "update" is a subcommand of the agent.
   if (/^[a-z][a-z0-9-]*$/.test(prompt))
     throw new RpcError(
@@ -55,6 +57,16 @@ function rejectUnsafePrompt(prompt: string): void {
 
 const TERMINAL_EXIT_MS = 2000;
 
+/** The most levels of sessions that agents can start below a session that the owner started. */
+export const MAX_NESTING = 3;
+/** The most child sessions of one session that run at the same time. */
+export const MAX_LIVE_CHILDREN = 10;
+
+/** The name of a program without its folder, and without the `-` of a login shell. */
+function programName(path: string): string {
+  return basename(path).replace(/^-/, '');
+}
+
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
   const { ancestors: _ancestors, ...session } = record;
@@ -63,6 +75,7 @@ export function publicSession(record: SessionRecord): Session {
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
+  private loggedUnreadableGroups = false;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -94,11 +107,16 @@ export class SessionService {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
     if (title) rejectControlCharacters(title, 'title');
-    if (params.prompt !== undefined) rejectUnsafePrompt(params.prompt);
-    const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    if (params.prompt !== undefined)
+      rejectUnsafePrompt(
+        params.prompt,
+        /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
+      );
+    if (params.parentId) this.checkParent(params.parentId);
+    const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const now = Date.now();
     const record: SessionRecord = {
       id: randomUUID(),
@@ -126,9 +144,11 @@ export class SessionService {
     this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
     // The shell expands the variable, so no character of the prompt reaches the
     // shell's line editor or its history.
-    const command = params.prompt
-      ? `${agentConfig.command} "$SESSIONHUB_PROMPT"`
-      : agentConfig.command;
+    const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
+      /(["']?)\{prompt\}\1/g,
+      '"$SESSIONHUB_PROMPT"',
+    );
+    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
     await this.startAgentTerminal(
       record,
       command,
@@ -209,7 +229,8 @@ export class SessionService {
 
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
-   * Throws while the session is being archived.
+   * An agent terminal whose agent no longer runs is replaced. Throws for a session that
+   * is archived or being archived.
    */
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -229,8 +250,14 @@ export class SessionService {
         : (agentConfig?.command ?? session.agent);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
-    if (!agentTerminal || !this.host.isAlive(agentTerminal.id)) {
-      if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+    await this.refreshAgents();
+    if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (agentTerminal) {
+        // The shell of an agent that exited stays open.
+        this.host.kill(agentTerminal.id);
+        await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
+        this.store.deleteTerminal(agentTerminal.id);
+      }
       this.store.updateSession(sessionId, {
         outside: false,
         state: 'starting',
@@ -300,6 +327,8 @@ export class SessionService {
 
   async openExternal(sessionId: string): Promise<void> {
     const session = this.get(sessionId);
+    if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
+      throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
     const [command, ...args] = fillTemplate(this.config().externalTerminal, { dir: session.cwd });
     if (!command) throw new RpcError('the external terminal command is empty', 'invalid');
     await spawnDetached(command, args, session.cwd, this.env);
@@ -309,43 +338,96 @@ export class SessionService {
     return this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
   }
 
-  /** True when the session's agent terminal is alive, so that typed text reaches the agent. */
+  /**
+   * True when the session is known and not ended or archived, and the shell of its agent
+   * terminal runs a job in the foreground, so that typed text reaches that job. False when
+   * the process groups cannot be read. Off Linux the answer can be old; await refreshAgents
+   * first for a fresh one.
+   */
   agentRunning(sessionId: string): boolean {
-    const terminal = this.agentTerminal(sessionId);
-    return terminal !== null && this.host.isAlive(terminal.id);
-  }
-
-  /** Types a message into the agent's input box. Returns false when the session has no live terminal. */
-  sendToAgent(sessionId: string, text: string): boolean {
+    const session = this.store.getSession(sessionId);
+    if (!session || session.state === 'ended' || session.state === 'archived') return false;
     const terminal = this.agentTerminal(sessionId);
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
-    this.host.write(terminal.id, toSubmittedInput(text));
+    return this.host.runsJob(terminal.id) === true;
+  }
+
+  /** Logs once that typed text was refused because the process groups cannot be read. */
+  private noteUnreadableGroups(sessionId: string): void {
+    const terminal = this.agentTerminal(sessionId);
+    if (this.loggedUnreadableGroups || !terminal || this.host.runsJob(terminal.id) !== null) return;
+    if (!this.host.isAlive(terminal.id)) return;
+    this.loggedUnreadableGroups = true;
+    process.stderr.write(
+      'cannot read the foreground process group of an agent terminal, so comments and answers to its prompts are refused\n',
+    );
+  }
+
+  /** Resolves once agentRunning answers from a fresh read. */
+  refreshAgents(): Promise<void> {
+    return this.host.refreshForeground();
+  }
+
+  /**
+   * True when the shell of the agent terminal runs a job in the foreground, whatever the
+   * state of the session. When the process groups cannot be read, a job whose program has
+   * the shell's name counts as none.
+   */
+  agentProcessRunning(sessionId: string): boolean {
+    const terminal = this.agentTerminal(sessionId);
+    if (!terminal || !this.host.isAlive(terminal.id)) return false;
+    const job = this.host.runsJob(terminal.id);
+    if (job !== null) return job;
+    // On macOS /bin/sh runs bash, so there the bare shell of /bin/sh counts as a job.
+    const foreground = this.host.foreground(terminal.id);
+    return (
+      foreground !== null && programName(foreground) !== programName(this.shellCommand().shell)
+    );
+  }
+
+  /** The pid of the shell of the agent terminal, or null when it does not run. */
+  agentShellPid(sessionId: string): number | null {
+    const terminal = this.agentTerminal(sessionId);
+    return terminal ? this.host.pid(terminal.id) : null;
+  }
+
+  /**
+   * Types a message into the agent's input box. Returns false when the agent does not run.
+   * Await refreshAgents first, so that no text reaches a shell whose agent just exited.
+   */
+  sendToAgent(sessionId: string, text: string): boolean {
+    if (!this.agentRunning(sessionId)) {
+      this.noteUnreadableGroups(sessionId);
+      return false;
+    }
+    this.host.write(this.agentTerminal(sessionId)!.id, toSubmittedInput(text));
     return true;
   }
 
   /**
-   * Answers a permission prompt with keystrokes, but only when the recent output shows
-   * the prompt and, for a session that reports through hooks, while it waits for the
-   * owner. An answer typed after the prompt closed would go into the input box. For a
-   * known session, returns false when it typed nothing. A session that reports through
-   * hooks counts as working after Allow and as idle after Deny, so a second answer is
-   * refused.
+   * Answers a permission prompt with keystrokes, but only while the session waits on a
+   * permission prompt (attentionKind 'permission') and the recent output shows it. An
+   * answer typed after the prompt closed would go into the input box. For a known
+   * session, returns false when it typed nothing. The session counts as working after
+   * Allow and as idle after Deny, and a second answer is refused.
    */
-  answerPermission(sessionId: string, allow: boolean): boolean {
+  async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
+    await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.hooksSeen && session.state !== 'needs_you') return false;
-    const terminal = this.agentTerminal(sessionId);
-    if (!terminal || !this.host.isAlive(terminal.id)) return false;
+    if (session.attentionKind !== 'permission') return false;
+    if (!this.agentRunning(sessionId)) {
+      this.noteUnreadableGroups(sessionId);
+      return false;
+    }
+    const terminal = this.agentTerminal(sessionId)!;
     const screen = this.host.screenTail(terminal.id, 25);
     if (!/Do you want to|Would you like to/i.test(screen)) return false;
     if (!/^[\s│]*(?:❯\s*)?1\.\s+Yes/m.test(screen)) return false;
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    if (session.hooksSeen) {
-      this.store.updateSession(sessionId, { state: allow ? 'working' : 'idle', attention: null });
-      this.notifier.changed('sessions');
-    }
+    this.store.updateSession(sessionId, { state: allow ? 'working' : 'idle', attention: null });
+    this.notifier.changed('sessions');
     return true;
   }
 
@@ -400,6 +482,29 @@ export class SessionService {
     return realpathSync(folder);
   }
 
+  /** Throws when a session cannot start a child session now. */
+  private checkParent(parentId: string): void {
+    const parent = this.get(parentId);
+    if (parent.state === 'archived' || this.archiving.has(parentId))
+      throw new RpcError('the parent session is archived', 'invalid');
+    let depth = 0;
+    for (let up = parent.parentId; up && depth < MAX_NESTING; depth++)
+      up = this.store.getSession(up)?.parentId ?? null;
+    if (depth >= MAX_NESTING)
+      throw new RpcError(
+        `sessions can nest at most ${MAX_NESTING} levels below a session that you started`,
+        'invalid',
+      );
+    const live = this.store
+      .childrenOf(parentId)
+      .filter((child) => child.state !== 'ended' && child.state !== 'archived');
+    if (live.length >= MAX_LIVE_CHILDREN)
+      throw new RpcError(
+        `a session can run at most ${MAX_LIVE_CHILDREN} child sessions at a time: wait for one to end, or stop one`,
+        'invalid',
+      );
+  }
+
   private agentConfig(agent: string): Config['agents'][string] | undefined {
     const agents = this.config().agents;
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
@@ -409,10 +514,14 @@ export class SessionService {
     return { shell: this.env.SHELL || '/bin/bash', args: ['-i'] };
   }
 
-  private terminalEnv(sessionId: string): Record<string, string> {
+  /**
+   * Only the agent terminal names its session: a Claude that the owner starts in a
+   * shell tab is a session of its own.
+   */
+  private terminalEnv(sessionId: string | null): Record<string, string> {
     return {
       ...childEnv(this.env),
-      SESSIONHUB_SESSION: sessionId,
+      ...(sessionId ? { SESSIONHUB_SESSION: sessionId } : {}),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
     };
@@ -455,7 +564,7 @@ export class SessionService {
       shell,
       args,
       cwd: record.cwd,
-      env: this.terminalEnv(record.sessionId),
+      env: this.terminalEnv(null),
     });
   }
 

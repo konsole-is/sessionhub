@@ -12,6 +12,8 @@ import type {
 
 /** What a hook process sends for each agent hook event. */
 export interface HookEventParams {
+  /** A random id. The daemon handles an event with an id that it saw once only. */
+  id?: string;
   agent: string;
   event: string;
   payload: Record<string, unknown>;
@@ -19,6 +21,8 @@ export interface HookEventParams {
   configDir: string | null;
   /** Process ids from the hook's parent up to init. */
   ancestors: number[];
+  /** The process name of each of `ancestors`, empty when it could not be read. */
+  ancestorNames?: string[];
   at: number;
 }
 

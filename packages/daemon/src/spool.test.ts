@@ -40,7 +40,10 @@ describe('spool', () => {
   it('skips lines that are not events and events that the handler throws on', () => {
     const file = spoolFile();
     appendToSpool(file, event(1, 'codex'));
-    writeFileSync(file, '7\nnull\n{"agent":"claude"}\n{"cut short\n', { flag: 'a' });
+    const badAncestors = JSON.stringify({ ...event(2), ancestors: ['1'] });
+    writeFileSync(file, `7\nnull\n{"agent":"claude"}\n${badAncestors}\n{"cut short\n`, {
+      flag: 'a',
+    });
     appendToSpool(file, event(3));
     const seen = drain(file, (item) => {
       if (item.agent !== 'claude') throw new Error('no adapter');

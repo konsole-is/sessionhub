@@ -13,6 +13,11 @@ export const agentConfigSchema = z.object({
   command: z.string().min(1),
   /** The command that resumes a session. `{id}` is the agent's session id. */
   resume: z.string().nullable().default(null),
+  /**
+   * The arguments that give the agent its start prompt, such as `-- {prompt}`. Without
+   * it, the prompt is the only argument, and a prompt that starts with `-` is refused.
+   */
+  prompt: z.string().optional(),
 });
 
 export const configSchema = z.object({
@@ -23,7 +28,7 @@ export const configSchema = z.object({
   /** Folders that the launcher always lists, git repositories or not. */
   pinned: z.array(z.string()).default([]),
   agents: z.record(z.string(), agentConfigSchema).default({
-    claude: { command: 'claude', resume: 'claude --resume {id}' },
+    claude: { command: 'claude', resume: 'claude --resume {id}', prompt: '-- {prompt}' },
     codex: { command: 'codex', resume: 'codex resume {id}' },
     gemini: { command: 'gemini', resume: null },
   }),

@@ -138,6 +138,7 @@ const migrations: string[] = [
     PRIMARY KEY (session_id, root, path)
   );
   `,
+  `ALTER TABLE sessions ADD COLUMN attention_kind TEXT;`,
 ];
 
 export type Database = DatabaseSync;

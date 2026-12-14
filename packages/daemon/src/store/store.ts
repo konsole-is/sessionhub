@@ -84,6 +84,8 @@ function toSession(row: Row): SessionRecord {
     configDir: str(row.config_dir),
     transcriptPath: str(row.transcript_path),
     attention: str(row.attention),
+    attentionKind:
+      row.attention === null ? null : (str(row.attention_kind) as SessionRecord['attentionKind']),
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
@@ -94,8 +96,7 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-// attentionKind has no column yet: the daemon core change adds it.
-type StoredSession = Omit<SessionRecord, 'id' | 'attentionKind'>;
+type StoredSession = Omit<SessionRecord, 'id'>;
 
 const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',
@@ -108,6 +109,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   configDir: 'config_dir',
   transcriptPath: 'transcript_path',
   attention: 'attention',
+  attentionKind: 'attention_kind',
   needsReopen: 'needs_reopen',
   hooksSeen: 'hooks_seen',
   workspaces: 'workspaces',
@@ -186,8 +188,10 @@ export class Store {
       .run(...values);
   }
 
+  /** Clears attentionKind too when the patch clears attention. */
   updateSession(id: string, patch: Partial<StoredSession>): void {
-    const entries = Object.entries({ ...patch, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
+    const full = patch.attention === null ? { ...patch, attentionKind: null } : patch;
+    const entries = Object.entries({ ...full, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
       [keyof typeof sessionColumns, unknown]
     >;
     const sets = entries.map(([key]) => `${sessionColumns[key]} = ?`).join(', ');

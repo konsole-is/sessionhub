@@ -35,3 +35,15 @@ export function changesChanged(
 ): void {
   for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('changes', id);
 }
+
+/**
+ * Tells the overview of a session and of each session above it, which shows its artifacts
+ * and activity.
+ */
+export function overviewChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+): void {
+  for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('overview', id);
+}

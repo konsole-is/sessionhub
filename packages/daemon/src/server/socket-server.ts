@@ -147,6 +147,8 @@ export class SocketServer {
       : undefined;
     try {
       if (!handler) throw new RpcError(`unknown method ${method}`, 'unknown_method');
+      if (typeof params !== 'object' || params === null || Array.isArray(params))
+        throw new RpcError('the params must be an object', 'invalid');
       const result = await handler(params as never, connection);
       if (!socket.destroyed) socket.write(encodeFrame({ id, result: result ?? null }));
     } catch (error) {

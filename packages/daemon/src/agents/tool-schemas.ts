@@ -93,7 +93,7 @@ export const toolSchemas = {
     prompt: z
       .string()
       .describe(
-        'The first message for the new session. It must not start with "-", must not be a single lowercase word, and must be at most 100 KB.',
+        'The first message for the new session. It must not be a single lowercase word, must be at most 100 KB, and must not start with "-" unless the agent has a prompt template with "--".',
       ),
     title: z.string().optional().describe('A short task name, not a branch name.'),
   }),
@@ -113,7 +113,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
-  spawn_session: 'Start a child session in another folder, for work across repositories.',
+  spawn_session:
+    'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
 };
 
