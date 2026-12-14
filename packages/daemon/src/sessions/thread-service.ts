@@ -51,8 +51,8 @@ export class ThreadService {
    * first message also carries the reviewer's comment, so the agent sees it. On a
    * GitHub thread the reply goes to a copy of the thread in the session with the id
    * viewerId or in one of its descendant sessions, and the result is that copy. Without
-   * viewerId, as from an app older than this parameter, the session of the thread is the
-   * viewer. The thread must be in the session viewerId or in one of its descendants.
+   * viewerId, the session of the thread is the viewer. The thread must be in the session
+   * with the id viewerId or in one of its descendants.
    */
   reply(threadId: number, body: string, viewerId?: string): Thread {
     return this.store.transaction(() =>
@@ -60,9 +60,9 @@ export class ThreadService {
     );
   }
 
-  /** The params of an RPC request come unchecked, so viewerArg can be of any type. */
   private replyTarget(threadId: number, viewerArg: unknown): number {
     const thread = this.get(threadId);
+    // The params of an RPC request come unchecked, so viewerArg can be of any type.
     if (viewerArg !== undefined && typeof viewerArg !== 'string')
       throw new RpcError(`no session ${JSON.stringify(viewerArg)}`, 'not_found');
     const viewerId = viewerArg ?? thread.sessionId;
