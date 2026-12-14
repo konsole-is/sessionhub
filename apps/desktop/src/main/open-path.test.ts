@@ -15,9 +15,9 @@ const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
 const dir = mkdtempSync(join(tmpdir(), 'sessionhub-open-'));
 
-function file(name: string, mode = 0o644): string {
+function file(name: string, mode = 0o644, content: string | Buffer = 'content'): string {
   const path = join(dir, name);
-  writeFileSync(path, 'content');
+  writeFileSync(path, content);
   chmodSync(path, mode);
   return path;
 }
@@ -58,9 +58,22 @@ describe('openAction', () => {
       'page.html',
       'page.htm',
       'image.svg',
+      'feed.xml',
+      'book.epub',
       'README',
     ])
       expect(openAction(file(name))).toBe('reveal');
+  });
+
+  it('reveals a plain file whose content starts with <, after a BOM and white space', () => {
+    expect(openAction(file('page.txt', 0o644, '<!DOCTYPE html><script></script>'))).toBe('reveal');
+    expect(openAction(file('bom.txt', 0o644, '\uFEFF\n  <html></html>'))).toBe('reveal');
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(' <html>', 'utf16le')]);
+    expect(openAction(file('wide.txt', 0o644, utf16))).toBe('reveal');
+    const big = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('\0<\0h\0', 'latin1')]);
+    expect(openAction(file('big.txt', 0o644, big))).toBe('reveal');
+    expect(openAction(file('empty.txt', 0o644, ''))).toBe('open');
+    expect(openAction(file('math.txt', 0o644, '1 < 2'))).toBe('open');
   });
 
   it('reveals a folder with an extension, such as an app bundle', () => {
