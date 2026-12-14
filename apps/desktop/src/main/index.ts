@@ -102,12 +102,18 @@ function openPanel(): BrowserWindow {
     });
     panel.on('close', save);
     panel.on('closed', () => (panelWindow = null));
-    panelWindow.on('minimize', () => minimizeToPanel.panelMinimized());
-    // The panel's maximize button opens the app, as its own expand button does, rather
-    // than filling the screen with the panel.
+    panel.on('minimize', () => minimizeToPanel.panelMinimized());
+    // Maximizing the panel opens the main window instead, as a click on a session does.
+    // The panel shrinks back before the main window can hide it. macOS reports the
+    // maximize before the zoom happens, so there the panel shrinks back after it.
     panel.on('maximize', () => {
-      panel.unmaximize();
-      showMain();
+      const restore = () => {
+        if (panel.isDestroyed()) return;
+        if (panel.isMaximized()) panel.unmaximize();
+        showMain();
+      };
+      if (panel.isMaximized()) restore();
+      else setImmediate(restore);
     });
     panel.on('enter-full-screen', () => {
       panel.setFullScreen(false);
