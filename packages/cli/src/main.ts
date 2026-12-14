@@ -197,13 +197,14 @@ async function run(argv: string[]): Promise<number> {
       process.stdout.write(
         removed.length > 0
           ? `Removed from ${result.configDir}: ${removed.join(', ')}.\n`
-          : `Nothing to remove in ${result.configDir}.\n`,
+          : `Nothing ${result.mcpLeftIn ? 'else ' : ''}to remove in ${result.configDir}.\n`,
       );
-      if (result.mcpLeftIn)
-        process.stderr.write(
-          `sessionhub: claude was not found, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
-        );
-      return 0;
+      if (!result.mcpLeftIn) return 0;
+      const reason = result.mcpError ?? 'claude was not found';
+      process.stderr.write(
+        `sessionhub: ${reason}, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
+      );
+      return result.mcpError ? 1 : 0;
     }
     case undefined:
     case 'help':

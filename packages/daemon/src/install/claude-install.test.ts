@@ -236,6 +236,7 @@ describe('uninstall', () => {
       skill: true,
       mcp: true,
       mcpLeftIn: null,
+      mcpError: null,
     });
     expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
     expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
@@ -253,9 +254,42 @@ describe('uninstall', () => {
       join(dir, '.claude.json'),
       JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
     );
-    await expect(withFakeClaude('exit 1', () => uninstall(dir))).rejects.toMatchObject({
-      code: 'install_failed',
+    expect(await withFakeClaude('echo refused >&2; exit 1', () => uninstall(dir))).toMatchObject({
+      mcp: false,
+      mcpLeftIn: join(dir, '.claude.json'),
+      mcpError: expect.stringContaining('refused'),
     });
+  });
+
+  it('leaves a settings.json whose hooks come first and are all foreign as it is', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const settings =
+      JSON.stringify(
+        {
+          hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify-send done' }] }] },
+          model: 'opus',
+        },
+        null,
+        2,
+      ) + '\n';
+    writeFileSync(join(dir, 'settings.json'), settings);
+    expect(await uninstall(dir)).toMatchObject({ hooks: false });
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(settings);
+  });
+
+  it('keeps the place of the hooks key when it removes sessionhub hooks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const other = { type: 'command', command: 'notify-send done' };
+    const ours = { type: 'command', command: 'sessionhub hook claude Stop' };
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({ hooks: { Stop: [{ hooks: [other, ours] }] }, model: 'opus' }),
+    );
+    expect(await uninstall(dir)).toMatchObject({ hooks: true });
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')))).toEqual([
+      'hooks',
+      'model',
+    ]);
   });
 
   it('reports nothing removed, and leaves a settings.json without sessionhub hooks as it is', async () => {

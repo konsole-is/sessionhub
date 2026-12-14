@@ -126,8 +126,24 @@ export function withoutHooks(settings: Settings): Settings {
     const kept = withoutOurs(matchers);
     if (kept.length > 0) hooks[event] = kept;
   }
-  const { hooks: _removed, ...rest } = settings;
-  return Object.keys(hooks).length > 0 ? { ...rest, hooks } : rest;
+  // Rebuilt key by key, so that the hooks key keeps its place in the file.
+  const result: Settings = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (key !== 'hooks') result[key] = value;
+    else if (Object.keys(hooks).length > 0) result.hooks = hooks;
+  }
+  return result;
+}
+
+/** The number of sessionhub hooks in a Claude settings object. */
+function ourHookCount(settings: Settings): number {
+  if (!settings.hooks || typeof settings.hooks !== 'object') return 0;
+  return Object.values(settings.hooks)
+    .filter(Array.isArray)
+    .flat()
+    .filter((matcher: HookMatcher | null) => typeof matcher === 'object' && matcher !== null)
+    .flatMap((matcher: HookMatcher) => hooksOf(matcher))
+    .filter((hook) => typeof hook?.command === 'string' && OURS.test(hook.command)).length;
 }
 
 interface McpServer {
@@ -231,8 +247,8 @@ export async function install(configDirInput: string, cli: CliCommand): Promise<
 /**
  * Removes the hooks, the sessionhub skill and the MCP server from one Claude
  * configuration folder, and reports what it removed. Hooks of other tools stay, and a
- * settings.json without sessionhub hooks is not written. Throws an RpcError when
- * `claude mcp remove` fails, but not when `claude` is not found.
+ * settings.json without sessionhub hooks is not written. A failed `claude mcp remove`
+ * is reported in the result, after the rest is removed.
  */
 export async function uninstall(configDirInput: string): Promise<UninstallResult> {
   const configDir = expandHome(configDirInput);
@@ -243,14 +259,14 @@ export async function uninstall(configDirInput: string): Promise<UninstallResult
     skill: false,
     mcp: false,
     mcpLeftIn: null,
+    mcpError: null,
   };
   if (!result.found) return result;
   const settingsFile = settingsFileOf(configDir);
   if (existsSync(settingsFile)) {
     const settings = readSettings(settingsFile);
-    const kept = withoutHooks(settings);
-    if (JSON.stringify(kept) !== JSON.stringify(settings)) {
-      writeAtomically(settingsFile, JSON.stringify(kept, null, 2) + '\n');
+    if (ourHookCount(settings) > 0) {
+      writeAtomically(settingsFile, JSON.stringify(withoutHooks(settings), null, 2) + '\n');
       result.hooks = true;
     }
   }
@@ -264,9 +280,9 @@ export async function uninstall(configDirInput: string): Promise<UninstallResult
     await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], claudeEnv(configDir));
     result.mcp = true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      throw new RpcError(`claude mcp remove failed: ${(error as Error).message}`, 'install_failed');
     result.mcpLeftIn = mcpFile(configDir);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      result.mcpError = `claude mcp remove failed: ${(error as Error).message}`;
   }
   return result;
 }
@@ -279,8 +295,10 @@ export interface UninstallResult {
   hooks: boolean;
   skill: boolean;
   mcp: boolean;
-  /** The file that still registers the MCP server, because `claude` was not found. */
+  /** The file that still registers the MCP server, because `claude` failed or was not found. */
   mcpLeftIn: string | null;
+  /** Why `claude mcp remove` failed. Null when it worked or when `claude` was not found. */
+  mcpError: string | null;
 }
 
 /** The command that removes the MCP server from `configDir`, for the owner to run. */

@@ -399,9 +399,37 @@ describe('sessionhub uninstall, with nothing or with no claude', () => {
       timeout: 20_000,
     });
     expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`Nothing else to remove in ${dir}.\n`);
     expect(result.stderr).toBe(
       `sessionhub: claude was not found, so the MCP server is still registered in ${join(dir, '.claude.json')}. To remove it, run:\n  CLAUDE_CONFIG_DIR=${dir} claude mcp remove --scope user sessionhub\n`,
     );
+  });
+});
+
+describe('sessionhub uninstall, when claude mcp remove fails', () => {
+  it('prints what it removed, then the error, and exits 1', () => {
+    const env = isolatedEnv();
+    const fakeBin = join(env.HOME!, 'bin');
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\necho refused >&2\nexit 1\n', {
+      mode: 0o755,
+    });
+    env.PATH = `${fakeBin}:${env.PATH}`;
+    const dir = join(env.HOME!, 'claude-config');
+    mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    const result = spawnSync(process.execPath, [bin, 'uninstall', '--config-dir', dir], {
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe(`Removed from ${dir}: the skill.\n`);
+    expect(result.stderr).toContain('sessionhub: claude mcp remove failed:');
+    expect(result.stderr).toContain(`still registered in ${join(dir, '.claude.json')}`);
   });
 });
 
