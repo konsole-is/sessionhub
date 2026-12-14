@@ -138,4 +138,41 @@ describe('DaemonConnection', () => {
       'terminals.attach',
     ]);
   });
+
+  it('keeps the count of a reloaded page when an attach of the old page fails late', async () => {
+    const methods: string[] = [];
+    let failFirstAttach = () => {};
+    const socket = resolvePaths().socket;
+    mkdirSync(join(socket, '..'), { recursive: true });
+    server = createServer((peer) => {
+      peer.setEncoding('utf8');
+      let attaches = 0;
+      peer.on('data', (chunk: string) => {
+        for (const line of chunk.split('\n').filter(Boolean)) {
+          const { id, method } = JSON.parse(line) as { id: number; method: string };
+          methods.push(method);
+          const answer = (frame: object) => peer.write(JSON.stringify({ id, ...frame }) + '\n');
+          if (method === 'terminals.attach' && ++attaches === 1)
+            failFirstAttach = () => answer({ error: { message: 'gone', code: 'error' } });
+          else answer({ result: method === 'hello' ? { version: '0.1.0', pid: 1 } : null });
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server!.listen(socket, resolve));
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+
+    const oldAttach = connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    await vi.waitFor(() => expect(methods).toContain('terminals.attach'));
+    connection.forgetWindow(1);
+    await connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    await connection.request('terminals.attach', { terminalId: 't1' }, 2);
+    failFirstAttach();
+    await expect(oldAttach).rejects.toThrow('gone');
+    methods.length = 0;
+
+    await connection.request('terminals.detach', { terminalId: 't1' }, 2);
+    expect(methods).toEqual([]);
+  });
 });

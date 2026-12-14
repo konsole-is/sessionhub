@@ -71,6 +71,8 @@ export class DaemonConnection extends EventEmitter<{
   private closed = false;
   private info: DaemonInfo = { app: VERSION, daemon: null };
   private readonly attachments = new TerminalAttachments();
+  /** Window id to the number of page ends, so a late answer for an old page is ignored. */
+  private readonly pages = new Map<number, number>();
   private readonly socket = resolvePaths().socket;
   private readonly cli: CliCommand;
   private readonly beforeStart: Promise<unknown>;
@@ -118,16 +120,18 @@ export class DaemonConnection extends EventEmitter<{
     // does not detach the terminal under this one.
     const { terminalId } = params as ParamsOf<'terminals.attach'>;
     this.attachments.attach(terminalId, windowId);
+    const page = this.pages.get(windowId);
     try {
       return await this.client.request(method, params);
     } catch (error) {
-      this.attachments.detach(terminalId, windowId);
+      if (this.pages.get(windowId) === page) this.attachments.detach(terminalId, windowId);
       throw error;
     }
   }
 
-  /** Detaches the terminals that only the closed window `windowId` held. */
+  /** Detaches the terminals that only the window `windowId` held, when its page ends. */
   forgetWindow(windowId: number): void {
+    this.pages.set(windowId, (this.pages.get(windowId) ?? 0) + 1);
     for (const terminalId of this.attachments.forgetWindow(windowId))
       void this.client?.request('terminals.detach', { terminalId }).catch(() => {});
   }
