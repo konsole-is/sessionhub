@@ -29,8 +29,8 @@ const tabByDigit: Record<string, Tab> = {
  * The app's own shortcuts, which win over the terminal. On Linux, Ctrl+Space opens the launcher
  * and Ctrl+1 to Ctrl+3 switch tabs. On macOS, Command+K and Command+1 to Command+3 do that,
  * because macOS keeps Ctrl+Space for the input source. Ctrl+` opens a shell, and Alt+Up and
- * Alt+Down (Option on macOS) move between sessions, on both. On macOS, a text field keeps
- * Option+Up and Option+Down.
+ * Alt+Down (Option on macOS) move between sessions, on both. A text field keeps
+ * Alt+Up and Alt+Down.
  */
 export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppAction | null {
   if (input.isComposing) return null;
@@ -43,7 +43,7 @@ export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppA
     if (tab) return { kind: 'tab', tab };
   }
   if (only(true, false, false) && input.code === 'Backquote') return { kind: 'shell' };
-  if (only(false, false, true) && !(mac && input.inTextField)) {
+  if (only(false, false, true) && !input.inTextField) {
     if (input.key === 'ArrowUp') return { kind: 'session', step: -1 };
     if (input.key === 'ArrowDown') return { kind: 'session', step: 1 };
   }

@@ -94,6 +94,10 @@ describe('appShortcut and text input', () => {
     expect(appShortcut(key({ code: 'Digit1', ctrlKey: true, isComposing: true }))).toBeNull();
   });
 
+  it('leaves Alt+Up and Alt+Down to a text field on Linux', () => {
+    expect(appShortcut(key({ key: 'ArrowDown', altKey: true, inTextField: true }))).toBeNull();
+  });
+
   it('leaves Option+Up and Option+Down to a text field on macOS', () => {
     expect(appShortcut(key({ key: 'ArrowUp', altKey: true, inTextField: true }), 'mac')).toBeNull();
     expect(appShortcut(key({ key: 'ArrowUp', altKey: true }), 'mac')).toEqual({
