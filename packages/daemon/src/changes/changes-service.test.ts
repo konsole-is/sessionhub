@@ -1,0 +1,138 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { ChangesService, workspaceDiff } from './changes-service.ts';
+
+function repo() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-changes-')));
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  writeFileSync(join(dir, 'base.txt'), 'base\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  return { dir, git };
+}
+
+function service(cwd: string, workspaces: string[] = []) {
+  const store = memoryStore();
+  store.insertSession(sessionRecord({ id: 's', cwd, workspaces }));
+  return { changes: new ChangesService(store), session: store.getSession('s')!, store };
+}
+
+describe('workspaceDiff', () => {
+  it('lists an untracked symlink to a FIFO by its target path, without reading the FIFO', async () => {
+    const { dir } = repo();
+    const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'pipe');
+    execFileSync('mkfifo', [fifo]);
+    symlinkSync(fifo, join(dir, 'pipe-link'));
+    const { files } = await workspaceDiff(dir);
+    expect(files).toMatchObject([
+      { path: 'pipe-link', status: 'added', hunks: [{ lines: [{ text: fifo }] }] },
+    ]);
+  });
+
+  it('skips an untracked FIFO, which git cannot add', async () => {
+    const { dir } = repo();
+    execFileSync('mkfifo', [join(dir, 'pipe')]);
+    writeFileSync(join(dir, 'new.txt'), 'new\n');
+    expect((await workspaceDiff(dir)).files.map((file) => file.path)).toEqual(['new.txt']);
+  });
+});
+
+describe('ChangesService.view', () => {
+  it('still shows the changes when a changed path on the base branch cannot be compared', async () => {
+    const { dir, git } = repo();
+    git('switch', '-q', '-c', 'feat/b');
+    mkdirSync(join(dir, 'target'));
+    writeFileSync(join(dir, 'target/f.txt'), 'f\n');
+    symlinkSync('target', join(dir, 'link'));
+    git('add', '.');
+    git('commit', '-q', '-m', 'link');
+    const { changes, session } = service(dir);
+    const [workspace] = (await changes.view(session)).workspaces;
+    expect(workspace!.changes.flatMap((change) => change.files.map((file) => file.path))).toEqual([
+      'link',
+      'target/f.txt',
+    ]);
+  });
+});
+
+describe('ChangesService.resolveFile', () => {
+  it('refuses a path that leaves the folder', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    await expect(changes.resolveFile(session, dir, '../outside.txt')).rejects.toThrow(
+      /leaves the folder/,
+    );
+  });
+
+  it('refuses a folder that is not one of the session', async () => {
+    const { dir } = repo();
+    const other = repo();
+    const { changes, session } = service(dir);
+    await expect(changes.resolveFile(session, other.dir, 'base.txt')).rejects.toThrow(
+      /not a folder of this session/,
+    );
+  });
+
+  it('refuses a symlink that points out of the folder', async () => {
+    const { dir } = repo();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-outside-')));
+    writeFileSync(join(outside, 'secret.txt'), 'secret\n');
+    symlinkSync(outside, join(dir, 'escape'));
+    const { changes, session } = service(dir);
+    await expect(changes.readFile(session, dir, 'escape/secret.txt')).rejects.toThrow(
+      /leaves the folder/,
+    );
+  });
+
+  it('gives the path of a file that does not exist yet', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    expect(await changes.resolveFile(session, dir, 'gone.txt')).toBe(join(dir, 'gone.txt'));
+  });
+});
+
+describe('ChangesService.readFile', () => {
+  it('reads a file of the folder and refuses a FIFO without blocking', async () => {
+    const { dir } = repo();
+    execFileSync('mkfifo', [join(dir, 'pipe')]);
+    const { changes, session } = service(dir);
+    expect(await changes.readFile(session, dir, 'base.txt')).toBe('base\n');
+    await expect(changes.readFile(session, dir, 'pipe')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+});
+
+describe('ChangesService.rootOf', () => {
+  it('turns a subfolder or a path with a trailing slash into the repository root', async () => {
+    const { dir } = repo();
+    mkdirSync(join(dir, 'src'));
+    const { changes, session } = service(dir);
+    expect(await changes.rootOf(session, join(dir, 'src'))).toBe(dir);
+    expect(await changes.rootOf(session, `${dir}/`)).toBe(dir);
+    expect(await changes.rootOf(session, 'src')).toBe(dir);
+    expect(await changes.rootOf(session)).toBe(dir);
+  });
+
+  it('accepts a declared workspace and refuses any other folder', async () => {
+    const { dir } = repo();
+    const extra = repo();
+    const other = repo();
+    const { changes, session } = service(dir, [extra.dir]);
+    expect(await changes.rootOf(session, extra.dir)).toBe(extra.dir);
+    await expect(changes.rootOf(session, other.dir)).rejects.toThrow(
+      /not a folder of this session/,
+    );
+    await expect(changes.rootOf(session, '/does/not/exist')).rejects.toThrow(
+      /not a folder of this session/,
+    );
+  });
+});
