@@ -1,8 +1,31 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { HOOK_EVENTS, install, installStatus, skillFile, withHooks } from './claude-install.ts';
+import {
+  HOOK_EVENTS,
+  hookCommandLine,
+  install,
+  installStatus,
+  skillFile,
+  withHooks,
+} from './claude-install.ts';
+
+const cli = (command: string, ...args: string[]) => ({ command, args });
+const bare = cli('sessionhub');
+
+/** Puts a fake `claude` first on PATH for the duration of `work`. */
+async function withFakeClaude<T>(script: string, work: () => Promise<T>): Promise<T> {
+  const bin = mkdtempSync(join(tmpdir(), 'sessionhub-bin-'));
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    return await work();
+  } finally {
+    process.env.PATH = path;
+  }
+}
 
 describe('withHooks', () => {
   it('adds a sessionhub hook for every event and keeps the hooks of other tools', () => {
@@ -10,7 +33,7 @@ describe('withHooks', () => {
       model: 'opus',
       hooks: { Stop: [{ hooks: [{ type: 'command' as const, command: 'notify-send done' }] }] },
     };
-    const result = withHooks(settings, 'sessionhub');
+    const result = withHooks(settings, bare);
     expect(result.model).toBe('opus');
     expect(Object.keys(result.hooks!).sort()).toEqual([...HOOK_EVENTS].sort());
     expect(
@@ -19,28 +42,53 @@ describe('withHooks', () => {
   });
 
   it('changes nothing when it runs twice', () => {
-    const once = withHooks({}, '/usr/bin/node /opt/sessionhub.js');
-    expect(withHooks(once, '/usr/bin/node /opt/sessionhub.js')).toEqual(once);
+    const once = withHooks({}, cli('/usr/bin/node', '/opt/sessionhub.js'));
+    expect(withHooks(once, cli('/usr/bin/node', '/opt/sessionhub.js'))).toEqual(once);
+  });
+
+  it('quotes a path with a space, so that the shell runs it as one word', () => {
+    const app = cli('/Applications/My Apps/sessionhub.app/Contents/Resources/bin/sessionhub');
+    const command = withHooks({}, app).hooks!.Stop![0]!.hooks[0]!.command;
+    expect(command).toBe(
+      "'/Applications/My Apps/sessionhub.app/Contents/Resources/bin/sessionhub' hook claude Stop",
+    );
+    expect(withHooks(withHooks({}, app), bare).hooks!.Stop).toEqual([
+      { hooks: [{ type: 'command', command: 'sessionhub hook claude Stop', timeout: 5 }] },
+    ]);
+  });
+
+  it('keeps a matcher that has no hooks array', () => {
+    const settings = { hooks: { Stop: [{ matcher: 'x' }] } } as never;
+    expect(withHooks(settings, bare).hooks!.Stop![0]).toEqual({ matcher: 'x' });
   });
 });
 
 describe('installStatus', () => {
   it('reports hooks as installed only when every event has one', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks({}, 'sessionhub')));
-    expect(installStatus(dir, 'sessionhub')).toEqual({ configDir: dir, hooks: true, mcp: false });
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks({}, bare)));
+    expect(installStatus(dir, bare)).toEqual({ configDir: dir, hooks: true, mcp: false });
 
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: {} }));
-    expect(installStatus(dir, 'sessionhub').hooks).toBe(false);
+    expect(installStatus(dir, bare).hooks).toBe(false);
+  });
+
+  it('reports hooks as missing, without an error, when a matcher has no hooks array', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({ hooks: { Stop: [{ matcher: '' }] } }),
+    );
+    expect(installStatus(dir, bare).hooks).toBe(false);
   });
 
   it('reports hooks that run another copy of the CLI as missing', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
     writeFileSync(
       join(dir, 'settings.json'),
-      JSON.stringify(withHooks({}, '/usr/bin/node /old/checkout/bin/sessionhub.js')),
+      JSON.stringify(withHooks({}, cli('/usr/bin/node', '/old/checkout/bin/sessionhub.js'))),
     );
-    expect(installStatus(dir, '/opt/sessionhub/resources/bin/sessionhub').hooks).toBe(false);
+    expect(installStatus(dir, cli('/opt/sessionhub/resources/bin/sessionhub')).hooks).toBe(false);
   });
 
   it('reads the MCP registration from .claude.json in the configuration folder', () => {
@@ -49,30 +97,86 @@ describe('installStatus', () => {
       join(dir, '.claude.json'),
       JSON.stringify({ mcpServers: { sessionhub: { command: 'node', args: ['/cli.js', 'mcp'] } } }),
     );
-    expect(installStatus(dir, 'node /cli.js').mcp).toBe(true);
-    expect(installStatus(dir, '/opt/sessionhub/resources/bin/sessionhub').mcp).toBe(false);
+    expect(installStatus(dir, cli('node', '/cli.js')).mcp).toBe(true);
+    expect(installStatus(dir, cli('node /cli.js')).mcp).toBe(false);
+    expect(installStatus(dir, cli('/opt/sessionhub/resources/bin/sessionhub')).mcp).toBe(false);
   });
 });
 
 describe('install', () => {
   it('writes the hooks and the skill, and registers the MCP server with claude', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
-    const bin = mkdtempSync(join(tmpdir(), 'sessionhub-bin-'));
-    const calls = join(bin, 'calls.log');
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$CLAUDE_CONFIG_DIR $*" >> ${calls}\n`, {
-      mode: 0o755,
-    });
-    const path = process.env.PATH;
-    process.env.PATH = `${bin}:${path}`;
-    try {
-      const status = await install(dir, '/opt/sessionhub/bin/sessionhub');
-      expect(status.hooks).toBe(true);
-    } finally {
-      process.env.PATH = path;
-    }
+    const calls = join(dir, 'calls.log');
+    const status = await withFakeClaude(`echo "$CLAUDE_CONFIG_DIR $*" >> ${calls}`, () =>
+      install(dir, cli('/opt/sessionhub/bin/sessionhub')),
+    );
+    expect(status.hooks).toBe(true);
     expect(readFileSync(skillFile(dir), 'utf8')).toMatch(/^---\nname: sessionhub\n/);
     expect(readFileSync(calls, 'utf8')).toContain(
       `${dir} mcp add --scope user sessionhub -- /opt/sessionhub/bin/sessionhub mcp`,
     );
+  });
+
+  it('passes a CLI path with a space to claude as one argument', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'args.log');
+    await withFakeClaude(`for arg in "$@"; do echo "$arg" >> ${calls}; done`, () =>
+      install(dir, cli('/opt/my apps/node', '/opt/my apps/sessionhub.js')),
+    );
+    expect(readFileSync(calls, 'utf8').split('\n')).toEqual(
+      expect.arrayContaining(['--', '/opt/my apps/node', '/opt/my apps/sessionhub.js', 'mcp']),
+    );
+  });
+
+  it('fails and leaves settings.json byte for byte as it was when it is not valid JSON', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const invalid = '{\n  "model": "opus",\n}\n';
+    writeFileSync(join(dir, 'settings.json'), invalid);
+    await expect(withFakeClaude('exit 0', () => install(dir, bare))).rejects.toMatchObject({
+      code: 'invalid_settings',
+    });
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(invalid);
+  });
+
+  it('writes the file that a symlinked settings.json names, and keeps the link', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const target = join(mkdtempSync(join(tmpdir(), 'sessionhub-dotfiles-')), 'settings.json');
+    writeFileSync(target, JSON.stringify({ model: 'opus' }));
+    symlinkSync(target, join(dir, 'settings.json'));
+    await withFakeClaude('exit 0', () => install(dir, bare));
+    expect(lstatSync(join(dir, 'settings.json')).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toMatchObject({
+      model: 'opus',
+      hooks: { Stop: [{ hooks: [{ command: hookCommandLine(bare, 'Stop') }] }] },
+    });
+  });
+
+  it('puts the previous MCP registration back when claude mcp add fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'calls.log');
+    const previous = { command: 'node', args: ['/old/cli.js', 'mcp'] };
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: previous } }),
+    );
+    const script = `echo "$*" >> ${calls}; [ "$2" = add ] && exit 1; exit 0`;
+    await expect(withFakeClaude(script, () => install(dir, bare))).rejects.toMatchObject({
+      code: 'install_failed',
+    });
+    expect(readFileSync(calls, 'utf8')).toContain(
+      `mcp add-json --scope user sessionhub ${JSON.stringify(previous)}`,
+    );
+  });
+
+  it('does not run claude when the MCP server is registered already', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'calls.log');
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    const status = await withFakeClaude(`echo "$*" >> ${calls}`, () => install(dir, bare));
+    expect(status.mcp).toBe(true);
+    expect(() => readFileSync(calls, 'utf8')).toThrow();
   });
 });

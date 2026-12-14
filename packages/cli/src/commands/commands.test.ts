@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,79 @@ function isolatedEnv(): Record<string, string> {
   return { PATH: process.env.PATH ?? '', HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') };
 }
 
+/** A socket server at the daemon's socket that answers each request with `null`, or never. */
+async function fakeDaemon(env: Record<string, string>, answer: boolean): Promise<Server> {
+  const socket = resolvePaths(env).socket;
+  mkdirSync(join(socket, '..'), { recursive: true });
+  const server = createServer((connection) => {
+    let pending = '';
+    connection.setEncoding('utf8');
+    connection.on('data', (chunk: string) => {
+      pending += chunk;
+      let newline;
+      while ((newline = pending.indexOf('\n')) !== -1) {
+        const { id } = JSON.parse(pending.slice(0, newline)) as { id: number };
+        pending = pending.slice(newline + 1);
+        if (answer) connection.write(JSON.stringify({ id, result: null }) + '\n');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  return server;
+}
+
+/** Runs the hook without blocking this process, so that a server in it can answer. */
+function runHook(env: Record<string, string>, input: string) {
+  const started = Date.now();
+  const child = spawn(process.execPath, [bin, 'hook', 'claude', 'Stop'], { env });
+  child.stdin.end(input);
+  return new Promise<{ status: number | null; ms: number }>((resolve) =>
+    child.on('exit', (status) => resolve({ status, ms: Date.now() - started })),
+  );
+}
+
 describe('sessionhub hook', () => {
+  it('ends soon after the daemon answers', async () => {
+    const env = isolatedEnv();
+    const server = await fakeDaemon(env, true);
+    try {
+      // Wake up the CLI's module cache, so that the time below is the hook's own.
+      await runHook(env, '{}');
+      const { status, ms } = await runHook(env, JSON.stringify({ session_id: 'abc' }));
+      expect(status).toBe(0);
+      expect(ms).toBeLessThan(1000);
+    } finally {
+      server.close();
+    }
+    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+  });
+
+  it('ends within a few seconds and spools nothing when the daemon accepts but never answers', async () => {
+    const env = isolatedEnv();
+    const server = await fakeDaemon(env, false);
+    try {
+      const { status, ms } = await runHook(env, '{}');
+      expect(status).toBe(0);
+      expect(ms).toBeLessThan(4000);
+    } finally {
+      server.close();
+    }
+    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+  });
+
+  it('spools nothing for JSON that is not an object', () => {
+    const env = isolatedEnv();
+    for (const input of ['null', '42', '[1]']) {
+      const result = spawnSync(process.execPath, [bin, 'hook', 'claude', 'Stop'], {
+        env,
+        input,
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+    }
+    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+  });
+
   it('prints nothing, exits 0 and spools the event when the daemon does not run', () => {
     const env = { ...isolatedEnv(), SESSIONHUB_SESSION: 'session-1' };
     const result = spawnSync(process.execPath, [bin, 'hook', 'claude', 'Stop'], {
@@ -87,7 +160,44 @@ describe('sessionhub daemon', () => {
     } finally {
       expect(cli('daemon', 'stop').status).toBe(0);
     }
+    expect(cli('daemon', 'status').status).toBe(1);
     expect(readFileSync(resolvePaths(env).log, 'utf8')).not.toContain('could not start');
+  });
+
+  it('reports a CLI command that cannot run, without waiting for the full timeout', () => {
+    const env = { ...isolatedEnv(), SESSIONHUB_CLI: '/nonexistent/sessionhub' };
+    const started = Date.now();
+    const result = spawnSync(process.execPath, [bin, 'open', env.HOME!], {
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('could not run /nonexistent/sessionhub');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('installs into a relative --config-dir below the folder where it runs', () => {
+    const env = isolatedEnv();
+    const fakeBin = join(env.HOME!, 'bin');
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    env.PATH = `${fakeBin}:${env.PATH}`;
+    const work = join(env.HOME!, 'work');
+    mkdirSync(work);
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], {
+        env,
+        cwd: work,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+    try {
+      cli('install', '--config-dir', './claude-config');
+      expect(existsSync(join(work, 'claude-config', 'settings.json'))).toBe(true);
+    } finally {
+      cli('daemon', 'stop');
+    }
   });
 });
 

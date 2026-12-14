@@ -1,4 +1,4 @@
-import { resolvePaths } from '@sessionhub/protocol/node';
+import { cliCommandFromEnv, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from './daemon.ts';
 import { isSocketAlive } from './server/socket-server.ts';
 
@@ -23,10 +23,8 @@ if (await isSocketAlive(paths.socket)) {
 
 let daemon: Daemon;
 try {
-  daemon = new Daemon({
-    paths,
-    ...(process.env.SESSIONHUB_CLI ? { cliCommand: process.env.SESSIONHUB_CLI } : {}),
-  });
+  const cliCommand = cliCommandFromEnv();
+  daemon = new Daemon({ paths, ...(cliCommand ? { cliCommand } : {}) });
 } catch (error) {
   process.stderr.write(`sessionhubd could not start: ${(error as Error).message}\n`);
   process.exit(1);
