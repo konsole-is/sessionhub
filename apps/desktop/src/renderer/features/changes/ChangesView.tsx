@@ -69,12 +69,12 @@ export function ChangesView({
 }: {
   sessionId: string;
   focus: ThreadFocus | null;
-  /** False while the tab is hidden: the view then keeps its state and stops following data updates. */
+  /** False while the tab is hidden: the view then keeps its state and stops refetching. */
   visible?: boolean;
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
 }) {
-  const { data: view, error } = useChanges(sessionId, visible);
+  const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -92,7 +92,8 @@ export function ChangesView({
   }, [view?.threads]);
 
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
-  if (view && focus && handledFocus !== focus.nonce) {
+  // Data from while the view was hidden can lack the thread, so the request waits for fresh data.
+  if (view && !isStale && !isFetching && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
     const thread = findFocusedThread(view.threads, focus);
     if (thread) {

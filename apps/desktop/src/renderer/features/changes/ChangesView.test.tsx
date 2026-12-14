@@ -40,4 +40,30 @@ describe('ChangesView', () => {
     expect(document.getElementById('thread-8')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
+
+  it('scrolls to a thread that arrived while the view was hidden', async () => {
+    let current = changesView();
+    installBridge({
+      'changes.get': () => current,
+      'files.read': () => ({ content: fileContent }),
+    });
+    const onFocusHandled = vi.fn();
+    const { client, rerender, findByRole } = renderWithQueries(
+      <ChangesView sessionId="s1" focus={null} />,
+    );
+    await findByRole('button', { name: 'Select line 5' });
+    rerender(<ChangesView sessionId="s1" focus={null} visible={false} />);
+    current = changesView({ threads: [thread({ id: 7 })] });
+    await act(() => client.invalidateQueries({ queryKey: ['changes'] }));
+    rerender(
+      <ChangesView
+        sessionId="s1"
+        focus={{ threadId: 7, nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+        visible
+      />,
+    );
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(onFocusHandled).toHaveBeenCalled();
+  });
 });

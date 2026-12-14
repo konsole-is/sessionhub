@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { changesView, fileContent } from '../../test/changes.ts';
 import { session } from '../../test/fixtures.ts';
@@ -68,5 +68,23 @@ describe('SessionView', () => {
     expect(fetches()).toBe(before);
     rerender(view('changes'));
     await waitFor(() => expect(fetches()).toBe(before + 1));
+  });
+
+  describe('with fake timers', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps a draft in the Changes tab after it stays hidden for more than 5 minutes', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      bridge();
+      const { rerender } = renderWithQueries(view('changes'));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+      await user.type(screen.getByRole('textbox', { name: /on line 5/ }), 'Name the constant');
+      rerender(view('terminal'));
+      await act(async () => vi.advanceTimersByTime(6 * 60_000));
+      rerender(view('terminal'));
+      rerender(view('changes'));
+      expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
+    });
   });
 });

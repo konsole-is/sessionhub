@@ -23,12 +23,15 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
-/** With `subscribed` false, the data stays as it was, and the query refetches when it is true again. */
-export const useChanges = (sessionId: string, subscribed = true) =>
+/**
+ * With `active` false, the query keeps its data and does not refetch. When `active` turns true,
+ * a query that went stale in the meantime refetches.
+ */
+export const useChanges = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.changes(sessionId),
     queryFn: () => request('changes.get', { sessionId }),
-    subscribed,
+    enabled: active,
   });
 
 export const useTerminals = (sessionId: string) =>
@@ -37,14 +40,13 @@ export const useTerminals = (sessionId: string) =>
     queryFn: () => request('terminals.list', { sessionId }),
   });
 
-/** The current content of a file. Null while it loads or when `path` is null. `subscribed` works as for useChanges. */
-export const useFile = (sessionId: string, root: string, path: string | null, subscribed = true) =>
+/** The current content of a file. Null while it loads or when `path` is null. `active` works as for useChanges. */
+export const useFile = (sessionId: string, root: string, path: string | null, active = true) =>
   useQuery({
-    subscribed,
     queryKey: keys.file(sessionId, root, path ?? ''),
     queryFn: () =>
       request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
-    enabled: path !== null,
+    enabled: path !== null && active,
   });
 
 export const useRestartStatus = () =>
