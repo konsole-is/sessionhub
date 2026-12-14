@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { LauncherEntry } from '@sessionhub/protocol';
+import { defaultConfig, type LauncherEntry } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { Launcher } from './Launcher.tsx';
@@ -71,5 +71,36 @@ describe('Launcher', () => {
       cwd: '/work/widgets-web',
     });
     await waitFor(() => expect(onStarted).toHaveBeenCalledWith('s9'));
+  });
+
+  it('keeps the agent that is starting when Tab is pressed', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'config.get': () => defaultConfig(),
+      'sessions.create': () => new Promise(() => {}),
+    });
+    show(client());
+    await screen.findByText('widgets-api');
+    await screen.findByText('claude');
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}{Tab}');
+    expect(screen.getByText('Starting').parentElement).toHaveTextContent('Starting claude');
+  });
+
+  it('keeps the focus in the field when an option is clicked', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'sessions.create': () => new Promise(() => {}),
+    });
+    show(client());
+    await userEvent.setup().click(await screen.findByRole('option', { name: /widgets-web/ }));
+    expect(screen.getByRole('combobox')).toHaveFocus();
+  });
+
+  it('says that no folder matches outside the list', async () => {
+    installBridge({ 'launcher.search': () => [] });
+    show(client());
+    const none = await screen.findByText('No folder matches.');
+    expect(screen.getByRole('listbox')).not.toContainElement(none);
   });
 });

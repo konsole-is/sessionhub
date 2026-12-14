@@ -46,7 +46,8 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
       setIndex(Math.max(active - 1, 0));
     } else if (event.key === 'Tab' && agents.length > 1) {
       event.preventDefault();
-      setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
+      // The footer names the agent that is starting, so it stays the same until the start ends.
+      if (!starting.busy) setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
     } else if (event.key === 'Enter' && entries[active] && !event.nativeEvent.isComposing) {
       event.preventDefault();
       start(entries[active].path);
@@ -65,7 +66,6 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={entries[active] ? optionId(active) : undefined}
-        aria-busy={starting.busy}
         onChange={(event) => {
           setQuery(event.target.value);
           setIndex(0);
@@ -80,6 +80,8 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
             role="option"
             aria-selected={position === active}
             onMouseEnter={() => setIndex(position)}
+            // Keeps the focus in the field, which owns the keyboard of the list.
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => start(entry.path)}
           >
             <span className={styles.name}>{entry.name}</span>
@@ -87,9 +89,9 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
             <span className={styles.kind}>{kindLabel[entry.kind]}</span>
           </li>
         ))}
-        {entries.length === 0 && <li className={styles.none}>No folder matches.</li>}
       </ul>
-      <footer className={styles.footer}>
+      {entries.length === 0 && <p className={styles.none}>No folder matches.</p>}
+      <footer className={styles.footer} aria-live="polite">
         {starting.error ? (
           <span className={styles.error} role="alert">
             {starting.error}

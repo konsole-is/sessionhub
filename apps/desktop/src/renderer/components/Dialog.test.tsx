@@ -34,6 +34,17 @@ describe('Dialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open on an Escape that an input method uses', () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog label="Open a repo" onClose={onClose}>
+        <input aria-label="Repo" />
+      </Dialog>,
+    );
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('closes with its Close button', async () => {
     const onClose = vi.fn();
     render(

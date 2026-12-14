@@ -34,8 +34,9 @@ export function Dialog({ label, onClose, width = 560, top = false, children }: D
     (first ?? dialog).focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      // A control inside, such as the launcher's Tab for the agent, handled the key itself.
-      if (event.defaultPrevented) return;
+      // A control inside handled the key itself, such as the launcher's Tab for the agent, or an
+      // input method uses it to compose text.
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
