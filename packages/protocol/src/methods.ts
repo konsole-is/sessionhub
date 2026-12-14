@@ -110,7 +110,6 @@ export interface Methods {
   'config.set': { params: { config: Config }; result: Config };
   'install.status': { params: { configDir?: string }; result: InstallStatus[] };
   'install.run': { params: { configDir: string }; result: InstallStatus };
-  'github.refresh': { params: { sessionId?: string }; result: null };
   'hooks.event': { params: HookEventParams; result: null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };

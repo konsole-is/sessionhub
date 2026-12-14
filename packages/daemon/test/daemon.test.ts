@@ -304,9 +304,10 @@ describe('daemon over its socket', () => {
   });
 
   it('answers an unknown method with an error instead of closing the connection', async () => {
-    await expect(client.request('nope' as never, {} as never)).rejects.toMatchObject({
-      code: 'unknown_method',
-    });
+    for (const method of ['nope', 'github.refresh'])
+      await expect(client.request(method as never, {} as never)).rejects.toMatchObject({
+        code: 'unknown_method',
+      });
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
   it('survives frames that are not requests and only calls its own methods', async () => {

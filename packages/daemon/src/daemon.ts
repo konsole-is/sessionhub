@@ -251,7 +251,6 @@ export class Daemon {
         return dirs.map((dir) => installStatus(dir, this.cliCommand));
       },
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
-      'github.refresh': async ({ sessionId }) => (await this.github.poll(true, sessionId), null),
       'hooks.event': (event) => this.handleHook(event),
       'mcp.call': async ({ caller, tool, args }) => ({
         text: await this.mcp.call(caller, tool, args),
