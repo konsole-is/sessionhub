@@ -19,12 +19,14 @@ const CACHE_MS = 60_000;
 
 const SCAN_CONCURRENCY = 16;
 
-/** Finds git repositories below a folder, without entering a repository once found. */
-export async function findRepositories(root: string, depth: number): Promise<string[]> {
+type Limiter = <T>(work: () => Promise<T>) => Promise<T>;
+
+/** Runs at most `slots` pieces of work at a time. */
+function limiter(slots: number): Limiter {
   let active = 0;
   const waiting: Array<() => void> = [];
-  const limited = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (active < SCAN_CONCURRENCY) active++;
+  return async (work) => {
+    if (active < slots) active++;
     else await new Promise<void>((resolve) => waiting.push(resolve));
     try {
       return await work();
@@ -35,6 +37,17 @@ export async function findRepositories(root: string, depth: number): Promise<str
       else active--;
     }
   };
+}
+
+/**
+ * Finds git repositories below a folder, without entering a repository once found.
+ * Scans of several folders that share one `limited` share its slots.
+ */
+export async function findRepositories(
+  root: string,
+  depth: number,
+  limited: Limiter = limiter(SCAN_CONCURRENCY),
+): Promise<string[]> {
   const exists = (path: string) =>
     limited(() => access(path)).then(
       () => true,
@@ -155,8 +168,9 @@ export class Launcher {
   private repositories(): Promise<string[]> {
     if (this.cache && Date.now() - this.cache.at < CACHE_MS) return this.cache.repos;
     const { roots, scanDepth } = this.config();
+    const limited = limiter(SCAN_CONCURRENCY);
     const repos = Promise.all(
-      roots.map((root) => findRepositories(expandHome(root), scanDepth)),
+      roots.map((root) => findRepositories(expandHome(root), scanDepth, limited)),
     ).then((found) => [...new Set(found.flat())].sort());
     this.cache = { at: Date.now(), repos };
     return repos;
