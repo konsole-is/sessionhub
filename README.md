@@ -10,7 +10,7 @@ It runs on Linux and macOS. Claude Code is the first supported agent. Codex and 
 - Agent terminals that a background daemon owns. When you close the window, the sessions keep running.
 - An overview per session: a summary, phases, an optional diagram, and the pull requests, issues and documents that the session made. Pull requests show their checks, review decision and unresolved review threads.
 - A changes view that groups the diff as the agent explained it, compares against the branch that the pull request merges into, folds generated files and files that the base branch already has, and shows which tests run the changed lines. GitHub review threads appear in the same view, as a chat with the session.
-- A floating panel that stays above other windows and lists the sessions that wait for you.
+- A floating panel that stays above other windows and lists the sessions that wait for you. It opens when you minimize the main window.
 - A restart check that tells you if a session is in the middle of a turn before you restart the computer, and reopens every session after the restart.
 
 ## Requirements
@@ -119,7 +119,7 @@ To comment on code, open the Changes tab and click a line number. Shift+click ex
 
 ## Configuration
 
-The configuration file is `~/.config/sessionhub/config.json`. Every key is optional. The daemon reads the file again within a few seconds of a change, so you do not need to restart anything. The one exception is `floatingPanelX11`, which applies when the app starts. This example changes the most common keys:
+The configuration file is `~/.config/sessionhub/config.json`. Every key is optional. The daemon reads the file again within a few seconds of a change, so you do not need to restart anything. The one exception is `floatingPanelX11`, which applies when the app starts. The app reads `panelOnMinimize` itself, at each minimize. This example changes the most common keys:
 
 ```json
 {
@@ -148,6 +148,7 @@ The configuration file is `~/.config/sessionhub/config.json`. Every key is optio
 | `terminal.rightClick`        | `"paste"`                                         | Right-click with a selection always copies. Without a selection, `"paste"` pastes and `"menu"` does nothing.                                                                                                                                                        |
 | `terminal.scrollback`        | `10000`                                           | Lines that each terminal keeps                                                                                                                                                                                                                                      |
 | `floatingPanelX11`           | `true`                                            | Linux only. On Wayland, run the app under XWayland so that the floating panel can stay on top                                                                                                                                                                       |
+| `panelOnMinimize`            | `true`                                            | Minimizing the main window shows the floating panel, and restoring it hides the panel. Minimizing the panel leaves the app minimized in the taskbar                                                                                                                 |
 
 ## Command line
 

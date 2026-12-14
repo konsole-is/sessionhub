@@ -5,12 +5,13 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  screen,
   session,
   shell,
   type IpcMainInvokeEvent,
 } from 'electron';
 import { RpcError } from '@sessionhub/protocol';
-import type { CliCommand } from '@sessionhub/protocol/node';
+import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
@@ -20,6 +21,9 @@ import { openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { MinimizeToPanel } from './minimize-to-panel.ts';
+import { readSetting } from './settings.ts';
+import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 
 /** Starts the app again with X11_SWITCH and ends this process once that one ends. */
 function restartUnderX11(): void {
@@ -60,15 +64,73 @@ function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
 }
 
-function showMain(): BrowserWindow {
+function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow();
-    mainWindow.on('closed', () => (mainWindow = null));
+    mainWindow.on('closed', () => {
+      mainWindow = null;
+      // A hidden panel would keep the app running with no window to see.
+      if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.isVisible())
+        panelWindow.close();
+    });
+    mainWindow.on('minimize', () => minimizeToPanel.mainMinimized());
+    mainWindow.on('restore', () => minimizeToPanel.mainRestored());
   }
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
   return mainWindow;
+}
+
+function openPanel(): BrowserWindow {
+  if (!panelWindow || panelWindow.isDestroyed()) {
+    const file = join(resolvePaths().stateDir, 'panel-position.json');
+    const position = panelPosition(
+      readPanelPosition(file),
+      screen.getPrimaryDisplay().workArea,
+      screen.getAllDisplays().map((display) => display.workArea),
+    );
+    const panel = createPanelWindow(position);
+    panelWindow = panel;
+    // Linux reports each step of a move, so the position is saved once the panel rests.
+    let saving: NodeJS.Timeout | undefined;
+    const save = () => {
+      clearTimeout(saving);
+      const [x, y] = panel.getPosition();
+      if (x !== undefined && y !== undefined) savePanelPosition(file, { x, y });
+    };
+    panel.on('move', () => {
+      clearTimeout(saving);
+      saving = setTimeout(save, 500);
+    });
+    panel.on('close', save);
+    panel.on('closed', () => (panelWindow = null));
+    panelWindow.on('minimize', () => minimizeToPanel.panelMinimized());
+  }
+  return panelWindow;
+}
+
+const minimizeToPanel = new MinimizeToPanel(
+  {
+    showPanel: () => openPanel().showInactive(),
+    hidePanel: () => {
+      if (!panelWindow || panelWindow.isDestroyed()) return;
+      if (panelWindow.isMinimized()) panelWindow.close();
+      else panelWindow.hide();
+    },
+    panelShown: () => Boolean(panelWindow && !panelWindow.isDestroyed() && panelWindow.isVisible()),
+    minimizeMain: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) return false;
+      openMain().minimize();
+      return true;
+    },
+  },
+  () => readSetting('panelOnMinimize'),
+);
+
+function showMain(): BrowserWindow {
+  const window = openMain();
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  return window;
 }
 
 /** Handles an IPC channel for the app's own page only. */
@@ -113,9 +175,9 @@ function registerIpc(connection: DaemonConnection): void {
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
   handle(channels.openPanel, () => {
-    if (panelWindow && !panelWindow.isDestroyed()) return panelWindow.show();
-    panelWindow = createPanelWindow();
-    panelWindow.on('closed', () => (panelWindow = null));
+    const panel = openPanel();
+    if (panel.isMinimized()) panel.restore();
+    panel.show();
   });
   handle(channels.requestShowSession, (_event, sessionId: string) => {
     showMain().webContents.send(channels.showSession, sessionId);

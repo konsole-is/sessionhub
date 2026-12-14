@@ -56,6 +56,8 @@ export const configSchema = z.object({
     .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000 }),
   /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
   floatingPanelX11: z.boolean().default(true),
+  /** Minimizing the main window shows the floating panel. */
+  panelOnMinimize: z.boolean().default(true),
 });
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
