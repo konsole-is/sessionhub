@@ -102,6 +102,15 @@ describe('ChangesService.resolveFile', () => {
     );
   });
 
+  it('refuses a symlink to a missing target out of the folder', async () => {
+    const { dir } = repo();
+    symlinkSync('/nonexistent-sessionhub-target/file.txt', join(dir, 'dangling'));
+    const { changes, session } = service(dir);
+    await expect(changes.resolveFile(session, dir, 'dangling')).rejects.toThrow(
+      /leaves the folder/,
+    );
+  });
+
   it('gives the path of a file that does not exist yet', async () => {
     const { dir } = repo();
     const { changes, session } = service(dir);

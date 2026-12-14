@@ -213,8 +213,9 @@ export class ChangesService {
       candidate.startsWith(real.endsWith('/') ? real : real + '/');
     const full = join(real, path);
     let existing = full;
-    while (realPath(existing) === null && existing !== real) existing = dirname(existing);
-    if (!inside(full) || !inside(realPath(existing) + '/'))
+    while (!entryExists(existing) && existing !== real) existing = dirname(existing);
+    const target = realPath(existing);
+    if (!inside(full) || target === null || !inside(target + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }
@@ -363,6 +364,16 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
       (a.readOrder ?? Number.MAX_SAFE_INTEGER) - (b.readOrder ?? Number.MAX_SAFE_INTEGER) ||
       a.path.localeCompare(b.path),
   );
+}
+
+/** True when the path names a file, a folder or a symlink, also a symlink to nothing. */
+function entryExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The path with every symlink resolved, so that two names of one folder compare equal. Null when it does not exist. */
