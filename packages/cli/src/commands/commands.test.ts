@@ -243,6 +243,35 @@ describe('sessionhub daemon', () => {
     }
   });
 
+  it('spawns one daemon when several starters race, and ignores a lock of a dead process', async () => {
+    const env = isolatedEnv();
+    const starts = join(env.HOME!, 'starts.log');
+    const script = join(env.HOME!, 'sessionhub');
+    writeFileSync(
+      script,
+      `#!/bin/sh\necho start >> "${starts}"\nexec "${process.execPath}" "${bin}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const cliEnv = { ...env, SESSIONHUB_CLI: script };
+    const lock = join(resolvePaths(cliEnv).log, '..', 'daemon-start.lock');
+    mkdirSync(join(lock, '..'), { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+      encoding: 'utf8',
+    }).stdout;
+    writeFileSync(lock, dead);
+    const start = () =>
+      new Promise<number | null>((resolve) =>
+        spawn(process.execPath, [bin, 'daemon', 'start'], { env: cliEnv }).on('exit', resolve),
+      );
+    try {
+      expect(await Promise.all([start(), start(), start(), start()])).toEqual([0, 0, 0, 0]);
+      expect(readFileSync(starts, 'utf8')).toBe('start\n');
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      spawnSync(process.execPath, [bin, 'daemon', 'stop'], { env: cliEnv, timeout: 20_000 });
+    }
+  }, 30_000);
+
   it('keeps the CLI command variables out of the terminals of the daemon', async () => {
     const env = isolatedEnv();
     const dump = join(env.HOME!, 'env.txt');

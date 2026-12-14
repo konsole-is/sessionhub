@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
-import { cliCommand, ensureDaemon, spawnDaemon, waitForDaemon } from './daemon-control.ts';
+import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
 // every event, and it must not wait for the MCP SDK to load.
@@ -54,7 +54,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
         process.stdout.write('The daemon already runs.\n');
         return 0;
       } catch {
-        (await waitForDaemon(paths, undefined, spawnDaemon(paths))).close();
+        (await startDaemon(paths)).close();
         process.stdout.write('Started the daemon.\n');
         return 0;
       }

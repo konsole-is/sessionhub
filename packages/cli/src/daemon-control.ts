@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequestOptions, RpcClient } from '@sessionhub/protocol';
 import {
@@ -62,7 +62,76 @@ export async function ensureDaemon(
   try {
     return await connectToDaemon(paths.socket, 1000, options);
   } catch {
-    return waitForDaemon(paths, timeoutMs, spawnDaemon(paths), options);
+    return startDaemon(paths, timeoutMs, options);
+  }
+}
+
+/**
+ * Starts the daemon and connects to it. A lock file lets only one starter spawn a daemon
+ * at a time; another starter waits for that daemon, and spawns one itself only when the
+ * lock is released and no daemon answers.
+ */
+export async function startDaemon(
+  paths: Paths = resolvePaths(),
+  timeoutMs = 10_000,
+  options: RequestOptions = {},
+): Promise<RpcClient> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const lock = takeStartLock(paths);
+    if (lock) {
+      try {
+        // A daemon that the previous holder of the lock started.
+        return await connectToDaemon(paths.socket, 500, options);
+      } catch {
+        const left = Math.max(deadline - Date.now(), 1000);
+        return await waitForDaemon(paths, left, spawnDaemon(paths), options);
+      } finally {
+        rmSync(lock, { force: true });
+      }
+    }
+    try {
+      return await connectToDaemon(paths.socket, 500, options);
+    } catch {
+      if (Date.now() >= deadline) throw new Error(`the daemon did not start; see ${paths.log}`);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  }
+}
+
+/** A lock older than this is stale, even when its process id belongs to a live process. */
+const STALE_LOCK_MS = 30_000;
+
+/**
+ * Creates the start lock and returns its path, or null when another live starter holds
+ * it. A lock whose process is gone, or that is older than STALE_LOCK_MS, is removed.
+ */
+function takeStartLock(paths: Paths): string | null {
+  const file = join(dirname(paths.log), 'daemon-start.lock');
+  mkdirSync(dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, 'wx');
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      return file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (!isStale(file)) return null;
+      rmSync(file, { force: true });
+    }
+  }
+  return null;
+}
+
+function isStale(file: string): boolean {
+  try {
+    if (Date.now() - statSync(file).mtimeMs > STALE_LOCK_MS) return true;
+    process.kill(Number(readFileSync(file, 'utf8')), 0);
+    return false;
+  } catch (error) {
+    // EPERM: the process lives, under another user.
+    return (error as NodeJS.ErrnoException).code !== 'EPERM';
   }
 }
 
