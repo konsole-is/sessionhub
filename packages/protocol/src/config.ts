@@ -44,7 +44,7 @@ export const configSchema = z.object({
   terminal: z
     .object({
       fontSize: z.number().int().min(8).max(32).default(13),
-      /** "paste" pastes on right-click without a selection. "menu" shows a menu. */
+      /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
       rightClick: z.enum(['paste', 'menu']).default('paste'),
       scrollback: z.number().int().min(1000).max(200000).default(10000),
     })

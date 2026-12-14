@@ -3,7 +3,11 @@ import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { appendToSpool } from '@sessionhub/daemon/spool';
 import { ancestors } from '../process-tree.ts';
 
-/** The most bytes of stdin that a hook reads. A larger payload is dropped. */
+/**
+ * The most bytes of stdin that a hook reads. A larger payload is dropped. The daemon reads
+ * a request line of up to MAX_REQUEST_LENGTH (32 Mi characters), but the spool holds at
+ * most SPOOL_LIMIT_BYTES (4 MiB), so a payload over 4 MiB that misses the daemon is dropped.
+ */
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 /** Stdin as text. Null when it holds more than `MAX_PAYLOAD_BYTES`. */
