@@ -56,6 +56,11 @@ export const configSchema = z.object({
     .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000 }),
   /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
   floatingPanelX11: z.boolean().default(true),
+  /**
+   * At the end of a turn, a Claude Code agent that changed files without explaining them,
+   * or without a status report, is asked to report before it stops, once a turn.
+   */
+  remindToReport: z.boolean().default(true),
   /** Minimizing the main window shows the floating panel. */
   panelOnMinimize: z.boolean().default(true),
 });

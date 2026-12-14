@@ -729,6 +729,33 @@ function gitWithInput(cwd: string, args: string[], input: string): Promise<strin
   return runGit([...NO_REPO_COMMANDS, ...args], cwd, { input });
 }
 
+/** The commit of HEAD in `root`. Null when git fails or the repository has no commit. */
+export function headCommit(root: string): Promise<string | null> {
+  return tryGit(root, ['rev-parse', '--verify', '-q', 'HEAD']);
+}
+
+/** The files that differ between `commit` and HEAD in `root`. Empty when git fails. */
+export async function filesChangedSince(root: string, commit: string): Promise<string[]> {
+  return (await gitEntries(root, ['diff', '--name-only', '-z', commit, 'HEAD', '--'])) ?? [];
+}
+
+/**
+ * The files of `root` with changes that are not committed, staged or not, and the
+ * untracked files that git does not ignore. Empty when git fails.
+ */
+export async function uncommittedFiles(root: string): Promise<string[]> {
+  const entries =
+    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])) ?? [];
+  const files: string[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    files.push(entry.slice(3));
+    // A rename or a copy is followed by the path that it came from.
+    if (/^[RC]|^.[RC]/.test(entry)) index++;
+  }
+  return files;
+}
+
 export async function untrackedFiles(root: string): Promise<string[]> {
   return (await gitEntries(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? [];
 }

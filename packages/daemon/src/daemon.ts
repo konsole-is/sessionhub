@@ -1,11 +1,12 @@
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import type { Config, Overview } from '@sessionhub/protocol';
+import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
+import { TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
@@ -23,12 +24,18 @@ import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
 import { drainSpool } from './spool.ts';
 import { openDatabase } from './store/db.ts';
-import { Store } from './store/store.ts';
+import { Store, type SessionRecord } from './store/store.ts';
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
+
+/**
+ * How long the reminder at the end of a turn may take. The hook waits STOP_ANSWER_MS for
+ * the answer, so a slow git must give up before the hook does.
+ */
+const REMINDER_TIMEOUT_MS = 1800;
 
 export interface DaemonOptions {
   paths: Paths;
@@ -53,6 +60,7 @@ export class Daemon {
   readonly github: GithubService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
+  private readonly turns: TurnReports;
   readonly launcher: Launcher;
   private readonly server: SocketServer;
   private readonly paths: Paths;
@@ -110,7 +118,25 @@ export class Daemon {
       changes: this.changes,
       notifier: this.notifier,
     });
+    this.turns = new TurnReports({
+      roots: async (sessionId) => {
+        const session = this.store.getSession(sessionId);
+        if (!session) return [];
+        const roots = await this.changes.roots(session);
+        return roots
+          .filter((ref) => ref.isGit && ref.sessionId === sessionId)
+          .map((ref) => ref.root);
+      },
+      covered: (sessionId, root) =>
+        new Set([
+          ...this.store
+            .explanationsOf(sessionId, root)
+            .flatMap((change) => change.files.map((file) => file.path)),
+          ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
+        ]),
+    });
     this.claude = new ClaudeAdapter({
+      turns: this.turns,
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
@@ -196,7 +222,27 @@ export class Daemon {
     }
   }
 
-  private handleHook(params: unknown, spooled = false): null {
+  /**
+   * Applies a hook event that came over the socket. At the end of a turn that left work
+   * unreported, the answer asks Claude Code to keep the agent going with a reminder.
+   */
+  private async answerHook(params: unknown): Promise<HookAnswer | null> {
+    const session = this.handleHook(params);
+    const event = params as HookEventParams;
+    if (!session || event.event !== 'Stop') return null;
+    const again = event.payload.stop_hook_active === true;
+    const reminder = await Promise.race([
+      this.turns.end(session.id, again || !this.config.remindToReport),
+      new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+    ]).catch(() => null);
+    if (!reminder) return null;
+    this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    // The form that Claude Code reads from the output of a Stop hook.
+    return { stdout: JSON.stringify({ decision: 'block', reason: reminder }) };
+  }
+
+  /** Applies a hook event, and returns the session that it applied to, or null. */
+  private handleHook(params: unknown, spooled = false): SessionRecord | null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -211,8 +257,7 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    this.claude.handle(event, spooled);
-    return null;
+    return this.claude.handle(event, spooled);
   }
 
   private async openInEditor(
@@ -295,10 +340,12 @@ export class Daemon {
         return dirs.map((dir) => installStatus(dir, this.cliCommand));
       },
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
-      'hooks.event': (event) => this.handleHook(event),
-      'mcp.call': async ({ caller, tool, args }) => ({
-        text: await this.mcp.call(caller, tool, args),
-      }),
+      'hooks.event': (event) => this.answerHook(event),
+      'mcp.call': async ({ caller, tool, args }) => {
+        const text = await this.mcp.call(caller, tool, args);
+        this.turns.noteCall(this.mcp.resolveCaller(caller).id, tool);
+        return { text };
+      },
       'daemon.stop': () => {
         setImmediate(() => void this.stop());
         return null;

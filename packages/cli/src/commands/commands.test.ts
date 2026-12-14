@@ -29,12 +29,12 @@ function isolatedEnv(): Record<string, string> {
 }
 
 /**
- * A socket server at the daemon's socket that answers each request with `null`, an error, or
- * never. It calls `onAnswer` after it writes each answer.
+ * A socket server at the daemon's socket that answers each request with `null`, a given
+ * result, an error, or never. It calls `onAnswer` after it writes each answer.
  */
 async function fakeDaemon(
   env: Record<string, string>,
-  answer: 'result' | 'never' | { error: string },
+  answer: 'result' | 'never' | { error: string } | { result: unknown },
   onAnswer: () => void = () => {},
 ): Promise<Server> {
   const socket = resolvePaths(env).socket;
@@ -49,9 +49,11 @@ async function fakeDaemon(
         const { id } = JSON.parse(pending.slice(0, newline)) as { id: number };
         pending = pending.slice(newline + 1);
         const reply =
-          typeof answer === 'object'
-            ? { error: { message: 'failed', code: answer.error } }
-            : { result: null };
+          typeof answer !== 'object'
+            ? { result: null }
+            : 'error' in answer
+              ? { error: { message: 'failed', code: answer.error } }
+              : { result: answer.result };
         if (answer !== 'never') {
           connection.write(JSON.stringify({ id, ...reply }) + '\n');
           onAnswer();
@@ -92,6 +94,23 @@ describe('sessionhub hook', () => {
       server.close();
     }
     expect(existsSync(resolvePaths(env).spool)).toBe(false);
+  });
+
+  it('prints the answer of the daemon for the agent to read', async () => {
+    const env = isolatedEnv();
+    const stdout = JSON.stringify({ decision: 'block', reason: 'Call report_status.' });
+    const server = await fakeDaemon(env, { result: { stdout } });
+    try {
+      const child = spawn(process.execPath, [bin, 'hook', 'claude', 'Stop'], { env });
+      child.stdin.end(JSON.stringify({ session_id: 'abc' }));
+      let printed = '';
+      child.stdout.on('data', (chunk: Buffer) => (printed += chunk.toString()));
+      const status = await new Promise((done) => child.on('exit', done));
+      expect(status).toBe(0);
+      expect(printed).toBe(stdout);
+    } finally {
+      server.close();
+    }
   });
 
   it('ends within a few seconds and spools the event with its id when the daemon never answers', async () => {

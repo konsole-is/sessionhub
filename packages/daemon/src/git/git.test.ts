@@ -18,6 +18,9 @@ import {
   currentBranch,
   diffText,
   fetchBranch,
+  filesChangedSince,
+  headCommit,
+  uncommittedFiles,
   filesOnRef,
   generatedByAttributes,
   githubSlug,
@@ -800,5 +803,18 @@ describe('currentBranch', () => {
     const { dir, git } = repo();
     git('switch', '-q', '-c', 'feat/x');
     expect(await currentBranch(dir)).toBe('feat/x');
+  });
+});
+
+describe('uncommittedFiles and filesChangedSince', () => {
+  it('lists changed, staged, renamed and untracked files, and the files of later commits', async () => {
+    const { dir, git } = repo();
+    const start = (await headCommit(dir))!;
+    commit(git, dir, 'retry.go', 'package app\n');
+    expect(await filesChangedSince(dir, start)).toEqual(['retry.go']);
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git('mv', 'retry.go', 'backoff.go');
+    writeFileSync(join(dir, 'notes.md'), 'new\n');
+    expect((await uncommittedFiles(dir)).sort()).toEqual(['backoff.go', 'base.txt', 'notes.md']);
   });
 });
