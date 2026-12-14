@@ -6,6 +6,7 @@ import {
   readFileSync,
   readlinkSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -30,6 +31,10 @@ export function loadConfig(file: string): Config {
   return parsed.data;
 }
 
+/**
+ * Writes the configuration file. A file that exists keeps its mode, and a new file gets
+ * the mode that the umask gives, because the file holds no secrets.
+ */
 export function saveConfig(file: string, config: Config): Config {
   const parsed = configSchema.parse(config);
   // A rename onto a symlink would replace the link with a plain file.
@@ -37,9 +42,13 @@ export function saveConfig(file: string, config: Config): Config {
   mkdirSync(dirname(target), { recursive: true });
   // The daemon watches the file and reads it on each change, so it must never see half of it.
   const temporary = `${target}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
-  if (existsSync(target)) chmodSync(temporary, statSync(target).mode & 0o777);
-  renameSync(temporary, target);
+  try {
+    writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
+    if (existsSync(target)) chmodSync(temporary, statSync(target).mode & 0o777);
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
   return parsed;
 }
 

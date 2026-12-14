@@ -2,8 +2,10 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -59,6 +61,14 @@ describe('saveConfig', () => {
     saveConfig(link, { ...defaultConfig(), editor: 'zed {file}' });
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(real, 'utf8'))).toMatchObject({ editor: 'zed {file}' });
+  });
+
+  it('leaves no temporary file when the rename fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const file = join(dir, 'config.json');
+    mkdirSync(file);
+    expect(() => saveConfig(file, defaultConfig())).toThrow();
+    expect(readdirSync(dir)).toEqual(['config.json']);
   });
 
   it('keeps the mode of the file', () => {
