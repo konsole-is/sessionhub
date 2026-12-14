@@ -84,7 +84,6 @@
   color: var(--text);
   font-size: var(--text-lg);
   line-height: 1.55;
-  white-space: pre-wrap;
 }
 
 .muted {
