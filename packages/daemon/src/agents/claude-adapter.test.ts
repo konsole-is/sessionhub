@@ -254,6 +254,36 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it('tracks the pull request that a compound or filtered command opened', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const bash = (command: string, stdout: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    bash(
+      'gh pr create --fill && gh pr list --json url',
+      'https://github.com/acme/app/pull/40\n[{"url":"https://github.com/acme/app/pull/41"}]\n',
+    );
+    bash(
+      'gh api repos/acme/app/pulls -f title=x -f head=b -f base=main --jq .html_url',
+      'https://github.com/acme/app/pull/42\n',
+    );
+    bash(
+      'gh api -X POST repos/acme/app/pulls --input body.json | jq -r .html_url',
+      'https://github.com/acme/app/pull/43\n',
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/40',
+      'https://github.com/acme/app/pull/42',
+      'https://github.com/acme/app/pull/43',
+    ]);
+  });
+
   it('ignores an event whose payload has unexpected types', () => {
     const { store, adapter } = setup();
     expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();

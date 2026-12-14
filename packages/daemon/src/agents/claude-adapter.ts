@@ -48,10 +48,14 @@ function commentIdOf(prompt: string): number | null {
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
+/** A line that is only a pull request link. */
+const BARE_PULL_REQUEST_URL = new RegExp(`^${PULL_REQUEST_URL.source}$`);
+
 /** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
 function createdUrlIn(value: unknown, depth = 0): string | null {
   if (depth > 3 || value === null || value === undefined) return null;
   if (typeof value === 'string') {
+    if (BARE_PULL_REQUEST_URL.test(value.trim())) return value.trim();
     try {
       return createdUrlIn(JSON.parse(value), depth + 1);
     } catch {
@@ -84,13 +88,24 @@ function openedPullRequest(payload: Payload): string | null {
     return createdUrlIn(payload.tool_response);
   const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
   if (payload.tool_name !== 'Bash' || typeof command !== 'string') return null;
-  const segments = command.split(/\|\||&&|[;|\n]/);
-  if (segments.some((segment) => /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(segment))) {
+  const segments = command.split(/\|\||&&|[;|\n]/).filter((segment) => segment.trim());
+  const create = segments.findIndex((segment) =>
+    /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(segment),
+  );
+  if (create !== -1) {
     const stdout = (payload.tool_response as { stdout?: unknown } | undefined)?.stdout;
     const text = typeof stdout === 'string' ? stdout : flattenToText(payload.tool_response);
-    // gh pr create prints the link of the new pull request last.
-    const urls = [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))];
-    return urls.at(-1)?.[0] ?? null;
+    // gh pr create prints the link of the new pull request last, on a line of its own.
+    if (create === segments.length - 1) {
+      const urls = [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))];
+      return urls.at(-1)?.[0] ?? null;
+    }
+    return (
+      text
+        .split('\n')
+        .map((line) => line.trim())
+        .find((line) => BARE_PULL_REQUEST_URL.test(line)) ?? null
+    );
   }
   if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
   return null;
