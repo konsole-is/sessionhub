@@ -16,7 +16,7 @@ const focusable =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * A modal dialog with a Close button. Escape, the Close button and a click outside close it.
+ * A modal dialog with a Close button. The Close button and a click outside call onClose.
  * Tab and Shift+Tab stay inside it while it is open.
  */
 export function Dialog({ label, onClose, width = 560, top = false, children }: DialogProps) {

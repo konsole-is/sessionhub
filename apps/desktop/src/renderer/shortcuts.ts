@@ -30,7 +30,7 @@ const tabByDigit: Record<string, Tab> = {
  * and Ctrl+1 to Ctrl+3 switch tabs. On macOS, Command+K and Command+1 to Command+3 do that,
  * because macOS keeps Ctrl+Space for the input source. Ctrl+` opens a shell, and Alt+Up and
  * Alt+Down (Option on macOS) move between sessions, on both. On macOS, a text field keeps
- * Option+Up and Option+Down, which move its cursor.
+ * Option+Up and Option+Down.
  */
 export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppAction | null {
   if (input.isComposing) return null;
