@@ -20,7 +20,12 @@ const bin = fileURLToPath(new URL('../../bin/sessionhub.js', import.meta.url));
 
 function isolatedEnv(): Record<string, string> {
   const home = mkdtempSync(join(tmpdir(), 'sessionhub-cli-'));
-  return { PATH: process.env.PATH ?? '', HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') };
+  return {
+    PATH: process.env.PATH ?? '',
+    HOME: home,
+    TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    SESSIONHUB_RUNTIME_DIR: join(home, 'run'),
+  };
 }
 
 /**

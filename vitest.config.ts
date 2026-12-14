@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     projects: ['packages/*', 'apps/desktop'],
+    globalSetup: ['./test/temp-folder.ts'],
     coverage: {
       provider: 'v8',
       // lcov.info is the report that sessionhub reads (report_coverage, link_tests).

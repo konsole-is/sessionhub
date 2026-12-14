@@ -57,6 +57,7 @@ describe('daemon over its socket', () => {
   const daemonEnv = () => ({
     PATH: process.env.PATH,
     HOME: home,
+    TMPDIR: process.env.TMPDIR,
     SHELL: '/bin/sh',
     CLAUDECODE: '1',
     CLAUDE_CODE_ENTRYPOINT: 'cli',
