@@ -12,6 +12,7 @@ import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
+import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { platform, shortcutLabels } from './platform.ts';
 import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
@@ -29,6 +30,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('terminal');
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
@@ -107,7 +109,9 @@ export function App() {
           onSelect={select}
           onOpenLauncher={() => setLauncherOpen(true)}
           onOpenRestart={() => setRestartOpen(true)}
+          width={sidebarWidth}
         />
+        <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
         {selected ? (
           <SessionView
             key={selected.id}

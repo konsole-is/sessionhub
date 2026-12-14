@@ -18,6 +18,7 @@ interface SidebarProps {
   onSelect: (sessionId: string) => void;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
+  width: number;
 }
 
 function meta(session: Session): string {
@@ -61,12 +62,13 @@ export function Sidebar({
   onSelect,
   onOpenLauncher,
   onOpenRestart,
+  width,
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
   const restart = useRestartStatus().data;
 
   return (
-    <nav className={styles.sidebar} aria-label="Sessions">
+    <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
       <div className={styles.brand}>
         <span className={styles.logo} aria-hidden="true" />
         sessionhub
