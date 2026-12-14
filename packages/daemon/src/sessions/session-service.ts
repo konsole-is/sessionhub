@@ -12,6 +12,11 @@ import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import { changesChanged, type Notifier } from '../notifier.ts';
+import {
+  readProcesses,
+  runsBackgroundCommands,
+  type ProcessRow,
+} from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -24,6 +29,8 @@ export interface SessionServiceOptions {
   notifier: Notifier;
   config: () => Config;
   env?: NodeJS.ProcessEnv;
+  /** Lists the processes of the machine. Tests replace it. */
+  readProcesses?: () => Promise<ProcessRow[]>;
 }
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
@@ -83,6 +90,7 @@ export class SessionService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
 
@@ -92,6 +100,7 @@ export class SessionService {
     this.notifier = options.notifier;
     this.config = options.config;
     this.env = options.env ?? process.env;
+    this.readProcesses = options.readProcesses ?? readProcesses;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -439,20 +448,33 @@ export class SessionService {
     return true;
   }
 
-  restartStatus(): RestartStatus {
-    const sessions = this.store
-      .listSessions()
-      .filter((session) => !session.outside)
-      .map(publicSession);
+  /**
+   * Whether a restart now cuts work off: a session in the middle of a turn, or an idle
+   * session whose agent still runs commands that it started, such as a background job.
+   */
+  async restartStatus(): Promise<RestartStatus> {
+    const records = this.store.listSessions().filter((session) => !session.outside);
+    const sessions = records.map(publicSession);
     const live = sessions.filter((session) =>
       ['starting', 'working', 'needs_you', 'idle'].includes(session.state),
     );
     const midTurn = live.filter(
       (session) => session.state === 'working' || session.state === 'needs_you',
     );
+    const idle = live.filter((session) => session.state === 'idle');
+    const shells = idle.flatMap((session) => {
+      const terminal = this.agentTerminal(session.id);
+      const pid = terminal ? this.host.pid(terminal.id) : null;
+      return pid === null ? [] : [{ session, pid }];
+    });
+    const rows = shells.length > 0 ? await this.readProcesses() : [];
+    const background = shells
+      .filter(({ pid }) => runsBackgroundCommands(rows, pid))
+      .map(({ session }) => session);
     return {
-      safe: midTurn.length === 0,
+      safe: midTurn.length === 0 && background.length === 0,
       midTurn,
+      background,
       live,
       needsReopen: sessions.filter((session) => session.needsReopen),
     };

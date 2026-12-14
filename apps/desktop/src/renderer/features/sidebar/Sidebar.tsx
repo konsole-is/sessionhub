@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import type { RestartStatus, Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -147,10 +147,19 @@ export function Sidebar({
               ? `${restart.needsReopen.length} to reopen after a restart`
               : restart.safe
                 ? 'Safe to restart'
-                : `Not safe to restart: ${restart.midTurn.length} mid-turn`}
+                : `Not safe to restart: ${notSafeReason(restart)}`}
           </span>
         </button>
       )}
     </nav>
   );
+}
+
+/** Why a restart now cuts work off, such as "1 mid-turn, 2 running commands". */
+function notSafeReason(restart: RestartStatus): string {
+  const parts: string[] = [];
+  if (restart.midTurn.length > 0) parts.push(`${restart.midTurn.length} mid-turn`);
+  const background = restart.background?.length ?? 0;
+  if (background > 0) parts.push(`${background} running commands`);
+  return parts.join(', ');
 }

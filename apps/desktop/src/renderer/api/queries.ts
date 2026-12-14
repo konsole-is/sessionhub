@@ -51,7 +51,12 @@ export const useFile = (sessionId: string, root: string, path: string | null, ac
   });
 
 export const useRestartStatus = () =>
-  useQuery({ queryKey: keys.restart, queryFn: () => request('restart.status', {}) });
+  useQuery({
+    queryKey: keys.restart,
+    queryFn: () => request('restart.status', {}),
+    // A command that an agent starts or ends sends no event.
+    refetchInterval: 5000,
+  });
 
 export const useInstallStatus = () =>
   useQuery({ queryKey: keys.install, queryFn: () => request('install.status', {}) });

@@ -275,6 +275,8 @@ export interface LauncherEntry {
 export interface RestartStatus {
   safe: boolean;
   midTurn: Session[];
+  /** Idle sessions whose agent still runs commands that it started. Missing from an older daemon. */
+  background?: Session[];
   live: Session[];
   needsReopen: Session[];
 }
