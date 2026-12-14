@@ -734,18 +734,41 @@ export function headCommit(root: string): Promise<string | null> {
   return tryGit(root, ['rev-parse', '--verify', '-q', 'HEAD']);
 }
 
-/** The files that differ between `commit` and HEAD in `root`. Empty when git fails. */
-export async function filesChangedSince(root: string, commit: string): Promise<string[]> {
-  return (await gitEntries(root, ['diff', '--name-only', '-z', commit, 'HEAD', '--'])) ?? [];
+/**
+ * The files of the commits that HEAD of `root` has and `commit` has not, leaving out
+ * commits that a remote branch holds and commits made before `since` (ms). So a pull, a
+ * rebase on a remote branch or a checkout of one adds no files. Empty when git fails.
+ */
+export async function filesCommittedSince(
+  root: string,
+  commit: string,
+  since: number,
+): Promise<string[]> {
+  const after = `--since=@${Math.floor(since / 1000)}`;
+  const entries = await gitEntries(root, [
+    'log',
+    '--format=',
+    '--name-only',
+    '-z',
+    after,
+    `${commit}..HEAD`,
+    '--not',
+    '--remotes',
+    '--',
+  ]);
+  return [...new Set((entries ?? []).map((entry) => entry.replace(/^\n+/, '')).filter(Boolean))];
 }
 
 /**
  * The files of `root` with changes that are not committed, staged or not, and the
- * untracked files that git does not ignore. Empty when git fails.
+ * untracked files that git does not ignore. Runs no filter program of the repository's
+ * own configuration. Empty when git fails.
  */
 export async function uncommittedFiles(root: string): Promise<string[]> {
+  const env = await withoutRepoFilters(root);
   const entries =
-    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])) ?? [];
+    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], env)) ??
+    [];
   const files: string[] = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;

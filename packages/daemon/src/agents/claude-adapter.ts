@@ -270,7 +270,7 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
-        if (!spooled) this.turns?.start(session.id, event.at);
+        if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
         if (payload.prompt && commentId === null) {
@@ -342,6 +342,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'SessionEnd':
+        this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         this.store.updateSession(session.id, {
           state: 'ended',

@@ -129,9 +129,13 @@ export class Daemon {
       },
       covered: (sessionId, root) =>
         new Set([
-          ...this.store
-            .explanationsOf(sessionId, root)
-            .flatMap((change) => change.files.map((file) => file.path)),
+          // The explanations of child sessions count, as a child can work in this folder.
+          ...[sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)].flatMap(
+            (id) =>
+              this.store
+                .explanationsOf(id, root)
+                .flatMap((change) => change.files.map((file) => file.path)),
+          ),
           ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
         ]),
     });
@@ -229,7 +233,8 @@ export class Daemon {
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const session = this.handleHook(params);
     const event = params as HookEventParams;
-    if (!session || event.event !== 'Stop') return null;
+    // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
+    if (!session || session.outside || event.event !== 'Stop') return null;
     const again = event.payload.stop_hook_active === true;
     const reminder = await Promise.race([
       this.turns.end(session.id, again || !this.config.remindToReport),
@@ -342,8 +347,14 @@ export class Daemon {
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': async ({ caller, tool, args }) => {
+        let sessionId: string | null = null;
+        try {
+          sessionId = this.mcp.resolveCaller(caller).id;
+        } catch {
+          // The call itself reports an unknown caller.
+        }
         const text = await this.mcp.call(caller, tool, args);
-        this.turns.noteCall(this.mcp.resolveCaller(caller).id, tool);
+        if (sessionId) this.turns.noteCall(sessionId, tool);
         return { text };
       },
       'daemon.stop': () => {

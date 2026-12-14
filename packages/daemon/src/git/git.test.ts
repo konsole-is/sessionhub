@@ -18,7 +18,7 @@ import {
   currentBranch,
   diffText,
   fetchBranch,
-  filesChangedSince,
+  filesCommittedSince,
   headCommit,
   uncommittedFiles,
   filesOnRef,
@@ -806,15 +806,55 @@ describe('currentBranch', () => {
   });
 });
 
-describe('uncommittedFiles and filesChangedSince', () => {
-  it('lists changed, staged, renamed and untracked files, and the files of later commits', async () => {
+describe('uncommittedFiles', () => {
+  it('lists changed, staged, renamed and untracked files', async () => {
     const { dir, git } = repo();
-    const start = (await headCommit(dir))!;
     commit(git, dir, 'retry.go', 'package app\n');
-    expect(await filesChangedSince(dir, start)).toEqual(['retry.go']);
     writeFileSync(join(dir, 'base.txt'), 'changed\n');
     git('mv', 'retry.go', 'backoff.go');
     writeFileSync(join(dir, 'notes.md'), 'new\n');
     expect((await uncommittedFiles(dir)).sort()).toEqual(['backoff.go', 'base.txt', 'notes.md']);
+  });
+
+  it('runs no filter program of the repository for a file whose content git hashes again', async () => {
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    writeFileSync(join(dir, '.gitattributes'), '*.txt filter=evil\n');
+    commit(git, dir, 'same.txt', 'aaaa\n');
+    git('config', 'filter.evil.clean', script(join(dir, 'program.sh'), marker, 'cat'));
+    writeFileSync(join(dir, 'same.txt'), 'bbbb\n');
+    expect(await uncommittedFiles(dir)).toContain('same.txt');
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('filesCommittedSince', () => {
+  it('lists the files of later commits', async () => {
+    const { dir, git } = repo();
+    const start = (await headCommit(dir))!;
+    commit(git, dir, 'retry.go', 'package app\n');
+    expect(await filesCommittedSince(dir, start, Date.now() - 60_000)).toEqual(['retry.go']);
+  });
+
+  it('leaves out commits that a remote branch holds, as after a pull', async () => {
+    const remote = repo();
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
+    execFileSync('git', ['clone', '-q', remote.dir, dir]);
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    const start = git('rev-parse', 'HEAD');
+    commit(remote.git, remote.dir, 'upstream.go', 'package app\n');
+    git('pull', '-q', '--ff-only');
+    commit(git, dir, 'mine.go', 'package app\n');
+    expect(await filesCommittedSince(dir, start, Date.now() - 60_000)).toEqual(['mine.go']);
+  });
+
+  it('leaves out commits made before the given time', async () => {
+    const { dir, git } = repo();
+    const start = git('rev-parse', 'HEAD');
+    commit(git, dir, 'retry.go', 'package app\n');
+    expect(await filesCommittedSince(dir, start, Date.now() + 60_000)).toEqual([]);
   });
 });

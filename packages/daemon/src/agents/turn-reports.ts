@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
-import { filesChangedSince, headCommit, uncommittedFiles } from '../git/git.ts';
+import { isAbsolute, join } from 'node:path';
+import { filesCommittedSince, headCommit, uncommittedFiles } from '../git/git.ts';
 
 /** Tools of Claude Code that write the file that their `file_path` or `notebook_path` names. */
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -11,14 +11,21 @@ const NAMED_FILES = 5;
 /** What one turn of a session did, from its prompt to its stop. */
 interface Turn {
   startedAt: number;
-  /** The git repositories of the session, each with its HEAD commit when the turn started. */
-  heads: Promise<Map<string, string | null>>;
-  /** Absolute paths of the files that edit tools wrote. */
+  /** The git repositories of the session, each as it was when the turn started. */
+  roots: Promise<Map<string, RootStart>>;
+  /** Absolute paths of the files that edit tools wrote. Only those that git lists count. */
   edited: Set<string>;
   /** The sessionhub tools that the agent called. */
   calls: Set<string>;
   /** Pull requests that the agent opened. */
   pullRequests: Set<string>;
+}
+
+/** A git repository at the start of a turn. */
+interface RootStart {
+  head: string | null;
+  /** Each uncommitted file with its modification time, null for a deleted file. */
+  uncommitted: Map<string, number | null>;
 }
 
 export interface TurnReportsOptions {
@@ -28,18 +35,18 @@ export interface TurnReportsOptions {
   covered: (sessionId: string, root: string) => Set<string>;
 }
 
-function isInside(root: string, path: string): string | null {
-  const rel = relative(root, path);
-  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null;
+function modifiedAt(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
 }
 
-function modifiedSince(path: string, at: number): boolean {
-  try {
-    return statSync(path).mtimeMs >= at;
-  } catch {
-    // A deleted file is a change too.
-    return true;
-  }
+async function uncommittedNow(root: string): Promise<Map<string, number | null>> {
+  const files = new Map<string, number | null>();
+  for (const rel of await uncommittedFiles(root)) files.set(rel, modifiedAt(join(root, rel)));
+  return files;
 }
 
 /**
@@ -55,22 +62,30 @@ export class TurnReports {
     this.options = options;
   }
 
-  /** Starts a turn of the session at the time `at` of its prompt. */
-  start(sessionId: string, at: number): void {
-    const heads = this.options.roots(sessionId).then(async (roots) => {
-      const found = new Map<string, string | null>();
-      for (const root of roots) found.set(root, await headCommit(root));
-      return found;
+  /**
+   * Starts a turn of the session at the time `at` of its prompt. The promise settles when
+   * the state of the repositories at the start is read, and it never rejects.
+   */
+  start(sessionId: string, at: number): Promise<void> {
+    const roots = this.options.roots(sessionId).then(async (found) => {
+      const starts = new Map<string, RootStart>();
+      for (const root of found)
+        starts.set(root, { head: await headCommit(root), uncommitted: await uncommittedNow(root) });
+      return starts;
     });
-    // A failure leaves the turn without commits to compare; it must not reject unseen.
-    heads.catch(() => {});
+    // A failure leaves the turn with nothing to compare; it must not reject unseen.
+    roots.catch(() => {});
     this.turns.set(sessionId, {
       startedAt: at,
-      heads,
+      roots,
       edited: new Set(),
       calls: new Set(),
       pullRequests: new Set(),
     });
+    return roots.then(
+      () => {},
+      () => {},
+    );
   }
 
   /** Notes a tool that the agent ran, with its input. */
@@ -80,6 +95,11 @@ export class TurnReports {
     const fields = (input ?? {}) as { file_path?: unknown; notebook_path?: unknown };
     const path = fields.file_path ?? fields.notebook_path;
     if (typeof path === 'string' && isAbsolute(path)) turn.edited.add(path);
+  }
+
+  /** Forgets the turn of a session that ended without a stop. */
+  forget(sessionId: string): void {
+    this.turns.delete(sessionId);
   }
 
   notePullRequest(sessionId: string, url: string): void {
@@ -102,18 +122,21 @@ export class TurnReports {
     if (!turn || again) return null;
     const missing: string[] = [];
     let changed = false;
-    const heads = await turn.heads.catch(() => new Map<string, string | null>());
-    for (const [root, head] of heads) {
+    const roots = await turn.roots.catch(() => new Map<string, RootStart>());
+    for (const [root, start] of roots) {
+      // A file counts when the turn changed it: its uncommitted state is new or has a
+      // new modification time, or a commit of the turn holds it. A pull, a rebase or a
+      // checkout brings commits that a remote branch holds, and they do not count.
       const files = new Set<string>();
-      for (const path of turn.edited) {
-        const rel = isInside(root, path);
-        if (rel) files.add(rel);
+      for (const [rel, at] of await uncommittedNow(root)) {
+        const edited = turn.edited.has(join(root, rel));
+        if (edited || !start.uncommitted.has(rel) || start.uncommitted.get(rel) !== at)
+          files.add(rel);
       }
-      for (const rel of await uncommittedFiles(root))
-        if (modifiedSince(join(root, rel), turn.startedAt)) files.add(rel);
       const now = await headCommit(root);
-      if (head && now && now !== head)
-        for (const rel of await filesChangedSince(root, head)) files.add(rel);
+      if (start.head && now && now !== start.head)
+        for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
+          files.add(rel);
       if (files.size > 0) changed = true;
       const covered = this.options.covered(sessionId, root);
       for (const rel of files) if (!covered.has(rel)) missing.push(rel);
@@ -123,7 +146,7 @@ export class TurnReports {
       const named = missing.slice(0, NAMED_FILES).join(', ');
       const more = missing.length > NAMED_FILES ? ` and ${missing.length - NAMED_FILES} more` : '';
       reasons.push(
-        `This turn changed files that no explanation covers: ${named}${more}. Call explain_changes to group them into reviewable changes.`,
+        `Files changed in this turn that no explanation covers: ${named}${more}. Call explain_changes to group them into reviewable changes.`,
       );
     } else if (turn.pullRequests.size > 0 && !turn.calls.has('explain_changes')) {
       reasons.push(
