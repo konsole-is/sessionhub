@@ -15,6 +15,11 @@ help: ## List the targets.
 deps: ## Install the dependencies from the lockfile.
 	$(PNPM) install --frozen-lockfile
 
+# pnpm rewrites this file on each install, so it is older than the lockfile when the
+# dependencies are missing or out of date.
+node_modules/.modules.yaml: pnpm-lock.yaml
+	$(PNPM) install --frozen-lockfile
+
 .PHONY: lint
 lint: ## Run ESLint and check the formatting.
 	$(PNPM) exec eslint .
@@ -48,12 +53,18 @@ build: ## Build the desktop app into apps/desktop/out.
 check: lint lint-promises typecheck test build ## Run everything that CI runs.
 
 .PHONY: dev
-dev: ## Run the desktop app with hot reload.
+dev: node_modules/.modules.yaml ## Run the desktop app with hot reload.
+	scripts/dev-sandbox.sh --check
 	$(DESKTOP) electron-vite dev
 
 .PHONY: start
-start: build ## Build the desktop app and run it.
+start: node_modules/.modules.yaml build ## Build the desktop app and run it.
+	scripts/dev-sandbox.sh --check
 	$(DESKTOP) electron-vite preview
+
+.PHONY: dev-sandbox
+dev-sandbox: ## Let the Electron of a checkout use its sandbox on Ubuntu 24.04 and later (asks for sudo).
+	scripts/dev-sandbox.sh
 
 .PHONY: dist
 dist: build ## Package the app for this system into apps/desktop/dist.
