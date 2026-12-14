@@ -14,6 +14,7 @@ files:
 asar: false
 # node-pty uses Node-API, so the same binary loads in Node.js and in Electron.
 npmRebuild: false
+afterPack: build/after-pack.mjs
 extraResources:
   - from: build/bin
     to: bin

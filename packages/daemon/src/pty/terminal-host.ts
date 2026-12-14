@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import * as pty from 'node-pty';
 import { Scrollback } from './scrollback.ts';
+import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
 export interface SpawnOptions {
   id: string;
@@ -25,22 +26,25 @@ export interface TerminalHostEvents {
 /** Runs the pseudo-terminals of all sessions and keeps their recent output. */
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
+  private checkedHelper = false;
 
   spawn(options: SpawnOptions): void {
-    const process = pty.spawn(options.shell, options.args, {
+    if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
+    this.checkedHelper = true;
+    const child = pty.spawn(options.shell, options.args, {
       name: 'xterm-256color',
       cols: options.cols ?? 120,
       rows: options.rows ?? 32,
       cwd: options.cwd,
       env: options.env,
     });
-    const entry: Running = { process, scrollback: new Scrollback() };
+    const entry: Running = { process: child, scrollback: new Scrollback() };
     this.running.set(options.id, entry);
-    process.onData((data) => {
+    child.onData((data) => {
       entry.scrollback.append(data);
       this.emit('data', options.id, data);
     });
-    process.onExit(({ exitCode }) => {
+    child.onExit(({ exitCode }) => {
       this.running.delete(options.id);
       this.emit('exit', options.id, exitCode);
     });
