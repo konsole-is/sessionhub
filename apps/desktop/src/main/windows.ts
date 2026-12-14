@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, shell } from 'electron';
+import { isPageUrl } from './page-url.ts';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
 const page = join(import.meta.dirname, '../renderer/index.html');
@@ -10,12 +10,7 @@ const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 
 /** Whether `url` is the app's own page, in a packaged app or under `make dev`. */
 export function isAppPage(url: string): boolean {
-  try {
-    if (devUrl) return new URL(url).origin === new URL(devUrl).origin;
-  } catch {
-    return false;
-  }
-  return url.split('#')[0] === pathToFileURL(page).href;
+  return isPageUrl(url, page, devUrl);
 }
 
 function load(window: BrowserWindow, hash: string): void {
