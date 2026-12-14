@@ -87,7 +87,7 @@ export async function startDaemon(
         const left = Math.max(deadline - Date.now(), 1000);
         return await waitForDaemon(paths, left, spawnDaemon(paths), options);
       } finally {
-        rmSync(lock, { force: true });
+        releaseStartLock(lock);
       }
     }
     try {
@@ -102,32 +102,69 @@ export async function startDaemon(
 /** A lock older than this is stale, even when its process id belongs to a live process. */
 const STALE_LOCK_MS = 30_000;
 
+/** A breaker file older than this belongs to a starter that died while it broke a lock. */
+const STALE_BREAKER_MS = 5_000;
+
 /**
- * Creates the start lock and returns its path, or null when another live starter holds
- * it. A lock whose process is gone, or that is older than STALE_LOCK_MS, is removed.
+ * Creates the start lock and returns its path, or null when another starter holds it.
+ * A lock whose process is gone, or that is older than STALE_LOCK_MS, is removed, but only
+ * by the starter that holds the breaker file. Without it, a starter that judged an old
+ * lock stale could remove the fresh lock of another starter.
  */
-function takeStartLock(paths: Paths): string | null {
+export function takeStartLock(paths: Paths): string | null {
   const file = join(dirname(paths.log), 'daemon-start.lock');
   mkdirSync(dirname(file), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (createExclusive(file)) return file;
+    if (!isStale(file, STALE_LOCK_MS, true)) return null;
+    const breaker = `${file}.break`;
+    if (!createExclusive(breaker)) {
+      if (isStale(breaker, STALE_BREAKER_MS, false)) rmSync(breaker, { force: true });
+      return null;
+    }
     try {
-      const fd = openSync(file, 'wx');
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-      return file;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (!isStale(file)) return null;
-      rmSync(file, { force: true });
+      if (isStale(file, STALE_LOCK_MS, true)) rmSync(file, { force: true });
+    } finally {
+      rmSync(breaker, { force: true });
     }
   }
   return null;
 }
 
-function isStale(file: string): boolean {
+/** Removes the start lock, if it still holds this process id. */
+export function releaseStartLock(file: string): void {
   try {
-    if (Date.now() - statSync(file).mtimeMs > STALE_LOCK_MS) return true;
-    process.kill(Number(readFileSync(file, 'utf8')), 0);
+    if (readFileSync(file, 'utf8') === String(process.pid)) rmSync(file, { force: true });
+  } catch {
+    // Gone already.
+  }
+}
+
+/** Creates `file` with this process id in it. False when the file exists. */
+function createExclusive(file: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(file, 'wx');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    writeSync(fd, String(process.pid));
+  } finally {
+    closeSync(fd);
+  }
+  return true;
+}
+
+/**
+ * Whether `file` is older than `maxAgeMs` or gone, or, with `checkPid`, names a process
+ * that is gone.
+ */
+function isStale(file: string, maxAgeMs: number, checkPid: boolean): boolean {
+  try {
+    if (Date.now() - statSync(file).mtimeMs > maxAgeMs) return true;
+    if (checkPid) process.kill(Number(readFileSync(file, 'utf8')), 0);
     return false;
   } catch (error) {
     // EPERM: the process lives, under another user.
