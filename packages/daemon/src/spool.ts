@@ -1,12 +1,4 @@
-import {
-  appendFileSync,
-  existsSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { makePrivateDir } from './private-dir.ts';
@@ -22,18 +14,19 @@ export function appendToSpool(file: string, event: HookEventParams): void {
   makePrivateDir(dirname(file));
   const line = JSON.stringify(event) + '\n';
   const size = existsSync(file) ? statSync(file).size : 0;
+  // Hooks that write at the same moment can take the spool a few events past the limit.
   if (size + Buffer.byteLength(line) > SPOOL_LIMIT_BYTES) {
-    const counter = `${file}.dropped`;
-    writeFileSync(counter, String(readCount(counter) + 1), { mode: 0o600 });
+    // One line per drop: appends from concurrent hooks do not overwrite each other.
+    appendFileSync(`${file}.dropped`, '1\n', { mode: 0o600 });
     return;
   }
   appendFileSync(file, line, { mode: 0o600 });
 }
 
 /**
- * Passes each spooled event to the callback handle, oldest first, and empties the
- * spool. An event that the callback handle throws on is logged and skipped. The file
- * is moved first, so a hook that writes during the read starts a new spool.
+ * Passes each spooled event to `handle`, oldest first, and empties the spool. An event
+ * that `handle` throws on is logged and skipped. The file is moved first, so a hook
+ * that writes during the read starts a new spool.
  */
 export function drainSpool(file: string, handle: (event: HookEventParams) => void): void {
   const taken = `${file}.reading`;
@@ -42,10 +35,10 @@ export function drainSpool(file: string, handle: (event: HookEventParams) => voi
     process.stderr.write(`the full spool dropped ${dropped} hook events\n`);
     rmSync(`${file}.dropped`, { force: true });
   }
-  // A daemon that stopped during its drain left this file behind. One of its events
-  // can be the cause, so it is set aside and not read again.
+  // A daemon that stopped during its drain left this file behind.
   if (existsSync(taken)) {
-    renameSync(taken, `${file}.bad`);
+    appendFileSync(`${file}.bad`, readFileSync(taken), { mode: 0o600 });
+    rmSync(taken);
     process.stderr.write(`set aside the events of an interrupted drain in ${file}.bad\n`);
   }
   if (!existsSync(file)) return;
@@ -86,6 +79,5 @@ function isHookEvent(value: unknown): value is HookEventParams {
 
 function readCount(file: string): number {
   if (!existsSync(file)) return 0;
-  const count = Number.parseInt(readFileSync(file, 'utf8'), 10);
-  return Number.isFinite(count) ? count : 0;
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
 }

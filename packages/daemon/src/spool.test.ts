@@ -64,6 +64,11 @@ describe('spool', () => {
     expect(drain(file)).toEqual([1]);
     expect(existsSync(`${file}.reading`)).toBe(false);
     expect(readFileSync(`${file}.bad`, 'utf8')).toContain('"at":0');
+
+    writeFileSync(`${file}.reading`, JSON.stringify(event(5)) + '\n');
+    drain(file);
+    expect(readFileSync(`${file}.bad`, 'utf8')).toContain('"at":0');
+    expect(readFileSync(`${file}.bad`, 'utf8')).toContain('"at":5');
   });
 
   it('keeps the spool private to the owner', () => {
