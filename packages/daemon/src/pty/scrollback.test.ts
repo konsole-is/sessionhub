@@ -27,6 +27,14 @@ describe('Scrollback', () => {
     expect(scrollback.text()).toBe('short');
   });
 
+  it('keeps whole chunks as they are when it drops older chunks', () => {
+    const scrollback = new Scrollback(20);
+    scrollback.append('a'.repeat(15));
+    scrollback.append('one\r\ntwo');
+    scrollback.append('three\r\n');
+    expect(scrollback.text()).toBe('one\r\ntwothree\r\n');
+  });
+
   it('gives the last lines of the screen without escape sequences', () => {
     const scrollback = new Scrollback();
     scrollback.append('\x1b[32mfirst\x1b[0m\r\nsecond\r\n\x1b[1mDo you want to proceed?\x1b[0m');

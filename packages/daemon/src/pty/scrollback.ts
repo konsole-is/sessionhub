@@ -18,14 +18,15 @@ export class Scrollback {
     while (this.size > this.limit && this.chunks.length > 1) {
       this.size -= this.chunks.shift()!.length;
     }
-    let first = this.chunks[0]!;
-    if (this.size > this.limit) first = first.slice(first.length - this.limit);
+    if (this.size <= this.limit) return;
+    const only = this.chunks[0]!;
+    let kept = only.slice(only.length - this.limit);
     // The cut can fall inside an escape sequence, which a client would draw as text.
     // Starting after the next line break avoids that when the kept output has one.
-    const newline = first.indexOf('\n');
-    if (newline !== -1) first = first.slice(newline + 1);
-    this.size += first.length - this.chunks[0]!.length;
-    this.chunks[0] = first;
+    const newline = kept.indexOf('\n');
+    if (newline !== -1) kept = kept.slice(newline + 1);
+    this.chunks = [kept];
+    this.size = kept.length;
   }
 
   text(): string {
