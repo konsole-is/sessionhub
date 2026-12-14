@@ -132,10 +132,11 @@ describe('App thread focus', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it('keeps a hanging shell request and its error with the session that started it', async () => {
-    let fail = (_: Error) => {};
-    setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
-      'terminals.openShell': () => new Promise((_, reject) => (fail = reject)),
+  it('keeps a hanging shell request and its error with its session, and lets another session open one', async () => {
+    const fail: Record<string, (error: Error) => void> = {};
+    const { request } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'terminals.openShell': ({ sessionId }: { sessionId: string }) =>
+        new Promise((_, reject) => (fail[sessionId] = reject)),
     });
     await screen.findByRole('heading', { name: 'Add retries' });
     openShell();
@@ -145,7 +146,12 @@ describe('App thread focus', () => {
     const button = screen.getByRole('button', { name: /^Shell/ });
     expect(button).toHaveAttribute('aria-disabled', 'false');
     await user.click(button);
-    await act(async () => fail(new Error('The first shell failed')));
+    expect(shellCalls(request).map(([, params]) => params)).toEqual([
+      { sessionId: 's1' },
+      { sessionId: 's2' },
+    ]);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => fail.s1!(new Error('The first shell failed')));
     expect(screen.queryByText(/The first shell failed/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();

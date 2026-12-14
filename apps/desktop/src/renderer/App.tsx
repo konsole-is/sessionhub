@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
-import { useAction } from './api/useAction.ts';
+import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
 import { isLive } from './components/sessionState.ts';
@@ -32,14 +32,11 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
-  const shell = useAction();
+  const shell = useKeyedAction();
   const runShell = shell.run;
-  // The session of the last shell request, so its error does not follow the owner to another session.
-  const [shellSession, setShellSession] = useState<string | null>(null);
   const openShell = useCallback(
     (sessionId: string) =>
-      void runShell(() => {
-        setShellSession(sessionId);
+      void runShell(sessionId, () => {
         setTab('terminal');
         return request('terminals.openShell', { sessionId });
       }),
@@ -126,11 +123,7 @@ export function App() {
               setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
             }}
             connectionEpoch={connection.epoch}
-            shell={{
-              busy: shell.busy && shellSession === selected.id,
-              error: shellSession === selected.id ? shell.error : null,
-              open: () => openShell(selected.id),
-            }}
+            shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
           />
         ) : (
           <div className={styles.empty}>
