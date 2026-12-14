@@ -9,6 +9,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { CodeView, type LineRange } from './CodeView.tsx';
+import { DiffStat } from './DiffStat.tsx';
 import { useTokens } from './highlight.ts';
 import { diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
@@ -237,12 +238,7 @@ export function FileView({
       <div className={styles.fileHeader}>
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
-        {diff && (
-          <span className={styles.navStat}>
-            <span className={styles.plus}>+{diff.additions}</span>{' '}
-            <span className={styles.minus}>-{diff.deletions}</span>
-          </span>
-        )}
+        {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
         <div className={styles.segmented} role="group" aria-label="View">
           <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
             Diff
