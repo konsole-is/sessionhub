@@ -17,6 +17,34 @@ import { ChangesView } from './ChangesView.tsx';
 
 const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
+/** Animation frames that run only when the test steps them, so no wait depends on the speed of the machine. */
+function steppedFrames() {
+  const queued = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    queued.set(++next, callback);
+    return next;
+  });
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    queued.delete(id);
+  });
+  return {
+    /** Runs frames until none is requested, which is when the scroll effect scrolls or gives up. */
+    async runUntilIdle() {
+      for (let frame = 0; frame < 1000 && queued.size > 0; frame++) {
+        const due = [...queued.values()];
+        queued.clear();
+        await act(async () => due.forEach((callback) => callback(performance.now())));
+      }
+      expect(queued.size).toBe(0);
+    },
+    restore() {
+      request.mockRestore();
+      cancel.mockRestore();
+    },
+  };
+}
+
 describe('ChangesView', () => {
   const scrollIntoView = vi.fn();
   beforeEach(() => {
@@ -170,17 +198,22 @@ describe('ChangesView', () => {
         return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
       },
     });
-    const { client, findByText } = renderWithQueries(
-      <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
-    );
-    await findByText('The file is gone');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 2500)));
-    failRead = false;
-    await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
-    await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
-    await frames();
-    expect(scrollIntoView).not.toHaveBeenCalled();
-  }, 10_000);
+    const stepped = steppedFrames();
+    try {
+      const { client, findByText } = renderWithQueries(
+        <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
+      );
+      await findByText('The file is gone');
+      await stepped.runUntilIdle();
+      failRead = false;
+      await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
+      await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
+      await stepped.runUntilIdle();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      stepped.restore();
+    }
+  });
 
   it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
     const message = (id: number, author: 'github' | 'you', body: string) => ({
