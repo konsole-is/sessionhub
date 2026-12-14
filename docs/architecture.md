@@ -57,7 +57,7 @@ The MCP server gives the agent these tools. Their schemas are in `packages/daemo
 
 | Tool                | Purpose                                                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `report_status`     | A short summary, optional phases and an optional Mermaid diagram for the overview                                                                                                                |
+| `report_status`     | A short recap of the session, optional phases and an optional Mermaid diagram for the overview                                                                                                   |
 | `explain_changes`   | Groups changed files into changes with a summary and a note per file                                                                                                                             |
 | `link_tests`        | Links a test file to the code it covers, with one line per test. With a coverage report from running only those tests (`coverage_file`), sessionhub checks that the tests run the changed lines. |
 | `report_coverage`   | A coverage report of the full suite: LCOV, Cobertura XML or a Go cover profile                                                                                                                   |

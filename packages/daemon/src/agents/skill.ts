@@ -21,8 +21,12 @@ person who did not watch you work and who reads many sessions in one sitting.
 
 Call it when a turn ends with progress, and when you stop to wait for the owner.
 
-- \`summary\`: two to four plain sentences. Say what is done, what is next, and what
-  waits for the owner. Do not list every file or command.
+- \`summary\`: a short recap of the whole session, for an owner who comes back to it
+  later. In three to six plain sentences, say what the session set out to do, what it
+  did, and what is left, as outcomes: what works now or changed for the owner. Say
+  what waits for the owner. Write it again from the start of the session each time,
+  not about the last turn alone. Do not repeat what the overview shows elsewhere, such
+  as pull request numbers or file names, and do not list every file or command.
 - \`phases\`: for work with more than two steps. Keep the same titles from one report
   to the next, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
   Use \`waiting\` only when the owner must act.
