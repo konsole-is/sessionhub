@@ -25,6 +25,30 @@ describe('coverage parsers', () => {
     expect(parseCobertura(report, '/repo')).toEqual({ 'pkg/m.py': { ran: [4], missed: [3] } });
   });
 
+  it('gives a self-closing class no lines of the class after it', () => {
+    const report = `<coverage><sources><source>/repo</source></sources><classes>
+      <class name="a" filename="a.py"/>
+      <class name="b" filename="b.py"><lines><line number="1" hits="0"/></lines></class>
+      </classes></coverage>`;
+    expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [], missed: [1] } });
+  });
+
+  it('reads Cobertura attributes in any order and quote style', () => {
+    const report = `<coverage><sources><source>/repo</source></sources><classes>
+      <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>
+      <line number='8' hits='0'/></lines></class></classes></coverage>`;
+    expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [7], missed: [8] } });
+  });
+
+  it('places Go profile paths without a root go.mod, or of a nested module, by suffix', () => {
+    const report =
+      'mode: set\nexample.com/app/x.go:1.1,1.5 1 1\nexample.com/tools/gen/main.go:3.1,3.4 1 0\n';
+    expect(parseGoProfile(report, null, ['x.go', 'tools/gen/main.go', 'main.go'])).toEqual({
+      'x.go': { ran: [1], missed: [] },
+      'tools/gen/main.go': { ran: [], missed: [3] },
+    });
+  });
+
   it('reads a Go profile and strips the module path', () => {
     const report =
       'mode: set\nexample.com/app/internal/restore.go:10.2,12.3 2 1\nexample.com/app/internal/restore.go:14.2,14.9 1 0\n';
