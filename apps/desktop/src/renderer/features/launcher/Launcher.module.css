@@ -16,7 +16,7 @@
   list-style: none;
 }
 
-.results button {
+.results [role='option'] {
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
@@ -29,7 +29,7 @@
   cursor: pointer;
 }
 
-.results li[aria-selected='true'] button {
+.results [role='option'][aria-selected='true'] {
   background: var(--accent-tint);
 }
 

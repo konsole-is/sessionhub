@@ -57,6 +57,8 @@ export const useLauncher = (query: string) =>
   useQuery({
     queryKey: keys.launcher(query),
     queryFn: () => request('launcher.search', { query }),
+    // The daemon sends no notice when a repository appears on disk, so each open searches again.
+    staleTime: 0,
     placeholderData: (previous: LauncherEntry[] | undefined) => previous,
   });
 

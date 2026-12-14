@@ -1,0 +1,75 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { LauncherEntry } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { session } from '../../test/fixtures.ts';
+import { Launcher } from './Launcher.tsx';
+
+const entries: LauncherEntry[] = [
+  { path: '/work/widgets-api', name: 'widgets-api', kind: 'repo', detail: '~/work/widgets-api' },
+  { path: '/work/widgets-web', name: 'widgets-web', kind: 'repo', detail: '~/work/widgets-web' },
+];
+
+const client = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+
+const show = (queries: QueryClient, onStarted = vi.fn()) =>
+  render(
+    <QueryClientProvider client={queries}>
+      <Launcher onClose={vi.fn()} onStarted={onStarted} />
+    </QueryClientProvider>,
+  );
+
+const searches = (request: ReturnType<typeof installBridge>['request']) =>
+  request.mock.calls.filter(([method]) => method === 'launcher.search').length;
+
+describe('Launcher', () => {
+  it('searches again each time it opens, so it lists new repositories', async () => {
+    const { request } = installBridge({ 'launcher.search': () => entries });
+    const queries = client();
+    const first = show(queries);
+    await screen.findByText('widgets-api');
+    first.unmount();
+    show(queries);
+    await waitFor(() => expect(searches(request)).toBe(2));
+  });
+
+  it('starts one session when Enter is pressed twice', async () => {
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'sessions.create': () => new Promise(() => {}),
+    });
+    show(client());
+    await screen.findByText('widgets-api');
+    await userEvent.setup().keyboard('{Enter}{Enter}');
+    expect(request.mock.calls.filter(([method]) => method === 'sessions.create')).toHaveLength(1);
+  });
+
+  it('shows the active folder to screen readers through the field', async () => {
+    installBridge({ 'launcher.search': () => entries, 'sessions.create': async () => session() });
+    show(client());
+    await screen.findByText('widgets-api');
+    await userEvent.setup().keyboard('{ArrowDown}');
+    const field = screen.getByRole('combobox', { name: 'Repo name or path' });
+    const active = document.getElementById(field.getAttribute('aria-activedescendant')!);
+    expect(active).toHaveAttribute('role', 'option');
+    expect(active).toHaveTextContent('widgets-web');
+    expect(screen.queryByRole('button', { name: /widgets-web/ })).not.toBeInTheDocument();
+  });
+
+  it('starts the folder that is clicked', async () => {
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'sessions.create': async () => session({ id: 's9' }),
+    });
+    const onStarted = vi.fn();
+    show(client(), onStarted);
+    await userEvent.setup().click(await screen.findByRole('option', { name: /widgets-web/ }));
+    expect(request).toHaveBeenCalledWith('sessions.create', {
+      cwd: '/work/widgets-web',
+    });
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith('s9'));
+  });
+});

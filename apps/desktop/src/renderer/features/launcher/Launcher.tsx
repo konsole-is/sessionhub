@@ -1,6 +1,7 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useLauncher } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import styles from './Launcher.module.css';
 
@@ -13,10 +14,11 @@ const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 
 /** Finds a folder by name or path and starts an agent in it. Tab picks the agent. */
 export function Launcher({ onClose, onStarted }: LauncherProps) {
+  const listId = useId();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [agentIndex, setAgentIndex] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const starting = useAction();
   const entries = useLauncher(query).data ?? [];
   const config = useConfig().data;
   const agents = config
@@ -27,16 +29,13 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
     : [];
   const agent = agents[agentIndex % Math.max(agents.length, 1)];
   const active = Math.min(index, Math.max(entries.length - 1, 0));
+  const optionId = (position: number) => `${listId}-${position}`;
 
-  const start = async (cwd: string) => {
-    setError(null);
-    try {
+  const start = (cwd: string) =>
+    void starting.run(async () => {
       const session = await request('sessions.create', { cwd, ...(agent ? { agent } : {}) });
       onStarted(session.id);
-    } catch (failure) {
-      setError((failure as Error).message);
-    }
-  };
+    });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -48,9 +47,9 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
     } else if (event.key === 'Tab' && agents.length > 1) {
       event.preventDefault();
       setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
-    } else if (event.key === 'Enter' && entries[active]) {
+    } else if (event.key === 'Enter' && entries[active] && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void start(entries[active].path);
+      start(entries[active].path);
     }
   };
 
@@ -60,32 +59,45 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
         className={styles.input}
         value={query}
         placeholder="Type a repo name or a path"
+        role="combobox"
         aria-label="Repo name or path"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={entries[active] ? optionId(active) : undefined}
+        aria-busy={starting.busy}
         onChange={(event) => {
           setQuery(event.target.value);
           setIndex(0);
         }}
         onKeyDown={onKeyDown}
       />
-      <ul className={styles.results} role="listbox" aria-label="Folders">
+      <ul id={listId} className={styles.results} role="listbox" aria-label="Folders">
         {entries.map((entry, position) => (
-          <li key={entry.path} role="option" aria-selected={position === active}>
-            <button
-              type="button"
-              onMouseEnter={() => setIndex(position)}
-              onClick={() => void start(entry.path)}
-            >
-              <span className={styles.name}>{entry.name}</span>
-              <span className={styles.detail}>{entry.detail}</span>
-              <span className={styles.kind}>{kindLabel[entry.kind]}</span>
-            </button>
+          <li
+            key={entry.path}
+            id={optionId(position)}
+            role="option"
+            aria-selected={position === active}
+            onMouseEnter={() => setIndex(position)}
+            onClick={() => start(entry.path)}
+          >
+            <span className={styles.name}>{entry.name}</span>
+            <span className={styles.detail}>{entry.detail}</span>
+            <span className={styles.kind}>{kindLabel[entry.kind]}</span>
           </li>
         ))}
         {entries.length === 0 && <li className={styles.none}>No folder matches.</li>}
       </ul>
       <footer className={styles.footer}>
-        {error ? (
-          <span className={styles.error}>{error}</span>
+        {starting.error ? (
+          <span className={styles.error} role="alert">
+            {starting.error}
+          </span>
+        ) : starting.busy ? (
+          <span>
+            Starting <strong>{agent ?? 'the agent'}</strong>
+          </span>
         ) : (
           <>
             <span>
