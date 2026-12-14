@@ -32,5 +32,9 @@ describe('closeOwnFolders', () => {
     }
     expect(mode(join(home, '.local', 'state', 'sessionhub'))).toBe(0o700);
     expect(mode(chosen)).toBe(0o755);
+
+    // Paths that do not come from env: the state folder is still not the default.
+    closeOwnFolders(resolvePaths({ HOME: home, SESSIONHUB_STATE_DIR: chosen }), { HOME: home });
+    expect(mode(chosen)).toBe(0o755);
   });
 });

@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Paths } from '@sessionhub/protocol/node';
+import { resolvePaths, type Paths } from '@sessionhub/protocol/node';
 
 /**
  * Makes sure that a folder exists. A folder that this call creates is open only to the
@@ -21,11 +21,13 @@ export function makePrivateDir(dir: string): void {
 
 /**
  * Closes the runtime and state folders of sessionhub to everyone but the owner, also
- * when they already exist with a wider mode. A state folder that the owner chose with
- * SESSIONHUB_STATE_DIR keeps its mode.
+ * when they already exist with a wider mode. A state folder other than the default of
+ * resolvePaths for `env`, such as one set with SESSIONHUB_STATE_DIR, keeps its mode.
  */
 export function closeOwnFolders(paths: Paths, env: NodeJS.ProcessEnv): void {
   // resolvePaths always adds a folder named sessionhub for the runtime folder.
-  const own = env.SESSIONHUB_STATE_DIR ? [paths.runtimeDir] : [paths.runtimeDir, paths.stateDir];
+  const own = [paths.runtimeDir];
+  if (paths.stateDir === resolvePaths({ ...env, SESSIONHUB_STATE_DIR: undefined }).stateDir)
+    own.push(paths.stateDir);
   for (const dir of own) if (existsSync(dir)) chmodSync(dir, 0o700);
 }
