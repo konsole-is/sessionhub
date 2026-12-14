@@ -155,11 +155,11 @@ export function Sidebar({
   );
 }
 
-/** Why a restart now cuts work off, such as "1 mid-turn, 2 running commands". */
+/** Why a restart now cuts work off, such as "1 mid-turn, 2 with commands running". */
 function notSafeReason(restart: RestartStatus): string {
   const parts: string[] = [];
   if (restart.midTurn.length > 0) parts.push(`${restart.midTurn.length} mid-turn`);
   const background = restart.background?.length ?? 0;
-  if (background > 0) parts.push(`${background} running commands`);
+  if (background > 0) parts.push(`${background} with commands running`);
   return parts.join(', ');
 }

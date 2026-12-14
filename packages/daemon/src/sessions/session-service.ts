@@ -33,6 +33,9 @@ export interface SessionServiceOptions {
   readProcesses?: () => Promise<ProcessRow[]>;
 }
 
+/** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
+const PROCESSES_FRESH_MS = 2000;
+
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 const PROMPT_LIMIT_BYTES = 100 * 1024;
 
@@ -91,6 +94,8 @@ export class SessionService {
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
+  private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
+  private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
 
@@ -450,7 +455,9 @@ export class SessionService {
 
   /**
    * Whether a restart now cuts work off: a session in the middle of a turn, or an idle
-   * session whose agent still runs commands that it started, such as a background job.
+   * Claude Code session that still runs commands that it started, such as a background
+   * job. Other agents are not checked for commands: their helpers can run in process
+   * groups of their own.
    */
   async restartStatus(): Promise<RestartStatus> {
     const records = this.store.listSessions().filter((session) => !session.outside);
@@ -461,13 +468,12 @@ export class SessionService {
     const midTurn = live.filter(
       (session) => session.state === 'working' || session.state === 'needs_you',
     );
-    const idle = live.filter((session) => session.state === 'idle');
-    const shells = idle.flatMap((session) => {
-      const terminal = this.agentTerminal(session.id);
-      const pid = terminal ? this.host.pid(terminal.id) : null;
+    const shells = live.flatMap((session) => {
+      if (session.state !== 'idle' || !this.isClaudeCode(session.agent)) return [];
+      const pid = this.agentShellPid(session.id);
       return pid === null ? [] : [{ session, pid }];
     });
-    const rows = shells.length > 0 ? await this.readProcesses() : [];
+    const rows = shells.length > 0 ? await this.processes() : [];
     const background = shells
       .filter(({ pid }) => runsBackgroundCommands(rows, pid))
       .map(({ session }) => session);
@@ -478,6 +484,26 @@ export class SessionService {
       live,
       needsReopen: sessions.filter((session) => session.needsReopen),
     };
+  }
+  private isClaudeCode(agent: string): boolean {
+    const command = this.agentConfig(agent)?.command;
+    return command !== undefined && basename(command) === 'claude';
+  }
+
+  /** The processes of the machine, read at most once every PROCESSES_FRESH_MS for all callers. */
+  private processes(): Promise<ProcessRow[]> {
+    const now = Date.now();
+    if (this.processRead && now - this.processRead.at < PROCESSES_FRESH_MS)
+      return this.processRead.rows;
+    const rows = this.readProcesses().then((list) => {
+      if (list.length === 0 && !this.loggedUnreadableProcesses) {
+        this.loggedUnreadableProcesses = true;
+        process.stderr.write('cannot list processes, so commands of idle agents are not counted\n');
+      }
+      return list;
+    });
+    this.processRead = { at: now, rows };
+    return rows;
   }
 
   /**

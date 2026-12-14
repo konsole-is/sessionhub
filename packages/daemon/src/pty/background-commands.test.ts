@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { readProcesses, runsBackgroundCommands, type ProcessRow } from './background-commands.ts';
 
-const row = (pid: number, ppid: number, pgid: number, tpgid = 0): ProcessRow => ({
+const row = (pid: number, ppid: number, pgid: number, tpgid = 0, zombie = false): ProcessRow => ({
   pid,
   ppid,
   pgid,
   tpgid,
+  zombie,
 });
 
 describe('runsBackgroundCommands', () => {
@@ -26,51 +27,51 @@ describe('runsBackgroundCommands', () => {
     expect(runsBackgroundCommands([...agent, row(40, 21, 40)], 10)).toBe(true);
   });
 
-  it('ignores processes of other terminals', () => {
-    expect(runsBackgroundCommands([...agent, row(50, 1, 50), row(51, 50, 51)], 10)).toBe(false);
+  it('does not count a process of the shell outside the agent, such as a prompt worker', () => {
+    expect(runsBackgroundCommands([...agent, row(50, 10, 50), row(51, 50, 50)], 10)).toBe(false);
   });
 
-  it('is false when the shell is not in the list', () => {
+  it('does not count a command that ended and waits for its parent', () => {
+    expect(runsBackgroundCommands([...agent, row(60, 20, 60, 0, true)], 10)).toBe(false);
+  });
+
+  it('is false when the shell runs no job in the foreground, or is not in the list', () => {
+    const idleShell = [row(10, 1, 10, 10), row(70, 10, 70)];
+    expect(runsBackgroundCommands(idleShell, 10)).toBe(false);
     expect(runsBackgroundCommands(agent, 99)).toBe(false);
   });
 });
 
 describe('readProcesses', () => {
-  const started = (script: string) => {
-    const shell = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' });
-    return { shell, stop: () => process.kill(-shell.pid!, 'SIGKILL') };
+  /** Ends a process group, also one that ended already. */
+  const end = (group: number) => {
+    try {
+      process.kill(-group, 'SIGKILL');
+    } catch {
+      // It ended already.
+    }
   };
 
-  it.skipIf(process.platform === 'win32')(
-    'shows a command that runs in a new process group under a shell',
-    async () => {
-      const { shell, stop } = started('setsid sleep 30 & wait');
-      try {
-        await vi.waitFor(async () =>
-          expect(runsBackgroundCommands(await readProcesses(), shell.pid!)).toBe(true),
-        );
-      } finally {
-        stop();
-        // setsid moved the sleep out of the shell's group.
-        for (const row of await readProcesses())
-          if (row.ppid === shell.pid) process.kill(row.pid, 'SIGKILL');
-      }
-    },
-  );
-
-  it.skipIf(process.platform === 'win32')(
-    'does not count a command in the group of the shell',
-    async () => {
-      const { shell, stop } = started('sleep 30 & wait');
-      try {
-        await vi.waitFor(async () => {
-          const rows = await readProcesses();
-          expect(rows.some((row) => row.ppid === shell.pid)).toBe(true);
-          expect(runsBackgroundCommands(rows, shell.pid!)).toBe(false);
-        });
-      } finally {
-        stop();
-      }
-    },
-  );
+  it('lists the parent and the process group of each process', async () => {
+    // A parent that starts a sleep in a process group of its own, and waits.
+    const starter =
+      "require('node:child_process').spawn('sleep', ['30'], { detached: true, stdio: 'ignore' }); setInterval(() => {}, 1000);";
+    const shell = spawn(process.execPath, ['-e', starter], { detached: true, stdio: 'ignore' });
+    let sleep: ProcessRow | undefined;
+    try {
+      await vi.waitFor(
+        async () => {
+          sleep = (await readProcesses()).find((row) => row.ppid === shell.pid);
+          expect(sleep).toBeDefined();
+        },
+        { timeout: 10_000 },
+      );
+      expect(sleep!.pgid).toBe(sleep!.pid);
+      expect(sleep!.pgid).not.toBe(shell.pid);
+      expect(sleep!.zombie).toBe(false);
+    } finally {
+      if (sleep) end(sleep.pgid);
+      end(shell.pid!);
+    }
+  });
 });
