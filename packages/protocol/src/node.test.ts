@@ -46,7 +46,7 @@ describe('daemonEnv', () => {
     });
   });
 
-  it('drops CLAUDE_CONFIG_DIR too when the starting process runs inside Claude Code', () => {
+  it('keeps CLAUDE_CONFIG_DIR when the starting process runs inside Claude Code', () => {
     const env = daemonEnv({
       PATH: '/usr/bin',
       CLAUDECODE: '1',
@@ -54,7 +54,11 @@ describe('daemonEnv', () => {
       CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
     });
-    expect(env).toEqual({ PATH: '/usr/bin', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000' });
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
+    });
   });
 });
 
