@@ -9,6 +9,7 @@ import type {
   Terminal,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
+import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import type { Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
@@ -22,12 +23,6 @@ export interface SessionServiceOptions {
   notifier: Notifier;
   config: () => Config;
   env?: NodeJS.ProcessEnv;
-}
-
-/** Quotes a value for a POSIX shell. */
-export function shellQuote(value: string): string {
-  if (/^[\w@%+=:,./-]+$/.test(value)) return value;
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
