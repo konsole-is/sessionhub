@@ -165,7 +165,10 @@ describe('sessionhub daemon', () => {
   });
 
   it('reports a CLI command that cannot run, without waiting for the full timeout', () => {
-    const env = { ...isolatedEnv(), SESSIONHUB_CLI: '/nonexistent/sessionhub' };
+    const env: Record<string, string> = {
+      ...isolatedEnv(),
+      SESSIONHUB_CLI: '/nonexistent/sessionhub',
+    };
     const started = Date.now();
     const result = spawnSync(process.execPath, [bin, 'open', env.HOME!], {
       env,
