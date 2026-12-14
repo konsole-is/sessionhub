@@ -1,11 +1,19 @@
 import { useMemo, useState } from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
+import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
 import { DiffStat } from './DiffStat.tsx';
 import { fileKey } from './threads.ts';
 import styles from './Changes.module.css';
+
+const prStateLabel: Record<NonNullable<Workspace['pullRequest']>['state'], string> = {
+  open: 'open',
+  draft: 'draft',
+  merged: 'merged',
+  closed: 'closed',
+};
 
 export interface FileRef {
   root: string;
@@ -145,9 +153,28 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
       {workspaces.map((workspace) => (
         <section key={workspace.root}>
           {workspaces.length > 1 && <h3 className={styles.navWorkspace}>{workspace.name}</h3>}
-          {workspace.baseRef && (
-            <p className={styles.navBase} title={workspace.base ?? undefined}>
-              against {workspace.baseRef.replace(/^origin\//, '')}
+          {(workspace.baseRef || workspace.pullRequest) && (
+            <p className={styles.navBase}>
+              {workspace.baseRef && (
+                <span title={workspace.base ?? undefined}>
+                  against {workspace.baseRef.replace(/^origin\//, '')}
+                </span>
+              )}
+              {workspace.pullRequest && (
+                <>
+                  {workspace.baseRef && ' · '}
+                  <a
+                    href={workspace.pullRequest.url}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void bridge().openUrl(workspace.pullRequest!.url);
+                    }}
+                  >
+                    #{workspace.pullRequest.number}
+                  </a>{' '}
+                  {prStateLabel[workspace.pullRequest.state]}
+                </>
+              )}
             </p>
           )}
           {workspace.changes.length === 0 ? (

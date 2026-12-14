@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Change, ChangeFile, Workspace } from '@sessionhub/protocol';
 import { diffFile, thread, workspace as testWorkspace } from '../../test/changes.ts';
+import { installBridge } from '../../test/bridge.ts';
 import { FileNav } from './FileNav.tsx';
 
 const file = (path: string): ChangeFile => ({
@@ -86,5 +87,24 @@ describe('FileNav', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /retry\.go/ })).toHaveTextContent('retry.go2+3 -1');
+  });
+
+  it('links the pull request of a folder, with its state', async () => {
+    installBridge({});
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    const url = 'https://github.com/test/widgets-api/pull/7';
+    render(
+      <FileNav
+        workspaces={[{ ...workspace([]), pullRequest: { number: 7, url, state: 'merged' } }]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/against feat\/a/).closest('p')).toHaveTextContent(
+      'against feat/a · #7 merged',
+    );
+    await userEvent.setup().click(screen.getByRole('link', { name: '#7' }));
+    expect(openUrl).toHaveBeenCalledWith(url);
   });
 });

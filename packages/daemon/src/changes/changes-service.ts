@@ -6,6 +6,7 @@ import type {
   ChangesView,
   DiffFile,
   FileRole,
+  PullRequestStatus,
   TestLink,
   Workspace,
 } from '@sessionhub/protocol';
@@ -80,6 +81,16 @@ function mtime(path: string): number | null {
   }
 }
 
+/**
+ * Whether the work in a folder is finished: its pull request is merged or closed, or every
+ * changed file is already on the base branch.
+ */
+export function finished(workspace: Workspace): boolean {
+  const state = workspace.pullRequest?.state;
+  if (state === 'merged' || state === 'closed') return true;
+  return workspace.isGit && workspace.changes.every((change) => change.kind === 'landed');
+}
+
 /** The branch that a pull request merges into, and its GitHub repository, such as "acme/widgets". */
 export interface PullRequestBase {
   branch: string;
@@ -87,34 +98,46 @@ export interface PullRequestBase {
 }
 
 /**
- * The branch that the session's pull request for this folder merges into: the pull request
- * of the session whose branch is the branch of the folder, an open one before a merged one.
- * Null when the session has no such pull request, or GitHub polling is off.
+ * The session's pull request for this folder: the one whose branch is the branch of the
+ * folder, in the GitHub repository of the folder, an open one before a merged one. Null
+ * when the session has no such pull request, or GitHub polling is off.
  */
+export async function folderPullRequest(
+  store: Store,
+  sessionId: string,
+  root: string,
+): Promise<{ url: string; number: number; slug: string; pr: PullRequestStatus } | null> {
+  const branch = await currentBranch(root);
+  if (!branch) return null;
+  const slug = githubSlug(await remoteUrl(root));
+  if (!slug) return null;
+  const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
+  const matches = store
+    .trackedPullRequests()
+    .flatMap((tracked) => {
+      const ref = parsePullRequestUrl(tracked.url);
+      const pr = tracked.pr;
+      return tracked.sessionId === sessionId &&
+        pr?.headRefName === branch &&
+        ref &&
+        `${ref.owner}/${ref.repo}`.toLowerCase() === slug
+        ? [{ id: tracked.id, url: tracked.url, number: ref.number, slug, pr }]
+        : [];
+    })
+    .sort((a, b) => rank(a.pr.state) - rank(b.pr.state) || b.id - a.id);
+  const match = matches[0];
+  return match ? { url: match.url, number: match.number, slug, pr: match.pr } : null;
+}
+
+/** The branch that the session's pull request for this folder merges into (folderPullRequest). */
 export async function pullRequestBase(
   store: Store,
   sessionId: string,
   root: string,
 ): Promise<PullRequestBase | null> {
-  const branch = await currentBranch(root);
-  if (!branch) return null;
-  const slug = githubSlug(await remoteUrl(root));
-  const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
-  const matches = store
-    .trackedPullRequests()
-    .filter((tracked) => {
-      const ref = parsePullRequestUrl(tracked.url);
-      return (
-        tracked.sessionId === sessionId &&
-        tracked.pr?.headRefName === branch &&
-        tracked.pr.baseRefName &&
-        ref &&
-        `${ref.owner}/${ref.repo}`.toLowerCase() === slug
-      );
-    })
-    .sort((a, b) => rank(a.pr!.state) - rank(b.pr!.state) || b.id - a.id);
-  const base = matches[0]?.pr?.baseRefName;
-  return base && slug ? { branch: base, slug } : null;
+  const found = await folderPullRequest(store, sessionId, root);
+  const base = found?.pr.baseRefName;
+  return found && base ? { branch: base, slug: found.slug } : null;
 }
 
 /**
@@ -241,6 +264,8 @@ export class ChangesService {
   async view(session: SessionRecord): Promise<ChangesView> {
     const workspaces: Workspace[] = [];
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
+    // Folders whose work is finished go last, so the open work stays at the top.
+    workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
       this.store.threadsOf(owner.id),
     );
@@ -298,9 +323,11 @@ export class ChangesService {
         coverageStale: false,
       };
     }
+    const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
+    const prBase = found?.pr.baseRefName;
     const { base, files } = await this.workspaceDiff(
       ref.root,
-      await pullRequestBase(this.store, ref.sessionId, ref.root),
+      found && prBase ? { branch: prBase, slug: found.slug } : null,
     );
     const landed = base.tip
       ? await filesOnRef(ref.root, base.tip, files, base.mirror).catch(() => new Set<string>())
@@ -411,6 +438,7 @@ export class ChangesService {
       changes,
       coverageAt: coverage?.at ?? null,
       coverageStale: coverageIsStale(ref.root, coverage),
+      pullRequest: found && { number: found.number, url: found.url, state: found.pr.state },
     };
   }
 }

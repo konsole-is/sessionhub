@@ -3,10 +3,15 @@ import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  type ChangeKind,
+  type PullRequestStatus,
+  type Workspace,
+} from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { GithubService } from '../github/github-service.ts';
-import { ChangesService } from './changes-service.ts';
+import { ChangesService, finished } from './changes-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
 
@@ -48,6 +53,71 @@ const titles = (workspace: Awaited<ReturnType<ReturnType<typeof setup>['view']>>
     change.title,
     change.files.map((file) => file.path),
   ]);
+
+describe('the pull request of a folder', () => {
+  it('names the pull request of the branch, with its number and state', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/b');
+    commit('b.txt', 'b\n');
+    store.setPullRequest(pr, '#2 · B', status({ state: 'merged' }));
+    expect((await view()).pullRequest).toEqual({ number: 2, url: PR_URL, state: 'merged' });
+  });
+
+  it('names none for a branch without a pull request', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/c');
+    commit('c.txt', 'c\n');
+    store.setPullRequest(pr, '#2 · B', status({}));
+    expect((await view()).pullRequest).toBeNull();
+  });
+});
+
+describe('finished', () => {
+  const folder = (patch: Partial<Workspace>): Workspace => ({
+    sessionId: 's',
+    root: '/home/test/widgets-api',
+    name: 'widgets-api',
+    isGit: true,
+    base: null,
+    baseRef: 'origin/main',
+    diff: [],
+    changes: [],
+    coverageAt: null,
+    coverageStale: false,
+    ...patch,
+  });
+  const change = (kind: ChangeKind) => ({
+    id: kind,
+    title: kind,
+    summary: '',
+    kind,
+    tooBig: false,
+    files: [],
+  });
+
+  it('finishes a folder whose pull request is merged or closed', () => {
+    const open = { number: 2, url: PR_URL };
+    expect(
+      finished(
+        folder({ changes: [change('explained')], pullRequest: { ...open, state: 'merged' } }),
+      ),
+    ).toBe(true);
+    expect(
+      finished(
+        folder({ changes: [change('explained')], pullRequest: { ...open, state: 'closed' } }),
+      ),
+    ).toBe(true);
+    expect(
+      finished(folder({ changes: [change('explained')], pullRequest: { ...open, state: 'open' } })),
+    ).toBe(false);
+  });
+
+  it('finishes a folder whose changes are all on the base branch already, or that has none', () => {
+    expect(finished(folder({ changes: [change('landed')] }))).toBe(true);
+    expect(finished(folder({ changes: [] }))).toBe(true);
+    expect(finished(folder({ changes: [change('explained'), change('landed')] }))).toBe(false);
+  });
+});
 
 describe('the base of the Changes view', () => {
   it('shows only the work of a stacked pull request, against the branch it merges into', async () => {

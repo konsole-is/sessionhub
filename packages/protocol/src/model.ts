@@ -212,6 +212,11 @@ export interface Workspace {
   coverageAt: number | null;
   /** True when the newest coverage report is older than a change to a file it covers. */
   coverageStale: boolean;
+  /**
+   * The pull request of the session for the branch of this folder. Null when there is
+   * none or GitHub polling is off; missing from an older daemon.
+   */
+  pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
 }
 
 export interface ChangesView {
