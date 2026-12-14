@@ -19,13 +19,29 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
-  /** A live terminal runs its agent. */
+  /** Terminals whose agent exited since the last read of the foreground jobs. */
+  readonly exited = new Set<string>();
+  private readonly bare = new Set<string>();
+
+  /** True when the process groups cannot be read. */
+  unreadable = false;
+
+  /** A live terminal runs its agent until a read after its agent exited. */
   runsJob(id: string): boolean | null {
-    return this.alive.has(id) ? true : null;
+    if (this.unreadable) return null;
+    return this.alive.has(id) ? !this.bare.has(id) : null;
   }
 
-  foreground(): string | null {
-    return null;
+  screenTail(): string {
+    return 'Do you want to proceed?\n❯ 1. Yes\n  2. No';
+  }
+
+  async refreshForeground(): Promise<void> {
+    for (const id of this.exited) this.bare.add(id);
+  }
+
+  foreground(id: string): string | null {
+    return this.alive.has(id) ? 'claude' : null;
   }
 
   kill(id: string): void {
@@ -125,7 +141,45 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   };
 }
 
+describe('SessionService with the foreground jobs of agent terminals', () => {
+  it('reads the foreground jobs again before it answers a permission prompt', async () => {
+    const { store, reopen, host, sessionService } = setup([{ id: 'A' }], []);
+    reopen('A');
+    store.updateSession('A', { attention: 'Wants to run ls', attentionKind: 'permission' });
+    host.exited.add('term-A');
+    expect(await sessionService.answerPermission('A', true)).toBe(false);
+    expect(host.written).toEqual([]);
+  });
+
+  it('counts the agent as not running for typed text when the groups cannot be read', () => {
+    const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      reopen('A');
+      host.unreadable = true;
+      expect(sessionService.agentRunning('A')).toBe(false);
+      expect(stderr).not.toHaveBeenCalled();
+      expect(sessionService.sendToAgent('A', 'Fix it')).toBe(false);
+      expect(sessionService.sendToAgent('A', 'Fix it')).toBe(false);
+      expect(host.written).toEqual([]);
+      expect(sessionService.agentProcessRunning('A')).toBe(true);
+      expect(stderr).toHaveBeenCalledTimes(1);
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+});
+
 describe('ThreadService.reply on a GitHub review thread', () => {
+  it('reads the foreground jobs again before it types, so a shell whose agent exited gets nothing', async () => {
+    const { threads, copyOf, reopen, host, sessionService } = setup([{ id: 'A' }], ['A']);
+    reopen('A');
+    host.exited.add('term-A');
+    expect(sessionService.agentRunning('A')).toBe(true);
+    await expect(threads.reply(copyOf['A']!, 'Fix it', 'A')).rejects.toThrow(/no running session/);
+    expect(host.written).toEqual([]);
+  });
+
   it('sends a reply from the view of a parent to the only reopened child after a restart', async () => {
     const { threads, copyOf, reopen, view, authorsIn, host } = setup(
       [{ id: 'A' }, { id: 'B', parentId: 'A' }],
@@ -133,7 +187,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     );
     reopen('B');
     const [thread] = await view('A');
-    threads.reply(thread!.id, 'Fix it', 'A');
+    await threads.reply(thread!.id, 'Fix it', 'A');
     expect(authorsIn('B')).toEqual(['github', 'you']);
     expect(authorsIn('A')).toEqual(['github']);
     expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
@@ -149,43 +203,43 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     const [thread] = await view('A');
     stop('B');
     reopen('C');
-    threads.reply(thread!.id, 'Fix it', 'A');
+    await threads.reply(thread!.id, 'Fix it', 'A');
     expect(authorsIn('C')).toEqual(['github', 'you']);
     expect(authorsIn('B')).toEqual(['github']);
   });
 
-  it('does not send a reply to a running session outside the view', () => {
+  it('does not send a reply to a running session outside the view', async () => {
     const { threads, copyOf, reopen, authorsIn } = setup(
       [{ id: 'A' }, { id: 'B', parentId: 'A' }, { id: 'X' }],
       ['A', 'B', 'X'],
     );
     reopen('X');
-    expect(() => threads.reply(copyOf['X']!, 'Fix it', 'A')).toThrow(
+    await expect(threads.reply(copyOf['X']!, 'Fix it', 'A')).rejects.toThrow(
       `comment ${copyOf['X']} is not in this view`,
     );
-    expect(() => threads.reply(copyOf['A']!, 'Fix it', 'A')).toThrow(/no running session/);
+    await expect(threads.reply(copyOf['A']!, 'Fix it', 'A')).rejects.toThrow(/no running session/);
     expect(authorsIn('X')).toEqual(['github']);
   });
 
-  it('takes the session of the thread as the viewer when the request names none', () => {
+  it('takes the session of the thread as the viewer when the request names none', async () => {
     const { threads, copyOf, reopen, authorsIn } = setup(
       [{ id: 'A' }, { id: 'B', parentId: 'A' }],
       ['A', 'B'],
     );
     reopen('A');
     reopen('B');
-    threads.reply(copyOf['B']!, 'Fix it');
+    await threads.reply(copyOf['B']!, 'Fix it');
     expect(authorsIn('B')).toEqual(['github', 'you']);
     expect(authorsIn('A')).toEqual(['github']);
   });
 
-  it('refuses a viewer that is no session', () => {
+  it('refuses a viewer that is no session', async () => {
     const { threads, copyOf, reopen } = setup([{ id: 'A' }], ['A']);
     reopen('A');
-    expect(() => threads.reply(copyOf['A']!, 'Fix it', 'nope')).toThrow(
+    await expect(threads.reply(copyOf['A']!, 'Fix it', 'nope')).rejects.toThrow(
       expect.objectContaining({ code: 'not_found' }),
     );
-    expect(() => threads.reply(copyOf['A']!, 'Fix it', 7 as unknown as string)).toThrow(
+    await expect(threads.reply(copyOf['A']!, 'Fix it', 7 as unknown as string)).rejects.toThrow(
       expect.objectContaining({ code: 'not_found' }),
     );
   });
@@ -197,7 +251,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     );
     for (const id of ['A', 'B']) store.updateThread(copyOf[id]!, { resolved: true });
     reopen('B');
-    threads.reply(copyOf['A']!, 'Look again', 'A');
+    await threads.reply(copyOf['A']!, 'Look again', 'A');
     for (const id of ['A', 'B']) expect(store.getThread(copyOf[id]!)!.resolved).toBe(false);
     expect((await view('A')).map((thread) => thread.resolved)).toEqual([false]);
   });
@@ -222,7 +276,7 @@ describe('ChangesService.view of a GitHub review thread', () => {
       ['A', 'B'],
     );
     reopen('A');
-    threads.reply(copyOf['A']!, 'Fix it', 'A');
+    await threads.reply(copyOf['A']!, 'Fix it', 'A');
     expect((await view('A')).map((thread) => [thread.id, thread.firstReply])).toEqual([
       [copyOf['A'], false],
     ]);

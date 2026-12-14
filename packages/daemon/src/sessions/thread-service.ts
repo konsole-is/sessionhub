@@ -54,7 +54,8 @@ export class ThreadService {
    * viewerId, the session of the thread is the viewer. The thread must be in the session
    * with the id viewerId or in one of its descendants.
    */
-  reply(threadId: number, body: string, viewerId?: string): Thread {
+  async reply(threadId: number, body: string, viewerId?: string): Promise<Thread> {
+    await this.sessions.refreshAgents();
     return this.store.transaction(() =>
       this.addAndSend(this.replyTarget(threadId, viewerId), body),
     );

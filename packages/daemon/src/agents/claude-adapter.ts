@@ -37,11 +37,40 @@ export interface ClaudeAdapterOptions {
   savedCopiesDir: string;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
-  /** SessionService.inAgentForeground. */
-  inAgentForeground: (sessionId: string, ancestors: number[]) => boolean | null;
+  /** SessionService.agentShellPid. */
+  agentShellPid: (sessionId: string) => number | null;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
+
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish']);
+
+/** A Claude process that ran a hook, and its place in the ancestors of the hook. */
+interface HookClaude {
+  pid: number;
+  index: number;
+}
+
+/**
+ * The Claude that ran the hook. Null for an event without the names of its ancestors, or
+ * with a count of names that differs from the count of ancestors.
+ */
+function hookClaude(event: HookEventParams): HookClaude | null {
+  const names = event.ancestorNames;
+  if (!names || names.length !== event.ancestors.length) return null;
+  const index = SHELLS.has(names[0]!.replace(/^-/, '')) ? 1 : 0;
+  const pid = event.ancestors[index];
+  return pid === undefined ? null : { pid, index };
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
 
 /** The thread id in a prompt that sessionhub typed for a comment. */
 function commentIdOf(prompt: string): number | null {
@@ -163,10 +192,12 @@ export class ClaudeAdapter {
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
   private readonly agentProcessRunning: (sessionId: string) => boolean;
-  private readonly inAgentForeground: (sessionId: string, ancestors: number[]) => boolean | null;
-  private readonly newestHookAt = new Map<string, number>();
+  private readonly agentShellPid: (sessionId: string) => number | null;
+  private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
   private readonly pendingTools = new Map<string, string>();
+  /** The Claude of the agent terminal of each session. */
+  private readonly agentClaudes = new Map<string, HookClaude>();
   /**
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
@@ -178,11 +209,14 @@ export class ClaudeAdapter {
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
     this.agentProcessRunning = options.agentProcessRunning;
-    this.inAgentForeground = options.inAgentForeground;
+    this.agentShellPid = options.agentShellPid;
   }
 
-  /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
-  handle(event: HookEventParams): void {
+  /**
+   * Applies one hook event. Ignores an event whose payload does not have the expected
+   * types. `spooled` is true for an event read from the spool.
+   */
+  handle(event: HookEventParams, spooled = false): void {
     const parsed = payloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const payload = parsed.data;
@@ -190,14 +224,19 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return;
-    if (!session.outside && !this.fromRecordedAgent(session, event, payload)) return;
-    // The spool can hold events older than ones that came over the socket.
-    this.stale = event.at < (this.newestHookAt.get(session.id) ?? -Infinity);
-    if (!this.stale) this.newestHookAt.set(session.id, event.at);
+    // The spool can hold events older than ones that came over the socket. A clock that
+    // steps back must drop no live event.
+    const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
+    this.stale = spooled && event.at < newest;
+    if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
+    if (!session.outside && !this.fromRecordedAgent(session, event, payload, spooled)) return;
+    if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
-    if (payload.session_id) patch.agentSessionId = payload.session_id;
-    if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
-    if (event.configDir) patch.configDir = event.configDir;
+    if (!this.stale) {
+      if (payload.session_id) patch.agentSessionId = payload.session_id;
+      if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
+      if (event.configDir) patch.configDir = event.configDir;
+    }
     if (event.ancestors.length)
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
@@ -288,14 +327,45 @@ export class ClaudeAdapter {
     session: SessionRecord,
     event: HookEventParams,
     payload: Payload,
+    spooled: boolean,
   ): boolean {
-    if (!session.agentSessionId || !payload.session_id || session.state === 'starting') return true;
-    if (payload.session_id === session.agentSessionId) return true;
-    if (event.event !== 'SessionStart') return false;
-    // Only the agent terminal names the session.
-    if (session.state === 'ended') return true;
-    if (!['clear', 'resume'].includes(payload.source ?? '')) return false;
-    return this.inAgentForeground(session.id, event.ancestors) !== false;
+    const own = hookClaude(event);
+    const recorded = this.agentClaudes.get(session.id);
+    const record = () => {
+      if (own) this.agentClaudes.set(session.id, own);
+    };
+    if (!session.agentSessionId || !payload.session_id || session.state === 'starting') {
+      if (!this.stale && (session.state === 'starting' || !recorded)) record();
+      return true;
+    }
+    if (payload.session_id === session.agentSessionId) {
+      if (!this.stale && !recorded) record();
+      return true;
+    }
+    if (this.stale || event.event !== 'SessionStart') return false;
+    const ended = session.state === 'ended';
+    if (!ended && !['clear', 'resume'].includes(payload.source ?? '')) return false;
+    // A Claude that the agent started has the recorded Claude farther up its chain.
+    if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
+    if (!ended || spooled || !own || (recorded && isAlive(recorded.pid))) return false;
+    if (!this.startedInAgentTerminal(session.id, event, own)) return false;
+    record();
+    return true;
+  }
+
+  /** Compares with the shell that runs now, so it suits only an event that came over the socket. */
+  private startedInAgentTerminal(
+    sessionId: string,
+    event: HookEventParams,
+    own: HookClaude,
+  ): boolean {
+    const shell = this.agentShellPid(sessionId);
+    const names = event.ancestorNames!;
+    for (let index = own.index + 1; index < event.ancestors.length; index++) {
+      if (event.ancestors[index] === shell) return true;
+      if (names[index] === names[own.index]) return false;
+    }
+    return false;
   }
 
   private resolveSession(event: HookEventParams, payload: Payload): SessionRecord | null {

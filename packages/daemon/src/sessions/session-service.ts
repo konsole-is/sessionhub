@@ -12,7 +12,6 @@ import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import { changesChanged, type Notifier } from '../notifier.ts';
-import { processGroupOf } from '../pty/process-group.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -76,6 +75,7 @@ export function publicSession(record: SessionRecord): Session {
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
+  private loggedUnreadableGroups = false;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -339,13 +339,32 @@ export class SessionService {
 
   /**
    * True when the session is known and not ended or archived, and the shell of its agent
-   * terminal runs a job in the foreground, so that typed text reaches that job. When the
-   * process groups cannot be read, a job whose program has the shell's name counts as none.
+   * terminal runs a job in the foreground, so that typed text reaches that job. False when
+   * the process groups cannot be read. Off Linux the answer can be old; await refreshAgents
+   * first for a fresh one.
    */
   agentRunning(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     if (!session || session.state === 'ended' || session.state === 'archived') return false;
-    return this.agentProcessRunning(sessionId);
+    const terminal = this.agentTerminal(sessionId);
+    if (!terminal || !this.host.isAlive(terminal.id)) return false;
+    return this.host.runsJob(terminal.id) === true;
+  }
+
+  /** Logs once that typed text was refused because the process groups cannot be read. */
+  private noteUnreadableGroups(sessionId: string): void {
+    const terminal = this.agentTerminal(sessionId);
+    if (this.loggedUnreadableGroups || !terminal || this.host.runsJob(terminal.id) !== null) return;
+    if (!this.host.isAlive(terminal.id)) return;
+    this.loggedUnreadableGroups = true;
+    process.stderr.write(
+      'cannot read the foreground process group of an agent terminal, so comments and answers to its prompts are refused\n',
+    );
+  }
+
+  /** Resolves once agentRunning answers from a fresh read. */
+  refreshAgents(): Promise<void> {
+    return this.host.refreshForeground();
   }
 
   /**
@@ -365,22 +384,21 @@ export class SessionService {
     );
   }
 
-  /**
-   * True when the parent or grandparent of the hook process is in the foreground process
-   * group of the agent terminal. `ancestors` must list process ids nearest first, starting
-   * at the parent of the hook process. Null when the session has no running agent terminal
-   * or its foreground process group cannot be read.
-   */
-  inAgentForeground(sessionId: string, ancestors: number[]): boolean | null {
+  /** The pid of the shell of the agent terminal, or null when it does not run. */
+  agentShellPid(sessionId: string): number | null {
     const terminal = this.agentTerminal(sessionId);
-    const group = terminal ? this.host.foregroundGroup(terminal.id) : null;
-    if (group === null) return null;
-    return ancestors.slice(0, 2).some((pid) => processGroupOf(pid) === group);
+    return terminal ? this.host.pid(terminal.id) : null;
   }
 
-  /** Types a message into the agent's input box. Returns false when the agent does not run. */
+  /**
+   * Types a message into the agent's input box. Returns false when the agent does not run.
+   * Await refreshAgents first, so that no text reaches a shell whose agent just exited.
+   */
   sendToAgent(sessionId: string, text: string): boolean {
-    if (!this.agentRunning(sessionId)) return false;
+    if (!this.agentRunning(sessionId)) {
+      this.noteUnreadableGroups(sessionId);
+      return false;
+    }
     this.host.write(this.agentTerminal(sessionId)!.id, toSubmittedInput(text));
     return true;
   }
@@ -392,9 +410,14 @@ export class SessionService {
    * session, returns false when it typed nothing. The session counts as working after
    * Allow and as idle after Deny, and a second answer is refused.
    */
-  answerPermission(sessionId: string, allow: boolean): boolean {
+  async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
+    await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission' || !this.agentRunning(sessionId)) return false;
+    if (session.attentionKind !== 'permission') return false;
+    if (!this.agentRunning(sessionId)) {
+      this.noteUnreadableGroups(sessionId);
+      return false;
+    }
     const terminal = this.agentTerminal(sessionId)!;
     const screen = this.host.screenTail(terminal.id, 25);
     if (!/Do you want to|Would you like to/i.test(screen)) return false;

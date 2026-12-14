@@ -93,6 +93,19 @@ describe('daemon over its socket', () => {
     ...patch,
   });
 
+  /**
+   * The ancestors of a hook that the agent of the session ran through `sh`: the agent is
+   * the child of the shell of the agent terminal.
+   */
+  const agentChain = (sessionId: string) => {
+    const shell = daemon.sessions.agentShellPid(sessionId)!;
+    const agent = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' })
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/).map(Number))
+      .find(([, parent]) => parent === shell)![0]!;
+    return { ancestors: [900, agent, shell], ancestorNames: ['sh', 'node', 'bash'] };
+  };
+
   /** Starts a session and waits until its agent runs. */
   const startSession = async () => {
     const session = await client.request('sessions.create', { cwd: repo });
@@ -751,20 +764,38 @@ describe('daemon over its socket', () => {
     await waitFor(() => !daemon.sessions.agentRunning(session.id));
   });
 
-  it('tells whether a hook comes from the foreground job of the agent terminal', async () => {
-    const { session, terminal } = await startSession();
-    const agentPid = daemon.host.foregroundGroup(terminal.id)!;
-    expect(daemon.sessions.inAgentForeground(session.id, [agentPid, 1])).toBe(true);
-    // The test runner stands for a Claude that the agent started in a group of its own:
-    // the agent is then a farther ancestor of the hook.
-    expect(
-      daemon.sessions.inAgentForeground(session.id, [process.pid, process.ppid, agentPid]),
-    ).toBe(false);
+  it('takes the new id of a clear from the spool while it runs', async () => {
+    await restartDaemon(() => {}, { spoolDrainMs: 100 });
+    const { session } = await startSession();
+    const agent = { sessionEnv: session.id, ...agentChain(session.id) };
+    await client.request(
+      'hooks.event',
+      hookEvent('SessionStart', { session_id: 'claude-1' }, agent),
+    );
+    const clear = hookEvent('SessionStart', { session_id: 'claude-2', source: 'clear' }, agent);
+    writeFileSync(paths.spool, JSON.stringify(clear) + '\n');
+    await waitFor(() => daemon.sessions.get(session.id).agentSessionId === 'claude-2');
+  });
+
+  it('applies no spooled event older than one that came over the socket', async () => {
+    await restartDaemon(() => {}, { spoolDrainMs: 100 });
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id };
+    const at = Date.now();
+    await client.request(
+      'hooks.event',
+      hookEvent('Stop', { session_id: 'claude-1' }, { ...env, at }),
+    );
+    const end = hookEvent('SessionEnd', { session_id: 'claude-1' }, { ...env, at: at - 1000 });
+    const prompt = hookEvent('UserPromptSubmit', { session_id: 'claude-1', prompt: 'Fix it' }, env);
+    writeFileSync(paths.spool, JSON.stringify(end) + '\n' + JSON.stringify(prompt) + '\n');
+    await waitFor(() => daemon.sessions.get(session.id).state === 'working');
+    expect(daemon.store.activityOf([session.id]).map((entry) => entry.text)).not.toContain('Ended');
   });
 
   it('brings an ended session back, and keeps its agent on a reopen, when Claude runs again', async () => {
     const { session, terminal } = await startSession();
-    const env = { sessionEnv: session.id };
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
     await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'claude-1' }, env));
     await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-1' }, env));
     expect(daemon.sessions.get(session.id).state).toBe('ended');

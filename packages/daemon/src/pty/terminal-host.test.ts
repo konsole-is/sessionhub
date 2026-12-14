@@ -64,4 +64,48 @@ describe('TerminalHost', () => {
     expect(starts).toEqual([0, 2]);
     expect(host.snapshot('shell-2')).toEqual({ buffer: 'abcde', end: 5 });
   });
+
+  it('answers from the last batched read of the foreground groups, as on macOS', async () => {
+    const groups = new Map<number, number>();
+    const reads: number[][] = [];
+    const host = new TerminalHost({
+      readForegroundGroups: async (pids) => {
+        reads.push(pids);
+        return new Map(groups);
+      },
+    });
+    const options = { shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    host.spawn({ ...options, id: 'agent-1' });
+    host.spawn({ ...options, id: 'agent-2' });
+    const [first, second] = [host.pid('agent-1')!, host.pid('agent-2')!];
+    expect(host.runsJob('agent-1')).toBeNull();
+    groups.set(first, first).set(second, second + 100);
+    await host.refreshForeground();
+    expect(reads.at(-1)).toEqual([first, second]);
+    expect([host.runsJob('agent-1'), host.runsJob('agent-2')]).toEqual([false, true]);
+    // The agent exits, but the cache still says it runs until the next read.
+    groups.set(second, second);
+    expect(host.runsJob('agent-2')).toBe(true);
+    await host.refreshForeground();
+    expect(host.runsJob('agent-2')).toBe(false);
+    groups.clear();
+    await host.refreshForeground();
+    expect(host.runsJob('agent-1')).toBeNull();
+  });
+
+  it('keeps the newer read when an older read ends later', async () => {
+    const pending: Array<(groups: Map<number, number>) => void> = [];
+    const host = new TerminalHost({
+      readForegroundGroups: () => new Promise((resolve) => pending.push(resolve)),
+    });
+    host.spawn({ id: 'agent-1', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const pid = host.pid('agent-1')!;
+    const older = host.refreshForeground();
+    const newer = host.refreshForeground();
+    pending[1]!(new Map([[pid, pid]]));
+    await newer;
+    pending[0]!(new Map([[pid, pid + 1]]));
+    await older;
+    expect(host.runsJob('agent-1')).toBe(false);
+  });
 });

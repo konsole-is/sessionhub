@@ -1,36 +1,35 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-/**
- * Fields of /proc/<pid>/stat after the command name. Index 2 is the process group, index 5
- * the foreground process group of its terminal (fields 5 and 8 in proc_pid_stat(5)).
- */
-function procStat(pid: number): string[] {
-  const text = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  return text.slice(text.lastIndexOf(')') + 2).split(' ');
-}
+/** Reads the foreground process group of the terminal of each process in `pids`. */
+export type ForegroundGroupReader = (pids: number[]) => Promise<Map<number, number>>;
 
-function psField(pid: number, field: 'pgid' | 'tpgid'): number {
-  return Number(
-    execFileSync('ps', ['-o', `${field}=`, '-p', String(pid)], { encoding: 'utf8', timeout: 1000 }),
-  );
-}
-
-function read(pid: number, index: number, field: 'pgid' | 'tpgid'): number | null {
+/** The foreground process group of the terminal of a process, or null when it cannot be read. Linux only. */
+export function foregroundGroupFromProc(pid: number): number | null {
   try {
-    const value = process.platform === 'linux' ? Number(procStat(pid)[index]) : psField(pid, field);
+    const text = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // tpgid is field 8 in proc_pid_stat(5). The command name is field 2, in parentheses.
+    const value = Number(text.slice(text.lastIndexOf(')') + 2).split(' ')[5]);
     return Number.isInteger(value) && value > 0 ? value : null;
   } catch {
     return null;
   }
 }
 
-/** The process group of a process, or null when it cannot be read. */
-export function processGroupOf(pid: number): number | null {
-  return read(pid, 2, 'pgid');
-}
-
-/** The foreground process group of the terminal of a process, or null when it cannot be read. */
-export function foregroundGroupOf(pid: number): number | null {
-  return read(pid, 5, 'tpgid');
-}
+/** One `ps` call for all of `pids`. A process that `ps` does not list is left out. */
+export const foregroundGroupsFromPs: ForegroundGroupReader = (pids) =>
+  new Promise((resolve) => {
+    execFile(
+      'ps',
+      ['-o', 'pid=,tpgid=', '-p', pids.join(',')],
+      { timeout: 1000, killSignal: 'SIGKILL' },
+      (_error, stdout) => {
+        const groups = new Map<number, number>();
+        for (const line of String(stdout ?? '').split('\n')) {
+          const [pid, group] = line.trim().split(/\s+/).map(Number);
+          if (pid && group && group > 0) groups.set(pid, group);
+        }
+        resolve(groups);
+      },
+    );
+  });

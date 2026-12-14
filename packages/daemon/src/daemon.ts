@@ -111,7 +111,7 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
-      inAgentForeground: (id, ancestors) => this.sessions.inAgentForeground(id, ancestors),
+      agentShellPid: (id) => this.sessions.agentShellPid(id),
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());
@@ -186,13 +186,13 @@ export class Daemon {
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
   private drainSpool(): void {
     try {
-      drainSpool(this.paths.spool, (event) => this.handleHook(event));
+      drainSpool(this.paths.spool, (event) => this.handleHook(event, true));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
     }
   }
 
-  private handleHook(params: unknown): null {
+  private handleHook(params: unknown, spooled = false): null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -207,7 +207,7 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    this.claude.handle(event);
+    this.claude.handle(event, spooled);
     return null;
   }
 
