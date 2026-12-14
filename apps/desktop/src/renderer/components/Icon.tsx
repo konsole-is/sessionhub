@@ -27,6 +27,25 @@ const paths = {
   comment: <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />,
   send: <path d="M4 3l9 5-9 5z" fill="currentColor" />,
   plus: <path d="M8 3v10M3 8h10" />,
+  minimize: <path d="M4 8h8" />,
+  maximize: <rect x="4" y="4" width="8" height="8" rx="1" />,
+  restore: (
+    <>
+      <rect x="3.5" y="5.5" width="7" height="7" rx="1" />
+      <path d="M6 5.5V4.5a1 1 0 0 1 1-1h4.5a1 1 0 0 1 1 1V9a1 1 0 0 1-1 1h-1" />
+    </>
+  ),
+  expand: <path d="M9.5 3H13v3.5M6.5 13H3V9.5M13 3L9 7M3 13l4-4" />,
+  grip: (
+    <g fill="currentColor" stroke="none">
+      <circle cx="6" cy="4" r="1.2" />
+      <circle cx="10" cy="4" r="1.2" />
+      <circle cx="6" cy="8" r="1.2" />
+      <circle cx="10" cy="8" r="1.2" />
+      <circle cx="6" cy="12" r="1.2" />
+      <circle cx="10" cy="12" r="1.2" />
+    </g>
+  ),
 } as const;
 
 export type IconName = keyof typeof paths;

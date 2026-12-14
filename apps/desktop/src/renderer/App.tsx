@@ -7,6 +7,7 @@ import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
 import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
+import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
@@ -95,6 +96,7 @@ export function App() {
 
   return (
     <div className={styles.app}>
+      <TitleBar />
       {connection.state !== 'connected' && (
         <div className={styles.connection} role="status">
           {connection.state === 'connecting'

@@ -1,24 +1,67 @@
+/* The window is see-through and has no frame, so the panel draws its own edge. */
 .panel {
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .header {
   display: flex;
-  align-items: baseline;
+  flex: none;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: 6px 6px 6px var(--space-3);
   border-bottom: 1px solid var(--border);
-  color: var(--text);
-  font-weight: 600;
+  user-select: none;
   -webkit-app-region: drag;
 }
 
+.grip {
+  display: flex;
+  color: var(--text-faint);
+}
+
+.name {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .count {
+  overflow: hidden;
   color: var(--text-dim);
   font-size: var(--text-sm);
-  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.buttons {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+
+.buttons button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.buttons button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .list {

@@ -13,6 +13,8 @@ const client = new QueryClient({
 connectQueries(client);
 
 const isPanel = window.location.hash === '#panel';
+// The panel window is see-through, so its page paints only the rounded panel.
+if (isPanel) document.documentElement.dataset.page = 'panel';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

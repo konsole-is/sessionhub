@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useSessions } from '../../api/queries.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { statusText } from '../../components/sessionState.ts';
 import { groupSessions } from '../sidebar/grouping.ts';
@@ -21,9 +22,30 @@ export function Panel() {
   return (
     <div className={styles.panel}>
       <header className={styles.header}>
-        sessionhub{' '}
+        <span className={styles.grip}>
+          <Icon name="grip" size={14} />
+        </span>
+        <span className={styles.name}>sessionhub</span>
         <span className={styles.count}>
           {waiting > 0 ? `${waiting} need you` : 'nothing needs you'}
+        </span>
+        <span className={styles.buttons}>
+          <button
+            type="button"
+            aria-label="Hide the panel"
+            title="Hide the panel"
+            onClick={() => void bridge().appWindow.minimize()}
+          >
+            <Icon name="minimize" size={14} />
+          </button>
+          <button
+            type="button"
+            aria-label="Open the main window"
+            title="Open the main window"
+            onClick={() => void bridge().openMain()}
+          >
+            <Icon name="expand" size={14} />
+          </button>
         </span>
       </header>
       <ul className={styles.list}>

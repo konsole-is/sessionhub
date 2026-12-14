@@ -23,6 +23,10 @@ body {
   overflow: hidden;
 }
 
+html[data-page='panel'] body {
+  background: transparent;
+}
+
 a {
   color: var(--accent);
   text-decoration: none;

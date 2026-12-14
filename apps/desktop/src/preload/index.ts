@@ -47,6 +47,16 @@ const bridge: Bridge = {
   openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
   openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
   openPanel: () => ipcRenderer.invoke(channels.openPanel),
+  openMain: () => ipcRenderer.invoke(channels.openMain),
+  appWindow: {
+    minimize: () => ipcRenderer.invoke(channels.windowMinimize),
+    toggleMaximize: () => ipcRenderer.invoke(channels.windowToggleMaximize),
+    close: () => ipcRenderer.invoke(channels.windowClose),
+    onMaximized(listener) {
+      void (ipcRenderer.invoke(channels.windowIsMaximized) as Promise<boolean>).then(listener);
+      return subscribe(channels.windowMaximized, listener);
+    },
+  },
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
 };
