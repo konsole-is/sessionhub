@@ -171,7 +171,7 @@ export class DaemonConnection extends EventEmitter<{
   }
 
   // A daemon of another version can lack methods that this app calls, or answer in
-  // another shape. The renderer can show a notice from daemonInfo.
+  // another shape.
   private checkVersion(version: string): void {
     this.info = { app: VERSION, daemon: version };
     if (version !== VERSION)
