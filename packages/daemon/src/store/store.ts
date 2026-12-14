@@ -587,10 +587,22 @@ export class Store {
     return Number(result.lastInsertRowid);
   }
 
+  /**
+   * Marks a message as posted to GitHub with the id of its GitHub copy. A copy that a poll
+   * already added to the thread is merged into the message.
+   */
   markPosted(messageId: number, githubId: string): void {
-    this.db
-      .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
-      .run(githubId, messageId);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `DELETE FROM messages WHERE github_id = ? AND id != ?
+           AND thread_id = (SELECT thread_id FROM messages WHERE id = ?)`,
+        )
+        .run(githubId, messageId, messageId);
+      this.db
+        .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
+        .run(githubId, messageId);
+    });
   }
 
   getMessage(messageId: number): Message | null {
