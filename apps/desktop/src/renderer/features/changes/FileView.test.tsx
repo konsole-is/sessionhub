@@ -93,4 +93,16 @@ describe('FileView', () => {
     rerender(view(false, 'diff'));
     expect(screen.getByRole('textbox', { name: /on line 12/ })).toHaveValue('Why twelve?');
   });
+
+  it('opens no gap for a selection across hunks', async () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(view());
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('button', { name: 'Select line 20' }));
+    await user.keyboard('{/Shift}');
+    expect(screen.getByRole('textbox', { name: /lines 5/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select line 12' })).not.toBeInTheDocument();
+  });
 });

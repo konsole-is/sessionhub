@@ -119,7 +119,7 @@ describe('diffRows', () => {
   });
 
   it('shows the lines of a gap that holds a kept line', () => {
-    const rows = diffRows(hunks, file, new Set(), { from: 8, to: 8 });
+    const rows = diffRows(hunks, file, new Set(), 8);
     expect(
       rows.filter((row) => row.kind === 'gap').map((row) => row.kind === 'gap' && row.from),
     ).toEqual([1, 12]);
