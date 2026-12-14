@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { RpcError, type HookEventParams } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { appendToSpool } from '@sessionhub/daemon/spool';
@@ -54,6 +55,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
   const payload = await readPayload();
   if (!payload) return 0;
   const params: HookEventParams = {
+    id: randomUUID(),
     agent,
     event,
     payload,
@@ -74,8 +76,8 @@ export async function hookCommand(agent: string, event: string): Promise<number>
       client.destroy();
     }
   } catch (error) {
-    // After 'timeout' or 'closed' the daemon can have the event already, so the spooled
-    // copy can repeat it; losing the event would be worse.
+    // After 'timeout' or 'closed' the daemon can have the event already. It skips the
+    // spooled copy by its id while it still remembers that id.
     if (error instanceof RpcError && NOT_SPOOLED.has(error.code)) return 0;
     try {
       appendToSpool(paths.spool, params);

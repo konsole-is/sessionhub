@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,12 +15,14 @@ import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 
 function setup() {
   const store = memoryStore();
+  const agent = { running: true };
   const adapter = new ClaudeAdapter({
     store,
     notifier: quietNotifier(),
     savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    agentRunning: () => agent.running,
   });
-  return { store, adapter };
+  return { store, adapter, agent };
 }
 
 function hook(
@@ -36,10 +45,13 @@ function hook(
 describe('ClaudeAdapter', () => {
   it('registers a session that started outside sessionhub on its first hook', () => {
     const { store, adapter } = setup();
+    const notes = join(realpathSync(mkdtempSync(join(tmpdir(), 'outside-'))), 'notes');
+    mkdirSync(notes);
+    symlinkSync(notes, `${notes}-link`);
     adapter.handle(
       hook(
         'SessionStart',
-        { cwd: '/home/me/notes' },
+        { cwd: `${notes}-link` },
         { configDir: '/home/me/.claude-work', ancestors: [40, 30] },
       ),
     );
@@ -47,12 +59,74 @@ describe('ClaudeAdapter', () => {
     expect(session).toMatchObject({
       outside: true,
       title: 'notes',
-      cwd: '/home/me/notes',
+      cwd: notes,
       agentSessionId: 'claude-1',
       configDir: '/home/me/.claude-work',
       ancestors: [40, 30],
       hooksSeen: true,
     });
+  });
+
+  it('registers no outside session without an absolute folder that exists', () => {
+    const { store, adapter } = setup();
+    const file = join(mkdtempSync(join(tmpdir(), 'outside-')), 'notes.md');
+    writeFileSync(file, '');
+    for (const cwd of [undefined, 'notes', '/no/such/folder', file])
+      adapter.handle(hook('SessionStart', cwd === undefined ? {} : { cwd }));
+    expect(store.listSessions()).toEqual([]);
+  });
+
+  it('changes no state of a hosted session after its agent stopped, or of an archived one', () => {
+    const { store, adapter, agent } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(
+      sessionRecord({ id: 'hosted', state: 'ended', agentSessionId: 'claude-1' }),
+    );
+    agent.running = false;
+    for (const event of [
+      'PreToolUse',
+      'PostToolUse',
+      'UserPromptSubmit',
+      'Stop',
+      'PermissionRequest',
+    ])
+      adapter.handle(hook(event, {}, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'ended', attention: null });
+
+    agent.running = true;
+    store.updateSession('hosted', { state: 'archived' });
+    for (const event of ['PermissionRequest', 'SessionEnd', 'PreToolUse'])
+      adapter.handle(hook(event, {}, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'archived', attention: null });
+  });
+
+  it('ignores hooks of another Claude in the environment of a hosted session', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('SessionEnd', { session_id: 'claude-2' }, env));
+    adapter.handle(hook('PreToolUse', { session_id: 'claude-2' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', agentSessionId: 'claude-1' });
+
+    adapter.handle(hook('SessionEnd', { reason: 'clear' }, env));
+    adapter.handle(hook('SessionStart', { session_id: 'claude-3', source: 'clear' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', agentSessionId: 'claude-3' });
+  });
+
+  it('marks a permission prompt as such and clears the mark with the attention', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_name: 'Bash' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ attentionKind: 'permission' });
+    adapter.handle(hook('PostToolUse', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'working',
+      attention: null,
+      attentionKind: null,
+    });
+    adapter.handle(hook('Notification', { notification_type: 'permission_prompt' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ attentionKind: 'permission' });
   });
 
   it('applies hooks of a hosted session to that session, found by its environment', () => {
@@ -462,6 +536,7 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentRunning: () => true,
     });
     write([
       { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
@@ -486,6 +561,7 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier,
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentRunning: () => true,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
@@ -526,6 +602,7 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentRunning: () => true,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
@@ -542,6 +619,7 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentRunning: () => true,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),

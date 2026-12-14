@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -24,6 +24,7 @@ const payloadSchema = z
     tool_input: z.unknown().optional(),
     tool_response: z.unknown().optional(),
     source: z.string().optional(),
+    reason: z.string().optional(),
   })
   .passthrough();
 
@@ -33,6 +34,8 @@ export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
+  /** SessionService.agentRunning. */
+  agentRunning: (sessionId: string) => boolean;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
@@ -134,6 +137,16 @@ function describeTool(name: string | undefined, input: unknown): string {
   return truncate(`${name ?? 'a tool'}${detail ? `: ${String(detail)}` : ''}`, 140);
 }
 
+/** The real path of an absolute path to a folder that exists, or null. */
+function existingFolder(path: string | undefined): string | null {
+  if (!path || !isAbsolute(path)) return null;
+  try {
+    return statSync(path).isDirectory() ? realpathSync(path) : null;
+  } catch {
+    return null;
+  }
+}
+
 function isTemporary(path: string): boolean {
   return [tmpdir(), '/tmp', '/var/tmp'].some((dir) => path.startsWith(dir + '/'));
 }
@@ -146,6 +159,7 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
+  private readonly agentRunning: (sessionId: string) => boolean;
   /**
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
@@ -156,6 +170,7 @@ export class ClaudeAdapter {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
+    this.agentRunning = options.agentRunning;
   }
 
   /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
@@ -167,6 +182,7 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return;
+    if (!session.outside && !this.fromRecordedAgent(session, event.event, payload)) return;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (payload.session_id) patch.agentSessionId = payload.session_id;
     if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
@@ -198,6 +214,7 @@ export class ClaudeAdapter {
         this.setState(session, 'working');
         break;
       case 'PostToolUse':
+        this.setState(session, 'working');
         this.collectArtifacts(session, payload);
         break;
       case 'PermissionRequest':
@@ -233,6 +250,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'SessionEnd':
+        if (session.state === 'archived' || payload.reason === 'clear') break;
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: event.at,
@@ -245,6 +263,19 @@ export class ClaudeAdapter {
     this.notifier.changed('overview', session.id);
   }
 
+  /**
+   * False for an event of another Claude process in the session's environment, such as
+   * a `claude -p` that the agent runs, once the session has started and has an agent
+   * session id.
+   */
+  private fromRecordedAgent(session: SessionRecord, event: string, payload: Payload): boolean {
+    if (!session.agentSessionId || !payload.session_id || session.state === 'starting') return true;
+    if (payload.session_id === session.agentSessionId) return true;
+    return (
+      event === 'SessionStart' && ['clear', 'resume', 'compact'].includes(payload.source ?? '')
+    );
+  }
+
   private resolveSession(event: HookEventParams, payload: Payload): SessionRecord | null {
     if (event.sessionEnv) {
       const hosted = this.store.getSession(event.sessionEnv);
@@ -253,7 +284,8 @@ export class ClaudeAdapter {
     if (!payload.session_id) return null;
     const known = this.store.findSessionByAgentId('claude', payload.session_id);
     if (known) return known;
-    const cwd = payload.cwd ?? process.cwd();
+    const cwd = existingFolder(payload.cwd);
+    if (!cwd) return null;
     const now = event.at;
     const record: SessionRecord = {
       id: randomUUID(),
@@ -285,13 +317,27 @@ export class ClaudeAdapter {
     return record;
   }
 
+  /**
+   * A late hook of an agent that sessionhub stopped must not bring its session back, so
+   * setState and needsYou change a hosted session only while its agent runs.
+   */
+  private live(session: SessionRecord): boolean {
+    if (session.state === 'archived') return false;
+    return session.outside || this.agentRunning(session.id);
+  }
+
   private setState(session: SessionRecord, state: SessionRecord['state']): void {
-    if (session.state === 'archived') return;
+    if (!this.live(session)) return;
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
   private needsYou(session: SessionRecord, attention: string, at: number): void {
-    this.store.updateSession(session.id, { state: 'needs_you', attention });
+    if (!this.live(session)) return;
+    this.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention,
+      attentionKind: 'permission',
+    });
     this.store.addActivity(session.id, attention, 'attention', at);
   }
 

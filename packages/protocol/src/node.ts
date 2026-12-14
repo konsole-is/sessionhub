@@ -108,6 +108,7 @@ export const SESSION_VARIABLES: readonly string[] = [
   'CLAUDE_PID',
   'CLAUDE_PROJECT_DIR',
   'SESSIONHUB_SESSION',
+  'SESSIONHUB_PROMPT',
   'ELECTRON_RUN_AS_NODE',
 ];
 

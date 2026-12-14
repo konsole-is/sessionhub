@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { HookEventParams } from '@sessionhub/protocol';
+import { hookEventSchema } from './hook-event.ts';
 import { makePrivateDir } from './private-dir.ts';
 
 /** Caps the spool, so that it cannot fill the disk while no daemon runs. */
@@ -73,13 +74,7 @@ function replay(taken: string, handle: (event: HookEventParams) => void): void {
 }
 
 function isHookEvent(value: unknown): value is HookEventParams {
-  if (typeof value !== 'object' || value === null) return false;
-  const event = value as Record<string, unknown>;
-  return (
-    typeof event.agent === 'string' &&
-    typeof event.event === 'string' &&
-    typeof event.at === 'number'
-  );
+  return hookEventSchema.safeParse(value).success;
 }
 
 function logDropped(counter: string): void {

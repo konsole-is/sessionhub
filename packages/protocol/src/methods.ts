@@ -12,6 +12,8 @@ import type {
 
 /** What a hook process sends for each agent hook event. */
 export interface HookEventParams {
+  /** A random id. The daemon handles an event with an id that it saw once only. */
+  id?: string;
   agent: string;
   event: string;
   payload: Record<string, unknown>;

@@ -19,9 +19,15 @@ import { SocketServer } from './server/socket-server.ts';
 import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { ThreadService } from './sessions/thread-service.ts';
+import { hookEventSchema } from './hook-event.ts';
 import { drainSpool } from './spool.ts';
 import { openDatabase } from './store/db.ts';
 import { Store } from './store/store.ts';
+
+/** How often the daemon reads hook events that hooks spooled while it was busy. */
+const SPOOL_DRAIN_MS = 30_000;
+/** The number of hook event ids that the daemon remembers. */
+const HANDLED_HOOKS_KEPT = 1000;
 
 export interface DaemonOptions {
   paths: Paths;
@@ -31,6 +37,8 @@ export interface DaemonOptions {
   cliCommand?: CliCommand;
   /** Starts GitHub polling. Tests turn it off. */
   pollGithub?: boolean;
+  /** How often the daemon reads the spool while it runs. Tests make it short. */
+  spoolDrainMs?: number;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -50,8 +58,12 @@ export class Daemon {
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
   private readonly pollGithub: boolean;
+  private readonly spoolDrainMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
+  private spoolTimer: NodeJS.Timeout | null = null;
+  /** Ids of recent hook events, oldest first. */
+  private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
   /** Resolves once the daemon has stopped, also when a client asked it to stop. */
   readonly stopped = new Promise<void>((resolve) => (this.markStopped = resolve));
@@ -62,6 +74,7 @@ export class Daemon {
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.pollGithub = options.pollGithub ?? true;
+    this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
     closeOwnFolders(this.paths, this.env);
@@ -97,6 +110,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
+      agentRunning: (id) => this.sessions.agentRunning(id),
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());
@@ -114,8 +128,11 @@ export class Daemon {
     // listen() fails when another daemon serves the socket. That daemon owns the
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths.socket);
+    // Spooled events are older than this start, so recovery has the last word.
+    this.drainSpool();
     this.sessions.recoverAfterStart();
-    drainSpool(this.paths.spool, (event) => this.handleHook(event));
+    this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
+    this.spoolTimer.unref();
     if (this.pollGithub) this.github.start();
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }
@@ -135,6 +152,7 @@ export class Daemon {
     this.stopping ??= (async () => {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
+        if (this.spoolTimer) clearInterval(this.spoolTimer);
         this.github.stop();
         this.host.killAll();
         await this.server.close();
@@ -164,9 +182,30 @@ export class Daemon {
     };
   }
 
-  private handleHook(event: Parameters<Handlers['hooks.event']>[0]): null {
+  /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
+  private drainSpool(): void {
+    try {
+      drainSpool(this.paths.spool, (event) => this.handleHook(event));
+    } catch (error) {
+      process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
+    }
+  }
+
+  private handleHook(params: unknown): null {
+    const parsed = hookEventSchema.safeParse(params);
+    if (!parsed.success)
+      throw new RpcError('the hook event does not have the expected form', 'invalid');
+    const event = parsed.data;
     if (event.agent !== 'claude')
       throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
+    if (event.id !== undefined) {
+      // A hook spools an event when the daemon did not answer in time, also when the
+      // daemon got it, so the same event can come twice.
+      if (this.handledHooks.has(event.id)) return null;
+      this.handledHooks.add(event.id);
+      if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
+        this.handledHooks.delete(this.handledHooks.values().next().value!);
+    }
     this.claude.handle(event);
     return null;
   }
