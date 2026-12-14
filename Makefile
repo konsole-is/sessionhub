@@ -20,6 +20,14 @@ lint: ## Run ESLint and check the formatting.
 	$(PNPM) exec eslint .
 	$(PNPM) exec prettier --check .
 
+.PHONY: lint-promises
+lint-promises: ## Find promises that nothing awaits or catches (ESLint with type information).
+	$(PNPM) exec eslint --config eslint.promises.config.js .
+
+.PHONY: shellcheck
+shellcheck: ## Check the shell scripts with ShellCheck.
+	shellcheck apps/desktop/build/bin/sessionhub scripts/*.sh
+
 .PHONY: format
 format: ## Format every file with Prettier.
 	$(PNPM) exec prettier --write .
@@ -37,7 +45,7 @@ build: ## Build the desktop app into apps/desktop/out.
 	$(DESKTOP) electron-vite build
 
 .PHONY: check
-check: lint typecheck test build ## Run everything that CI runs.
+check: lint lint-promises typecheck test build ## Run everything that CI runs.
 
 .PHONY: dev
 dev: ## Run the desktop app with hot reload.

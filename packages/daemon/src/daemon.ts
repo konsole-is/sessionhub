@@ -1,6 +1,6 @@
 import { unwatchFile, watchFile } from 'node:fs';
 import type { Config, Overview } from '@sessionhub/protocol';
-import type { Paths } from '@sessionhub/protocol/node';
+import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
@@ -27,7 +27,7 @@ export interface DaemonOptions {
   env?: NodeJS.ProcessEnv;
   graphql?: GraphqlRunner;
   /** The command that runs the sessionhub CLI, written into Claude's hooks. */
-  cliCommand?: string;
+  cliCommand?: CliCommand;
   /** Starts GitHub polling. Tests turn it off. */
   pollGithub?: boolean;
 }
@@ -47,7 +47,7 @@ export class Daemon {
   private readonly server: SocketServer;
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
-  private readonly cliCommand: string;
+  private readonly cliCommand: CliCommand;
   private readonly pollGithub: boolean;
   private config: Config;
   private stopping: Promise<void> | null = null;
@@ -59,7 +59,7 @@ export class Daemon {
   constructor(options: DaemonOptions) {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
-    this.cliCommand = options.cliCommand ?? 'sessionhub';
+    this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.pollGithub = options.pollGithub ?? true;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;

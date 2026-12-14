@@ -1,30 +1,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { RpcError } from '@sessionhub/protocol';
+import { SESSION_VARIABLES } from '@sessionhub/protocol/node';
 
-// Claude Code sets these for the processes it starts. A daemon that starts from
-// inside a Claude Code session must not pass them on: Claude Code refuses to start
-// under CLAUDECODE, and the session id, socket and token belong to that one session.
-// ELECTRON_RUN_AS_NODE comes from the desktop app's launcher.
-const INHERITED_ONLY = new Set([
-  'CLAUDECODE',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDE_CODE_SSE_PORT',
-  'CLAUDE_CODE_SESSION_ID',
-  'CLAUDE_CODE_CHILD_SESSION',
-  'CLAUDE_CODE_CHILD_NOTES_DIR',
-  'CLAUDE_CODE_SESSION_ATTENDED',
-  'CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS',
-  'CLAUDE_CODE_EXECPATH',
-  'CLAUDE_CODE_MESSAGING_SOCKET',
-  'CLAUDE_CODE_MESSAGING_TOKEN',
-  'CLAUDE_PID',
-  'ELECTRON_RUN_AS_NODE',
-]);
+const INHERITED_ONLY = new Set(SESSION_VARIABLES);
 
 /**
  * Copies an environment for a program that the daemon starts, without the variables
- * that a parent Claude Code session or Electron left in the daemon's own environment.
+ * that a parent Claude Code session or Electron left in the daemon's own environment
+ * (SESSION_VARIABLES).
  * The owner's own settings, such as CLAUDE_CONFIG_DIR or CLAUDE_CODE_USE_BEDROCK, stay.
  */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string> {

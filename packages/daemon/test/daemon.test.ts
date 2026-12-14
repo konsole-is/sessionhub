@@ -279,16 +279,12 @@ describe('daemon over its socket', () => {
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
   it('survives frames that are not requests and only calls its own methods', async () => {
-    for (const frame of ['1', '"text"', 'null', '[]']) {
-      const socket = connect(paths.socket);
-      await new Promise((resolve) => socket.once('connect', resolve));
-      socket.write(frame + '\n');
-      await new Promise((resolve) => socket.once('close', resolve));
-    }
     const socket = connect(paths.socket);
     socket.setEncoding('utf8');
     let answer = '';
     socket.on('data', (chunk: string) => (answer += chunk));
+    // The decoder skips a line that is not a JSON object, and reads on.
+    for (const frame of ['1', '"text"', 'null', '[]', '{ not json']) socket.write(frame + '\n');
     socket.write(JSON.stringify({ id: 'x', method: 'hello', params: {} }) + '\n');
     socket.write(JSON.stringify({ id: 7, method: 'toString', params: {} }) + '\n');
     await waitFor(() => answer.includes('\n'));

@@ -8,7 +8,7 @@ import type {
   ParamsOf,
   ResultOf,
 } from '@sessionhub/protocol';
-import { encodeFrame, FrameDecoder, RpcError } from '@sessionhub/protocol';
+import { encodeFrame, FrameDecoder, MAX_REQUEST_LENGTH, RpcError } from '@sessionhub/protocol';
 import { makePrivateDir } from '../private-dir.ts';
 
 export const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
@@ -99,7 +99,7 @@ export class SocketServer {
 
   private accept(socket: Socket): void {
     socket.setEncoding('utf8');
-    const decoder = new FrameDecoder();
+    const decoder = new FrameDecoder(MAX_REQUEST_LENGTH);
     // Notification bytes that the socket has not yet handed to the system. Replies do
     // not count, so a large reply never closes the connection.
     let pendingNotifications = 0;
@@ -121,10 +121,9 @@ export class SocketServer {
     this.connections.add(connection);
     socket.on('data', (chunk: string) => {
       try {
-        for (const frame of decoder.push(chunk) as unknown[]) {
-          if (typeof frame !== 'object' || frame === null || Array.isArray(frame))
-            throw new Error('not a frame');
-          const { id, method, params } = frame as Record<string, unknown>;
+        // The decoder returns only JSON objects, and throws for a line over the limit.
+        for (const frame of decoder.push(chunk)) {
+          const { id, method, params } = frame as unknown as Record<string, unknown>;
           if (typeof id === 'number' && typeof method === 'string')
             void this.dispatch(connection, socket, id, method, params);
         }

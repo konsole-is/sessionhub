@@ -3,7 +3,7 @@ import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FrameDecoder } from '@sessionhub/protocol';
+import { FrameDecoder, MAX_REQUEST_LENGTH } from '@sessionhub/protocol';
 import { MAX_PENDING_OUTPUT, SocketServer, type Handlers } from './socket-server.ts';
 
 let server: SocketServer | undefined;
@@ -75,6 +75,17 @@ describe('SocketServer', () => {
     });
     expect(closed).toBe(false);
     client.destroy();
+  });
+
+  it('closes a connection that sends a request longer than MAX_REQUEST_LENGTH', async () => {
+    server = new SocketServer({} as Handlers);
+    const path = join(mkdtempSync(join(tmpdir(), 'sessionhub-socket-')), 'daemon.sock');
+    await server.listen(path);
+    const client = connect(path);
+    client.on('error', () => {});
+    const closed = new Promise<void>((resolve) => client.on('close', () => resolve()));
+    client.write('x'.repeat(MAX_REQUEST_LENGTH + 1));
+    await closed;
   });
 });
 

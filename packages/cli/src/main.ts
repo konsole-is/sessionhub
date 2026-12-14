@@ -1,9 +1,11 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
-import { hookCommand } from './commands/hook.ts';
-import { mcpCommand } from './commands/mcp.ts';
 import { cliCommand, ensureDaemon, spawnDaemon, waitForDaemon } from './daemon-control.ts';
+
+// The hook and MCP commands load their modules on demand: an agent runs the hook on
+// every event, and it must not wait for the MCP SDK to load.
 
 const usage = `sessionhub: one window for every agent session
 
@@ -16,10 +18,12 @@ Usage:
   sessionhub mcp                      (run by agents as an MCP server)
 `;
 
+/** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
 async function withDaemon<T>(
-  work: (client: Awaited<ReturnType<typeof ensureDaemon>>) => Promise<T>,
+  work: (client: RpcClient) => Promise<T>,
+  timeoutMs = 30_000,
 ): Promise<T> {
-  const client = await ensureDaemon();
+  const client = await ensureDaemon(undefined, undefined, { timeoutMs });
   try {
     return await work(client);
   } finally {
@@ -31,7 +35,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
   const paths = resolvePaths();
   switch (action) {
     case 'run':
-      process.env.SESSIONHUB_CLI ??= cliCommand();
+      process.env.SESSIONHUB_CLI_COMMAND = JSON.stringify(cliCommand());
       await import('@sessionhub/daemon/main');
       await new Promise(() => {});
       return 0;
@@ -41,24 +45,31 @@ async function daemonCommand(action: string | undefined): Promise<number> {
         process.stdout.write('The daemon already runs.\n');
         return 0;
       } catch {
-        spawnDaemon(paths);
-        (await waitForDaemon(paths)).close();
+        (await waitForDaemon(paths, undefined, spawnDaemon(paths))).close();
         process.stdout.write('Started the daemon.\n');
         return 0;
       }
-    case 'stop':
+    case 'stop': {
+      let client: RpcClient;
       try {
-        const client = await connectToDaemon(paths.socket, 800);
-        await client.request('daemon.stop', {});
-        client.close();
-        process.stdout.write('Stopped the daemon. Its sessions stopped with it.\n');
+        client = await connectToDaemon(paths.socket, 800, { timeoutMs: 5000 });
       } catch {
         process.stdout.write('The daemon does not run.\n');
+        return 0;
       }
+      // The daemon can end before its answer arrives.
+      await client.request('daemon.stop', {}).catch(() => {});
+      client.close();
+      if (!(await stopsAnswering(paths.socket, 10_000))) {
+        process.stderr.write('The daemon did not stop.\n');
+        return 1;
+      }
+      process.stdout.write('Stopped the daemon. Its sessions stopped with it.\n');
       return 0;
+    }
     case 'status':
       try {
-        const client = await connectToDaemon(paths.socket, 800);
+        const client = await connectToDaemon(paths.socket, 800, { timeoutMs: 5000 });
         const { version, pid } = await client.request('hello', { client: 'cli' });
         client.close();
         process.stdout.write(
@@ -75,6 +86,20 @@ async function daemonCommand(action: string | undefined): Promise<number> {
   }
 }
 
+/** Whether the daemon on `socket` stops answering within `timeoutMs`. */
+async function stopsAnswering(socket: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      (await connectToDaemon(socket, 500)).close();
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 /** Runs one CLI command and returns its exit code. An error prints one line and exits 1. */
 export async function main(argv: string[]): Promise<number> {
   try {
@@ -88,10 +113,14 @@ export async function main(argv: string[]): Promise<number> {
 async function run(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
-    case 'hook':
+    case 'hook': {
+      const { hookCommand } = await import('./commands/hook.ts');
       return hookCommand(rest[0] ?? 'claude', rest[1] ?? 'unknown');
-    case 'mcp':
+    }
+    case 'mcp': {
+      const { mcpCommand } = await import('./commands/mcp.ts');
       return mcpCommand();
+    }
     case 'daemon':
       return daemonCommand(rest[0]);
     case 'open': {
@@ -131,8 +160,14 @@ async function run(argv: string[]): Promise<number> {
     }
     case 'install': {
       const { values } = parseArgs({ args: rest, options: { 'config-dir': { type: 'string' } } });
-      const configDir = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR ?? '~/.claude';
-      const status = await withDaemon((client) => client.request('install.run', { configDir }));
+      // The daemon runs in another folder, so a relative path is resolved here.
+      const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
+      const configDir = given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+      // The install runs up to three `claude mcp` commands, each with a 30 s limit.
+      const status = await withDaemon(
+        (client) => client.request('install.run', { configDir }),
+        120_000,
+      );
       process.stdout.write(
         `Installed into ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}.\n`,
       );

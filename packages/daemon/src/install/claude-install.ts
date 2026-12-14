@@ -1,13 +1,29 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import type { InstallStatus } from '@sessionhub/protocol';
+import { RpcError, type InstallStatus } from '@sessionhub/protocol';
+import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 
-const run = promisify(execFile);
+const execFileAsync = promisify(execFile);
+
+/** Runs `claude`. It fails after 30 seconds, so that a stuck `claude` cannot hold the install. */
+function runClaude(args: string[], env: NodeJS.ProcessEnv): Promise<unknown> {
+  return execFileAsync('claude', args, { env, timeout: 30_000, killSignal: 'SIGKILL' });
+}
 
 /** Hook events that sessionhub listens to. */
 export const HOOK_EVENTS = [
@@ -51,6 +67,15 @@ function mcpFile(configDir: string): string {
     : join(configDir, '.claude.json');
 }
 
+/** The command line of the sessionhub hook of one event, as settings.json holds it. */
+export function hookCommandLine(cli: CliCommand, event: string): string {
+  return [cli.command, ...cli.args, 'hook', 'claude', event].map(shellQuote).join(' ');
+}
+
+function hooksOf(matcher: HookMatcher): HookCommand[] {
+  return Array.isArray(matcher.hooks) ? matcher.hooks : [];
+}
+
 function readJson<T>(file: string, fallback: T): T {
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as T;
@@ -63,17 +88,18 @@ function readJson<T>(file: string, fallback: T): T {
  * Adds sessionhub's hooks to a Claude settings object. Hooks of other tools stay,
  * and running it twice changes nothing.
  */
-export function withHooks(settings: Settings, cliCommand: string): Settings {
+export function withHooks(settings: Settings, cli: CliCommand): Settings {
   const hooks: Record<string, HookMatcher[]> = { ...(settings.hooks ?? {}) };
   for (const event of HOOK_EVENTS) {
     const kept = (hooks[event] ?? [])
-      .map((matcher) => ({
-        ...matcher,
-        hooks: matcher.hooks.filter((hook) => !OURS.test(hook.command)),
-      }))
-      .filter((matcher) => matcher.hooks.length > 0);
+      .map((matcher) =>
+        Array.isArray(matcher.hooks)
+          ? { ...matcher, hooks: matcher.hooks.filter((hook) => !OURS.test(hook.command)) }
+          : matcher,
+      )
+      .filter((matcher) => !Array.isArray(matcher.hooks) || matcher.hooks.length > 0);
     kept.push({
-      hooks: [{ type: 'command', command: `${cliCommand} hook claude ${event}`, timeout: 5 }],
+      hooks: [{ type: 'command', command: hookCommandLine(cli, event), timeout: 5 }],
     });
     hooks[event] = kept;
   }
@@ -86,22 +112,74 @@ interface McpServer {
 }
 
 /**
- * Whether the hooks and the MCP server of a Claude configuration folder run `cliCommand`.
+ * Whether the hooks and the MCP server of a Claude configuration folder run the CLI `cli`.
  * Entries that run another copy of the CLI, such as a source checkout after the switch
  * to a packaged app, count as missing, so that the install notice offers to replace them.
  */
-export function installStatus(configDirInput: string, cliCommand: string): InstallStatus {
+export function installStatus(configDirInput: string, cli: CliCommand): InstallStatus {
   const configDir = expandHome(configDirInput);
   const settings = readJson<Settings>(join(configDir, 'settings.json'), {});
-  const hooks = HOOK_EVENTS.every((event) =>
-    (settings.hooks?.[event] ?? []).some((matcher) =>
-      matcher.hooks.some((hook) => hook.command === `${cliCommand} hook claude ${event}`),
-    ),
-  );
-  const server = readJson<{ mcpServers?: Record<string, McpServer> }>(mcpFile(configDir), {})
-    .mcpServers?.sessionhub;
-  const mcp = [server?.command, ...(server?.args ?? [])].join(' ') === `${cliCommand} mcp`;
+  const hooks = HOOK_EVENTS.every((event) => {
+    const matchers = settings.hooks?.[event];
+    return (
+      Array.isArray(matchers) &&
+      matchers.some((matcher) =>
+        hooksOf(matcher).some((hook) => hook.command === hookCommandLine(cli, event)),
+      )
+    );
+  });
+  const server = registeredServer(configDir);
+  const wanted = [cli.command, ...cli.args, 'mcp'];
+  const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
+  const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
   return { configDir, hooks, mcp };
+}
+
+function registeredServer(configDir: string): McpServer | undefined {
+  return readJson<{ mcpServers?: Record<string, McpServer> }>(mcpFile(configDir), {}).mcpServers
+    ?.sessionhub;
+}
+
+/**
+ * The settings in `file`, or an empty object when it does not exist. Throws an RpcError
+ * when the file holds no JSON object, so that the install does not replace the settings
+ * of the user.
+ */
+function readSettings(file: string): Settings {
+  if (!existsSync(file)) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new RpcError(
+      `${file} is not valid JSON (${(error as Error).message}). Correct it, then install again.`,
+      'invalid_settings',
+    );
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new RpcError(
+      `${file} does not hold a JSON object. Correct it, then install again.`,
+      'invalid_settings',
+    );
+  return value as Settings;
+}
+
+/**
+ * Replaces `file` in one step: a reader sees the old content or the new, never a part.
+ * The file keeps its permissions.
+ */
+function writeAtomically(file: string, content: string): void {
+  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`);
+  const mode = existsSync(file) ? statSync(file).mode & 0o7777 : 0o600;
+  try {
+    writeFileSync(temp, content, { mode });
+    // The umask can take bits away from the mode that writeFileSync sets.
+    chmodSync(temp, mode);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 /** The file of the sessionhub skill in a Claude configuration folder. */
@@ -114,27 +192,43 @@ export function skillFile(configDir: string): string {
  * configuration folder. The skill file is replaced on each install, so it follows
  * the installed version of sessionhub.
  */
-export async function install(configDirInput: string, cliCommand: string): Promise<InstallStatus> {
+export async function install(configDirInput: string, cli: CliCommand): Promise<InstallStatus> {
   const configDir = expandHome(configDirInput);
+  const linkedSettings = join(configDir, 'settings.json');
+  // Write through a symlink to the file it names, so that the link stays.
+  const settingsFile = existsSync(linkedSettings) ? realpathSync(linkedSettings) : linkedSettings;
+  const settings = readSettings(settingsFile);
   mkdirSync(dirname(skillFile(configDir)), { recursive: true });
   writeFileSync(skillFile(configDir), SKILL_MARKDOWN);
-  const settingsFile = join(configDir, 'settings.json');
-  const settings = existsSync(settingsFile) ? readJson<Settings>(settingsFile, {}) : {};
-  writeFileSync(settingsFile, JSON.stringify(withHooks(settings, cliCommand), null, 2) + '\n');
+  writeAtomically(settingsFile, JSON.stringify(withHooks(settings, cli), null, 2) + '\n');
 
+  if (!installStatus(configDir, cli).mcp) await registerMcpServer(configDir, cli);
+  return installStatus(configDir, cli);
+}
+
+/**
+ * Registers the MCP server with `claude mcp add`. When that fails, the registration
+ * that was there before is put back, and the error is thrown.
+ */
+async function registerMcpServer(configDir: string, cli: CliCommand): Promise<void> {
   const env = { ...process.env };
   if (isDefaultDir(configDir)) delete env.CLAUDE_CONFIG_DIR;
   else env.CLAUDE_CONFIG_DIR = configDir;
-  const [command, ...args] = cliCommand.split(' ');
+  const previous = registeredServer(configDir);
+  // `claude mcp add` refuses a name that is registered already.
+  await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], env).catch(() => {});
   try {
-    await run('claude', ['mcp', 'remove', '--scope', 'user', 'sessionhub'], { env });
-  } catch {
-    // It was not registered yet.
+    await runClaude(
+      ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', cli.command, ...cli.args, 'mcp'],
+      env,
+    );
+  } catch (error) {
+    if (previous) {
+      await runClaude(
+        ['mcp', 'add-json', '--scope', 'user', 'sessionhub', JSON.stringify(previous)],
+        env,
+      ).catch(() => {});
+    }
+    throw new RpcError(`claude mcp add failed: ${(error as Error).message}`, 'install_failed');
   }
-  await run(
-    'claude',
-    ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', command!, ...args, 'mcp'],
-    { env },
-  );
-  return installStatus(configDir, cliCommand);
 }
