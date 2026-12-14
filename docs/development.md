@@ -40,6 +40,14 @@ pnpm exec vitest run --project @sessionhub/daemon
 
 The project names are `@sessionhub/protocol`, `@sessionhub/daemon` and `@sessionhub/cli`, from their package names, and `desktop`, which `apps/desktop/vitest.config.ts` names.
 
+To measure coverage, run `make coverage`. It runs every test and writes `coverage/lcov.info`, which git ignores, and prints a summary. To measure one project, add `--coverage` to its command:
+
+```sh
+pnpm exec vitest run --coverage --project @sessionhub/daemon
+```
+
+The Changes tab of sessionhub can show which changed lines the tests run. An agent passes `coverage/lcov.info` to `report_coverage` after a full run, or to `link_tests` as `coverage_file` after a run of only the linked tests.
+
 `packages/daemon/test/daemon.test.ts` starts a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drives it over the socket. The renderer tests run in jsdom with Testing Library.
 
 ## Run the daemon on its own

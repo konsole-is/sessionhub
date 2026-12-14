@@ -45,6 +45,10 @@ typecheck: ## Type-check every package.
 test: ## Run the tests of every package.
 	$(PNPM) exec vitest run
 
+.PHONY: coverage
+coverage: ## Run the tests with coverage, and write coverage/lcov.info.
+	$(PNPM) exec vitest run --coverage
+
 .PHONY: build
 build: ## Build the desktop app into apps/desktop/out.
 	$(DESKTOP) electron-vite build
