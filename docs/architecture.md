@@ -63,7 +63,7 @@ The MCP server gives the agent these tools. Their schemas are in `packages/daemo
 | `spawn_session`     | Starts a child session in another folder                                                                                                                                                         |
 | `declare_workspace` | Adds another folder that the session changes                                                                                                                                                     |
 
-Hooks also collect artifacts without the agent's help: issue and Claude artifact links in tool output, pull request links in the output of a call that opens a pull request (`gh pr create`, `gh api` with a POST to `repos/<owner>/<repo>/pulls`, or an MCP tool named `create_pull_request`), and Markdown files that the agent writes. Only those pull requests, and the ones the agent adds with `add_artifact`, are tracked.
+Hooks also collect artifacts without the agent's help: issue and Claude artifact links in tool output, the link of a pull request that a call opens (the last link that `gh pr create` prints, or the `html_url` in the answer of `gh api` with a POST to `repos/<owner>/<repo>/pulls` or of an MCP tool named `create_pull_request`), and Markdown files that the agent writes. Only those pull requests, and the ones the agent adds with `add_artifact`, are tracked.
 
 ## Comments
 

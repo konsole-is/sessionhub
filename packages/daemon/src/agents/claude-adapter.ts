@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
+import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
@@ -47,25 +48,62 @@ function commentIdOf(prompt: string): number | null {
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
+/** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
+function createdUrlIn(value: unknown, depth = 0): string | null {
+  if (depth > 3 || value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    try {
+      return createdUrlIn(JSON.parse(value), depth + 1);
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const url = createdUrlIn((item as { text?: unknown } | null)?.text ?? item, depth + 1);
+      if (url) return url;
+    }
+    return null;
+  }
+  if (typeof value !== 'object') return null;
+  const fields = value as Record<string, unknown>;
+  for (const key of ['html_url', 'url']) {
+    const url = fields[key];
+    if (typeof url === 'string' && parsePullRequestUrl(url)) return url;
+  }
+  return createdUrlIn(fields.content ?? fields.stdout ?? null, depth + 1);
+}
+
 /**
- * True for a call that opened a pull request: `gh pr create`, `gh api` with a POST to
- * `repos/<owner>/<repo>/pulls`, or an MCP tool named `create_pull_request`.
+ * The link of the pull request that a call opened: with `gh pr create`, with `gh api`
+ * posting to `repos/<owner>/<repo>/pulls`, or with an MCP tool named `create_pull_request`.
+ * Null for any other call.
  */
-function createdPullRequest(payload: Payload): boolean {
-  if (/^mcp__.+__create_pull_request$/.test(payload.tool_name ?? '')) return true;
+function openedPullRequest(payload: Payload): string | null {
+  if (/^mcp__.+__create_pull_request$/.test(payload.tool_name ?? ''))
+    return createdUrlIn(payload.tool_response);
   const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
-  if (payload.tool_name !== 'Bash' || typeof command !== 'string') return false;
-  if (/\bgh\s+pr\s+create\b/.test(command)) return true;
+  if (payload.tool_name !== 'Bash' || typeof command !== 'string') return null;
+  const segments = command.split(/\|\||&&|[;|\n]/);
+  if (segments.some((segment) => /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(segment))) {
+    const stdout = (payload.tool_response as { stdout?: unknown } | undefined)?.stdout;
+    const text = typeof stdout === 'string' ? stdout : flattenToText(payload.tool_response);
+    // gh pr create prints the link of the new pull request last.
+    const urls = [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))];
+    return urls.at(-1)?.[0] ?? null;
+  }
+  if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
+  return null;
+}
+
+/** True for one `gh api` command that posts to `repos/<owner>/<repo>/pulls`. */
+function postsPullRequest(segment: string): boolean {
+  if (!/^\s*(?:\w+=\S*\s+)*gh\s+api\b/.test(segment)) return false;
+  if (!/\brepos\/[\w.-]+\/[\w.-]+\/pulls(?=['"\s]|$)/.test(segment)) return false;
+  const method = segment.match(/(?:-X|--method)[\s=]*['"]?(\w+)/i)?.[1];
   // gh api sends a POST when the command gives fields, unless it names another method.
-  const posts =
-    /(?:-X|--method)[\s=]*['"]?POST\b/i.test(command) ||
-    (/\s(?:-f|-F|--field|--raw-field|--input)\b/.test(command) &&
-      !/(?:-X|--method)[\s=]*['"]?(?!POST)\w/i.test(command));
-  return (
-    /\bgh\s+api\b/.test(command) &&
-    /\brepos\/[\w.-]+\/[\w.-]+\/pulls(?=['"\s]|$)/.test(command) &&
-    posts
-  );
+  if (method) return method.toUpperCase() === 'POST';
+  return /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(segment);
 }
 
 function truncate(text: string, length: number): string {
@@ -236,16 +274,17 @@ export class ClaudeAdapter {
   }
 
   /**
-   * Links issues and Claude artifacts named in a tool's input or output. A pull request
-   * link counts only in the output of a call that opened a pull request, so sessionhub
-   * tracks only the pull requests that the session opened; the agent adds others with
-   * add_artifact.
+   * Links issues and Claude artifacts named in a tool's input or output, and the pull
+   * request that the call opened. sessionhub tracks only the pull requests that the
+   * session opened; the agent adds others with add_artifact.
    */
   private collectArtifacts(session: SessionRecord, payload: Payload): void {
     const output = flattenToText(payload.tool_response);
-    const opened = createdPullRequest(payload);
-    for (const link of findArtifactLinks(output + '\n' + flattenToText(payload.tool_input))) {
-      if (link.kind === 'pr' && !(opened && output.includes(link.url))) continue;
+    const opened = openedPullRequest(payload);
+    const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
+      (link) => link.kind !== 'pr',
+    );
+    for (const link of [...(opened ? findArtifactLinks(opened) : []), ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,

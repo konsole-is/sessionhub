@@ -205,6 +205,55 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it('tracks only the pull request that a call opened, not others in its output', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const call = (tool_name: string, tool_input: unknown, tool_response: unknown) =>
+      adapter.handle(
+        hook('PostToolUse', { tool_name, tool_input, tool_response }, { sessionEnv: 'hosted' }),
+      );
+    call(
+      'Bash',
+      { command: 'gh pr create --fill' },
+      {
+        stdout:
+          'Warning: https://github.com/acme/app/pull/30 is open\nhttps://github.com/acme/app/pull/31\n',
+      },
+    );
+    call(
+      'Bash',
+      { command: 'gh api repos/acme/app/pulls -f title=Fix -f body="After #19"' },
+      {
+        stdout: JSON.stringify({
+          html_url: 'https://github.com/acme/app/pull/32',
+          body: 'Follows https://github.com/acme/app/pull/19',
+        }),
+      },
+    );
+    call('mcp__github__create_pull_request', { owner: 'acme', repo: 'app' }, [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          body: 'Replaces https://github.com/acme/app/pull/18',
+          html_url: 'https://github.com/acme/app/pull/33',
+        }),
+      },
+    ]);
+    call(
+      'Bash',
+      {
+        command:
+          'gh api repos/acme/app/pulls | head; gh api -X POST repos/acme/app/issues -f title=x',
+      },
+      { stdout: '[{"html_url":"https://github.com/acme/app/pull/17"}]' },
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/31',
+      'https://github.com/acme/app/pull/32',
+      'https://github.com/acme/app/pull/33',
+    ]);
+  });
+
   it('ignores an event whose payload has unexpected types', () => {
     const { store, adapter } = setup();
     expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();
