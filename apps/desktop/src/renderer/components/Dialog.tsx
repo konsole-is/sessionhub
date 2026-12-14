@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { IconButton } from './Button.tsx';
+import { Icon } from './Icon.tsx';
 import styles from './Dialog.module.css';
 
 interface DialogProps {
@@ -10,15 +12,59 @@ interface DialogProps {
   children: ReactNode;
 }
 
-/** A modal dialog. Escape and a click outside close it. */
+const focusable =
+  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A modal dialog with a Close button. Escape, the Close button and a click outside close it.
+ * Tab and Shift+Tab stay inside it while it is open.
+ */
 export function Dialog({ label, onClose, width = 560, top = false, children }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
 
   useEffect(() => {
+    const dialog = ref.current!;
+    const controls = () => [...dialog.querySelectorAll<HTMLElement>(focusable)];
     const previous = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('input, textarea, button, [tabindex]');
-    first?.focus();
-    return () => previous?.focus();
+    const first = controls().find((control) => !control.hasAttribute('data-dialog-close'));
+    (first ?? dialog).focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A control inside, such as the launcher's Tab for the agent, handled the key itself.
+      if (event.defaultPrevented) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const all = controls();
+      const active = document.activeElement;
+      const wrapTo =
+        all.length === 0
+          ? dialog
+          : !dialog.contains(active)
+            ? all[0]
+            : event.shiftKey && (active === all[0] || active === dialog)
+              ? all.at(-1)
+              : !event.shiftKey && active === all.at(-1)
+                ? all[0]
+                : null;
+      if (wrapTo) {
+        event.preventDefault();
+        wrapTo.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previous?.focus();
+    };
   }, []);
 
   return (
@@ -28,17 +74,15 @@ export function Dialog({ label, onClose, width = 560, top = false, children }: D
         role="dialog"
         aria-modal="true"
         aria-label={label}
+        tabIndex={-1}
         className={styles.dialog}
         style={{ width }}
         onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            onClose();
-          }
-        }}
       >
         {children}
+        <IconButton label="Close" data-dialog-close className={styles.close} onClick={onClose}>
+          <Icon name="close" size={14} />
+        </IconButton>
       </div>
     </div>
   );

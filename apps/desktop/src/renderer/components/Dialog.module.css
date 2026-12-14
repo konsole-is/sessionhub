@@ -13,6 +13,7 @@
 }
 
 .dialog {
+  position: relative;
   max-width: calc(100vw - 48px);
   max-height: 76vh;
   overflow: auto;
@@ -20,4 +21,14 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+.dialog:focus {
+  outline: 0;
+}
+
+.close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
 }
