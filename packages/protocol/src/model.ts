@@ -23,6 +23,12 @@ export interface Session {
   needsReopen: boolean;
   hooksSeen: boolean;
   workspaces: string[];
+  /**
+   * The git repository of `cwd`: the folder name of its main checkout and, when `cwd` is
+   * in a linked worktree, the folder name of that worktree. Null outside a repository.
+   * Missing until the daemon has looked, and from an older daemon.
+   */
+  repository?: { name: string; worktree: string | null } | null;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;

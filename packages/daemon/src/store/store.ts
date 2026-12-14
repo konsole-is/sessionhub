@@ -99,7 +99,8 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-type StoredSession = Omit<SessionRecord, 'id'>;
+// The daemon looks the repository up from the folder; it is not stored.
+type StoredSession = Omit<SessionRecord, 'id' | 'repository'>;
 
 const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',

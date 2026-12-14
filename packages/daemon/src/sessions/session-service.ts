@@ -15,6 +15,7 @@ import { changesChanged, type Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
+import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
@@ -76,6 +77,7 @@ export function publicSession(record: SessionRecord): Session {
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
+  private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -90,11 +92,17 @@ export class SessionService {
     this.notifier = options.notifier;
     this.config = options.config;
     this.env = options.env ?? process.env;
+    this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
 
   list(): Session[] {
-    return this.store.listSessions().map(publicSession);
+    return this.store.listSessions().map((record) => {
+      const repository = this.repositories.get(record.cwd);
+      return repository === undefined
+        ? publicSession(record)
+        : { ...publicSession(record), repository };
+    });
   }
 
   get(sessionId: string): SessionRecord {

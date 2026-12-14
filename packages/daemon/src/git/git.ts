@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
@@ -205,6 +205,26 @@ async function gitEntries(
 /** The top folder of the git repository that holds `dir`, or null outside a repository. */
 export function repoRoot(dir: string): Promise<string | null> {
   return tryGit(dir, ['rev-parse', '--show-toplevel']);
+}
+
+/**
+ * The repository of `dir`: the folder of its main checkout and, when `dir` is in a linked
+ * worktree, the top folder of that worktree. Null outside a repository.
+ */
+export async function repository(
+  dir: string,
+): Promise<{ main: string; worktree: string | null } | null> {
+  const output = await tryGit(dir, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--show-toplevel',
+    '--git-common-dir',
+  ]);
+  const [top, common] = output?.split('\n') ?? [];
+  if (!top || !common) return null;
+  // A bare repository has no ".git" folder: its common folder is the repository.
+  const main = basename(common) === '.git' ? dirname(common) : common;
+  return { main, worktree: top === main ? null : top };
 }
 
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */

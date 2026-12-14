@@ -5,11 +5,11 @@ import { useRestartStatus } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { statusText } from '../../components/sessionState.ts';
-import { basename } from '../../components/format.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
 import { shortcutLabels } from '../../platform.ts';
+import { sessionPlace } from './place.ts';
 import styles from './Sidebar.module.css';
 
 interface SidebarProps {
@@ -21,7 +21,7 @@ interface SidebarProps {
 }
 
 function meta(session: Session): string {
-  const parts = [statusText(session), basename(session.cwd)];
+  const parts = [statusText(session), sessionPlace(session)];
   if (session.outside) parts.push('outside');
   if (session.needsReopen) parts.push('reopen');
   return parts.join(' · ');
