@@ -13,6 +13,7 @@ import { RpcError } from '@sessionhub/protocol';
 import type { CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
+import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openTarget } from './open-path.ts';
@@ -123,11 +124,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
-    contents.once('destroyed', () => connection.forgetWindow(id));
-    // A reload starts the page again with no pane attached.
-    contents.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) connection.forgetWindow(id);
-    });
+    onPageEnd(contents, () => connection.forgetWindow(id));
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
   void app.whenReady().then(() => {

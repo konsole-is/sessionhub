@@ -41,3 +41,19 @@ export class TerminalAttachments {
     this.counts.clear();
   }
 }
+
+/** The events of a webContents that end the page whose panes attached terminals. */
+export interface PageEvents {
+  on(event: 'did-navigate', listener: () => void): unknown;
+  once(event: 'destroyed', listener: () => void): unknown;
+}
+
+/**
+ * Calls `forget` when the page of `contents` ends: on a committed main-frame navigation,
+ * a reload included, and when `contents` is destroyed. A navigation that will-navigate
+ * cancels, such as a file dropped on a pane, keeps the page and does not call it.
+ */
+export function onPageEnd(contents: PageEvents, forget: () => void): void {
+  contents.on('did-navigate', forget);
+  contents.once('destroyed', forget);
+}

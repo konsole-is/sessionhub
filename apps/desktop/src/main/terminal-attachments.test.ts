@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { TerminalAttachments } from './terminal-attachments.ts';
+import { EventEmitter } from 'node:events';
+import { onPageEnd, TerminalAttachments } from './terminal-attachments.ts';
 
 describe('TerminalAttachments', () => {
   it('asks for the daemon detach only when the last pane detaches', () => {
@@ -40,5 +41,34 @@ describe('TerminalAttachments', () => {
     attachments.attach('t1', 2);
     attachments.clear();
     expect(attachments.detach('t1', 1)).toBe(true);
+  });
+});
+
+describe('onPageEnd', () => {
+  function page() {
+    const contents = new EventEmitter();
+    let ended = 0;
+    onPageEnd(contents, () => ended++);
+    return { contents, ended: () => ended };
+  }
+
+  it('keeps the page on a navigation that will-navigate cancels', () => {
+    const { contents, ended } = page();
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    contents.emit('will-navigate', { preventDefault() {} });
+    expect(ended()).toBe(0);
+  });
+
+  it('ends the page on a committed navigation, such as a reload', () => {
+    const { contents, ended } = page();
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    contents.emit('did-navigate');
+    expect(ended()).toBe(1);
+  });
+
+  it('ends the page when the contents is destroyed', () => {
+    const { contents, ended } = page();
+    contents.emit('destroyed');
+    expect(ended()).toBe(1);
   });
 });
