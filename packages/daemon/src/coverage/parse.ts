@@ -95,7 +95,7 @@ export function parseCobertura(text: string, root: string): Coverage {
 
 /**
  * Parses a Go cover profile. Its paths start with a module path, which `modulePath`, the
- * module of the root's go.mod, removes. A path of another module, such as a nested one,
+ * module of the root's go.mod, removes. A path outside that module, such as a nested one,
  * becomes the file of `repoFiles` that ends with the longest part of it, when that part
  * holds a folder or no other file has the same name.
  */
@@ -113,8 +113,9 @@ export function parseGoProfile(
     const match = raw.trim().match(entry);
     if (!match) continue;
     let file = match[1]!;
-    if (modulePath && file.startsWith(modulePath + '/')) file = file.slice(modulePath.length + 1);
-    if (known.size > 0 && !known.has(file)) {
+    const inModule = modulePath !== null && file.startsWith(modulePath + '/');
+    if (inModule) file = file.slice(modulePath.length + 1);
+    if (!inModule && known.size > 0 && !known.has(file)) {
       const path = match[1]!;
       if (!matched.has(path)) matched.set(path, matchBySuffix(path, byName) ?? file);
       file = matched.get(path)!;

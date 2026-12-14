@@ -49,6 +49,13 @@ describe('coverage parsers', () => {
     });
   });
 
+  it('keeps a Go path of the root module where the module puts it', () => {
+    const report = 'mode: set\nexample.com/app/pkg/x.go:1.1,1.5 1 1\n';
+    expect(parseGoProfile(report, 'example.com/app', ['x.go'])).toEqual({
+      'pkg/x.go': { ran: [1], missed: [] },
+    });
+  });
+
   it('does not place a Go path on a root file whose name other files share', () => {
     const report = 'mode: set\ngithub.com/x/y/util.go:1.1,1.5 1 1\n';
     expect(parseGoProfile(report, null, ['util.go', 'internal/util.go'])).toEqual({
