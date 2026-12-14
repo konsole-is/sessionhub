@@ -34,16 +34,19 @@ function Attention({ session }: { session: Session }) {
   if (session.state !== 'needs_you' || !session.attention) return null;
   const isPermission = /^Wants to /.test(session.attention);
   const answer = (allow: boolean) =>
-    void action.run(() => request('sessions.answer', { sessionId: session.id, allow }));
+    void action.run(async () => {
+      if (!(await request('sessions.answer', { sessionId: session.id, allow })))
+        throw new Error('The prompt is gone, or the agent is not running. Answer in the terminal.');
+    });
   return (
     <section className={styles.attention} aria-label="Needs you">
       <p>{session.attention}</p>
       {isPermission && !session.outside && (
         <div className={styles.actions}>
-          <Button variant="primary" disabled={action.busy} onClick={() => answer(true)}>
+          <Button variant="primary" aria-disabled={action.busy} onClick={() => answer(true)}>
             Allow once
           </Button>
-          <Button disabled={action.busy} onClick={() => answer(false)}>
+          <Button aria-disabled={action.busy} onClick={() => answer(false)}>
             Deny
           </Button>
         </div>
@@ -95,7 +98,8 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
   return (
     <div className={styles.grid}>
       <div className={styles.main}>
-        <Attention session={session} />
+        {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
+        <Attention key={session.attention ?? ''} session={session} />
         <section className={styles.card} aria-label="Summary">
           <h2 className={styles.heading}>
             Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}

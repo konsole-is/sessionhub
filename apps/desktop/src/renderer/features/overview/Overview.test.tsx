@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -33,6 +34,36 @@ describe('Overview', () => {
     show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Allow once' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
+  });
+
+  it('says so when the prompt is gone and the answer did nothing', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({ session: session({ state: 'needs_you', attention: 'Wants to run make' }) }),
+      'sessions.answer': () => false,
+    });
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Deny' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The prompt is gone');
+  });
+
+  it('drops the error of an answer when a new prompt comes', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({ session: session({ state: 'needs_you', attention: 'Wants to run make' }) }),
+      'sessions.answer': () => false,
+    });
+    const { client } = show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Deny' }));
+    await screen.findByRole('alert');
+    act(() =>
+      client.setQueryData(
+        keys.overview('s1'),
+        overview({ session: session({ state: 'needs_you', attention: 'Wants to run tests' }) }),
+      ),
+    );
+    expect(await screen.findByText('Wants to run tests')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   describe('summary age', () => {
