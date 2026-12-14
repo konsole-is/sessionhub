@@ -20,7 +20,8 @@ interface Running {
 }
 
 export interface TerminalHostEvents {
-  data: [id: string, data: string];
+  /** `start` is the position of `data` in all the output of the terminal. */
+  data: [id: string, data: string, start: number];
   exit: [id: string, code: number | null];
 }
 
@@ -55,8 +56,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     this.running.set(options.id, entry);
     child.onData((data) => {
       if (this.running.get(options.id) !== entry) return;
+      const start = entry.scrollback.end;
       entry.scrollback.append(data);
-      this.emit('data', options.id, data);
+      this.emit('data', options.id, data, start);
     });
     child.onExit(({ exitCode }) => {
       markExited();
@@ -82,6 +84,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   buffer(id: string): string {
     return this.running.get(id)?.scrollback.text() ?? '';
+  }
+
+  /** The buffer and the position of its end, for a client that attaches. */
+  snapshot(id: string): { buffer: string; end: number } {
+    const scrollback = this.running.get(id)?.scrollback;
+    return { buffer: scrollback?.text() ?? '', end: scrollback?.end ?? 0 };
   }
 
   screenTail(id: string, lines = 30): string {

@@ -101,8 +101,8 @@ export class Daemon {
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
-    this.host.on('data', (terminalId, data) =>
-      this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data }),
+    this.host.on('data', (terminalId, data, start) =>
+      this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data, start }),
     );
     this.host.on('exit', (terminalId, code) =>
       this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code }),
@@ -203,7 +203,7 @@ export class Daemon {
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
       'terminals.attach': ({ terminalId }, connection) => {
         connection.attached.add(terminalId);
-        return { buffer: this.host.buffer(terminalId) };
+        return this.host.snapshot(terminalId);
       },
       'terminals.detach': ({ terminalId }, connection) => (
         connection.attached.delete(terminalId),

@@ -97,20 +97,29 @@ export function TerminalPane({
     element.addEventListener('paste', onPaste, true);
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
-    let pending: string[] | null = [];
+    let pending: Array<{ data: string; start?: number }> | null = [];
+    // Where the attached scrollback ends. The main process does not keep the order of the attach
+    // reply and the output events, so output that the scrollback holds can come before or after it.
+    let attachedEnd: number | undefined;
+    const show = ({ data, start }: { data: string; start?: number }) => {
+      if (attachedEnd === undefined || start === undefined) return term.write(data);
+      if (start + data.length <= attachedEnd) return;
+      term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+    };
     const offData = bridge().on('terminal.data', (event) => {
       if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(event.data);
-      else term.write(event.data);
+      if (pending) pending.push(event);
+      else show(event);
     });
     const offExit = bridge().on('terminal.exit', (event) => {
       if (event.terminalId === terminalId) term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
     });
     void request('terminals.attach', { terminalId })
-      .then(({ buffer }) => {
+      .then(({ buffer, end }) => {
         if (disposed) return;
+        attachedEnd = end;
         term.write(buffer);
-        for (const data of pending ?? []) term.write(data);
+        for (const event of pending ?? []) show(event);
         pending = null;
       })
       .catch(() => (pending = null));

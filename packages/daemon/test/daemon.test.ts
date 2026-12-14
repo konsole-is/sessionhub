@@ -118,9 +118,15 @@ describe('daemon over its socket', () => {
     });
 
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    let output = (await client.request('terminals.attach', { terminalId: terminal!.id })).buffer;
-    client.on('terminal.data', ({ terminalId, data }) => {
-      if (terminalId === terminal!.id) output += data;
+    const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
+    let output = attached.buffer;
+    let position = attached.end;
+    client.on('terminal.data', ({ terminalId, data, start }) => {
+      if (terminalId !== terminal!.id) return;
+      // Each output starts where the buffer and the outputs before it end.
+      expect(start).toBe(position);
+      position = start! + data.length;
+      output += data;
     });
     await waitFor(() => output.includes('fake agent ready'));
 
@@ -659,7 +665,7 @@ describe('daemon over its socket', () => {
     await waitFor(() => slow.readableLength > 0);
     slow.pause();
     const chunk = 'x'.repeat(1024 * 1024);
-    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk);
+    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length);
     slow.resume();
     slow.on('data', () => {});
     await closed;

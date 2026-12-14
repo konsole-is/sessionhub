@@ -1,11 +1,13 @@
 import { act, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Bridge } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
 
 class FakeTerminal {
   disposed = false;
+  written: string[] = [];
   writesAfterDispose = 0;
   constructor() {
     terminals.push(this);
@@ -19,7 +21,8 @@ class FakeTerminal {
   hasSelection() {
     return false;
   }
-  write() {
+  write(data: string) {
+    this.written.push(data);
     if (this.disposed) this.writesAfterDispose++;
   }
   dispose() {
@@ -76,5 +79,52 @@ describe('TerminalPane', () => {
     const created = terminals.length;
     rerender(<TerminalPane {...props} rightClick="menu" />);
     expect(terminals.length).toBe(created);
+  });
+
+  describe('output around the attach', () => {
+    type Listener = (event: { terminalId: string; data: string; start?: number }) => void;
+    let listeners: Listener[] = [];
+    const emit = (data: string, start?: number) =>
+      act(() => listeners.forEach((listener) => listener({ terminalId: 't1', data, start })));
+    const attachWith = () => {
+      let attach = (_: { buffer: string; end?: number }) => {};
+      installBridge({
+        'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
+        'terminals.detach': () => null,
+      });
+      listeners = [];
+      window.sessionhub!.on = ((name: string, listener: Listener) => {
+        if (name === 'terminal.data') listeners.push(listener);
+        return () => {};
+      }) as Bridge['on'];
+      render(
+        <TerminalPane
+          terminalId="t1"
+          fontSize={13}
+          scrollback={100}
+          rightClick="paste"
+          connectionEpoch={1}
+        />,
+      );
+      return (reply: { buffer: string; end?: number }) => act(async () => attach(reply));
+    };
+
+    it('shows output that the attached buffer already holds once', async () => {
+      const reply = attachWith();
+      await emit('ab', 0);
+      await emit('cdEF', 2);
+      await reply({ buffer: 'abcd', end: 4 });
+      await emit('cd', 2);
+      await emit('GH', 6);
+      expect(terminals.at(-1)!.written).toEqual(['abcd', 'EF', 'GH']);
+    });
+
+    it('writes every output when the daemon sends no positions', async () => {
+      const reply = attachWith();
+      await emit('late');
+      await reply({ buffer: 'early' });
+      await emit('later');
+      expect(terminals.at(-1)!.written).toEqual(['early', 'late', 'later']);
+    });
   });
 });
