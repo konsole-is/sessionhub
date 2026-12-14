@@ -51,36 +51,44 @@ export class SocketServer {
     this.server = createServer((socket) => this.accept(socket));
   }
 
+  /** Rejects when another daemon answers on the socket. */
   async listen(path: string): Promise<void> {
     makePrivateDir(dirname(path));
-    if (await isSocketAlive(path)) throw new Error(`another daemon already listens on ${path}`);
-    rmSync(path, { force: true });
-    await new Promise<void>((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(path, () => resolve());
-    });
+    try {
+      await this.bind(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+      if (await isSocketAlive(path))
+        throw new Error(`another daemon already listens on ${path}`, { cause: error });
+      // A daemon that crashed left the socket file behind.
+      rmSync(path, { force: true });
+      await this.bind(path);
+    }
     chmodSync(path, 0o600);
+  }
+
+  private bind(path: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(path, () => {
+        this.server.off('error', reject);
+        resolve();
+      });
+    });
   }
 
   broadcast<N extends NotificationName>(name: N, params: Notifications[N]): void {
     for (const connection of this.connections) connection.notify(name, params);
   }
 
-  /**
-   * Sends terminal output only to the clients that show that terminal. A client that
-   * has MAX_PENDING_OUTPUT bytes waiting misses `terminal.data`, but not other notifications.
-   */
+  /** Sends terminal output only to the clients that show that terminal. */
   sendToAttached<N extends NotificationName>(
     terminalId: string,
     name: N,
     params: Notifications[N],
   ): void {
     for (const connection of this.connections) {
-      if (!connection.attached.has(terminalId)) continue;
-      // The client can attach again to get the buffer.
-      if (name === 'terminal.data' && connection.socket.writableLength >= MAX_PENDING_OUTPUT)
-        continue;
-      connection.notify(name, params);
+      if (connection.attached.has(terminalId)) connection.notify(name, params);
     }
   }
 
@@ -97,7 +105,11 @@ export class SocketServer {
       socket,
       attached: new Set<string>(),
       notify: <N extends NotificationName>(name: N, params: Notifications[N]) => {
-        if (!socket.destroyed) socket.write(encodeFrame({ method: name, params }));
+        if (socket.destroyed) return;
+        // A client that falls this far behind would make the daemon hold its output
+        // without limit. The app connects again and attaches for the buffer.
+        if (socket.writableLength >= MAX_PENDING_OUTPUT) return void socket.destroy();
+        socket.write(encodeFrame({ method: name, params }));
       },
     };
     this.connections.add(connection);

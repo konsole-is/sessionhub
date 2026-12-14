@@ -58,7 +58,10 @@ describe('daemon over its socket', () => {
     SHELL: '/bin/sh',
     CLAUDECODE: '1',
     CLAUDE_CODE_ENTRYPOINT: 'cli',
+    CLAUDE_CODE_SSE_PORT: '4000',
     ELECTRON_RUN_AS_NODE: '1',
+    // An owner setting that Claude Code reads, not one that it sets.
+    CLAUDE_CODE_USE_BEDROCK: '1',
   });
 
   const startDaemon = async () => {
@@ -324,7 +327,10 @@ describe('daemon over its socket', () => {
     await waitFor(() => read(join(repo, 'external.env')).includes('PATH='));
     await waitFor(() => read(join(home, 'shell.env')).includes('SESSIONHUB_SESSION='));
     for (const file of [join(repo, 'external.env'), join(home, 'shell.env')]) {
-      expect(read(file)).not.toMatch(/^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_RUN_AS_NODE)=/m);
+      expect(read(file)).not.toMatch(
+        /^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_SSE_PORT|ELECTRON_RUN_AS_NODE)=/m,
+      );
+      expect(read(file)).toMatch(/^CLAUDE_CODE_USE_BEDROCK=1$/m);
     }
     expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
   });
@@ -337,6 +343,15 @@ describe('daemon over its socket', () => {
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
     expect(daemon.host.buffer(terminal!.id)).toContain(`args: ${JSON.stringify([prompt])}`);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('refuses a prompt that the agent could read as an option', async () => {
+    for (const prompt of ['--version', '  -p hello']) {
+      await expect(client.request('sessions.create', { cwd: repo, prompt })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    }
+    expect(await client.request('sessions.list', {})).toEqual([]);
   });
 
   it('rejects control characters in the title and the folder of a session', async () => {
@@ -365,7 +380,7 @@ describe('daemon over its socket', () => {
       agents: {
         fake: {
           command: `${process.execPath} ${fakeAgent}`,
-          resume: `${process.execPath} ${fakeAgent} --resume {id} {id}`,
+          resume: `${process.execPath} ${fakeAgent} --resume {id} "{id}"`,
         },
       },
     });
@@ -373,7 +388,6 @@ describe('daemon over its socket', () => {
     const id = `abc; touch ${marker} $&`;
     const session = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId: session.id });
-    await waitFor(() => !daemon.sessions.terminals(session.id).some((t) => t.alive));
     daemon.store.updateSession(session.id, { agentSessionId: id });
     await client.request('sessions.reopen', { sessionId: session.id });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
@@ -387,7 +401,6 @@ describe('daemon over its socket', () => {
   it('leaves no comment thread when the comment cannot reach the agent', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId: session.id });
-    await waitFor(() => !daemon.sessions.terminals(session.id).some((t) => t.alive));
     await expect(
       client.request('threads.create', {
         sessionId: session.id,
@@ -407,8 +420,48 @@ describe('daemon over its socket', () => {
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'quit\r' });
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'exit\r' });
-    await waitFor(() => !daemon.host.isAlive(terminal!.id));
-    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended' });
+    await waitFor(() => daemon.sessions.get(session.id).state === 'ended');
+    expect(daemon.sessions.get(session.id).endedAt).toEqual(expect.any(Number));
+    expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
+  });
+
+  it('starts the agent and the shell tabs again when a reopen follows a stop at once', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('terminals.openShell', { sessionId: session.id });
+    // The reopen request is sent before the stop answers.
+    const stopped = client.request('sessions.stop', { sessionId: session.id });
+    await client.request('sessions.reopen', { sessionId: session.id });
+    await stopped;
+    const terminals = await client.request('terminals.list', { sessionId: session.id });
+    expect(terminals.map((terminal) => [terminal.kind, terminal.alive])).toEqual([
+      ['shell', true],
+      ['agent', true],
+    ]);
+    const agent = terminals.find((terminal) => terminal.kind === 'agent')!;
+    await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
+    expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+  });
+
+  it('answers a permission prompt only while it is on the screen', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    const show = async (line: string) => {
+      await client.request('terminals.write', { terminalId: terminal!.id, data: `${line}\r` });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes(`got: ${line}`));
+    };
+    const answer = () => client.request('sessions.answer', { sessionId: session.id, allow: true });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+
+    await show('Do you want to make this edit?');
+    expect(await answer()).toBe(false);
+
+    await show('1. Yes');
+    expect(await answer()).toBe(true);
+
+    daemon.store.updateSession(session.id, { hooksSeen: true, state: 'working' });
+    expect(await answer()).toBe(false);
+    daemon.store.updateSession(session.id, { state: 'needs_you' });
+    expect(await answer()).toBe(true);
   });
 
   it('marks live sessions for reopening after a restart and reopens them', async () => {
@@ -465,11 +518,12 @@ describe('daemon over its socket', () => {
     expect(statSync(paths.stateDir).mode & 0o777).toBe(0o700);
   });
 
-  it('stops sending terminal output to a client that does not read it', async () => {
+  it('closes the connection of a client that does not read its terminal output', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     const slow = connect(paths.socket);
     await new Promise((resolve) => slow.once('connect', resolve));
+    const closed = new Promise((resolve) => slow.once('close', resolve));
     slow.write(
       JSON.stringify({ id: 1, method: 'terminals.attach', params: { terminalId: terminal!.id } }) +
         '\n',
@@ -477,21 +531,18 @@ describe('daemon over its socket', () => {
     await waitFor(() => slow.readableLength > 0);
     slow.pause();
     const chunk = 'x'.repeat(1024 * 1024);
-    const total = 64;
-    for (let i = 0; i < total; i++) daemon.host.emit('data', terminal!.id, chunk);
-    daemon.host.emit('exit', terminal!.id, 0);
-    let received = 0;
-    let tail = '';
-    slow.setEncoding('utf8');
-    slow.on('data', (data: string) => {
-      received += data.length;
-      tail = (tail + data).slice(-1000);
-    });
+    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk);
     slow.resume();
-    await waitFor(() => tail.includes('terminal.exit'));
-    slow.destroy();
-    expect(received).toBeLessThan((total / 2) * chunk.length);
+    slow.on('data', () => {});
+    await closed;
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
+
+  it('starts over a socket file that a crashed daemon left behind', async () => {
+    await restartDaemon(() => writeFileSync(paths.socket, ''));
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+  });
+
   it('stops when a client asks it to, and leaves the process to its owner', async () => {
     await client.request('daemon.stop', {});
     await daemon.stopped;

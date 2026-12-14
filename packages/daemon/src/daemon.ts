@@ -14,7 +14,8 @@ import { Notifier } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
-import { publicSession, SessionService, spawnDetached } from './sessions/session-service.ts';
+import { spawnDetached } from './sessions/child-process.ts';
+import { publicSession, SessionService } from './sessions/session-service.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { drainSpool } from './spool.ts';
 import { openDatabase } from './store/db.ts';
@@ -133,12 +134,15 @@ export class Daemon {
 
   stop(): Promise<void> {
     this.stopping ??= (async () => {
-      unwatchFile(this.paths.config, this.onConfigFileChange);
-      this.github.stop();
-      this.host.killAll();
-      await this.server.close();
-      this.store.db.close();
-      this.markStopped();
+      try {
+        unwatchFile(this.paths.config, this.onConfigFileChange);
+        this.github.stop();
+        this.host.killAll();
+        await this.server.close();
+        this.store.db.close();
+      } finally {
+        this.markStopped();
+      }
     })();
     return this.stopping;
   }
@@ -190,8 +194,8 @@ export class Daemon {
       'sessions.list': () => this.sessions.list(),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
-      'sessions.archive': ({ sessionId }) => (this.sessions.archive(sessionId), null),
-      'sessions.stop': ({ sessionId }) => (this.sessions.stop(sessionId), null),
+      'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),

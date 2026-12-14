@@ -22,8 +22,8 @@ describe('toSubmittedInput', () => {
     );
   });
 
-  it('drops control characters, so the text cannot press keys such as Escape or Enter', () => {
-    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe('a[201~bcdef\tg\r');
+  it('drops control characters and turns tabs into spaces, so the text cannot press keys', () => {
+    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe('a[201~bcdef    g\r');
   });
 });
 

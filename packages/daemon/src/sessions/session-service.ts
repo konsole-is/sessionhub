@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -14,7 +13,8 @@ import { expandHome, fillTemplate } from '../config.ts';
 import type { Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
-import { toSubmittedInput } from './terminal-input.ts';
+import { childEnv, spawnDetached } from './child-process.ts';
+import { CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -30,57 +30,13 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/**
- * Copies an environment for a program that the daemon starts, without the variables
- * that a parent Claude Code session or Electron left in the daemon's own environment.
- * Claude Code refuses to start when it finds CLAUDECODE.
- */
-export function childEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_') || key === 'ELECTRON_RUN_AS_NODE')
-      continue;
-    result[key] = value;
-  }
-  return result;
-}
-
-/**
- * Starts a program that outlives the daemon, such as an editor. Rejects with an
- * RpcError when the program cannot start, for example when the command does not exist.
- */
-export function spawnDetached(
-  command: string,
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: childEnv(env),
-      detached: true,
-      stdio: 'ignore',
-    });
-    child.once('spawn', () => {
-      child.unref();
-      resolve();
-    });
-    // Without a listener, an 'error' event ends the daemon.
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      const reason = error.code === 'ENOENT' ? 'the command was not found' : error.message;
-      reject(new RpcError(`could not start ${command}: ${reason}`, 'invalid'));
-    });
-  });
-}
-
 /** Throws when text holds a control character other than a line feed or a tab. */
 function rejectControlCharacters(text: string, what: string): void {
-  // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text))
+  if (CONTROL_CHARACTER.test(text))
     throw new RpcError(`the ${what} must not hold control characters`, 'invalid');
 }
+
+const TERMINAL_EXIT_MS = 2000;
 
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
@@ -95,6 +51,8 @@ export class SessionService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
+  /** Stops whose terminals have not exited yet, by session id. */
+  private readonly stopping = new Map<string, Promise<void>>();
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -120,6 +78,10 @@ export class SessionService {
     if (params.title) rejectControlCharacters(params.title, 'title');
     if (params.prompt?.includes('\0'))
       throw new RpcError('the prompt must not hold NUL', 'invalid');
+    // Not every agent accepts `--` before its prompt, so a prompt that an agent can
+    // read as an option, such as --settings=<file>, is refused.
+    if (params.prompt?.trimStart().startsWith('-'))
+      throw new RpcError('the prompt must not start with "-"', 'invalid');
     const cwd = expandHome(params.cwd);
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
       throw new RpcError(`${cwd} is not a folder`, 'invalid');
@@ -173,9 +135,11 @@ export class SessionService {
     this.notifier.changed('sessions');
   }
 
-  stop(sessionId: string): void {
+  /** Resolves once every terminal of the session has exited, so a reopen can start them again. */
+  async stop(sessionId: string): Promise<void> {
     const session = this.get(sessionId);
-    for (const terminal of this.store.terminalsOf(sessionId)) this.host.kill(terminal.id);
+    const terminals = this.store.terminalsOf(sessionId);
+    for (const terminal of terminals) this.host.kill(terminal.id);
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
@@ -186,23 +150,31 @@ export class SessionService {
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
     this.notifier.changed('sessions');
+    const exited = Promise.all(
+      terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+    ).then(() => {});
+    this.stopping.set(sessionId, exited);
+    await exited;
+    if (this.stopping.get(sessionId) === exited) this.stopping.delete(sessionId);
   }
 
-  archive(sessionId: string): void {
-    this.stop(sessionId);
+  async archive(sessionId: string): Promise<void> {
+    await this.stop(sessionId);
     this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
-    for (const child of this.store.childrenOf(sessionId)) this.archive(child.id);
+    for (const child of this.store.childrenOf(sessionId)) await this.archive(child.id);
     this.notifier.changed('sessions');
   }
 
   /** Starts the agent again with its resume command, and reopens the shell tabs empty. */
   async reopen(sessionId: string): Promise<Session> {
+    await this.stopping.get(sessionId);
     const session = this.get(sessionId);
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     const resume =
       agentSessionId && agentConfig?.resume
-        ? agentConfig.resume.replaceAll('{id}', () => shellQuote(agentSessionId))
+        ? // Quotes that the owner put around {id} would quote the quoted id a second time.
+          agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
@@ -295,12 +267,14 @@ export class SessionService {
   }
 
   /**
-   * Answers a permission prompt with keystrokes, but only while the session waits for
-   * the owner and the prompt is still on the screen. An answer typed after the prompt
-   * closed would go into the input box. Returns false when it typed nothing.
+   * Answers a permission prompt with keystrokes, but only while the prompt is still on
+   * the screen and, for a session that reports through hooks, while it waits for the
+   * owner. An answer typed after the prompt closed would go into the input box. For a
+   * known session, returns false when it typed nothing.
    */
   answerPermission(sessionId: string, allow: boolean): boolean {
-    if (this.get(sessionId).state !== 'needs_you') return false;
+    const session = this.get(sessionId);
+    if (session.hooksSeen && session.state !== 'needs_you') return false;
     const terminal = this.agentTerminal(sessionId);
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
     const screen = this.host.screenTail(terminal.id, 25);
