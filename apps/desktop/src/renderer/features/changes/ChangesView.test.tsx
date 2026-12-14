@@ -147,6 +147,20 @@ describe('ChangesView', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
   });
 
+  it('waits for the file of a workspace that another session owns before it scrolls', async () => {
+    let load = (_: { content: string }) => {};
+    installBridge({
+      'changes.get': () => changesView({ sessionId: 'parent', threads: [thread({ id: 7 })] }),
+      'files.read': () => new Promise((resolve) => (load = resolve)),
+    });
+    renderWithQueries(<ChangesView sessionId="parent" focus={{ threadId: 7, nonce: 1 }} />);
+    await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
+    await frames();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await act(async () => load({ content: fileContent }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
+
   it('drops a scroll request when the owner picks another file before the thread loads', async () => {
     let loadFirst = (_: { content: string }) => {};
     let first = true;

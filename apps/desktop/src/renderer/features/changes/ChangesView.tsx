@@ -122,7 +122,8 @@ export function ChangesView({
     const attempt = () => {
       // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
       // above the code until the file loads, and then it moves into the code.
-      if (queryClient.isFetching({ queryKey: keys.filesOf(sessionId) }) > 0) {
+      // Any file counts: the files of a workspace load under the session that owns it.
+      if (queryClient.isFetching({ queryKey: keys.allFiles }) > 0) {
         frame = requestAnimationFrame(attempt);
         return;
       }
@@ -135,7 +136,7 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, sessionId]);
+  }, [scrollTarget, queryClient]);
 
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
