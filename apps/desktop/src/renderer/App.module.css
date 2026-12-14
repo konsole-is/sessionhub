@@ -12,6 +12,17 @@
   font-size: var(--text-sm);
 }
 
+.actionError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
 .body {
   display: flex;
   flex: 1;
@@ -29,11 +40,4 @@
 
 .empty p {
   margin: 4px 0;
-}
-
-.empty kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
 }

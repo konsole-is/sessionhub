@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
+import { useAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
+import { IconButton } from './components/Button.tsx';
+import { Icon } from './components/Icon.tsx';
+import { Kbd } from './components/Kbd.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -10,11 +14,12 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { platform, shortcutLabels } from './platform.ts';
-import { appShortcut, stepSession } from './shortcuts.ts';
+import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
+const isLive = (session: Session) => session.state !== 'ended' && session.state !== 'archived';
 
 export function App() {
   const connection = useConnection();
@@ -29,6 +34,8 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
+  const shell = useAction();
+  const runShell = shell.run;
 
   const selected =
     sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
@@ -46,15 +53,30 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = appShortcut(event, platform);
+      // A dialog takes the keyboard while it is open.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const action = appShortcut(
+        {
+          key: event.key,
+          code: event.code,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          metaKey: event.metaKey,
+          isComposing: event.isComposing,
+          inTextField: isTextField(event.target),
+        },
+        platform,
+      );
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
       if (action.kind === 'launcher') setLauncherOpen(true);
       else if (action.kind === 'tab') setTab(action.tab);
-      else if (action.kind === 'shell' && selected && !selected.outside) {
+      else if (action.kind === 'shell' && selected && !selected.outside && isLive(selected)) {
+        const sessionId = selected.id;
         setTab('terminal');
-        void request('terminals.openShell', { sessionId: selected.id });
+        void runShell(() => request('terminals.openShell', { sessionId }));
       } else if (action.kind === 'session') {
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, action.step);
         if (next) select(next);
@@ -63,7 +85,7 @@ export function App() {
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected]);
+  }, [grouped, selected, runShell]);
 
   return (
     <div className={styles.app}>
@@ -72,6 +94,14 @@ export function App() {
           {connection.state === 'connecting'
             ? 'Starting the sessionhub daemon'
             : 'The daemon stopped. Reconnecting'}
+        </div>
+      )}
+      {shell.error && (
+        <div className={styles.actionError} role="alert">
+          The shell did not open: {shell.error}
+          <IconButton label="Dismiss" onClick={shell.dismiss}>
+            <Icon name="close" size={12} />
+          </IconButton>
         </div>
       )}
       <div className={styles.body}>
@@ -106,7 +136,7 @@ export function App() {
               {shortcutLabels()
                 .launcher.split(' ')
                 .map((key) => (
-                  <kbd key={key}>{key}</kbd>
+                  <Kbd key={key}>{key}</Kbd>
                 ))}{' '}
               to open a repo and start an agent in it.
             </p>

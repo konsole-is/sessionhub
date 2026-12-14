@@ -14,6 +14,9 @@ interface KeyInput {
   shiftKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  isComposing?: boolean;
+  /** True when the key goes to a text field of the app. The terminal does not count. */
+  inTextField?: boolean;
 }
 
 const tabByDigit: Record<string, Tab> = {
@@ -26,9 +29,11 @@ const tabByDigit: Record<string, Tab> = {
  * The app's own shortcuts, which win over the terminal. On Linux, Ctrl+Space opens the launcher
  * and Ctrl+1 to Ctrl+3 switch tabs. On macOS, Command+K and Command+1 to Command+3 do that,
  * because macOS keeps Ctrl+Space for the input source. Ctrl+` opens a shell, and Alt+Up and
- * Alt+Down (Option on macOS) move between sessions, on both.
+ * Alt+Down (Option on macOS) move between sessions, on both. On macOS, a text field keeps
+ * Option+Up and Option+Down, which move its cursor.
  */
 export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppAction | null {
+  if (input.isComposing) return null;
   const mac = platform === 'mac';
   const only = (ctrl: boolean, meta: boolean, alt: boolean) =>
     input.ctrlKey === ctrl && input.metaKey === meta && input.altKey === alt && !input.shiftKey;
@@ -38,11 +43,22 @@ export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppA
     if (tab) return { kind: 'tab', tab };
   }
   if (only(true, false, false) && input.code === 'Backquote') return { kind: 'shell' };
-  if (only(false, false, true)) {
+  if (only(false, false, true) && !(mac && input.inTextField)) {
     if (input.key === 'ArrowUp') return { kind: 'session', step: -1 };
     if (input.key === 'ArrowDown') return { kind: 'session', step: 1 };
   }
   return null;
+}
+
+/** Whether a key event target is a field that the owner types text into, other than a terminal. */
+export function isTextField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.classList.contains('xterm-helper-textarea')) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target.isContentEditable === true
+  );
 }
 
 /** The next session in the list, wrapping at the ends. */

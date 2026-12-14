@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 export interface Action {
   /** True from the start of a run until it settles. */
@@ -17,7 +17,7 @@ export function useAction(): Action {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const run = async (perform: () => Promise<unknown>) => {
+  const run = useCallback(async (perform: () => Promise<unknown>) => {
     if (running.current) return false;
     running.current = true;
     setBusy(true);
@@ -32,7 +32,8 @@ export function useAction(): Action {
       running.current = false;
       setBusy(false);
     }
-  };
+  }, []);
+  const dismiss = useCallback(() => setError(null), []);
 
-  return { busy, error, run, dismiss: () => setError(null) };
+  return useMemo(() => ({ busy, error, run, dismiss }), [busy, error, run, dismiss]);
 }
