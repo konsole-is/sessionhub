@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
   ChangeFile,
@@ -76,7 +76,6 @@ export function ChangesView({
 }) {
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
-  const loadingFiles = useIsFetching({ queryKey: keys.files(sessionId) });
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -123,16 +122,20 @@ export function ChangesView({
     const attempt = () => {
       // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
       // above the code until the file loads, and then it moves into the code.
-      if (queryClient.isFetching({ queryKey: keys.files(sessionId) }) > 0) return;
+      if (queryClient.isFetching({ queryKey: keys.filesOf(sessionId) }) > 0) {
+        frame = requestAnimationFrame(attempt);
+        return;
+      }
       const element = document.getElementById(`thread-${scrollTarget.threadId}`);
-      if (element) {
-        element.scrollIntoView({ block: 'center' });
-        setScrollTarget(null);
-      } else if (++tries < 120) frame = requestAnimationFrame(attempt);
+      if (element) element.scrollIntoView({ block: 'center' });
+      // A thread that is not there by now does not render, such as one in a test file that failed
+      // to load. A later file load must not scroll to it.
+      if (element || ++tries >= 120) setScrollTarget(null);
+      else frame = requestAnimationFrame(attempt);
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, loadingFiles, queryClient, sessionId]);
+  }, [scrollTarget, queryClient, sessionId]);
 
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
@@ -144,6 +147,7 @@ export function ChangesView({
     setSelected(file);
     setTestPath(null);
     setFocusedThread(null);
+    setScrollTarget(null);
   };
 
   let main;
@@ -158,7 +162,10 @@ export function ChangesView({
         threads={threadsOf(located.workspace.root, testPath)}
         backLabel={basename(located.file.path)}
         visible={visible}
-        onBack={() => setTestPath(null)}
+        onBack={() => {
+          setTestPath(null);
+          setScrollTarget(null);
+        }}
         focusedThread={focusedThread}
       />
     );

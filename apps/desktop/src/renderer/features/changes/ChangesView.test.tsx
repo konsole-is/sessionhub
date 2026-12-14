@@ -2,7 +2,16 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
-import { changesView, fileContent, thread } from '../../test/changes.ts';
+import userEvent from '@testing-library/user-event';
+import {
+  change,
+  changeFile,
+  changesView,
+  diffFile,
+  fileContent,
+  thread,
+  workspace,
+} from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ChangesView } from './ChangesView.tsx';
 
@@ -109,4 +118,67 @@ describe('ChangesView', () => {
     await act(async () => load({ content: fileContent }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
   });
+
+  it('drops a scroll request when the owner picks another file before the thread loads', async () => {
+    let loadFirst = (_: { content: string }) => {};
+    let first = true;
+    installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({
+              diff: [diffFile(), diffFile({ path: 'other.go' })],
+              changes: [change([changeFile(), changeFile({ path: 'other.go' })])],
+            }),
+          ],
+          threads: [thread({ id: 7 })],
+        }),
+      'files.read': ({ path }: { path: string }) => {
+        if (path === 'retry.go' && first) {
+          first = false;
+          return new Promise((resolve) => (loadFirst = resolve));
+        }
+        return { content: fileContent };
+      },
+    });
+    const { client, findByRole } = renderWithQueries(
+      <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
+    );
+    const user = userEvent.setup();
+    await user.click(await findByRole('button', { name: /other\.go/ }));
+    await act(async () => loadFirst({ content: fileContent }));
+    await user.click(await findByRole('button', { name: /retry\.go/ }));
+    await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
+    await frames();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('drops a scroll request for a thread that does not render, so a later load does not scroll', async () => {
+    let failRead = true;
+    const testFile = changeFile({
+      tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+    });
+    installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [workspace({ changes: [change([testFile])] })],
+          threads: [thread({ id: 7, path: 'retry_test.go', fromLine: 3, toLine: 3 })],
+        }),
+      'files.read': ({ path }: { path: string }) => {
+        if (path === 'retry_test.go' && failRead) throw new Error('The file is gone');
+        // A read that takes a moment, as a real one does.
+        return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
+      },
+    });
+    const { client, findByText } = renderWithQueries(
+      <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
+    );
+    await findByText('The file is gone');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 2500)));
+    failRead = false;
+    await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
+    await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
+    await frames();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  }, 10_000);
 });

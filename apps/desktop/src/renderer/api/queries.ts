@@ -8,7 +8,8 @@ export const keys = {
   changes: (sessionId: string) => ['changes', sessionId] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
-  files: (sessionId: string) => ['file', sessionId] as const,
+  allFiles: ['file'] as const,
+  filesOf: (sessionId: string) => ['file', sessionId] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
   config: ['config'] as const,
@@ -83,7 +84,7 @@ export function invalidateTopic(
     return;
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
-  if (topic === 'changes') void client.invalidateQueries({ queryKey: ['file'] });
+  if (topic === 'changes') void client.invalidateQueries({ queryKey: keys.allFiles });
 }
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */
