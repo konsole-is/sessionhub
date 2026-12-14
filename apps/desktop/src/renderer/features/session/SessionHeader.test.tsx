@@ -176,4 +176,13 @@ describe('SessionHeader', () => {
     );
     expect(screen.getByRole('heading')).toHaveTextContent('Renamed elsewhere');
   });
+
+  it('describes the Archive dialog with what archiving does', async () => {
+    installBridge();
+    render(
+      <SessionHeader session={session({ state: 'working' })} childCount={0} shell={shell()} />,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Archive' }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/stops this session/);
+  });
 });

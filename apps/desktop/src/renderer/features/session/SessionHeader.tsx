@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useAction, type Action } from '../../api/useAction.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -22,6 +22,7 @@ function ArchiveDialog({
   onClose: () => void;
 }) {
   const archive = useAction();
+  const effectId = useId();
   // The daemon archives the sessions this one started, and the sessions they started, ended or not.
   const effect =
     active && childCount > 0
@@ -30,10 +31,18 @@ function ArchiveDialog({
         ? 'Archiving stops this session and archives it.'
         : 'Archiving also stops and archives every session that this session started.';
   return (
-    <Dialog label="Archive this session?" onClose={onClose} busy={archive.busy} width={440}>
+    <Dialog
+      label="Archive this session?"
+      describedBy={effectId}
+      onClose={onClose}
+      busy={archive.busy}
+      width={440}
+    >
       <div className={styles.confirm}>
         <h2 className={styles.confirmTitle}>Archive this session?</h2>
-        <p>{effect} An archived session leaves the sidebar, and sessionhub cannot undo this.</p>
+        <p id={effectId}>
+          {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
+        </p>
         <div className={styles.confirmActions}>
           <Button
             variant="ghost"
@@ -62,8 +71,8 @@ function ArchiveDialog({
 
 /** The shell request of the selected session, shared by the Shell button and its shortcut. */
 export interface ShellControl {
-  busy: Action['busy'];
-  error: Action['error'];
+  busy: boolean;
+  error: string | null;
   open: () => void;
 }
 

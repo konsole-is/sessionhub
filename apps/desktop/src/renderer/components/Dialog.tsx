@@ -11,6 +11,8 @@ interface DialogProps {
   top?: boolean;
   /** True while the dialog's request runs: Escape, the Close button and a click outside then do nothing, so its result stays visible. */
   busy?: boolean;
+  /** The id of the element that describes the dialog to screen readers. */
+  describedBy?: string;
   children: ReactNode;
 }
 
@@ -27,6 +29,7 @@ export function Dialog({
   width = 560,
   top = false,
   busy = false,
+  describedBy,
   children,
 }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -87,6 +90,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={label}
+        aria-describedby={describedBy}
         tabIndex={-1}
         className={styles.dialog}
         style={{ width }}
