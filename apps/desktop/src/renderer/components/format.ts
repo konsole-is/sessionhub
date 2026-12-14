@@ -14,11 +14,6 @@ export function clock(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-/** A path with the home folder shown as "~". */
-export function shortPath(path: string, home: string | null): string {
-  return home && path.startsWith(home) ? '~' + path.slice(home.length) : path;
-}
-
 export function basename(path: string): string {
   return path.split('/').filter(Boolean).at(-1) ?? path;
 }

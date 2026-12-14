@@ -4,6 +4,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
 import { platform } from '../../platform.ts';
+import { token } from '../../styles/tokens.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import styles from './Terminal.module.css';
 
@@ -17,13 +18,6 @@ interface TerminalPaneProps {
   autoFocus?: boolean;
 }
 
-const theme = {
-  background: '#0e0e10',
-  foreground: '#ededf0',
-  cursor: '#ededf0',
-  selectionBackground: 'rgba(143, 180, 255, 0.3)',
-};
-
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -34,16 +28,27 @@ export function TerminalPane({
   autoFocus = false,
 }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
+  // Read through a ref, so that a new setting does not rebuild the terminal.
+  const rightClickSetting = useRef(rightClick);
+  useEffect(() => {
+    rightClickSetting.current = rightClick;
+  }, [rightClick]);
 
   useEffect(() => {
     const element = host.current!;
     const term = new Terminal({
-      fontFamily: "'Geist Mono', 'JetBrains Mono', monospace",
+      fontFamily: token('--font-mono'),
       fontSize,
       scrollback,
-      theme,
+      theme: {
+        background: token('--bg'),
+        foreground: token('--text'),
+        cursor: token('--text'),
+        selectionBackground: token('--text-selection'),
+      },
       cursorBlink: true,
     });
+    let disposed = false;
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
@@ -57,7 +62,10 @@ export function TerminalPane({
     };
     const paste = async () => {
       if (await bridge().clipboard.hasOnlyImage()) write(RAW_CTRL_V);
-      else term.paste(await bridge().clipboard.readText());
+      else {
+        const text = await bridge().clipboard.readText();
+        if (!disposed) term.paste(text);
+      }
     };
 
     term.attachCustomKeyEventHandler((event) => {
@@ -74,7 +82,7 @@ export function TerminalPane({
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
       if (term.hasSelection()) copy();
-      else if (rightClick === 'paste') void paste();
+      else if (rightClickSetting.current === 'paste') void paste();
     };
     element.addEventListener('contextmenu', onContextMenu);
     // A paste from the Edit menu (Command+V on macOS) with only an image on the clipboard
@@ -100,6 +108,7 @@ export function TerminalPane({
     });
     void request('terminals.attach', { terminalId })
       .then(({ buffer }) => {
+        if (disposed) return;
         term.write(buffer);
         for (const data of pending ?? []) term.write(data);
         pending = null;
@@ -119,6 +128,7 @@ export function TerminalPane({
     if (autoFocus) term.focus();
 
     return () => {
+      disposed = true;
       observer.disconnect();
       element.removeEventListener('contextmenu', onContextMenu);
       element.removeEventListener('paste', onPaste, true);
@@ -127,7 +137,7 @@ export function TerminalPane({
       void request('terminals.detach', { terminalId }).catch(() => {});
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, rightClick, connectionEpoch, autoFocus]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch, autoFocus]);
 
   return <div ref={host} className={styles.pane} />;
 }

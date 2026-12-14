@@ -22,20 +22,22 @@ export type Row = LineRow | GapRow;
 /**
  * The rows of a diff: the lines of each hunk, with a gap row for the unchanged
  * lines between hunks. With the length of the new file, it also adds a gap before
- * the first hunk and after the last one. Gaps whose key is in `expanded` show
- * their lines, read from `fileLines`.
+ * the first hunk and after the last one. Gaps whose key is in `expanded`, and the gap
+ * that holds `keepLine`, show their lines, read from `fileLines`.
  */
 export function diffRows(
   hunks: Hunk[],
   fileLines: string[] | null,
   expanded: ReadonlySet<string> = new Set(),
+  keepLine: number | null = null,
 ): Row[] {
   const rows: Row[] = [];
   let nextNew = 1;
   let offset = 0;
   const gap = (from: number, to: number, context: string) => {
     if (to < from) return;
-    if (fileLines && expanded.has(gapKey(from, to))) {
+    const holdsKept = keepLine !== null && keepLine >= from && keepLine <= to;
+    if (fileLines && (expanded.has(gapKey(from, to)) || holdsKept)) {
       for (let line = from; line <= to; line++) {
         rows.push({
           kind: 'line',
@@ -50,6 +52,7 @@ export function diffRows(
     }
   };
   for (const hunk of hunks) {
+    // A side with no lines names the line before the hunk, not its first line.
     const start = hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart;
     if (fileLines || nextNew > 1) gap(nextNew, start - 1, hunk.context);
     for (const line of hunk.lines)
@@ -61,7 +64,8 @@ export function diffRows(
         text: line.text,
       });
     nextNew = start + hunk.newLines;
-    offset = hunk.newStart + hunk.newLines - (hunk.oldStart + hunk.oldLines);
+    const oldStart = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart;
+    offset = nextNew - (oldStart + hunk.oldLines);
   }
   if (fileLines && hunks.length > 0) gap(nextNew, fileLines.length, '');
   return rows;

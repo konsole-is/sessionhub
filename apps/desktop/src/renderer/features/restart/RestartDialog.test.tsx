@@ -1,0 +1,36 @@
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { installBridge } from '../../test/bridge.ts';
+import { session } from '../../test/fixtures.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { RestartDialog } from './RestartDialog.tsx';
+
+describe('RestartDialog', () => {
+  it('counts one live session in the singular', async () => {
+    installBridge({
+      'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
+    });
+    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    expect(await screen.findByText(/offers to reopen 1 session\./)).toBeInTheDocument();
+  });
+
+  it('stays open and shows why when reopening fails', async () => {
+    installBridge({
+      'restart.status': () => ({
+        safe: true,
+        midTurn: [],
+        live: [],
+        needsReopen: [session()],
+      }),
+      'sessions.reopenAll': () => {
+        throw new Error('The agent command is missing');
+      },
+    });
+    const onClose = vi.fn();
+    renderWithQueries(<RestartDialog onClose={onClose} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Reopen all' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The agent command is missing');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import type { Change, ChangeFile, Thread, Workspace } from '@sessionhub/protocol';
+import { useMemo, useState } from 'react';
+import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { Badge } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
+import { DiffStat } from './DiffStat.tsx';
+import { fileKey } from './threads.ts';
 import styles from './Changes.module.css';
 
 export interface FileRef {
@@ -20,22 +22,19 @@ interface FileNavProps {
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
 
 function FileRow({
-  workspace,
   file,
-  threads,
+  diff,
+  open,
   selected,
   onSelect,
 }: {
-  workspace: Workspace;
   file: ChangeFile;
-  threads: Thread[];
+  diff: DiffFile | undefined;
+  /** How many unresolved threads the file has. */
+  open: number;
   selected: boolean;
   onSelect: () => void;
 }) {
-  const diff = workspace.diff.find((candidate) => candidate.path === file.path);
-  const open = threads.filter(
-    (thread) => thread.root === workspace.root && thread.path === file.path && !thread.resolved,
-  ).length;
   const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/') + 1) : '';
   return (
     <li>
@@ -52,12 +51,7 @@ function FileRow({
           {basename(file.path)}
         </span>
         {open > 0 && <Badge tone="attention">{open}</Badge>}
-        {diff && (
-          <span className={styles.navStat}>
-            <span className={styles.plus}>+{diff.additions}</span>{' '}
-            <span className={styles.minus}>-{diff.deletions}</span>
-          </span>
-        )}
+        {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
       </button>
     </li>
   );
@@ -66,11 +60,12 @@ function FileRow({
 function ChangeGroup(props: {
   workspace: Workspace;
   change: Change;
-  threads: Thread[];
+  diffs: Map<string, DiffFile>;
+  openThreads: Map<string, number>;
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
 }) {
-  const { workspace, change, threads, selected, onSelect } = props;
+  const { workspace, change, diffs, openThreads, selected, onSelect } = props;
   const [showFolded, setShowFolded] = useState(false);
   // Files that the base branch already has are not this session's work: they start folded.
   const [open, setOpen] = useState(change.kind !== 'landed');
@@ -79,9 +74,9 @@ function ChangeGroup(props: {
   const row = (file: ChangeFile) => (
     <FileRow
       key={file.path}
-      workspace={workspace}
       file={file}
-      threads={threads}
+      diff={diffs.get(file.path)}
+      open={openThreads.get(fileKey(workspace.root, file.path)) ?? 0}
       selected={selected?.root === workspace.root && selected.path === file.path}
       onSelect={() => onSelect({ root: workspace.root, path: file.path })}
     />
@@ -126,6 +121,25 @@ function ChangeGroup(props: {
 
 /** The changes of each folder of the session, each with its files. */
 export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProps) {
+  const openThreads = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const thread of threads) {
+      if (thread.resolved) continue;
+      const key = fileKey(thread.root, thread.path);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [threads]);
+  const diffsByRoot = useMemo(
+    () =>
+      new Map(
+        workspaces.map((workspace) => [
+          workspace.root,
+          new Map(workspace.diff.map((diff) => [diff.path, diff])),
+        ]),
+      ),
+    [workspaces],
+  );
   return (
     <nav className={styles.nav} aria-label="Changed files">
       {workspaces.map((workspace) => (
@@ -147,7 +161,8 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
                   key={change.id}
                   workspace={workspace}
                   change={change}
-                  threads={threads}
+                  diffs={diffsByRoot.get(workspace.root)!}
+                  openThreads={openThreads}
                   selected={selected}
                   onSelect={onSelect}
                 />

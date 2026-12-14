@@ -78,12 +78,14 @@ After the install, Claude sessions that you start in another terminal also appea
 
 Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path, and press Enter. The launcher finds repositories below the folders in `roots`, and a path that starts with `/`, `~` or `.` lists the folders there. Before you press Enter, Tab cycles through the agents in your configuration, starting with `defaultAgent`. The footer of the launcher names the agent that Enter starts.
 
-| Linux                  | macOS                  | Action                                     |
-| ---------------------- | ---------------------- | ------------------------------------------ |
-| Ctrl+Space             | Command+K              | Open the launcher                          |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab |
-| Ctrl+`                 | Ctrl+`                 | Open a shell in the session folder         |
-| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session         |
+| Linux                  | macOS                  | Action                                                                       |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------- |
+| Ctrl+Space             | Command+K              | Open the launcher                                                            |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                   |
+| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside" |
+| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                 |
+
+These shortcuts do nothing while a dialog is open.
 
 In a terminal on Linux:
 

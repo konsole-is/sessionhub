@@ -31,7 +31,7 @@ describe('Composer', () => {
     const { onSend, field, user } = setup();
     await user.type(field, '   {Enter}');
     expect(onSend).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('sends an empty message when the thread allows it', async () => {
@@ -52,5 +52,15 @@ describe('Composer', () => {
   it('tells the owner how to send and how to add a line', () => {
     setup();
     expect(screen.getByText('Enter to send, Shift + Enter for newline')).toBeInTheDocument();
+  });
+
+  it('keeps the focus on Send while the message sends', async () => {
+    const { field, user } = setup(vi.fn(() => new Promise(() => {})));
+    await user.type(field, 'Return the error');
+    const send = screen.getByRole('button', { name: 'Send' });
+    await user.click(send);
+    expect(send).toHaveAttribute('aria-disabled', 'true');
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
   });
 });

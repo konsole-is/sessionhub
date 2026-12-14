@@ -109,6 +109,8 @@
 
 .diagram {
   overflow: auto;
+  /* Clips anything in the SVG, even with a fixed position, to the card. */
+  contain: paint;
 }
 
 .diagram svg {

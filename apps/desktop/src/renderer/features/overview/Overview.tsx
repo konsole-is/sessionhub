@@ -1,9 +1,13 @@
 import type { Activity, Phase, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useOverview } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
-import { StateDot, stateLabel } from '../../components/StateDot.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { stateLabel } from '../../components/sessionState.ts';
+import { StateDot } from '../../components/StateDot.tsx';
 import { ago, clock } from '../../components/format.ts';
+import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import styles from './Overview.module.css';
@@ -21,22 +25,34 @@ const phaseLabel: Record<Phase['state'], string> = {
   next: 'Next',
 };
 
+function reportedAt(at: number, now: number): string {
+  const age = ago(at, now);
+  return age === 'now' ? 'reported just now' : `reported ${age} ago`;
+}
+
 function Attention({ session }: { session: Session }) {
+  const action = useAction();
   if (session.state !== 'needs_you' || !session.attention) return null;
   const isPermission = /^Wants to /.test(session.attention);
   const answer = (allow: boolean) =>
-    void request('sessions.answer', { sessionId: session.id, allow });
+    void action.run(async () => {
+      if (!(await request('sessions.answer', { sessionId: session.id, allow })))
+        throw new Error('The prompt is gone, or the agent is not running. Answer in the terminal.');
+    });
   return (
     <section className={styles.attention} aria-label="Needs you">
       <p>{session.attention}</p>
       {isPermission && !session.outside && (
         <div className={styles.actions}>
-          <Button variant="primary" onClick={() => answer(true)}>
+          <Button variant="primary" aria-disabled={action.busy} onClick={() => answer(true)}>
             Allow once
           </Button>
-          <Button onClick={() => answer(false)}>Deny</Button>
+          <Button aria-disabled={action.busy} onClick={() => answer(false)}>
+            Deny
+          </Button>
         </div>
       )}
+      <ErrorText error={action.error} />
     </section>
   );
 }
@@ -75,6 +91,7 @@ function ActivityList({ activity }: { activity: Activity[] }) {
 /** What the session did, what comes next, and what it produced. */
 export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
+  const now = useNow();
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
@@ -82,11 +99,14 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
   return (
     <div className={styles.grid}>
       <div className={styles.main}>
-        <Attention session={session} />
+        {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
+        <Attention
+          key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
+          session={session}
+        />
         <section className={styles.card} aria-label="Summary">
           <h2 className={styles.heading}>
-            Summary{' '}
-            {status && <span className={styles.muted}>· reported {ago(status.at)} ago</span>}
+            Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
           </h2>
           {status ? (
             <p className={styles.summary}>{status.summary}</p>

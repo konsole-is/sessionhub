@@ -2,11 +2,14 @@ import { useMemo, useState } from 'react';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useFile } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { CodeView, type LineRange } from './CodeView.tsx';
+import { DiffStat } from './DiffStat.tsx';
 import { useTokens } from './highlight.ts';
 import { diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
@@ -40,6 +43,8 @@ interface CommentableCodeProps {
   onExpandGap?: (from: number, to: number) => void;
   /** Switches to the whole file, for comments on lines that the diff hides. */
   onShowWholeFile?: () => void;
+  selection: LineRange | null;
+  onSelectionChange: (range: LineRange | null) => void;
 }
 
 /** Code that the owner can comment on: whole-file comments on top, line comments under their lines. */
@@ -55,9 +60,11 @@ function CommentableCode({
   uncovered,
   onExpandGap,
   onShowWholeFile,
+  selection,
+  onSelectionChange: setSelection,
 }: CommentableCodeProps) {
-  const [selection, setSelection] = useState<LineRange | null>(null);
   const [commentOnFile, setCommentOnFile] = useState(false);
+  const openInEditor = useAction();
   const tokens = useTokens(content, path);
   const shown = visibleLines(rows);
   const fileThreads = threads.filter((thread) => thread.toLine === null);
@@ -75,17 +82,21 @@ function CommentableCode({
         <Button
           size="sm"
           variant="ghost"
+          aria-disabled={openInEditor.busy}
           onClick={() =>
-            void request('files.openInEditor', {
-              sessionId,
-              root,
-              path,
-              line: selection?.from ?? firstLine(rows),
-            })
+            void openInEditor.run(() =>
+              request('files.openInEditor', {
+                sessionId,
+                root,
+                path,
+                line: selection?.from ?? firstLine(rows),
+              }),
+            )
           }
         >
           <Icon name="external" size={13} /> Open in editor
         </Button>
+        <ErrorText error={openInEditor.error} />
       </div>
       {(fileThreads.length > 0 || commentOnFile) && (
         <div className={styles.fileThreads}>
@@ -158,6 +169,7 @@ interface FileViewProps {
   onModeChange: (mode: ViewMode) => void;
   focusedThread: number | null;
   onOpenTest: (testPath: string) => void;
+  visible?: boolean;
 }
 
 const roleLabel = {
@@ -177,6 +189,7 @@ export function FileView({
   onModeChange,
   focusedThread,
   onOpenTest,
+  visible = true,
 }: FileViewProps) {
   const diff = workspace.diff.find((candidate) => candidate.path === file.path);
   const deleted = diff?.status === 'deleted';
@@ -184,14 +197,39 @@ export function FileView({
     workspace.sessionId,
     workspace.root,
     deleted ? null : file.path,
+    visible,
   );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Kept here, so that the diff shows the draft's line after a switch from the whole file.
+  const [selection, setSelection] = useState<LineRange | null>(null);
   const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
   const rows = useMemo(() => {
     if (mode === 'file' && lines) return fileRows(lines);
-    return diffRows(diff?.hunks ?? [], lines, expanded);
-  }, [mode, lines, diff, expanded]);
+    return diffRows(diff?.hunks ?? [], lines, expanded, selection?.to ?? null);
+  }, [mode, lines, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
+  const review = useAction();
+  // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
+  const [pendingReview, setPendingReview] = useState<{ from: boolean; to: boolean } | null>(null);
+  const reviewed =
+    pendingReview && pendingReview.from === file.reviewed ? pendingReview.to : file.reviewed;
+  if (pendingReview && file.reviewed === pendingReview.to) setPendingReview(null);
+  const setReviewed = (to: boolean) => {
+    if (review.busy) return;
+    setPendingReview({ from: file.reviewed, to });
+    void review
+      .run(() =>
+        request('files.setReviewed', {
+          sessionId: workspace.sessionId,
+          root: workspace.root,
+          path: file.path,
+          reviewed: to,
+        }),
+      )
+      .then((ok) => {
+        if (!ok) setPendingReview(null);
+      });
+  };
 
   return (
     <article className={styles.file}>
@@ -210,12 +248,7 @@ export function FileView({
       <div className={styles.fileHeader}>
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
-        {diff && (
-          <span className={styles.navStat}>
-            <span className={styles.plus}>+{diff.additions}</span>{' '}
-            <span className={styles.minus}>-{diff.deletions}</span>
-          </span>
-        )}
+        {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
         <div className={styles.segmented} role="group" aria-label="View">
           <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
             Diff
@@ -232,19 +265,14 @@ export function FileView({
         <label className={styles.reviewed}>
           <input
             type="checkbox"
-            checked={file.reviewed}
-            onChange={(event) =>
-              void request('files.setReviewed', {
-                sessionId: workspace.sessionId,
-                root: workspace.root,
-                path: file.path,
-                reviewed: event.target.checked,
-              })
-            }
+            checked={reviewed}
+            aria-disabled={review.busy}
+            onChange={(event) => setReviewed(event.target.checked)}
           />
           Reviewed
         </label>
       </div>
+      <ErrorText error={review.error} />
       {diff?.binary ? (
         <p className={styles.muted}>A binary file changed.</p>
       ) : (
@@ -257,6 +285,8 @@ export function FileView({
           content={content}
           threads={threads}
           focusedThread={focusedThread}
+          selection={selection}
+          onSelectionChange={setSelection}
           uncovered={file.uncovered}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
           {...(deleted ? {} : { onShowWholeFile: () => onModeChange('file') })}
@@ -275,6 +305,7 @@ interface TestFileViewProps {
   backLabel: string;
   onBack: () => void;
   focusedThread: number | null;
+  visible?: boolean;
 }
 
 /** A test file in full, with the agent's line for each test, open to comments. */
@@ -286,9 +317,16 @@ export function TestFileView({
   backLabel,
   onBack,
   focusedThread,
+  visible = true,
 }: TestFileViewProps) {
-  const { data: content = null, error } = useFile(workspace.sessionId, workspace.root, testPath);
+  const { data: content = null, error } = useFile(
+    workspace.sessionId,
+    workspace.root,
+    testPath,
+    visible,
+  );
   const rows = useMemo(() => (content === null ? [] : fileRows(splitLines(content))), [content]);
+  const [selection, setSelection] = useState<LineRange | null>(null);
   return (
     <article className={styles.file}>
       <div className={styles.fileHeader}>
@@ -309,6 +347,8 @@ export function TestFileView({
           threads={threads}
           focusedThread={focusedThread}
           notes={notes}
+          selection={selection}
+          onSelectionChange={setSelection}
         />
       )}
     </article>

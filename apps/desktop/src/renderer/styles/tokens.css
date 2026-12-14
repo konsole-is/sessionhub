@@ -29,6 +29,7 @@
   --diff-add: rgba(111, 207, 151, 0.08);
   --diff-del: rgba(255, 155, 155, 0.08);
   --diff-selected: rgba(143, 180, 255, 0.14);
+  --text-selection: rgba(143, 180, 255, 0.3);
 
   --font-sans: Geist, Inter, system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, monospace;
