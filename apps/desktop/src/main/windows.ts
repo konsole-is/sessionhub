@@ -1,12 +1,25 @@
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { BrowserWindow, shell } from 'electron';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
+const page = join(import.meta.dirname, '../renderer/index.html');
+
+/** Whether `url` is the app's own page, in a packaged app or under `make dev`. */
+export function isAppPage(url: string): boolean {
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  try {
+    if (devUrl) return new URL(url).origin === new URL(devUrl).origin;
+  } catch {
+    return false;
+  }
+  return url.split('#')[0] === pathToFileURL(page).href;
+}
 
 function load(window: BrowserWindow, hash: string): void {
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) void window.loadURL(`${devUrl}#${hash}`);
-  else void window.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash });
+  else void window.loadFile(page, { hash });
 }
 
 /** Opens http links in the browser and keeps every window on the app's own page. */

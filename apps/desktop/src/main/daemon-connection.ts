@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type {
@@ -9,17 +10,17 @@ import type {
   ResultOf,
   RpcClient,
 } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
-import type { ConnectionState } from '../shared/bridge.ts';
+import { RpcError, VERSION } from '@sessionhub/protocol';
+import {
+  connectToDaemon,
+  daemonEnv,
+  resolvePaths,
+  type CliCommand,
+} from '@sessionhub/protocol/node';
+import type { ConnectionState, DaemonInfo } from '../shared/bridge.ts';
+import { TerminalAttachments } from './terminal-attachments.ts';
 
 const NOTIFICATIONS: NotificationName[] = ['changed', 'terminal.data', 'terminal.exit'];
-
-/** A command line that runs the sessionhub CLI, without the CLI's own arguments. */
-export interface CliCommand {
-  command: string;
-  args: string[];
-}
 
 /**
  * The CLI of the workspace, run by the system Node. `make start` and `make dev` use it.
@@ -36,44 +37,93 @@ export function workspaceCli(): CliCommand {
 
 function startDaemon(cli: CliCommand): void {
   const child = spawn(cli.command, [...cli.args, 'daemon', 'start'], {
+    cwd: homedir(),
+    env: daemonEnv(),
     detached: true,
     stdio: 'ignore',
   });
-  child.on('error', () => {});
+  child.on('error', (error) => console.error(`sessionhub: could not start the daemon: ${error}`));
   child.unref();
 }
 
-/** One connection to the daemon for all windows. It reconnects, and starts the daemon when it does not run. */
+export interface DaemonConnectionOptions {
+  cli: CliCommand;
+  /** Settles before the connection starts the daemon, such as when PATH is ready. */
+  beforeStart?: Promise<unknown>;
+  /** How long a daemon that accepted the connection has to answer hello. Default 3 s. */
+  helloTimeoutMs?: number;
+  /** The least time between two starts of the daemon. Default 10 s. */
+  restartIntervalMs?: number;
+}
+
+/**
+ * One connection to the daemon for all windows. It reconnects, and starts the daemon
+ * when it does not answer, at most once in each `restartIntervalMs`.
+ */
 export class DaemonConnection extends EventEmitter<{
   state: [ConnectionState];
   notification: [name: NotificationName, params: unknown];
 }> {
   private client: RpcClient | null = null;
   private current: ConnectionState = 'connecting';
-  private startedDaemon = false;
+  private lastStart = -Infinity;
   private retry: NodeJS.Timeout | null = null;
   private closed = false;
+  private info: DaemonInfo = { app: VERSION, daemon: null };
+  private readonly attachments = new TerminalAttachments();
   private readonly socket = resolvePaths().socket;
-
   private readonly cli: CliCommand;
+  private readonly beforeStart: Promise<unknown>;
+  private readonly helloTimeoutMs: number;
+  private readonly restartIntervalMs: number;
 
-  constructor(cli: CliCommand) {
+  constructor(options: DaemonConnectionOptions) {
     super();
-    this.cli = cli;
+    this.cli = options.cli;
+    this.beforeStart = options.beforeStart ?? Promise.resolve();
+    this.helloTimeoutMs = options.helloTimeoutMs ?? 3000;
+    this.restartIntervalMs = options.restartIntervalMs ?? 10_000;
   }
 
   get state(): ConnectionState {
     return this.current;
   }
 
+  /** The version of the app and of the daemon that answered last; `daemon` is null before one did. */
+  get daemonInfo(): DaemonInfo {
+    return this.info;
+  }
+
   connect(): void {
     void this.attempt();
   }
 
-  async request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  /**
+   * Sends one request for the window `windowId`. A terminal detach reaches the daemon
+   * only when no other pane holds that terminal.
+   */
+  async request<M extends MethodName>(
+    method: M,
+    params: ParamsOf<M>,
+    windowId: number,
+  ): Promise<ResultOf<M>> {
     if (!this.client)
       throw new RpcError('sessionhub is not connected to its daemon', 'disconnected');
-    return this.client.request(method, params);
+    if (method === 'terminals.detach') {
+      const { terminalId } = params as ParamsOf<'terminals.detach'>;
+      if (!this.attachments.detach(terminalId, windowId)) return null as ResultOf<M>;
+    }
+    const result = await this.client.request(method, params);
+    if (method === 'terminals.attach') {
+      this.attachments.attach((params as ParamsOf<'terminals.attach'>).terminalId, windowId);
+    }
+    return result;
+  }
+
+  /** Detaches the terminals that only the closed window `windowId` held. */
+  forgetWindow(windowId: number): void {
+    for (const terminalId of this.attachments.forgetWindow(windowId))
+      void this.client?.request('terminals.detach', { terminalId }).catch(() => {});
   }
 
   close(): void {
@@ -90,9 +140,16 @@ export class DaemonConnection extends EventEmitter<{
 
   private async attempt(): Promise<void> {
     if (this.closed) return;
+    let client: RpcClient | null = null;
     try {
-      const client = await connectToDaemon(this.socket, 1000);
-      await client.request('hello', { client: 'desktop' });
+      client = await connectToDaemon(this.socket, 1000);
+      const { version } = await client.request(
+        'hello',
+        { client: 'desktop' },
+        { timeoutMs: this.helloTimeoutMs },
+      );
+      this.checkVersion(version);
+      this.attachments.clear();
       this.client = client;
       for (const name of NOTIFICATIONS)
         client.on(name, (params) => this.emit('notification', name, params));
@@ -103,13 +160,25 @@ export class DaemonConnection extends EventEmitter<{
       });
       this.setState('connected');
     } catch {
-      if (!this.startedDaemon) {
-        this.startedDaemon = true;
+      client?.close();
+      if (Date.now() - this.lastStart >= this.restartIntervalMs) {
+        this.lastStart = Date.now();
+        await this.beforeStart;
         startDaemon(this.cli);
       }
-      this.setState(this.current === 'connected' ? 'disconnected' : this.current);
       this.schedule(500);
     }
+  }
+
+  // A daemon of another version can lack methods that this app calls, or answer in
+  // another shape. The renderer can show a notice from daemonInfo.
+  private checkVersion(version: string): void {
+    this.info = { app: VERSION, daemon: version };
+    if (version !== VERSION)
+      console.warn(
+        `sessionhub: the daemon runs version ${version} and the app ${VERSION}. ` +
+          'Run `sessionhub daemon stop`; the app then starts its own daemon.',
+      );
   }
 
   private schedule(ms: number): void {
