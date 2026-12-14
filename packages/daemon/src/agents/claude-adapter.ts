@@ -33,8 +33,6 @@ export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
-  /** Called after a turn ends, to look for comment replies in the transcript. */
-  onTurnEnd?: (session: SessionRecord) => void;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
@@ -144,15 +142,16 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
-  private readonly onTurnEnd: ((session: SessionRecord) => void) | undefined;
-  /** The comment that the current turn of each session answers, by session id. */
-  private readonly turnComments = new Map<string, number>();
+  /**
+   * The comment that the current turn of each session answers, by session id, or null
+   * when its prompt was not a comment.
+   */
+  private readonly turnComments = new Map<string, number | null>();
 
   constructor(options: ClaudeAdapterOptions) {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
-    this.onTurnEnd = options.onTurnEnd;
   }
 
   /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
@@ -180,8 +179,7 @@ export class ClaudeAdapter {
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
-        if (commentId === null) this.turnComments.delete(session.id);
-        else this.turnComments.set(session.id, commentId);
+        this.turnComments.set(session.id, commentId);
         if (payload.prompt && commentId === null) {
           this.store.addActivity(
             session.id,
@@ -218,11 +216,16 @@ export class ClaudeAdapter {
       case 'Stop': {
         this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
+        const seen = this.turnComments.has(session.id);
         const commentId = this.turnComments.get(session.id) ?? null;
         this.turnComments.delete(session.id);
-        if (commentId !== null && collectTranscriptReplies(this.store, current, commentId) > 0)
+        // Without the prompt of the turn, as after a restart of the daemon, the transcript
+        // tells which comment the turn answered.
+        if (
+          (commentId !== null || !seen) &&
+          collectTranscriptReplies(this.store, current, commentId) > 0
+        )
           this.notifier.changed('changes', session.id);
-        this.onTurnEnd?.(current);
         break;
       }
       case 'SessionEnd':

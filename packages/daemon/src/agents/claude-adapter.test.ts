@@ -472,6 +472,40 @@ describe('collectTranscriptReplies', () => {
     expect(last(id)).toMatchObject({ author: 'you' });
   });
 
+  it('finds the comment of a turn whose prompt it did not see in the transcript', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
+  });
+
+  it('gives no answer from the transcript to a turn whose prompt it saw was no comment', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, env));
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
   it('gives a comment queued during another turn no answer from that turn', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     write([user('10:00:00', 'Fix the restore loop'), agent('10:02:00', 'Restore loop fixed.')]);

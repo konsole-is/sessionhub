@@ -3,7 +3,7 @@ import type { Config, Overview } from '@sessionhub/protocol';
 import type { Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
-import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
@@ -96,10 +96,6 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
-      onTurnEnd: (session) => {
-        if (collectTranscriptReplies(this.store, session) > 0)
-          this.notifier.changed('changes', session.id);
-      },
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());
