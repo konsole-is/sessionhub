@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -41,6 +42,18 @@ describe('McpTools.resolveCaller', () => {
     store.insertSession(sessionRecord({ id: 'a', ancestors: [10, 1] }));
     store.insertSession(sessionRecord({ id: 'b', ancestors: [77, 10] }));
     expect(tools.resolveCaller({ sessionEnv: null, parentPid: 77 }).id).toBe('b');
+  });
+
+  it('does not match an ended or archived session by the agent process', () => {
+    const { store, tools } = setup();
+    store.insertSession(
+      sessionRecord({ id: 'old', state: 'ended', ancestors: [77], updatedAt: 9 }),
+    );
+    store.insertSession(
+      sessionRecord({ id: 'gone', state: 'archived', ancestors: [77], updatedAt: 8 }),
+    );
+    store.insertSession(sessionRecord({ id: 'live', ancestors: [77], updatedAt: 1 }));
+    expect(tools.resolveCaller({ sessionEnv: null, parentPid: 77 }).id).toBe('live');
   });
 
   it('explains that the session is not known yet when nothing matches', () => {
@@ -118,11 +131,93 @@ describe('McpTools.call', () => {
     expect(store.latestCoverage('a', root)?.lines).toEqual({ 'a.ts': { ran: [1], missed: [] } });
   });
 
-  it('adds another folder to the session once', async () => {
+  it('adds another folder to the session once, in one form', async () => {
     const { store, tools } = setup();
-    store.insertSession(sessionRecord({ id: 'a', cwd: '/home/me/app' }));
+    const home = mkdtempSync(join(tmpdir(), 'sessionhub-home-'));
+    mkdirSync(join(home, 'app'));
+    mkdirSync(join(home, 'charts'));
+    store.insertSession(sessionRecord({ id: 'a', cwd: join(home, 'app') }));
     await tools.call(caller, 'declare_workspace', { path: '../charts' });
-    await tools.call(caller, 'declare_workspace', { path: '../charts' });
-    expect(store.getSession('a')!.workspaces).toEqual(['/home/me/charts']);
+    await tools.call(caller, 'declare_workspace', { path: '../charts/' });
+    await tools.call(caller, 'declare_workspace', { path: join(home, 'charts', '.') });
+    expect(store.getSession('a')!.workspaces).toEqual([join(home, 'charts')]);
+  });
+
+  it('refuses to add a path that is not a folder', async () => {
+    const { store, tools } = setup();
+    const home = mkdtempSync(join(tmpdir(), 'sessionhub-home-'));
+    writeFileSync(join(home, 'notes.txt'), 'x');
+    store.insertSession(sessionRecord({ id: 'a', cwd: home }));
+    await expect(tools.call(caller, 'declare_workspace', { path: 'notes.txt' })).rejects.toThrow(
+      /not a folder/,
+    );
+    await expect(tools.call(caller, 'declare_workspace', { path: 'missing' })).rejects.toThrow(
+      /not a folder/,
+    );
+    expect(store.getSession('a')!.workspaces).toEqual([]);
+  });
+
+  it('refuses a coverage report that is a FIFO, without blocking', async () => {
+    const { store, tools } = setup();
+    const root = mkdtempSync(join(tmpdir(), 'sessionhub-cov-'));
+    execFileSync('mkfifo', [join(root, 'lcov.info')]);
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await expect(
+      tools.call(caller, 'report_coverage', { root, path: 'lcov.info' }),
+    ).rejects.toThrow(/not a file that sessionhub can read/);
+  });
+});
+
+describe('McpTools root of a change', () => {
+  const caller = { sessionEnv: 'a', parentPid: 0 };
+
+  function gitRepo() {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-root-')));
+    execFileSync('git', ['init', '-q', dir]);
+    mkdirSync(join(dir, 'src'));
+    return dir;
+  }
+
+  const change = (path: string) => [{ title: 'T', summary: 'S', files: [{ path }] }];
+
+  it('records explanations under the repository root for a subfolder or a trailing slash', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await tools.call(caller, 'explain_changes', { root: `${root}/src`, changes: change('a.ts') });
+    expect(store.explanationsOf('a', root)).toHaveLength(1);
+    await tools.call(caller, 'explain_changes', { root: `${root}/`, changes: change('b.ts') });
+    expect(store.explanationsOf('a', root).map((entry) => entry.files[0]!.path)).toEqual(['b.ts']);
+  });
+
+  it('refuses a root that is not a folder of the session', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    const other = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await expect(
+      tools.call(caller, 'explain_changes', { root: other, changes: change('a.ts') }),
+    ).rejects.toThrow(/not a folder of this session/);
+    expect(store.explanationsOf('a', other)).toEqual([]);
+  });
+
+  it('stores explained paths in the form of the diff', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await tools.call(caller, 'explain_changes', {
+      changes: [
+        {
+          title: 'T',
+          summary: 'S',
+          files: [{ path: './src/a.ts' }, { path: `${root}/src/b.ts` }, { path: 'src//c.ts' }],
+        },
+      ],
+    });
+    expect(store.explanationsOf('a', root)[0]!.files.map((file) => file.path)).toEqual([
+      'src/a.ts',
+      'src/b.ts',
+      'src/c.ts',
+    ]);
   });
 });
