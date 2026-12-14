@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,7 +160,7 @@ describe('daemon over its socket', () => {
 
     const view = await client.request('changes.get', { sessionId: session.id });
     const [workspace] = view.workspaces;
-    expect(workspace).toMatchObject({ root: repo, isGit: true });
+    expect(workspace).toMatchObject({ root: realpathSync(repo), isGit: true });
     expect(
       workspace!.changes.map((change) => [change.title, change.files.map((file) => file.path)]),
     ).toEqual([
@@ -168,6 +168,18 @@ describe('daemon over its socket', () => {
       ['Return errors', ['restore.go']],
     ]);
     expect(workspace!.changes[1]!.files[0]).toMatchObject({ note: 'New signature.' });
+  });
+
+  it('accepts a folder of the session by another name, through a symlink', async () => {
+    const link = join(home, 'link');
+    symlinkSync(repo, link);
+    const session = await client.request('sessions.create', { cwd: link });
+    const { content } = await client.request('files.read', {
+      sessionId: session.id,
+      root: link,
+      path: 'restore.go',
+    });
+    expect(content).toContain('func restore()');
   });
 
   it('reads files only inside the folders of the session', async () => {

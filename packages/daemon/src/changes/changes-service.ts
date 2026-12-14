@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type {
   Change,
@@ -139,11 +139,12 @@ export class ChangesService {
 
   /** The full path of a file in one of the session's folders. Refuses other folders and paths that leave the folder. */
   async resolveFile(session: SessionRecord, root: string, path: string): Promise<string> {
+    const real = realPath(root);
     const roots = await this.roots(session);
-    if (!roots.some((ref) => ref.root === root))
+    if (real === null || !roots.some((ref) => realPath(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
-    const full = join(root, path);
-    if (!full.startsWith(root.endsWith('/') ? root : root + '/'))
+    const full = join(real, path);
+    if (!full.startsWith(real.endsWith('/') ? real : real + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }
@@ -270,4 +271,13 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
       (a.readOrder ?? Number.MAX_SAFE_INTEGER) - (b.readOrder ?? Number.MAX_SAFE_INTEGER) ||
       a.path.localeCompare(b.path),
   );
+}
+
+/** The path with every symlink resolved, so that two names of one folder compare equal. Null when it does not exist. */
+function realPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
 }
