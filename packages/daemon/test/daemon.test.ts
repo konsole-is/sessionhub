@@ -349,12 +349,20 @@ describe('daemon over its socket', () => {
   });
 
   it('refuses a prompt that the agent could read as an option or a subcommand', async () => {
-    for (const prompt of ['--version', '  -p hello', 'logout', ' update ']) {
+    for (const prompt of ['--version', '-p hello', 'logout', 'continue', 'word '.repeat(21_000)]) {
       await expect(client.request('sessions.create', { cwd: repo, prompt })).rejects.toMatchObject({
         code: 'invalid',
       });
     }
     expect(await client.request('sessions.list', {})).toEqual([]);
+  });
+
+  it('accepts a prompt of one word that no agent reads as a subcommand', async () => {
+    for (const prompt of ['/review', 'https://example.com/issues/1', '  -p hello', ' update ']) {
+      await expect(
+        client.request('sessions.create', { cwd: repo, prompt }),
+      ).resolves.toHaveProperty('id');
+    }
   });
 
   it('stores the real path of an absolute folder and refuses a relative one', async () => {
@@ -401,6 +409,28 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
+  it('archives a session after a stop and a reopen that were sent first', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    daemon.sessions.openShell(session.id);
+    const stop = daemon.sessions.stop(session.id);
+    const reopen = daemon.sessions.reopen(session.id);
+    const archive = daemon.sessions.archive(session.id);
+    await Promise.all([stop, reopen, archive]);
+    expect(daemon.sessions.get(session.id).state).toBe('archived');
+    expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
+  });
+
+  it('stops a session after a reopen that was sent first', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    daemon.sessions.openShell(session.id);
+    await daemon.sessions.stop(session.id);
+    const reopen = daemon.sessions.reopen(session.id);
+    const stop = daemon.sessions.stop(session.id);
+    await Promise.all([reopen, stop]);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
+  });
+
   it('rejects control characters in the title and the folder of a session', async () => {
     await expect(
       client.request('sessions.create', { cwd: repo, title: 'Restore\x1b[2J loop' }),
@@ -411,7 +441,8 @@ describe('daemon over its socket', () => {
     await expect(
       client.request('sessions.create', { cwd: repo, title: 'Restore\nloop' }),
     ).rejects.toMatchObject({ code: 'invalid' });
-    const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
+    const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop\n' });
+    expect(session.title).toBe('Restore loop');
     for (const title of ['a\x07b', 'a\tb']) {
       await expect(
         client.request('sessions.rename', { sessionId: session.id, title }),
@@ -516,6 +547,12 @@ describe('daemon over its socket', () => {
     expect(await answer()).toBe(true);
     expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'working', attention: null });
     expect(await answer()).toBe(false);
+
+    daemon.store.updateSession(session.id, { state: 'needs_you', attention: 'Wants to run ls' });
+    expect(await client.request('sessions.answer', { sessionId: session.id, allow: false })).toBe(
+      true,
+    );
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'idle', attention: null });
   });
 
   it('answers a permission prompt whose choices stand inside a box', async () => {

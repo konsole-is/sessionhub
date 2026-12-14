@@ -14,7 +14,7 @@ import type { Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
-import { CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
+import { toSubmittedInput } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -30,10 +30,35 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+// eslint-disable-next-line no-control-regex
+const LINE_CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+
+/** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
+const PROMPT_LIMIT_BYTES = 100 * 1024;
+
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
-  if (CONTROL_CHARACTER.test(text) || /[\n\t]/.test(text))
+  if (LINE_CONTROL_CHARACTER.test(text))
     throw new RpcError(`the ${what} must not hold control characters`, 'invalid');
+}
+
+/**
+ * Throws for a start prompt that the agent command can read as an option or a
+ * subcommand, or that is too large to start the agent.
+ */
+function rejectUnsafePrompt(prompt: string): void {
+  if (prompt.includes('\0')) throw new RpcError('the prompt must not hold NUL', 'invalid');
+  if (Buffer.byteLength(prompt) > PROMPT_LIMIT_BYTES)
+    throw new RpcError(`the prompt must not be larger than ${PROMPT_LIMIT_BYTES} bytes`, 'invalid');
+  // Not every agent accepts `--` before its prompt, so a prompt that an agent can
+  // read as an option, such as --settings=<file>, is refused.
+  if (prompt.startsWith('-')) throw new RpcError('the prompt must not start with "-"', 'invalid');
+  // A word such as "logout" or "update" is a subcommand of the agent.
+  if (/^[a-z][a-z0-9-]*$/.test(prompt))
+    throw new RpcError(
+      'the prompt must be a full sentence: a single lowercase word can run a subcommand of the agent',
+      'invalid',
+    );
 }
 
 const TERMINAL_EXIT_MS = 2000;
@@ -51,8 +76,7 @@ export class SessionService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
-  /** Stops whose terminals have not exited yet, by session id. */
-  private readonly stopping = new Map<string, Promise<void>>();
+  private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
 
   constructor(options: SessionServiceOptions) {
@@ -76,19 +100,9 @@ export class SessionService {
 
   async create(params: CreateSessionParams): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
-    if (params.title) rejectControlCharacters(params.title, 'title');
-    if (params.prompt?.includes('\0'))
-      throw new RpcError('the prompt must not hold NUL', 'invalid');
-    // Not every agent accepts `--` before its prompt, so a prompt that an agent can
-    // read as an option, such as --settings=<file>, is refused.
-    if (params.prompt?.trimStart().startsWith('-'))
-      throw new RpcError('the prompt must not start with "-"', 'invalid');
-    // A single word such as "logout" or "update" is a subcommand of the agent.
-    if (params.prompt !== undefined && /^\S+$/.test(params.prompt.trim()))
-      throw new RpcError(
-        'the prompt must be a full sentence: a single word can run a subcommand of the agent',
-        'invalid',
-      );
+    const title = params.title?.trim();
+    if (title) rejectControlCharacters(title, 'title');
+    if (params.prompt !== undefined) rejectUnsafePrompt(params.prompt);
     const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
@@ -96,7 +110,7 @@ export class SessionService {
     const now = Date.now();
     const record: SessionRecord = {
       id: randomUUID(),
-      title: params.title?.trim() || basename(cwd),
+      title: title || basename(cwd),
       cwd,
       agent,
       state: 'starting',
@@ -133,14 +147,23 @@ export class SessionService {
   }
 
   rename(sessionId: string, title: string): void {
-    rejectControlCharacters(title, 'title');
+    const trimmed = title.trim();
+    rejectControlCharacters(trimmed, 'title');
     this.get(sessionId);
-    this.store.updateSession(sessionId, { title: title.trim() || 'Untitled' });
+    this.store.updateSession(sessionId, { title: trimmed || 'Untitled' });
     this.notifier.changed('sessions');
   }
 
-  /** Resolves once every terminal of the session has exited, so a reopen can start them again. */
-  async stop(sessionId: string): Promise<void> {
+  /**
+   * Resolves once every terminal of the session has exited or has been sent SIGKILL.
+   * A stop, reopen or archive of a session starts after the earlier one of that
+   * session finished.
+   */
+  stop(sessionId: string): Promise<void> {
+    return this.inTurn(sessionId, () => this.stopNow(sessionId));
+  }
+
+  private async stopNow(sessionId: string): Promise<void> {
     const session = this.get(sessionId);
     const terminals = this.store.terminalsOf(sessionId);
     for (const terminal of terminals) this.host.kill(terminal.id);
@@ -154,24 +177,38 @@ export class SessionService {
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
     this.notifier.changed('sessions');
-    const exited = Promise.all(
+    await Promise.all(
       terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-    ).then(() => {});
-    this.stopping.set(sessionId, exited);
-    await exited;
-    if (this.stopping.get(sessionId) === exited) this.stopping.delete(sessionId);
+    );
   }
 
   async archive(sessionId: string): Promise<void> {
     this.archiving.add(sessionId);
     try {
-      await this.stop(sessionId);
-      this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
+      await this.inTurn(sessionId, async () => {
+        await this.stopNow(sessionId);
+        this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
+      });
       await Promise.all(this.store.childrenOf(sessionId).map((child) => this.archive(child.id)));
     } finally {
       this.archiving.delete(sessionId);
     }
     this.notifier.changed('sessions');
+  }
+
+  /** Runs work after the earlier stop, reopen or archive of the session settled. */
+  private inTurn<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(sessionId) ?? Promise.resolve();
+    const result = previous.then(work, work);
+    const settled = result.then(
+      () => {},
+      () => {},
+    );
+    this.queues.set(sessionId, settled);
+    void settled.then(() => {
+      if (this.queues.get(sessionId) === settled) this.queues.delete(sessionId);
+    });
+    return result;
   }
 
   /**
@@ -181,7 +218,10 @@ export class SessionService {
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
-    await this.stopping.get(sessionId);
+    return this.inTurn(sessionId, () => this.reopenNow(sessionId));
+  }
+
+  private async reopenNow(sessionId: string): Promise<Session> {
     const session = this.get(sessionId);
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
@@ -285,7 +325,8 @@ export class SessionService {
    * the prompt and, for a session that reports through hooks, while it waits for the
    * owner. An answer typed after the prompt closed would go into the input box. For a
    * known session, returns false when it typed nothing. A session that reports through
-   * hooks counts as working after an answer, so a second answer is refused.
+   * hooks counts as working after Allow and as idle after Deny, so a second answer is
+   * refused.
    */
   answerPermission(sessionId: string, allow: boolean): boolean {
     const session = this.get(sessionId);
@@ -299,7 +340,7 @@ export class SessionService {
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
     if (session.hooksSeen) {
-      this.store.updateSession(sessionId, { state: 'working', attention: null });
+      this.store.updateSession(sessionId, { state: allow ? 'working' : 'idle', attention: null });
       this.notifier.changed('sessions');
     }
     return true;
