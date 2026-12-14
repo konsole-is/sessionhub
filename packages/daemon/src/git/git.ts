@@ -221,6 +221,10 @@ function blobHash(content: Buffer, length: number): string {
   return hash.digest('hex');
 }
 
+/**
+ * Runs git with `input` on stdin. Rejects when git fails or when the write of `input`
+ * fails, as it does when git exits before it reads all of it.
+ */
 function gitWithInput(cwd: string, args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
     let inputError: Error | undefined;
