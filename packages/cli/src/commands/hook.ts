@@ -39,8 +39,8 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing, always exits 0, and ends within about 4 seconds of
- * the end of stdin, under the 5-second limit that the installed hooks set.
+ * agent, so this prints nothing and always exits 0. Its time limits on `ps` and on the
+ * daemon add up to 3.3 seconds, under the 5-second limit that the installed hooks set.
  * When no daemon accepts the event, it goes to the spool.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
@@ -57,7 +57,6 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     at: Date.now(),
   };
   try {
-    // The process tree read takes up to 1 s, the connect 0.8 s and the request 1.5 s.
     const client = await connectToDaemon(paths.socket, 800, { timeoutMs: 1500 });
     try {
       await client.request('hooks.event', params);
