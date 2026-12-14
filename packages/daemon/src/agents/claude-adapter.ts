@@ -4,7 +4,7 @@ import { basename, join, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
-import { readRegularFile } from '../changes/regular-file.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';

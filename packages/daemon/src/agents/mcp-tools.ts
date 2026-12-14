@@ -5,7 +5,7 @@ import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
-import { readRegularFile, readRegularFileAsync } from '../changes/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';

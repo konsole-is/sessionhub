@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 export interface TranscriptMessage {
   at: number;
@@ -10,24 +10,12 @@ export interface TranscriptEntry extends TranscriptMessage {
 }
 
 /** Reads the end of a regular file, so that a long transcript does not load whole. */
-function readTail(file: string, bytes: number): string {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
-  let buffer: Buffer;
-  let length: number;
-  let size: number;
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new Error(`${file} is not a regular file`);
-    size = stat.size;
-    length = Math.min(size, bytes);
-    buffer = Buffer.alloc(length);
-    readSync(fd, buffer, 0, length, size - length);
-  } finally {
-    closeSync(fd);
-  }
-  const text = buffer.toString('utf8');
+function readTail(file: string, bytes: number): string | null {
+  const tail = readRegularFile(file, bytes, { followSymlinks: true, fromEnd: true });
+  if (!tail) return null;
+  const text = tail.bytes.toString('utf8');
   // The first line can be cut in the middle when the read did not start at 0.
-  return length < size ? text.slice(text.indexOf('\n') + 1) : text;
+  return tail.truncated ? text.slice(text.indexOf('\n') + 1) : text;
 }
 
 interface RawEntry {
@@ -55,12 +43,8 @@ function textOf(content: unknown): string {
  * file is read.
  */
 export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
-  let raw: string;
-  try {
-    raw = readTail(file, tailBytes);
-  } catch {
-    return [];
-  }
+  const raw = readTail(file, tailBytes);
+  if (raw === null) return [];
   const entries: TranscriptEntry[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;

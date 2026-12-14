@@ -27,7 +27,7 @@ import {
 } from '../git/git.ts';
 import { parsePullRequestUrl } from '../github/pull-requests.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
-import { readRegularFile } from './regular-file.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
