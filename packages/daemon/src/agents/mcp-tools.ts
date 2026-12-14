@@ -52,13 +52,19 @@ function isFolder(path: string): boolean {
   }
 }
 
-/** A path relative to `root`, in the form the diff uses: no `./`, no trailing slash. */
+/**
+ * A path relative to `root`, in the form the diff uses: no `./`, no trailing slash.
+ * Throws for a path outside `root`.
+ */
 function repoPath(root: string, path: string): string {
   const relativePath = isAbsolute(path) ? relative(root, path) : path;
-  return posix
+  const normalized = posix
     .normalize(relativePath)
     .replace(/^(\.\/)+/, '')
     .replace(/\/$/, '');
+  if (normalized === '..' || normalized.startsWith('../') || isAbsolute(normalized))
+    throw new RpcError(`${path} is outside ${root}`, 'invalid');
+  return normalized;
 }
 
 export class McpTools {

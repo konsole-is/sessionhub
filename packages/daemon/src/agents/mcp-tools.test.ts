@@ -203,6 +203,23 @@ describe('McpTools root of a change', () => {
     expect(store.explanationsOf('a', other)).toEqual([]);
   });
 
+  it('refuses explained or linked paths outside the folder', async () => {
+    const { store, tools } = setup();
+    const root = gitRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await expect(
+      tools.call(caller, 'explain_changes', { changes: change('../other/a.ts') }),
+    ).rejects.toThrow(/outside/);
+    await expect(
+      tools.call(caller, 'link_tests', {
+        code_path: '/elsewhere/a.ts',
+        test_path: 'a.test.ts',
+        tests: [{ line: 1, text: 'covers a' }],
+      }),
+    ).rejects.toThrow(/outside/);
+    expect(store.explanationsOf('a', root)).toEqual([]);
+  });
+
   it('stores explained paths in the form of the diff', async () => {
     const { store, tools } = setup();
     const root = gitRepo();

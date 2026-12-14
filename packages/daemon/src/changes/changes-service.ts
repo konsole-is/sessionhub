@@ -243,13 +243,11 @@ export class ChangesService {
     const roots = await this.roots(session);
     if (real === null || !roots.some((ref) => realPath(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
-    const inside = (candidate: string) =>
-      candidate.startsWith(real.endsWith('/') ? real : real + '/');
     const full = join(real, path);
     let existing = full;
     while (!entryExists(existing) && existing !== real) existing = dirname(existing);
     const target = realPath(existing);
-    if (!inside(full) || target === null || !inside(target + '/'))
+    if (!isInside(real, full) || target === null || !isInside(real, target + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }
@@ -257,7 +255,11 @@ export class ChangesService {
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
   async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const full = await this.resolveFile(session, root, path);
-    const start = await readRegularFileAsync(realPath(full) ?? full, MAX_READ_BYTES);
+    const target = realPath(full);
+    const folder = realPath(root);
+    if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
+    if (!isInside(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
+    const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
     return start.bytes.toString('utf8');
@@ -402,6 +404,11 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
 }
 
 /** True when the path names a file, a folder or a symlink, also a symlink to nothing. */
+/** True when `path` is below the folder `root`. */
+function isInside(root: string, path: string): boolean {
+  return path.startsWith(root.endsWith('/') ? root : root + '/');
+}
+
 function entryExists(path: string): boolean {
   try {
     lstatSync(path);
