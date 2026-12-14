@@ -113,6 +113,22 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'idle', agentSessionId: 'claude-3' });
   });
 
+  it('tells the overview of the parent session about a hook of its child', () => {
+    const store = memoryStore();
+    const notifier = quietNotifier();
+    const changed = vi.spyOn(notifier, 'changed');
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier,
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentRunning: () => true,
+    });
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    store.insertSession(sessionRecord({ id: 'child', parentId: 'parent' }));
+    adapter.handle(hook('Stop', {}, { sessionEnv: 'child' }));
+    expect(changed).toHaveBeenCalledWith('overview', 'parent');
+  });
+
   it('marks a permission prompt as such and clears the mark with the attention', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

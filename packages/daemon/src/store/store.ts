@@ -84,7 +84,8 @@ function toSession(row: Row): SessionRecord {
     configDir: str(row.config_dir),
     transcriptPath: str(row.transcript_path),
     attention: str(row.attention),
-    attentionKind: str(row.attention_kind) as SessionRecord['attentionKind'],
+    attentionKind:
+      row.attention === null ? null : (str(row.attention_kind) as SessionRecord['attentionKind']),
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
@@ -95,7 +96,9 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-const sessionColumns: Record<keyof Omit<SessionRecord, 'id'>, string> = {
+type StoredSession = Omit<SessionRecord, 'id'>;
+
+const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',
   cwd: 'cwd',
   agent: 'agent',
@@ -186,7 +189,7 @@ export class Store {
   }
 
   /** Clears attentionKind too when the patch clears attention. */
-  updateSession(id: string, patch: Partial<Omit<SessionRecord, 'id'>>): void {
+  updateSession(id: string, patch: Partial<StoredSession>): void {
     const full = patch.attention === null ? { ...patch, attentionKind: null } : patch;
     const entries = Object.entries({ ...full, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
       [keyof typeof sessionColumns, unknown]
