@@ -22,6 +22,7 @@ make check       # lint, typecheck, test and build, as CI does
 make shellcheck  # check the launcher and the scripts with ShellCheck (CI runs it on Linux)
 make dev         # run the desktop app with hot reload (installs the dependencies if needed)
 make dev-sandbox # once, on Ubuntu 24.04 and later: let Electron use its sandbox (asks for sudo)
+make dev-launcher # once: show the sessionhub icon for a source run in the dock
 make dist        # package the app for this system into apps/desktop/dist
 ```
 
