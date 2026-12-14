@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -342,7 +349,9 @@ describe('sessionhub uninstall', () => {
         timeout: 20_000,
       },
     );
-    expect(result).toMatchObject({ status: 0, stdout: `Removed sessionhub from ${dir}.\n` });
+    // The CLI resolves the folder from its working folder, which is a real path on macOS.
+    const real = join(realpathSync(env.HOME!), 'claude-config');
+    expect(result).toMatchObject({ status: 0, stdout: `Removed sessionhub from ${real}.\n` });
     expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
     expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
     expect(existsSync(resolvePaths(env).socket)).toBe(false);
