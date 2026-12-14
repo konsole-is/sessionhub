@@ -97,6 +97,47 @@ describe('the base of the Changes view', () => {
   });
 });
 
+describe('the base of the Changes view, from the mirror of the repository', () => {
+  it('diffs against the fetched base branch and groups what it already has, with no ref of it here', async () => {
+    const { dir, git, commit, store, pr, status } = setup();
+    // The fetched main has a squash of an earlier pull request that this folder never fetched.
+    const upstream = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-upstream-')));
+    execFileSync('git', ['clone', '-q', dir, upstream]);
+    const up = (...args: string[]) =>
+      execFileSync('git', args, { cwd: upstream, encoding: 'utf8' });
+    up('config', 'user.email', 'test@example.com');
+    up('config', 'user.name', 'Test');
+    writeFileSync(join(upstream, 'a.txt'), 'from the merged pull request\n');
+    up('add', '.');
+    up('commit', '-q', '-m', 'Squash of the earlier pull request');
+    const mirrors = join(mkdtempSync(join(tmpdir(), 'sessionhub-mirrors-')), 'mirrors');
+    const mirror = join(mirrors, 'acme', 'widgets.git');
+    execFileSync('git', ['init', '-q', '--bare', mirror]);
+    execFileSync('git', [
+      '--git-dir',
+      mirror,
+      'fetch',
+      '-q',
+      upstream,
+      '+main:refs/remotes/origin/main',
+    ]);
+    git('switch', '-q', '-c', 'feat/b');
+    commit('b.txt', 'this pull request\n');
+    commit('a.txt', 'from the merged pull request\n');
+    store.setPullRequest(pr, '#2 · B', status({}));
+    const view = async () =>
+      (await new ChangesService(store, () => false, mirrors).view(store.getSession('s')!))
+        .workspaces[0]!;
+    const workspace = await view();
+    expect(workspace.baseRef).toBe('origin/main');
+    expect(workspace.base).toBe(git('rev-parse', 'main').trim());
+    expect(titles(workspace)).toEqual([
+      ['unexplained', 'Not explained', ['b.txt']],
+      ['landed', 'Already on main', ['a.txt']],
+    ]);
+  });
+});
+
 describe('GithubService', () => {
   it('fetches the base branch of a pull request into the folder of its session', async () => {
     const { dir, store } = setup();

@@ -22,6 +22,15 @@ export type { GraphqlRunner } from './pull-requests.ts';
 
 /** Pull requests per GraphQL query, to stay far below GitHub's limit of nodes per query. */
 const BATCH = 20;
+/** How many base branches the poll fetches at the same time. */
+const FETCH_CONCURRENCY = 3;
+
+/** A fetch of one base branch, for the folders and sessions of its pull requests. */
+interface BaseFetch {
+  branch: string;
+  roots: Set<string>;
+  sessionIds: Set<string>;
+}
 
 /** Runs a GraphQL request through the gh command line tool and its login. */
 export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
@@ -143,6 +152,7 @@ export class GithubService {
       };
       const byKey = Map.groupBy(due, (entry) => keyOf(entry)!);
       const keys = [...byKey.keys()];
+      const fetches = new Map<string, BaseFetch>();
       for (let start = 0; start < keys.length; start += BATCH) {
         const batch = keys.slice(start, start + BATCH);
         const refs = batch.map((key) => parsePullRequestUrl(byKey.get(key)![0]!.url)!);
@@ -177,12 +187,16 @@ export class GithubService {
               refs[index]!,
               url,
               snapshot,
+              fetches,
             );
           } catch (error) {
             process.stderr.write(`github update of ${url} failed: ${(error as Error).message}\n`);
           }
         }
       }
+      // The Changes view diffs against the base branch, so keep it current: a merge of
+      // an earlier pull request then shows up without a manual fetch.
+      await this.fetchBases(fetches);
     } catch (error) {
       process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
     } finally {
@@ -226,13 +240,14 @@ export class GithubService {
 
   /**
    * Mirrors the review threads of a pull request into each session that tracks it and has
-   * a folder of its repository, and fetches the base branch once per such folder.
+   * a folder of its repository, and adds a fetch of its base branch to `fetches`.
    */
   private async mirror(
     sessionIds: string[],
     ref: PullRequestRef,
     prUrl: string,
     snapshot: PullRequestSnapshot,
+    fetches: Map<string, BaseFetch>,
   ): Promise<void> {
     const slug = `${ref.owner}/${ref.repo}`.toLowerCase();
     const roots = new Set<string>();
@@ -245,11 +260,33 @@ export class GithubService {
       this.syncThreads(sessionId, root, prUrl, snapshot);
       changesChanged(this.notifier, this.store, sessionId);
     }
-    if (!snapshot.status.baseRefName) return;
-    // The Changes view diffs against the base branch, so keep it current: a merge of
-    // an earlier pull request then leaves this view without a manual fetch.
-    for (const root of roots) await this.fetchBase(root, snapshot.status.baseRefName);
-    for (const sessionId of tracking) changesChanged(this.notifier, this.store, sessionId);
+    if (!snapshot.status.baseRefName || roots.size === 0) return;
+    const key = `${slug}\0${snapshot.status.baseRefName}`;
+    const fetch = fetches.get(key) ?? {
+      branch: snapshot.status.baseRefName,
+      roots: new Set<string>(),
+      sessionIds: new Set<string>(),
+    };
+    for (const root of roots) fetch.roots.add(root);
+    for (const sessionId of tracking) fetch.sessionIds.add(sessionId);
+    fetches.set(key, fetch);
+  }
+
+  /**
+   * Fetches each base branch into the mirror of its repository, a few at a time, so one
+   * slow repository does not hold up the others. One folder that fetches is enough, since
+   * all folders of a repository share its mirror.
+   */
+  private async fetchBases(fetches: Map<string, BaseFetch>): Promise<void> {
+    const queue = [...fetches.values()];
+    const worker = async () => {
+      for (let fetch = queue.shift(); fetch; fetch = queue.shift()) {
+        for (const root of fetch.roots) if (await this.fetchBase(root, fetch.branch)) break;
+        for (const sessionId of fetch.sessionIds)
+          changesChanged(this.notifier, this.store, sessionId);
+      }
+    };
+    await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
   }
 
   private syncThreads(

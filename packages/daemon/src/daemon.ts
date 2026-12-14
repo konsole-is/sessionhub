@@ -87,11 +87,13 @@ export class Daemon {
       config,
       env: this.env,
     });
+    // The base branches that the poll fetches, one bare repository per GitHub repository.
+    const mirrors = join(this.paths.stateDir, 'mirrors');
     this.github = new GithubService({
       store: this.store,
       notifier: this.notifier,
       config,
-      fetchBase: (root, branch) => fetchBranch(root, branch, join(this.paths.runtimeDir, 'fetch')),
+      fetchBase: (root, branch) => fetchBranch(root, branch, mirrors),
       ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({
@@ -100,7 +102,7 @@ export class Daemon {
       github: this.github,
       notifier: this.notifier,
     });
-    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id));
+    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id), mirrors);
     this.mcp = new McpTools({
       store: this.store,
       sessions: this.sessions,

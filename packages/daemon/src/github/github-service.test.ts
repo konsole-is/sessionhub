@@ -464,6 +464,49 @@ describe('GithubService.poll', () => {
     expect(fetchedBefore.at(-1)).toBe(1);
   });
 
+  it('fetches the base branches of other repositories while one fetch hangs', async () => {
+    const store = memoryStore();
+    for (let index = 1; index <= 4; index++) {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-github-')));
+      execFileSync('git', ['init', '-q', dir]);
+      execFileSync('git', [
+        '-C',
+        dir,
+        'remote',
+        'add',
+        'origin',
+        `git@github.com:acme/w${index}.git`,
+      ]);
+      store.insertSession(sessionRecord({ id: `s${index}`, cwd: dir }));
+      store.addArtifact(`s${index}`, {
+        kind: 'pr',
+        title: 'B',
+        url: `https://github.com/acme/w${index}/pull/1`,
+      });
+    }
+    const started: string[] = [];
+    let release = () => {};
+    const hung = new Promise<void>((done) => (release = done));
+    const github = new GithubService({
+      store,
+      notifier: quietNotifier(),
+      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
+      graphql: async () =>
+        Object.fromEntries(
+          [0, 1, 2, 3].map((index) => [`pr${index}`, { pullRequest: pullRequest() }]),
+        ),
+      fetchBase: async (root) => {
+        started.push(root);
+        if (started.length === 1) await hung;
+        return true;
+      },
+    });
+    const poll = github.poll(true);
+    await vi.waitFor(() => expect(started).toHaveLength(4));
+    release();
+    await poll;
+  });
+
   it('asks for a look at a review without changing the state of an ended or stopped session', async () => {
     let decision: string | null = null;
     const { dir, store, github } = setup(() => ({

@@ -112,13 +112,15 @@ export async function pullRequestBase(
 
 /**
  * The files that changed in a folder, against the base of the session's work: the branch
- * that its pull request merges into (`branch`), or the default branch.
+ * that its pull request merges into (`branch`), or the default branch. `mirrors` holds the
+ * fetched base branches.
  */
 export async function workspaceDiff(
   root: string,
   branch: string | null = null,
+  mirrors: string | null = null,
 ): Promise<{ base: Base; files: DiffFile[] }> {
-  const base = await resolveBase(root, branch);
+  const base = await resolveBase(root, branch, mirrors);
   const files: DiffFile[] = [];
   if (base.commit) {
     const { text, tooLarge } = await diffText(root, base.commit);
@@ -167,11 +169,21 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
 export class ChangesService {
   private readonly store: Store;
   private readonly running: AgentRunning;
+  private readonly mirrors: string | null;
 
-  /** `running` tells which sessions can take a reply to a review thread now. */
-  constructor(store: Store, running: AgentRunning) {
+  /**
+   * `running` tells which sessions can take a reply to a review thread now. `mirrors`
+   * holds the base branches that fetchBranch fetched.
+   */
+  constructor(store: Store, running: AgentRunning, mirrors: string | null = null) {
     this.store = store;
     this.running = running;
+    this.mirrors = mirrors;
+  }
+
+  /** workspaceDiff with the mirrors of this service. */
+  workspaceDiff(root: string, branch: string | null): Promise<{ base: Base; files: DiffFile[] }> {
+    return workspaceDiff(root, branch, this.mirrors);
   }
 
   async roots(session: SessionRecord): Promise<RootRef[]> {
@@ -272,12 +284,12 @@ export class ChangesService {
         coverageStale: false,
       };
     }
-    const { base, files } = await workspaceDiff(
+    const { base, files } = await this.workspaceDiff(
       ref.root,
       await pullRequestBase(this.store, ref.sessionId, ref.root),
     );
-    const landed = base.ref
-      ? await filesOnRef(ref.root, base.ref, files).catch(() => new Set<string>())
+    const landed = base.tip
+      ? await filesOnRef(ref.root, base.tip, files, base.objects).catch(() => new Set<string>())
       : new Set<string>();
     const generated = await generatedByAttributes(
       ref.root,

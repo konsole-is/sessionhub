@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readlinkSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
@@ -31,6 +31,15 @@ function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
 
+/** Kills the process group of `child`, when it still exists. */
+function killGroup(child: ChildProcess): void {
+  try {
+    if (child.pid) process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    // The group is already gone.
+  }
+}
+
 /**
  * Starts git in a process group of its own. The whole group is killed when git exits
  * or after `timeout` ms, so no helper that git started, such as git-remote-https, stays.
@@ -48,18 +57,11 @@ function spawnGit(
     detached: true,
     stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
-  const killGroup = () => {
-    try {
-      if (child.pid) process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // The group is already gone.
-    }
-  };
-  const timer = setTimeout(killGroup, timeout);
+  const timer = setTimeout(() => killGroup(child), timeout);
   child.on('error', () => clearTimeout(timer));
   child.on('close', () => {
     clearTimeout(timer);
-    killGroup();
+    killGroup(child);
   });
   return child;
 }
@@ -85,7 +87,7 @@ function runGit(
       stdout += chunk;
       if (stdout.length > maxBuffer && !failure) {
         failure = new Error('git wrote more output than the limit');
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+        killGroup(child);
       }
     });
     child.stderr!.on('data', (chunk: Buffer) => {
@@ -178,9 +180,13 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 }
 
 /** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
-async function gitEntries(cwd: string, args: string[]): Promise<string[] | null> {
+async function gitEntries(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string[] | null> {
   try {
-    return (await git(cwd, args)).split('\0').filter(Boolean);
+    return (await git(cwd, args, undefined, env)).split('\0').filter(Boolean);
   } catch {
     return null;
   }
@@ -211,24 +217,53 @@ export interface Base {
   commit: string | null;
   /** Such as "origin/main". Null when the diff starts from HEAD. */
   ref: string | null;
+  /** What names the tip of that branch for git: a commit, or `ref`. */
+  tip: string | null;
+  /** The objects folder of a mirror that git needs to read `tip`, or null. */
+  objects: string | null;
 }
 
 /**
  * The commit the session's work starts from: the merge base of HEAD with `branch`, the
- * branch that its pull request merges into, when that branch exists here. Otherwise the
- * merge base with the default branch. On the base branch itself, that is HEAD, so the diff
- * shows the uncommitted work.
+ * branch that its pull request merges into. The tip of `branch` comes from the mirror of
+ * the repository in `mirrors` when a fetch put it there, or else from the refs of the
+ * repository. Without either, the merge base with the default branch. On the base branch
+ * itself, that is HEAD, so the diff shows the uncommitted work.
  */
-export async function resolveBase(root: string, branch: string | null = null): Promise<Base> {
+export async function resolveBase(
+  root: string,
+  branch: string | null = null,
+  mirrors: string | null = null,
+): Promise<Base> {
+  if (branch && mirrors) {
+    const mirrored = await mirroredBranch(root, branch, mirrors);
+    if (mirrored) {
+      const commit = await git(
+        root,
+        ['merge-base', 'HEAD', mirrored.tip],
+        undefined,
+        withObjects(mirrored.objects),
+      ).then(
+        (out) => out.trim(),
+        () => null,
+      );
+      if (commit) return { commit, ref: `origin/${branch}`, ...mirrored };
+    }
+  }
   const candidates = branch ? [`origin/${branch}`, branch] : [];
   const fallback = await defaultBranch(root);
   if (fallback) candidates.push(fallback);
   for (const ref of candidates) {
     if (!(await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
     const commit = await tryGit(root, ['merge-base', 'HEAD', ref]);
-    if (commit) return { commit, ref };
+    if (commit) return { commit, ref, tip: ref, objects: null };
   }
-  return { commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']), ref: null };
+  return {
+    commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+    ref: null,
+    tip: null,
+    objects: null,
+  };
 }
 
 /** The most text of one file's diff that the Changes view shows. */
@@ -361,92 +396,109 @@ const GITHUB_FETCH_URL =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)[\w.-]+\/[\w.-]+?(?:\.git)?\/?$/;
 
 /**
- * The keys that a repository's own configuration may hold for a fetch: none of them runs
- * a program or sends the fetch, and its credentials, somewhere else.
+ * The bare repository in `mirrors` that holds the fetched branches of the GitHub
+ * repository at `url`. Null when `url` is not a github.com repository.
  */
-const FETCH_SAFE_KEY = new RegExp(
-  '^(?:' +
-    [
-      'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol)',
-      'remote\\.origin\\.(?:url|fetch)',
-      'branch\\..+\\.(?:remote|merge|rebase|pushremote|description|vscode-merge-base)',
-      'submodule\\..+\\.(?:url|active)',
-      '(?:user|pull|init)\\.[^.]+',
-      'extensions\\.(?:worktreeconfig|objectformat|refstorage)',
-      'lfs\\.repositoryformatversion',
-    ].join('|') +
-    ')$',
-);
-
-/** Why the repository's own configuration makes a fetch unsafe, or null when it does not. */
-async function unsafeForFetch(root: string): Promise<string | null> {
-  for (const scope of ['--local', '--worktree']) {
-    const entries = await gitEntries(root, ['config', '--list', '-z', scope]);
-    if (entries === null) return 'its configuration cannot be read';
-    const key = entries.map((entry) => entry.split('\n')[0]!).find((k) => !FETCH_SAFE_KEY.test(k));
-    if (key) return `its configuration sets ${key}`;
-  }
-  const alternates = await tryGit(root, ['rev-parse', '--git-path', 'objects/info/alternates']);
-  if (alternates === null || existsSync(resolve(root, alternates)))
-    return 'it borrows objects from another repository';
-  return null;
+function mirrorFor(mirrors: string, url: string | null): string | null {
+  const slug = githubSlug(url);
+  if (!slug) return null;
+  const [owner, repo] = slug.split('/') as [string, string];
+  if ([owner, repo].some((part) => part === '.' || part === '..')) return null;
+  return join(mirrors, owner, `${repo}.git`);
 }
 
-/** The repositories whose refused fetch is already in the log. */
-const refusedFetches = new Set<string>();
+/** An environment for git in the mirror `mirror`, with no path of another repository. */
+function mirrorEnv(mirror: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env = gitEnv({ GIT_DIR: mirror, ...extra });
+  for (const name of [
+    'GIT_WORK_TREE',
+    'GIT_COMMON_DIR',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  ])
+    delete env[name];
+  return env;
+}
+
+/** An environment in which git also reads the objects of the mirror folder `objects`. */
+function withObjects(objects: string | null): NodeJS.ProcessEnv | undefined {
+  if (!objects) return undefined;
+  // Git splits the variable at colons unless the entry is quoted.
+  const quoted = `"${objects.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  return gitEnv({ GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted });
+}
 
 /**
- * Updates `origin/<branch>` from the remote, without prompts: a fetch that needs a
- * password fails instead of waiting. Returns false when the fetch fails, and fetches
- * nothing unless origin is one HTTPS or SSH URL on github.com and the repository's own
- * configuration holds only keys that cannot run a program or redirect the fetch.
- * `scratchDir` holds a temporary repository during the fetch.
+ * The tip of `branch` in the mirror of the repository at `root`, and the objects folder
+ * of that mirror. Null when no fetch put the branch there.
+ */
+async function mirroredBranch(
+  root: string,
+  branch: string,
+  mirrors: string,
+): Promise<{ tip: string; objects: string } | null> {
+  if (!BRANCH.test(branch)) return null;
+  const mirror = mirrorFor(mirrors, await remoteUrl(root));
+  if (!mirror || !existsSync(mirror)) return null;
+  try {
+    const tip = await git(
+      mirror,
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`],
+      undefined,
+      mirrorEnv(mirror),
+    );
+    return { tip: tip.trim(), objects: join(mirror, 'objects') };
+  } catch {
+    return null;
+  }
+}
+
+/** The fetch that runs in each mirror, so that two fetches into one mirror wait in turn. */
+const mirrorQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Fetches `branch` of the repository at `root` into its mirror in `mirrors`, without
+ * prompts: a fetch that needs a password fails instead of waiting. The repository at
+ * `root` gives only the URL of its origin, which must be one HTTPS or SSH URL on
+ * github.com, and git writes nothing into it. Returns false when nothing was fetched.
  */
 export async function fetchBranch(
   root: string,
   branch: string,
-  scratchDir = tmpdir(),
+  mirrors = join(tmpdir(), 'sessionhub-mirrors'),
 ): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
   const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
   if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return false;
-  const unsafe = await unsafeForFetch(root);
-  if (unsafe) {
-    if (!refusedFetches.has(root)) {
-      refusedFetches.add(root);
-      console.warn(`sessionhub: no fetch of the base branch in ${root}: ${unsafe}`);
+  const url = urls[0]!;
+  const mirror = mirrorFor(mirrors, url);
+  if (!mirror) return false;
+  const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(() =>
+    fetchIntoMirror(mirrors, mirror, url, branch),
+  );
+  mirrorQueues.set(mirror, run);
+  try {
+    return await run;
+  } finally {
+    if (mirrorQueues.get(mirror) === run) mirrorQueues.delete(mirror);
+  }
+}
+
+async function fetchIntoMirror(
+  mirrors: string,
+  mirror: string,
+  url: string,
+  branch: string,
+): Promise<boolean> {
+  try {
+    makePrivateDir(mirrors);
+    if (!existsSync(join(mirror, 'HEAD'))) {
+      mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
+      await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
     }
-    return false;
-  }
-  const common = await tryGit(root, ['rev-parse', '--git-common-dir']);
-  const format = await tryGit(root, ['rev-parse', '--show-object-format']);
-  if (common === null || format === null) return false;
-  const objects = join(resolve(root, common), 'objects');
-  try {
-    if (!lstatSync(objects).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  const ref = `refs/remotes/origin/${branch}`;
-  const known = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  let temp: string | undefined;
-  try {
-    makePrivateDir(scratchDir);
-    temp = mkdtempSync(join(scratchDir, 'fetch-'));
-    // The repository's configuration can change between the check above and the fetch,
-    // so the fetch runs in a repository of its own and only writes into its objects.
-    await git(temp, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, temp]);
-    const env = gitEnv({ GIT_DIR: temp, GIT_OBJECT_DIRECTORY: objects, GIT_TERMINAL_PROMPT: '0' });
-    for (const name of [
-      'GIT_WORK_TREE',
-      'GIT_COMMON_DIR',
-      'GIT_INDEX_FILE',
-      'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-    ])
-      delete env[name];
-    // Known commits make the fetch download only what is new.
-    if (known) await git(temp, ['update-ref', ref, known], undefined, env);
-    const configuredSsh = await git(temp, ['config', '--get', 'core.sshCommand'], undefined, env)
+    const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+    const configuredSsh = await git(mirror, ['config', '--get', 'core.sshCommand'], undefined, env)
       .then((out) => out.trim())
       .catch(() => '');
     const ssh: string[] = [];
@@ -466,8 +518,6 @@ export async function fetchBranch(
         'protocol.ssh.allow=always',
         ...ssh,
         '-c',
-        'core.alternateRefsCommand=',
-        '-c',
         'core.askPass=',
         '-c',
         'gc.auto=0',
@@ -477,21 +527,15 @@ export async function fetchBranch(
         '--quiet',
         '--no-tags',
         '--no-recurse-submodules',
-        urls[0]!,
-        `+refs/heads/${branch}:${ref}`,
+        url,
+        `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
       ],
-      temp,
+      mirror,
       { env, timeout: 60_000 },
     );
-    const fetched = (
-      await git(temp, ['rev-parse', '--verify', `${ref}^{commit}`], undefined, env)
-    ).trim();
-    await git(root, ['update-ref', ref, fetched]);
     return true;
   } catch {
     return false;
-  } finally {
-    if (temp) rmSync(temp, { recursive: true, force: true });
   }
 }
 
@@ -510,6 +554,7 @@ export async function filesOnRef(
   root: string,
   ref: string,
   files: LandedCandidate[],
+  objects: string | null = null,
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -518,14 +563,11 @@ export async function filesOnRef(
   ];
   const onRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
-    const entries = await gitEntries(root, [
-      '--literal-pathspecs',
-      'ls-tree',
-      '-z',
-      ref,
-      '--',
-      ...paths.slice(index, index + 500),
-    ]);
+    const entries = await gitEntries(
+      root,
+      ['--literal-pathspecs', 'ls-tree', '-z', ref, '--', ...paths.slice(index, index + 500)],
+      withObjects(objects),
+    );
     if (entries === null) return landed;
     for (const entry of entries) {
       const tab = entry.indexOf('\t');

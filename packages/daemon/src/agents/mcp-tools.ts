@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
-import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
+import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
@@ -183,7 +183,7 @@ export class McpTools {
     let result = `Linked ${testPath} to ${codePath}.`;
     if (coveragePath) {
       const { coverage } = await readCoverage(root, coveragePath);
-      const { files } = await workspaceDiff(
+      const { files } = await this.changes.workspaceDiff(
         root,
         await pullRequestBase(this.store, session.id, root),
       );
