@@ -1,14 +1,16 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -257,7 +259,7 @@ describe('fetchBranch', () => {
     const { dir, git } = repo();
     const marker = join(dir, 'ran');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const userSsh = script(join(dir, 'user-ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
+    const userSsh = script(join(dir, 'user ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
     const fetched = await withGlobalConfig('', async () => {
       process.env.GIT_SSH = userSsh;
       return fetchBranch(dir, 'main');
@@ -307,6 +309,122 @@ describe('fetchBranch', () => {
       expect(existsSync(marker)).toBe(false);
     }
   });
+
+  it('downloads only the new objects when origin/<branch> is already here', async () => {
+    const remote = repo();
+    for (let index = 0; index < 30; index++)
+      commit(remote.git, remote.dir, `f${index}.txt`, `${index}\n`);
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      join(dir, 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    // Every fetch keeps its pack, so the packed count grows by what each fetch downloads.
+    const config = `[core]\n\tsshCommand = ${userSsh}\n[fetch]\n\tunpackLimit = 1\n`;
+    const inPack = () => Number(/in-pack: (\d+)/.exec(git('count-objects', '-v'))![1]);
+    expect(await withGlobalConfig(config, () => fetchBranch(dir, 'main'))).toBe(true);
+    const first = inPack();
+    commit(remote.git, remote.dir, 'new.txt', 'new\n');
+    expect(await withGlobalConfig(config, () => fetchBranch(dir, 'main'))).toBe(true);
+    expect(inPack() - first).toBeLessThan(10);
+    expect(git('rev-parse', 'origin/main')).toBe(remote.git('rev-parse', 'HEAD'));
+  });
+
+  it('leaves no process behind that the ssh command started', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const pidFile = join(dir, 'pid');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      join(dir, 'ran'),
+      `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > '${pidFile}'\nexec git-upload-pack '${remote.dir}'`,
+    );
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () => fetchBranch(dir, 'main')),
+    ).toBe(true);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let tries = 0; tries < 40 && alive(); tries++)
+      await new Promise((done) => setTimeout(done, 50));
+    expect(alive()).toBe(false);
+  });
+
+  it('fetches nothing when the objects folder of the repository is a symlink', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const elsewhere = join(mkdtempSync(join(tmpdir(), 'sessionhub-objects-')), 'objects');
+    renameSync(join(dir, '.git', 'objects'), elsewhere);
+    symlinkSync(elsewhere, join(dir, '.git', 'objects'));
+    const marker = join(dir, 'ran');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      marker,
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () => fetchBranch(dir, 'main')),
+    ).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('reads no configuration of the repository in the fetch, also when it changes after the check', async () => {
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const seen = new Map<Server, string[]>();
+    const proxy = async () => {
+      const server = createServer((socket) =>
+        socket.once('data', (data) => {
+          seen.get(server)!.push(data.toString().split('\r\n')[0]!);
+          socket.destroy();
+        }),
+      );
+      seen.set(server, []);
+      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const user = await proxy();
+    const agent = await proxy();
+    // The FIFO gives the checked configuration to each reader until git-remote-https
+    // runs, and then a configuration that sends the fetch through the proxy of the agent.
+    const config = join(dir, '.git', 'config');
+    const good = readFileSync(config, 'utf8');
+    writeFileSync(join(dir, 'good'), good);
+    writeFileSync(join(dir, 'bad'), `${good}[http]\n\tproxy = ${agent.url}\n`);
+    const serve = join(dir, 'serve.sh');
+    writeFileSync(
+      serve,
+      `while [ -p "$1" ]; do\n` +
+        `  if pgrep -u "$(id -u)" -f 'remote-https.*github.com/acme/widgets' >/dev/null; then cat "$3" > "$1"\n` +
+        `  else cat "$2" > "$1"; fi\n` +
+        `done\n`,
+    );
+    rmSync(config);
+    execFileSync('mkfifo', [config]);
+    const writer = spawn('sh', [serve, config, join(dir, 'good'), join(dir, 'bad')], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    try {
+      await withGlobalConfig(`[http]\n\tproxy = ${user.url}\n`, () => fetchBranch(dir, 'main'));
+    } finally {
+      process.kill(-writer.pid!, 'SIGKILL');
+      user.server.close();
+      agent.server.close();
+    }
+    expect(seen.get(agent.server)).toEqual([]);
+    expect(seen.get(user.server)![0]).toContain('CONNECT github.com:443');
+  }, 30_000);
 
   it('fetches nothing from a remote that is not one github.com URL', async () => {
     const remote = repo();

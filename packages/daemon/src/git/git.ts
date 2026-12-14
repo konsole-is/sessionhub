@@ -1,9 +1,11 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { run } from './run.ts';
+import { shellQuote } from '@sessionhub/protocol/node';
+import { makePrivateDir } from '../private-dir.ts';
 
 /**
  * Settings that keep the repository's own configuration from running commands: an agent
@@ -29,20 +31,86 @@ function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
 
+/**
+ * Starts git in a process group of its own. The whole group is killed when git exits
+ * or after `timeout` ms, so no helper that git started, such as git-remote-https, stays.
+ */
+function spawnGit(
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeout = GIT_TIMEOUT,
+  withInput = false,
+): ChildProcess {
+  const child = spawn('git', args, {
+    cwd,
+    env,
+    detached: true,
+    stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+  });
+  const killGroup = () => {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      // The group is already gone.
+    }
+  };
+  const timer = setTimeout(killGroup, timeout);
+  child.on('error', () => clearTimeout(timer));
+  child.on('close', () => {
+    clearTimeout(timer);
+    killGroup();
+  });
+  return child;
+}
+
+/**
+ * Runs git and resolves with its output. Rejects when git fails, when its output is
+ * longer than `maxBuffer` characters, or when the write of `input` fails, as it does
+ * when git exits before it reads all of it.
+ */
+function runGit(
+  args: string[],
+  cwd: string,
+  options: { env?: NodeJS.ProcessEnv; maxBuffer?: number; timeout?: number; input?: string } = {},
+): Promise<string> {
+  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
+  return new Promise((resolve, reject) => {
+    const child = spawnGit(args, cwd, env, timeout, input !== undefined);
+    let stdout = '';
+    let stderr = '';
+    let failure: Error | undefined;
+    child.stdout!.setEncoding('utf8');
+    child.stdout!.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > maxBuffer && !failure) {
+        failure = new Error('git wrote more output than the limit');
+        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+      }
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      if (stderr.length < 64 * 1024) stderr += chunk.toString('utf8');
+    });
+    if (input !== undefined) {
+      child.stdin!.on('error', (error) => (failure ??= error));
+      child.stdin!.end(input);
+    }
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (failure) reject(failure);
+      else if (code !== 0) reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
+      else resolve(stdout);
+    });
+  });
+}
+
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
   env: NodeJS.ProcessEnv = gitEnv(),
 ): Promise<string> {
-  const { stdout } = await run('git', [...NO_REPO_COMMANDS, ...args], {
-    cwd,
-    maxBuffer,
-    encoding: 'utf8',
-    env,
-    timeout: GIT_TIMEOUT,
-  });
-  return stdout;
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer });
 }
 
 /**
@@ -243,12 +311,7 @@ export async function diffText(
     } else body.push(line);
   };
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, {
-      cwd: root,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: GIT_TIMEOUT,
-    });
+    const child = spawnGit(args, root, env);
     const decoder = new StringDecoder('utf8');
     let rest = '';
     // A line longer than one file's limit is dropped up to its end, so memory stays bounded.
@@ -270,8 +333,8 @@ export async function diffText(
         skipping = true;
       }
     };
-    child.stdout.on('data', (chunk: Buffer) => take(decoder.write(chunk)));
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stdout!.on('data', (chunk: Buffer) => take(decoder.write(chunk)));
+    child.stderr!.on('data', (chunk: Buffer) => {
       if (stderr.length < 64 * 1024) stderr += chunk.toString('utf8');
     });
     child.on('error', reject);
@@ -337,8 +400,13 @@ const refusedFetches = new Set<string>();
  * password fails instead of waiting. Returns false when the fetch fails, and fetches
  * nothing unless origin is one HTTPS or SSH URL on github.com and the repository's own
  * configuration holds only keys that cannot run a program or redirect the fetch.
+ * `scratchDir` holds a temporary repository during the fetch.
  */
-export async function fetchBranch(root: string, branch: string): Promise<boolean> {
+export async function fetchBranch(
+  root: string,
+  branch: string,
+  scratchDir = tmpdir(),
+): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
   const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
   if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return false;
@@ -350,21 +418,43 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
     }
     return false;
   }
-  // The ssh command and the credential helpers run programs, so only the user's own
-  // configuration may name them.
-  const trusted = (
-    await configEntries(root, '^core\\.sshcommand$|^credential\\.(.*\\.)?helper$')
-  ).filter(([scope, key]) => TRUSTED_SCOPES.has(scope!) && !key!.includes('='));
-  // A GIT_SSH or GIT_SSH_COMMAND of the user wins over the default command.
-  const ssh =
-    trusted.findLast(([, key]) => key === 'core.sshcommand')?.[2] ??
-    (process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? null : 'ssh -o BatchMode=yes');
-  const helpers = trusted
-    .filter(([, key]) => key !== 'core.sshcommand')
-    .flatMap(([, key, value]) => ['-c', `${key}=${value}`]);
+  const common = await tryGit(root, ['rev-parse', '--git-common-dir']);
+  const format = await tryGit(root, ['rev-parse', '--show-object-format']);
+  if (common === null || format === null) return false;
+  const objects = join(resolve(root, common), 'objects');
   try {
-    await run(
-      'git',
+    if (!lstatSync(objects).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const ref = `refs/remotes/origin/${branch}`;
+  const known = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  makePrivateDir(scratchDir);
+  const temp = mkdtempSync(join(scratchDir, 'fetch-'));
+  try {
+    // The repository's configuration can change between the check above and the fetch,
+    // so the fetch runs in a repository of its own and only writes into its objects.
+    await git(temp, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, temp]);
+    const env = gitEnv({ GIT_DIR: temp, GIT_OBJECT_DIRECTORY: objects, GIT_TERMINAL_PROMPT: '0' });
+    for (const name of [
+      'GIT_WORK_TREE',
+      'GIT_COMMON_DIR',
+      'GIT_INDEX_FILE',
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    ])
+      delete env[name];
+    // Known commits make the fetch download only what is new.
+    if (known) await git(temp, ['update-ref', ref, known], undefined, env);
+    const configuredSsh = await git(temp, ['config', '--get', 'core.sshCommand'], undefined, env)
+      .then((out) => out.trim())
+      .catch(() => '');
+    const ssh: string[] = [];
+    if (!env.GIT_SSH_COMMAND && !configuredSsh) {
+      // Git ranks core.sshCommand above GIT_SSH, and GIT_SSH_COMMAND above both.
+      if (env.GIT_SSH) env.GIT_SSH_COMMAND = shellQuote(env.GIT_SSH);
+      else ssh.push('-c', 'core.sshCommand=ssh -o BatchMode=yes');
+    }
+    await runGit(
       [
         ...NO_REPO_COMMANDS,
         '-c',
@@ -373,14 +463,11 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
         'protocol.https.allow=always',
         '-c',
         'protocol.ssh.allow=always',
-        ...(ssh === null ? [] : ['-c', `core.sshCommand=${ssh}`]),
+        ...ssh,
         '-c',
         'core.alternateRefsCommand=',
         '-c',
         'core.askPass=',
-        '-c',
-        'credential.helper=',
-        ...helpers,
         '-c',
         'gc.auto=0',
         '-c',
@@ -389,14 +476,21 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
         '--quiet',
         '--no-tags',
         '--no-recurse-submodules',
-        'origin',
-        `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+        urls[0]!,
+        `+refs/heads/${branch}:${ref}`,
       ],
-      { cwd: root, timeout: 60_000, env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }) },
+      temp,
+      { env, timeout: 60_000 },
     );
+    const fetched = (
+      await git(temp, ['rev-parse', '--verify', `${ref}^{commit}`], undefined, env)
+    ).trim();
+    await git(root, ['update-ref', ref, fetched]);
     return true;
   } catch {
     return false;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 }
 
@@ -487,21 +581,7 @@ function blobHash(content: Buffer, length: number): string {
  * fails, as it does when git exits before it reads all of it.
  */
 function gitWithInput(cwd: string, args: string[], input: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let inputError: Error | undefined;
-    const child = execFile(
-      'git',
-      [...NO_REPO_COMMANDS, ...args],
-      { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8', env: gitEnv(), timeout: GIT_TIMEOUT },
-      (error, stdout) => {
-        const failure = error ?? inputError;
-        if (failure) reject(failure);
-        else resolve(stdout);
-      },
-    );
-    child.stdin?.on('error', (error) => (inputError = error));
-    child.stdin?.end(input);
-  });
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { input });
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {

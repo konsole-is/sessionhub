@@ -9,6 +9,7 @@ import { McpTools } from './agents/mcp-tools.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+import { fetchBranch } from './git/git.ts';
 import { GithubService, type GraphqlRunner } from './github/github-service.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
@@ -90,6 +91,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       config,
+      fetchBase: (root, branch) => fetchBranch(root, branch, join(this.paths.runtimeDir, 'fetch')),
       ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({
