@@ -127,6 +127,13 @@ export function TerminalPane({
       })
       .catch(() => (pending = null));
 
+    // On the second screen, where a full-screen program such as Claude Code draws, the
+    // terminal still offers a scrollbar over the history of the first screen. A drag there
+    // shows old output behind the program, until its next redraw jumps back.
+    const markScreen = () =>
+      element.toggleAttribute('data-full-screen', term.buffer.active.type === 'alternate');
+    term.buffer.onBufferChange(markScreen);
+    markScreen();
     term.onData(write);
     term.onResize(
       ({ cols, rows }) =>

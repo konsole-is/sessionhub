@@ -57,6 +57,10 @@
   height: 100%;
 }
 
+.host[data-full-screen] :global(.xterm .scrollbar) {
+  display: none;
+}
+
 .notice {
   max-width: 520px;
   padding: var(--space-5);

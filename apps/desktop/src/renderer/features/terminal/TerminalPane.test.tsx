@@ -9,6 +9,17 @@ class FakeTerminal {
   disposed = false;
   written: string[] = [];
   writesAfterDispose = 0;
+  private screenChanged = () => {};
+  buffer = {
+    active: { type: 'normal' as 'normal' | 'alternate' },
+    onBufferChange: (listener: () => void) => {
+      this.screenChanged = listener;
+    },
+  };
+  switchScreen(screen: 'normal' | 'alternate') {
+    this.buffer.active.type = screen;
+    this.screenChanged();
+  }
   constructor() {
     terminals.push(this);
   }
@@ -139,5 +150,24 @@ describe('TerminalPane', () => {
       await emit('later');
       expect(terminals.at(-1)!.written).toEqual(['early', 'late', 'later']);
     });
+  });
+
+  it('hides the scrollbar while a full-screen program draws on the second screen', () => {
+    installBridge({});
+    const { container } = render(
+      <TerminalPane
+        terminalId="t1"
+        fontSize={13}
+        scrollback={100}
+        rightClick="paste"
+        connectionEpoch={1}
+      />,
+    );
+    const marked = () => container.querySelector('[data-full-screen]') !== null;
+    expect(marked()).toBe(false);
+    act(() => terminals[0]!.switchScreen('alternate'));
+    expect(marked()).toBe(true);
+    act(() => terminals[0]!.switchScreen('normal'));
+    expect(marked()).toBe(false);
   });
 });
