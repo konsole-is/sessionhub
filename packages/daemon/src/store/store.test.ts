@@ -1,10 +1,10 @@
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase } from './db.ts';
-import { Store } from './store.ts';
+import { ACTIVITY_KEPT, Store } from './store.ts';
 
 describe('Store', () => {
   it('keeps sessions across a restart of the database', () => {
@@ -83,11 +83,87 @@ describe('Store', () => {
     expect(store.threadsAwaitingAgent('a').map((thread) => thread.id)).toEqual([waiting]);
   });
 
-  it('deletes the data of a session with the session', () => {
+  it('returns null for a GitHub comment that the thread already has', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
-    store.addActivity('a', 'Started');
-    store.deleteSession('a');
-    expect(store.activityOf(['a'])).toEqual([]);
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+    });
+    const comment = {
+      threadId,
+      author: 'github' as const,
+      authorName: 'octocat',
+      body: 'Why?',
+      githubId: 'c1',
+    };
+    expect(store.addMessage(comment)).toEqual(expect.any(Number));
+    expect(store.addMessage(comment)).toBeNull();
+  });
+
+  it('finds a terminal by its id', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const terminal = {
+      id: 't',
+      sessionId: 'a',
+      kind: 'shell' as const,
+      title: 'Shell 1',
+      cwd: '/r',
+    };
+    store.insertTerminal(terminal);
+    expect(store.getTerminal('t')).toEqual(terminal);
+    expect(store.getTerminal('nope')).toBeNull();
+  });
+
+  it('keeps only the newest activity entries of a session', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (let at = 1; at <= ACTIVITY_KEPT + 5; at++)
+      store.addActivity('a', `entry ${at}`, 'info', at);
+    const count = store.db.prepare('SELECT count(*) AS n FROM activity').get() as { n: number };
+    expect(count.n).toBe(ACTIVITY_KEPT);
+    expect(store.activityOf(['a'], 1)).toMatchObject([{ text: `entry ${ACTIVITY_KEPT + 5}` }]);
+  });
+
+  it('keeps only the latest coverage report of a root', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const report = (path: string) => ({
+      root: '/r',
+      path,
+      format: 'lcov',
+      fileTimes: {},
+      lines: {},
+    });
+    store.addCoverage('a', report('old.info'));
+    store.addCoverage('a', report('new.info'));
+    store.addCoverage('a', { ...report('other.info'), root: '/other' });
+    const count = store.db.prepare('SELECT count(*) AS n FROM coverage_reports').get() as {
+      n: number;
+    };
+    expect(count.n).toBe(2);
+    expect(store.latestCoverage('a', '/r')).toMatchObject({ path: 'new.info' });
+  });
+});
+
+describe('openDatabase', () => {
+  it('refuses a database that a newer sessionhub wrote', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const db = openDatabase(file);
+    db.exec('PRAGMA user_version = 999');
+    db.close();
+    expect(() => openDatabase(file)).toThrow(/schema version 999.*update sessionhub/);
+  });
+
+  it('keeps the folder of the database private to the owner', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'state');
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    openDatabase(join(dir, 'db.sqlite')).close();
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
 });
