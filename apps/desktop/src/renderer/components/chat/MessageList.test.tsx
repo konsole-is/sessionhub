@@ -85,4 +85,20 @@ describe('MessageList', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('GitHub refused the reply');
     expect(screen.getByRole('button', { name: 'Post to GitHub' })).toBeEnabled();
   });
+
+  it('offers the post again when new data shows the message is still not posted', async () => {
+    const onPost = vi.fn(async () => {});
+    const first = message(1, 'agent');
+    const { rerender } = render(<MessageList messages={[first]} onPostToGithub={onPost} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Post to GitHub' }));
+    expect(screen.getByRole('button', { name: 'Post to GitHub' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    rerender(<MessageList messages={[{ ...first }]} onPostToGithub={onPost} />);
+    expect(screen.getByRole('button', { name: 'Post to GitHub' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+  });
 });

@@ -4,7 +4,8 @@ import { useOverview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { StateDot, stateLabel } from '../../components/StateDot.tsx';
+import { stateLabel } from '../../components/sessionState.ts';
+import { StateDot } from '../../components/StateDot.tsx';
 import { ago, clock } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
@@ -99,7 +100,10 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
     <div className={styles.grid}>
       <div className={styles.main}>
         {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
-        <Attention key={session.attention ?? ''} session={session} />
+        <Attention
+          key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
+          session={session}
+        />
         <section className={styles.card} aria-label="Summary">
           <h2 className={styles.heading}>
             Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}

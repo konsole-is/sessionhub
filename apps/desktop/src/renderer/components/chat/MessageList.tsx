@@ -11,10 +11,12 @@ interface MessageListProps {
   onPostToGithub?: (message: Message) => Promise<unknown>;
 }
 
-function PostButton({ onPost }: { onPost: () => Promise<unknown> }) {
+function PostButton({ message, onPost }: { message: Message; onPost: () => Promise<unknown> }) {
   const action = useAction();
-  // Stays true until the data update that marks the message posted hides the button.
-  const [posted, setPosted] = useState(false);
+  // The message as it was when its post succeeded. New data for it that is still unposted
+  // enables the button again; data that is posted hides it.
+  const [postedVersion, setPostedVersion] = useState<Message | null>(null);
+  const posted = postedVersion === message;
   return (
     <>
       <button
@@ -22,7 +24,7 @@ function PostButton({ onPost }: { onPost: () => Promise<unknown> }) {
         className={styles.post}
         aria-disabled={action.busy || posted}
         onClick={() => {
-          if (!posted) void action.run(onPost).then((ok) => ok && setPosted(true));
+          if (!posted) void action.run(onPost).then((ok) => ok && setPostedVersion(message));
         }}
       >
         Post to GitHub
@@ -56,7 +58,7 @@ export function MessageList({ messages, onPostToGithub }: MessageListProps) {
           </div>
           <div className={styles.body}>{message.body}</div>
           {onPostToGithub && message.author !== 'github' && !message.postedToGithub && (
-            <PostButton onPost={() => onPostToGithub(message)} />
+            <PostButton message={message} onPost={() => onPostToGithub(message)} />
           )}
         </li>
       ))}

@@ -1,6 +1,5 @@
-import { screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
@@ -63,6 +62,24 @@ describe('Overview', () => {
       ),
     );
     expect(await screen.findByText('Wants to run tests')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('drops the error of an answer when the same prompt comes again after the session went on', async () => {
+    const asking = overview({
+      session: session({ state: 'needs_you', attention: 'Wants to run make' }),
+    });
+    installBridge({ 'overview.get': () => asking, 'sessions.answer': () => false });
+    const { client } = show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Deny' }));
+    await screen.findByRole('alert');
+    const working = session({ state: 'working', attention: 'Wants to run make' });
+    act(() => client.setQueryData(keys.overview('s1'), overview({ session: working })));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument(),
+    );
+    act(() => client.setQueryData(keys.overview('s1'), asking));
+    expect(await screen.findByRole('button', { name: 'Deny' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
