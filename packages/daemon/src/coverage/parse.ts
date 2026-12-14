@@ -99,20 +99,27 @@ function* tags(
   from = 0,
   to = text.length,
 ): Generator<{ attributes: string; selfClosing: boolean; end: number }> {
-  let index = from;
-  while (index < to) {
-    const start = text.indexOf(`<${name}`, index);
-    if (start === -1 || start >= to) return;
-    const after = text[start + name.length + 1];
+  // Searches stop at `to`, so a scan of one class never reads the rest of the report.
+  const part = to < text.length ? text.slice(from, to) : text;
+  const offset = part === text ? 0 : from;
+  let index = from - offset;
+  while (index < part.length) {
+    const start = part.indexOf(`<${name}`, index);
+    if (start === -1) return;
+    const after = part[start + name.length + 1];
     if (after !== undefined && !/[\s/>]/.test(after)) {
       index = start + name.length + 1;
       continue;
     }
-    const close = text.indexOf('>', start);
-    if (close === -1 || close >= to) return;
-    const inner = text.slice(start + name.length + 1, close);
+    const close = part.indexOf('>', start);
+    if (close === -1) return;
+    const inner = part.slice(start + name.length + 1, close);
     const selfClosing = inner.endsWith('/');
-    yield { attributes: selfClosing ? inner.slice(0, -1) : inner, selfClosing, end: close + 1 };
+    yield {
+      attributes: selfClosing ? inner.slice(0, -1) : inner,
+      selfClosing,
+      end: offset + close + 1,
+    };
     index = close + 1;
   }
 }
