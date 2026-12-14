@@ -250,6 +250,7 @@ export class SessionService {
         : (agentConfig?.command ?? session.agent);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
+    await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
       if (agentTerminal) {
         // The shell of an agent that exited stays open.

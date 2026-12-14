@@ -31,9 +31,10 @@ export class ThreadService {
     this.notifier = options.notifier;
   }
 
-  create(params: CreateThreadParams): Thread {
+  async create(params: CreateThreadParams): Promise<Thread> {
     if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
     this.sessions.get(params.sessionId);
+    await this.sessions.refreshAgents();
     return this.store.transaction(() => {
       const threadId = this.store.createThread({
         sessionId: params.sessionId,

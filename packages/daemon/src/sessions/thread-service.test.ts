@@ -151,6 +151,24 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(host.written).toEqual([]);
   });
 
+  it('reads the foreground jobs again before it types a new comment', async () => {
+    const { threads, reopen, host, store } = setup([{ id: 'A' }], []);
+    reopen('A');
+    host.exited.add('term-A');
+    const comment = { sessionId: 'A', root: '/r', path: 'b.go', fromLine: 1, toLine: 1 };
+    await expect(threads.create({ ...comment, body: 'Fix it' })).rejects.toThrow(/no running/);
+    expect(host.written).toEqual([]);
+    expect(store.threadsOf('A')).toEqual([]);
+  });
+
+  it('reads the foreground jobs again before a reopen decides to keep the agent terminal', async () => {
+    const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+    reopen('A');
+    host.exited.add('term-A');
+    await sessionService.reopen('A');
+    expect(host.alive.has('term-A')).toBe(false);
+  });
+
   it('counts the agent as not running for typed text when the groups cannot be read', () => {
     const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
