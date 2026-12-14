@@ -151,5 +151,9 @@ export function TerminalPane({
     };
   }, [terminalId, fontSize, scrollback, connectionEpoch, autoFocus]);
 
-  return <div ref={host} className={styles.pane} />;
+  return (
+    <div className={styles.pane}>
+      <div ref={host} className={styles.host} />
+    </div>
+  );
 }
