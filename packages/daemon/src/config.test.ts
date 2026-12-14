@@ -1,4 +1,13 @@
-import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -50,5 +59,22 @@ describe('saveConfig', () => {
     saveConfig(link, { ...defaultConfig(), editor: 'zed {file}' });
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(real, 'utf8'))).toMatchObject({ editor: 'zed {file}' });
+  });
+
+  it('keeps the mode of the file', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    writeFileSync(file, '{}\n');
+    chmodSync(file, 0o600);
+    saveConfig(file, defaultConfig());
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('creates the file that a dangling symlink points to and keeps the link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const link = join(dir, 'config.json');
+    symlinkSync(join('dotfiles', 'config.json'), link);
+    saveConfig(link, defaultConfig());
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(dir, 'dotfiles', 'config.json'))).toBe(true);
   });
 });

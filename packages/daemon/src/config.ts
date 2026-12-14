@@ -1,13 +1,16 @@
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
+  readlinkSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
 
 /** Replaces a leading `~` with the home folder. */
@@ -29,14 +32,31 @@ export function loadConfig(file: string): Config {
 
 export function saveConfig(file: string, config: Config): Config {
   const parsed = configSchema.parse(config);
-  mkdirSync(dirname(file), { recursive: true });
   // A rename onto a symlink would replace the link with a plain file.
-  const target = existsSync(file) ? realpathSync(file) : file;
+  const target = followLinks(file);
+  mkdirSync(dirname(target), { recursive: true });
   // The daemon watches the file and reads it on each change, so it must never see half of it.
   const temporary = `${target}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
+  if (existsSync(target)) chmodSync(temporary, statSync(target).mode & 0o777);
   renameSync(temporary, target);
   return parsed;
+}
+
+/** The file that a chain of symlinks ends at, also when that file does not exist yet. */
+function followLinks(file: string): string {
+  let path = file;
+  for (let hops = 0; hops < 40; hops++) {
+    let isLink: boolean;
+    try {
+      isLink = lstatSync(path).isSymbolicLink();
+    } catch {
+      return path;
+    }
+    if (!isLink) return path;
+    path = resolve(dirname(path), readlinkSync(path));
+  }
+  throw new Error(`too many symlinks at ${file}`);
 }
 
 /**
