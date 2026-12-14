@@ -112,7 +112,10 @@ export function TerminalPane({
       else show(event);
     });
     const offExit = bridge().on('terminal.exit', (event) => {
-      if (event.terminalId === terminalId) term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+      if (event.terminalId !== terminalId) return;
+      term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+      // A shell that reopens keeps the terminal id, and its output counts from 0 again.
+      attachedEnd = undefined;
     });
     void request('terminals.attach', { terminalId })
       .then(({ buffer, end }) => {

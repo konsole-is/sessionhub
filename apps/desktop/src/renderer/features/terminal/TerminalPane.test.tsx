@@ -84,8 +84,11 @@ describe('TerminalPane', () => {
   describe('output around the attach', () => {
     type Listener = (event: { terminalId: string; data: string; start?: number }) => void;
     let listeners: Listener[] = [];
+    let exitListeners: Array<(event: { terminalId: string; code: number | null }) => void> = [];
     const emit = (data: string, start?: number) =>
       act(() => listeners.forEach((listener) => listener({ terminalId: 't1', data, start })));
+    const exit = () =>
+      act(() => exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0 })));
     const attachWith = () => {
       let attach = (_: { buffer: string; end?: number }) => {};
       installBridge({
@@ -93,8 +96,10 @@ describe('TerminalPane', () => {
         'terminals.detach': () => null,
       });
       listeners = [];
-      window.sessionhub!.on = ((name: string, listener: Listener) => {
+      exitListeners = [];
+      window.sessionhub!.on = ((name: string, listener: never) => {
         if (name === 'terminal.data') listeners.push(listener);
+        if (name === 'terminal.exit') exitListeners.push(listener);
         return () => {};
       }) as Bridge['on'];
       render(
@@ -117,6 +122,14 @@ describe('TerminalPane', () => {
       await emit('cd', 2);
       await emit('GH', 6);
       expect(terminals.at(-1)!.written).toEqual(['abcd', 'EF', 'GH']);
+    });
+
+    it('writes the first output of a process that restarts under the same terminal whole', async () => {
+      const reply = attachWith();
+      await reply({ buffer: 'old shell', end: 9 });
+      await exit();
+      await emit('new shell', 0);
+      expect(terminals.at(-1)!.written.at(-1)).toBe('new shell');
     });
 
     it('writes every output when the daemon sends no positions', async () => {
