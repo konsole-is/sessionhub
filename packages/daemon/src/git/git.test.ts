@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,6 +22,7 @@ import {
   generatedByAttributes,
   githubSlug,
   repoFiles,
+  repository,
   resolveBase,
   showFile,
   untrackedFiles,
@@ -44,6 +46,29 @@ function commit(git: (...args: string[]) => string, dir: string, file: string, t
   git('add', '.');
   git('commit', '-q', '-m', file);
 }
+
+describe('repository', () => {
+  it('names the main checkout and the worktree of a folder in a linked worktree', async () => {
+    const { dir, git } = repo();
+    const worktree = join(dir, '.claude', 'worktrees', 'fix-restore');
+    git('worktree', 'add', '-q', worktree, '-b', 'fix/restore');
+    mkdirSync(join(worktree, 'src'));
+    const main = realpathSync(dir);
+    expect(await repository(join(worktree, 'src'))).toEqual({
+      main,
+      worktree: join(main, '.claude', 'worktrees', 'fix-restore'),
+    });
+  });
+
+  it('names only the main checkout of a folder in it', async () => {
+    const { dir } = repo();
+    expect(await repository(dir)).toEqual({ main: realpathSync(dir), worktree: null });
+  });
+
+  it('finds no repository outside one', async () => {
+    expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
 
 describe('resolveBase', () => {
   it('starts a stacked branch at the branch that its pull request merges into', async () => {
