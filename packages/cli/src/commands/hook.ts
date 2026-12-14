@@ -45,10 +45,13 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 /** Errors of an event that the daemon refused. It would refuse a spooled copy again. */
 const NOT_SPOOLED = new Set(['invalid', 'unknown_method']);
 
+/** How long a Stop hook waits for the daemon's answer, which can hold a reminder for the agent. */
+const STOP_ANSWER_MS = 2500;
+
 /**
- * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing and always exits 0. When the request fails, the event
- * goes to the spool, unless the daemon refused it.
+ * Forwards one agent hook event to the daemon, and prints what the daemon answers for the
+ * agent to read. A hook must never fail the agent, so it always exits 0. When the request
+ * fails, it prints nothing, and the event goes to the spool, unless the daemon refused it.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
@@ -67,12 +70,14 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     at: Date.now(),
   };
   try {
-    // With `ps` (1 s, off Linux), these limits take up to 3.3 s. The runtime start and
+    // With `ps` (1 s, off Linux), these limits take up to 3.3 s, 4.3 s for a Stop. The runtime start and
     // the stdin read come on top, and all of it must stay under the 5 s `timeout` that
     // withHooks writes into settings.json.
-    const client = await connectToDaemon(paths.socket, 800, { timeoutMs: 1500 });
+    const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : 1500;
+    const client = await connectToDaemon(paths.socket, 800, { timeoutMs });
     try {
-      await client.request('hooks.event', params);
+      const answer = await client.request('hooks.event', params);
+      if (answer?.stdout) process.stdout.write(answer.stdout);
     } finally {
       // A daemon that does not read must not hold the hook until the payload is sent.
       client.destroy();

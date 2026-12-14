@@ -198,6 +198,49 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('answers the Stop of a turn that changed files without reports with one reminder', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain('backup.sh');
+  });
+
+  it('answers nothing to a Stop that follows a reminder', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    expect(
+      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env)),
+    ).toBeNull();
+  });
+
+  it('answers nothing to the Stop of a session outside sessionhub', async () => {
+    const event = (name: string, payload: Record<string, unknown>) =>
+      hookEvent(name, { session_id: 'abc', cwd: repo, ...payload });
+    await client.request('hooks.event', event('SessionStart', {}));
+    await client.request('hooks.event', event('UserPromptSubmit', { prompt: 'Fix it' }));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    expect(await client.request('hooks.event', event('Stop', {}))).toBeNull();
+  });
+
+  it('answers a Stop with nothing when the reminder is turned off', async () => {
+    await setConfig({ remindToReport: false });
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
+  });
+
   it('lets the agent report through MCP and shows it in the overview', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };

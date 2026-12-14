@@ -11,6 +11,7 @@ import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
+import type { TurnReports } from './turn-reports.ts';
 
 const payloadSchema = z
   .object({
@@ -40,6 +41,8 @@ export interface ClaudeAdapterOptions {
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
   agentShellPid: (sessionId: string) => number | null;
+  /** Follows the turns of the sessions, for the reminder at their end. */
+  turns?: TurnReports;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
@@ -204,6 +207,7 @@ export class ClaudeAdapter {
   private readonly savedCopiesDir: string;
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
+  private readonly turns: TurnReports | undefined;
   private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
   private readonly pendingTools = new Map<string, string>();
@@ -223,27 +227,29 @@ export class ClaudeAdapter {
     this.savedCopiesDir = options.savedCopiesDir;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
+    this.turns = options.turns;
   }
 
   /**
-   * Applies one hook event. Ignores an event whose payload does not have the expected
-   * types. `spooled` is true for an event read from the spool.
+   * Applies one hook event, and returns the session that it applied to. Null when it
+   * ignored the event, such as one whose payload does not have the expected types, or one
+   * of another Claude in the session. `spooled` is true for an event read from the spool.
    */
-  handle(event: HookEventParams, spooled = false): void {
+  handle(event: HookEventParams, spooled = false): SessionRecord | null {
     const parsed = payloadSchema.safeParse(event.payload);
-    if (!parsed.success) return;
+    if (!parsed.success) return null;
     const payload = parsed.data;
     if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
-    if (!session) return;
+    if (!session) return null;
     // The spool can hold events older than ones that came over the socket. A clock that
     // steps back must drop no live event.
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
-    if (!accepted) return;
+    if (!accepted) return null;
     // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
@@ -264,6 +270,7 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
+        if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
         if (payload.prompt && commentId === null) {
@@ -287,6 +294,7 @@ export class ClaudeAdapter {
         const pending = this.pendingTools.get(session.id);
         if (session.attentionKind !== 'permission' || !pending || payload.tool_use_id === pending)
           this.setState(session, 'working');
+        this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
         this.collectArtifacts(session, payload);
         break;
       }
@@ -334,6 +342,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'SessionEnd':
+        this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         this.store.updateSession(session.id, {
           state: 'ended',
@@ -345,6 +354,7 @@ export class ClaudeAdapter {
     }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
+    return this.store.getSession(session.id);
   }
 
   /**
@@ -490,7 +500,9 @@ export class ClaudeAdapter {
     const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
       (link) => link.kind !== 'pr',
     );
-    for (const link of [...(opened ? findArtifactLinks(opened) : []), ...links]) {
+    const pullRequests = opened ? findArtifactLinks(opened) : [];
+    for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
+    for (const link of [...pullRequests, ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,

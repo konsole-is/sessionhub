@@ -729,6 +729,56 @@ function gitWithInput(cwd: string, args: string[], input: string): Promise<strin
   return runGit([...NO_REPO_COMMANDS, ...args], cwd, { input });
 }
 
+/** The commit of HEAD in `root`. Null when git fails or the repository has no commit. */
+export function headCommit(root: string): Promise<string | null> {
+  return tryGit(root, ['rev-parse', '--verify', '-q', 'HEAD']);
+}
+
+/**
+ * The files of the commits that HEAD of `root` has and `commit` has not, leaving out
+ * commits that a remote branch holds and commits made before `since` (ms). So a pull, a
+ * rebase on a remote branch or a checkout of one adds no files. Empty when git fails.
+ */
+export async function filesCommittedSince(
+  root: string,
+  commit: string,
+  since: number,
+): Promise<string[]> {
+  const after = `--since=@${Math.floor(since / 1000)}`;
+  const entries = await gitEntries(root, [
+    'log',
+    '--format=',
+    '--name-only',
+    '-z',
+    after,
+    `${commit}..HEAD`,
+    '--not',
+    '--remotes',
+    '--',
+  ]);
+  return [...new Set((entries ?? []).map((entry) => entry.replace(/^\n+/, '')).filter(Boolean))];
+}
+
+/**
+ * The files of `root` with changes that are not committed, staged or not, and the
+ * untracked files that git does not ignore. Runs no filter program of the repository's
+ * own configuration. Empty when git fails.
+ */
+export async function uncommittedFiles(root: string): Promise<string[]> {
+  const env = await withoutRepoFilters(root);
+  const entries =
+    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], env)) ??
+    [];
+  const files: string[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    files.push(entry.slice(3));
+    // A rename or a copy is followed by the path that it came from.
+    if (/^[RC]|^.[RC]/.test(entry)) index++;
+  }
+  return files;
+}
+
 export async function untrackedFiles(root: string): Promise<string[]> {
   return (await gitEntries(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? [];
 }

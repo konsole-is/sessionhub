@@ -26,6 +26,11 @@ export interface HookEventParams {
   at: number;
 }
 
+/** What the daemon answers to a hook event. The hook prints `stdout` for the agent to read. */
+export interface HookAnswer {
+  stdout: string;
+}
+
 /** What the MCP process sends to identify its session. */
 export interface McpCaller {
   sessionEnv: string | null;
@@ -114,7 +119,7 @@ export interface Methods {
   'config.set': { params: { config: Config }; result: Config };
   'install.status': { params: { configDir?: string }; result: InstallStatus[] };
   'install.run': { params: { configDir: string }; result: InstallStatus };
-  'hooks.event': { params: HookEventParams; result: null };
+  'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
 }
