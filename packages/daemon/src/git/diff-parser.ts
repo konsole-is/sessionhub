@@ -8,7 +8,7 @@ const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12,
  * A path as git prints it in a diff header: plain, or in double quotes with C escapes.
  * An octal escape is one byte of the UTF-8 name.
  */
-export function unquotePath(path: string): string {
+function unquotePath(path: string): string {
   if (!path.startsWith('"') || !path.endsWith('"') || path.length < 2) return path;
   const bytes: number[] = [];
   const body = path.slice(1, -1);
