@@ -88,18 +88,21 @@ export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 }
 
 /**
- * Variables that Claude Code sets for the programs that it starts, and that sessionhub
- * sets for one session or for the launcher. Owner settings such as
- * CLAUDE_CODE_USE_BEDROCK and CLAUDE_CONFIG_DIR are not in the list.
+ * Variables that Claude Code sets for the programs that it starts, that sessionhub sets
+ * for one session, and that the desktop app's launcher sets. Claude Code refuses to start
+ * under CLAUDECODE, and the session id, socket and token belong to that one session. Owner
+ * settings such as CLAUDE_CODE_USE_BEDROCK and CLAUDE_CONFIG_DIR are not in the list.
  */
-const SESSION_VARIABLES = [
+export const SESSION_VARIABLES: readonly string[] = [
   'CLAUDECODE',
   'CLAUDE_CODE_ENTRYPOINT',
   'CLAUDE_CODE_SSE_PORT',
   'CLAUDE_CODE_EXECPATH',
   'CLAUDE_CODE_SESSION_ID',
   'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_CHILD_NOTES_DIR',
   'CLAUDE_CODE_SESSION_ATTENDED',
+  'CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS',
   'CLAUDE_CODE_MESSAGING_SOCKET',
   'CLAUDE_CODE_MESSAGING_TOKEN',
   'CLAUDE_PID',

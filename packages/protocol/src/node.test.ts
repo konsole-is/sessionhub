@@ -32,6 +32,8 @@ describe('daemonEnv', () => {
       PATH: '/usr/bin',
       HOME: '/home/test',
       CLAUDE_CODE_EXECPATH: '/opt/claude',
+      CLAUDE_CODE_CHILD_NOTES_DIR: '/tmp/notes',
+      CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS: '1',
       CLAUDE_PROJECT_DIR: '/home/test/widgets-api',
       SESSIONHUB_SESSION: 'session-1',
       ELECTRON_RUN_AS_NODE: '1',
