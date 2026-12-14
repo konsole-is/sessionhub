@@ -88,4 +88,26 @@ describe('SessionView', () => {
       expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
     });
   });
+
+  it('keeps the Changes view and its draft when a refetch fails, and shows the error', async () => {
+    let fail = false;
+    installBridge({
+      'terminals.list': () => [],
+      'changes.get': () => {
+        if (fail) throw new Error('The daemon stopped');
+        return changesView();
+      },
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { rerender, client } = renderWithQueries(view('changes'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: /on line 5/ }), 'Name the constant');
+    rerender(view('terminal'));
+    await act(() => client.invalidateQueries({ queryKey: ['changes'] }));
+    fail = true;
+    rerender(view('changes'));
+    expect(await screen.findByText('The daemon stopped')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
+  });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
   ChangeFile,
@@ -6,7 +7,8 @@ import type {
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
-import { useChanges } from '../../api/queries.ts';
+import { keys, useChanges } from '../../api/queries.ts';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { basename } from '../../components/format.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
@@ -73,6 +75,8 @@ export function ChangesView({
   onFocusHandled?: () => void;
 }) {
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
+  const queryClient = useQueryClient();
+  const loadingFiles = useIsFetching({ queryKey: keys.files(sessionId) });
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -90,8 +94,9 @@ export function ChangesView({
   }, [view?.threads]);
 
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
-  // Data from while the view was hidden can lack the thread, so the request waits for fresh data.
-  if (view && !isStale && !isFetching && focus && handledFocus !== focus.nonce) {
+  // Data from while the view was hidden can lack the thread, so the request waits for its refetch
+  // to settle. A failed refetch uses up the request, so the view does not jump much later.
+  if (view && (!isStale || error) && !isFetching && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
     const thread = findFocusedThread(view.threads, focus);
     if (thread) {
@@ -113,20 +118,23 @@ export function ChangesView({
 
   useEffect(() => {
     if (!scrollTarget) return;
-    // The thread appears only after its file loads, which can take a few frames.
     let frame = 0;
     let tries = 0;
     const attempt = () => {
+      // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
+      // above the code until the file loads, and then it moves into the code.
+      if (queryClient.isFetching({ queryKey: keys.files(sessionId) }) > 0) return;
       const element = document.getElementById(`thread-${scrollTarget.threadId}`);
-      if (element) element.scrollIntoView({ block: 'center' });
-      else if (++tries < 120) frame = requestAnimationFrame(attempt);
+      if (element) {
+        element.scrollIntoView({ block: 'center' });
+        setScrollTarget(null);
+      } else if (++tries < 120) frame = requestAnimationFrame(attempt);
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget]);
+  }, [scrollTarget, loadingFiles, queryClient, sessionId]);
 
-  if (error) return <p className={styles.empty}>{error.message}</p>;
-  if (!view) return null;
+  if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
   const ref = selected ?? firstFile(view);
   const located = locate(view, ref);
@@ -194,7 +202,10 @@ export function ChangesView({
         selected={located ? { root: located.workspace.root, path: located.file.path } : null}
         onSelect={select}
       />
-      <div className={styles.main}>{main}</div>
+      <div className={styles.main}>
+        <ErrorText error={error?.message ?? null} />
+        {main}
+      </div>
     </div>
   );
 }

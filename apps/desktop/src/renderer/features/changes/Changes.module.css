@@ -9,6 +9,10 @@
   overflow: auto;
 }
 
+.main > [role='alert'] {
+  padding: var(--space-3) var(--space-5) 0;
+}
+
 .empty {
   padding: var(--space-5);
   color: var(--text-dim);

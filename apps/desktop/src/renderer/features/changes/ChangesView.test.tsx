@@ -66,4 +66,47 @@ describe('ChangesView', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
     expect(onFocusHandled).toHaveBeenCalled();
   });
+
+  it('uses up a focus request when the refetch for it fails, so it does not scroll later', async () => {
+    let fail = false;
+    installBridge({
+      'changes.get': () => {
+        if (fail) throw new Error('The daemon stopped');
+        return changesView();
+      },
+      'files.read': () => ({ content: fileContent }),
+    });
+    const onFocusHandled = vi.fn();
+    const { client, rerender, findByRole, findByText } = renderWithQueries(
+      <ChangesView sessionId="s1" focus={null} />,
+    );
+    await findByRole('button', { name: 'Select line 5' });
+    rerender(<ChangesView sessionId="s1" focus={null} visible={false} />);
+    await act(() => client.invalidateQueries({ queryKey: ['changes'] }));
+    fail = true;
+    rerender(
+      <ChangesView
+        sessionId="s1"
+        focus={{ threadId: 7, nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+        visible
+      />,
+    );
+    await findByText('The daemon stopped');
+    await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
+  });
+
+  it('scrolls to a thread once its file has loaded, not before', async () => {
+    let load = (_: { content: string }) => {};
+    installBridge({
+      'changes.get': () => changesView({ threads: [thread({ id: 7 })] }),
+      'files.read': () => new Promise((resolve) => (load = resolve)),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />);
+    await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
+    await frames();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await act(async () => load({ content: fileContent }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
 });
