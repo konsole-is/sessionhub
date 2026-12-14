@@ -183,7 +183,7 @@ describe('parseDiff on real git output', () => {
   });
 
   it('ignores git settings of the user that change the diff output', async () => {
-    const { dir, git, diff } = repo({
+    const { dir, git } = repo({
       'a.txt': 'a\n',
       'b.txt': 'b\n',
       'c.txt': 'l1\n\nl3\nl4\n\nl6\n',
