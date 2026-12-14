@@ -43,6 +43,8 @@ export interface ClaudeAdapterOptions {
 
 const MAX_SAVED_COPY_BYTES = 512_000;
 
+const HOOK_CLAUDES_KEPT = 100;
+
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish']);
 
 /** A Claude process that ran a hook, and its place in the ancestors of the hook. */
@@ -198,6 +200,8 @@ export class ClaudeAdapter {
   private readonly pendingTools = new Map<string, string>();
   /** The Claude of the agent terminal of each session. */
   private readonly agentClaudes = new Map<string, HookClaude>();
+  /** The pids of the Claude processes that ran a hook of each session, newest last. */
+  private readonly hookClaudes = new Map<string, Set<number>>();
   /**
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
@@ -228,8 +232,11 @@ export class ClaudeAdapter {
     // steps back must drop no live event.
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
+    const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
+    if (!session.outside) this.noteHookClaude(session.id, event);
+    if (!accepted) return;
+    // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
-    if (!session.outside && !this.fromRecordedAgent(session, event, payload, spooled)) return;
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
@@ -353,6 +360,16 @@ export class ClaudeAdapter {
     return true;
   }
 
+  private noteHookClaude(sessionId: string, event: HookEventParams): void {
+    const own = hookClaude(event);
+    if (!own) return;
+    const pids = this.hookClaudes.get(sessionId) ?? new Set<number>();
+    pids.delete(own.pid);
+    pids.add(own.pid);
+    if (pids.size > HOOK_CLAUDES_KEPT) pids.delete(pids.values().next().value!);
+    this.hookClaudes.set(sessionId, pids);
+  }
+
   /** Compares with the shell that runs now, so it suits only an event that came over the socket. */
   private startedInAgentTerminal(
     sessionId: string,
@@ -360,10 +377,11 @@ export class ClaudeAdapter {
     own: HookClaude,
   ): boolean {
     const shell = this.agentShellPid(sessionId);
-    const names = event.ancestorNames!;
+    const seen = this.hookClaudes.get(sessionId);
     for (let index = own.index + 1; index < event.ancestors.length; index++) {
-      if (event.ancestors[index] === shell) return true;
-      if (names[index] === names[own.index]) return false;
+      const pid = event.ancestors[index]!;
+      if (pid === shell) return true;
+      if (seen?.has(pid)) return false;
     }
     return false;
   }

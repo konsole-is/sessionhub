@@ -187,10 +187,13 @@ describe('ClaudeAdapter', () => {
     adapter.handle(hook('SessionStart', {}, { ...env, ...chain(DEAD, [SHELL, 'bash']) }));
     adapter.handle(hook('SessionEnd', { reason: 'prompt_input_exit' }, env));
     expect(store.getSession('hosted')!.state).toBe('ended');
-    const again = { ...env, ...chain(process.pid, [SHELL, 'bash']) };
+    // A wrapper script named claude that does not exec, as Linux names a script.
+    const again = { ...env, ...chain(process.pid, [960, 'claude'], [SHELL, 'bash']) };
     const start = hook('SessionStart', { session_id: 'claude-2', source: 'startup' }, again);
     adapter.handle(start, true);
-    // A Claude whose chain passes another Claude was started by that Claude.
+    // A Claude whose chain passes a Claude that ran a hook was started by that Claude.
+    const other = { ...env, ...chain(DEAD + 1, [SHELL, 'bash']) };
+    adapter.handle(hook('Stop', { session_id: 'other' }, other));
     const nested = { ...env, ...chain(950, [DEAD + 1, 'claude'], [SHELL, 'bash']) };
     adapter.handle(hook('SessionStart', { session_id: 'child', source: 'startup' }, nested));
     expect(store.getSession('hosted')).toMatchObject({
@@ -199,6 +202,25 @@ describe('ClaudeAdapter', () => {
     });
     adapter.handle(start);
     expect(store.getSession('hosted')).toMatchObject({ state: 'idle', agentSessionId: 'claude-2' });
+  });
+
+  it('takes a spooled clear after a later event of the new id came over the socket', () => {
+    const { store, adapter } = setup();
+    const agent = { sessionEnv: 'hosted', ...chain(process.pid, [SHELL, 'bash']) };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
+    adapter.handle(hook('SessionStart', { session_id: 'A' }, { ...agent, at: 1000 }));
+    adapter.handle(hook('Stop', { session_id: 'A' }, { ...agent, at: 2000 }));
+    const clear = hook(
+      'SessionStart',
+      { session_id: 'B', source: 'clear' },
+      { ...agent, at: 3000 },
+    );
+    const prompt = { session_id: 'B', prompt: 'hi' };
+    adapter.handle(hook('UserPromptSubmit', prompt, { ...agent, at: 4000 }));
+    adapter.handle(clear, true);
+    expect(store.getSession('hosted')!.agentSessionId).toBe('B');
+    adapter.handle(hook('UserPromptSubmit', prompt, { ...agent, at: 5000 }));
+    expect(store.getSession('hosted')!.state).toBe('working');
   });
 
   it('keeps an ended session ended while its recorded Claude still runs', () => {
