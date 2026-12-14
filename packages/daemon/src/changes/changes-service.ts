@@ -11,7 +11,7 @@ import type {
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
-import { classifyFile } from '../git/classify.ts';
+import { classifyFile, fileMoves } from '../git/classify.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
@@ -262,6 +262,7 @@ export class ChangesService {
     const testPaths = new Set(links.map((link) => link.testPath));
     const linksByCode = Map.groupBy(links, (link) => link.codePath);
     const byPath = new Map(files.map((file) => [file.path, file]));
+    const moves = fileMoves(files);
 
     const describe = (
       file: DiffFile,
@@ -269,7 +270,7 @@ export class ChangesService {
     ): ChangeFile => {
       const head =
         file.status === 'deleted' || file.binary ? null : readHead(join(ref.root, file.path));
-      const classification = classifyFile(file, head, generated.has(file.path));
+      const classification = classifyFile(file, head, generated.has(file.path), moves);
       const role: FileRole = testPaths.has(file.path) ? 'test' : classification.role;
       return {
         path: file.path,
