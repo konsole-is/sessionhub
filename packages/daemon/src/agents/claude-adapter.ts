@@ -47,13 +47,24 @@ function commentIdOf(prompt: string): number | null {
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
-/** True for a Bash call that ran `gh pr create`: a pull request that the session opened. */
+/**
+ * True for a call that opened a pull request: `gh pr create`, `gh api` with a POST to
+ * `repos/<owner>/<repo>/pulls`, or an MCP tool named `create_pull_request`.
+ */
 function createdPullRequest(payload: Payload): boolean {
+  if (/^mcp__.+__create_pull_request$/.test(payload.tool_name ?? '')) return true;
   const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
+  if (payload.tool_name !== 'Bash' || typeof command !== 'string') return false;
+  if (/\bgh\s+pr\s+create\b/.test(command)) return true;
+  // gh api sends a POST when the command gives fields, unless it names another method.
+  const posts =
+    /(?:-X|--method)[\s=]*['"]?POST\b/i.test(command) ||
+    (/\s(?:-f|-F|--field|--raw-field|--input)\b/.test(command) &&
+      !/(?:-X|--method)[\s=]*['"]?(?!POST)\w/i.test(command));
   return (
-    payload.tool_name === 'Bash' &&
-    typeof command === 'string' &&
-    /\bgh\s+pr\s+create\b/.test(command)
+    /\bgh\s+api\b/.test(command) &&
+    /\brepos\/[\w.-]+\/[\w.-]+\/pulls(?=['"\s]|$)/.test(command) &&
+    posts
   );
 }
 
@@ -226,8 +237,9 @@ export class ClaudeAdapter {
 
   /**
    * Links issues and Claude artifacts named in a tool's input or output. A pull request
-   * link counts only in the output of `gh pr create`, so sessionhub tracks only the pull
-   * requests that the session opened; the agent adds others with add_artifact.
+   * link counts only in the output of a call that opened a pull request, so sessionhub
+   * tracks only the pull requests that the session opened; the agent adds others with
+   * add_artifact.
    */
   private collectArtifacts(session: SessionRecord, payload: Payload): void {
     const output = flattenToText(payload.tool_response);

@@ -166,6 +166,45 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it('tracks a pull request that gh api or a GitHub MCP tool opened', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const call = (tool_name: string, tool_input: unknown, url: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name, tool_input, tool_response: { stdout: `{"html_url":"${url}"}` } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    call(
+      'Bash',
+      { command: 'gh api repos/acme/app/pulls -f title=Fix -f head=fix -f base=main' },
+      'https://github.com/acme/app/pull/11',
+    );
+    call(
+      'Bash',
+      { command: 'gh api -X POST /repos/acme/app/pulls --input body.json' },
+      'https://github.com/acme/app/pull/12',
+    );
+    call(
+      'mcp__github__create_pull_request',
+      { owner: 'acme', repo: 'app', title: 'Fix' },
+      'https://github.com/acme/app/pull/13',
+    );
+    call('Bash', { command: 'gh api repos/acme/app/pulls' }, 'https://github.com/acme/app/pull/14');
+    call(
+      'Bash',
+      { command: 'gh api -X GET repos/acme/app/pulls -f state=open' },
+      'https://github.com/acme/app/pull/15',
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/11',
+      'https://github.com/acme/app/pull/12',
+      'https://github.com/acme/app/pull/13',
+    ]);
+  });
+
   it('ignores an event whose payload has unexpected types', () => {
     const { store, adapter } = setup();
     expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();
