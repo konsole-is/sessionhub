@@ -235,7 +235,7 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
 
 /**
  * What changed between two snapshots that the owner wants to hear about. Nothing for the
- * first snapshot (`before` is null): a state that sessionhub did not see change is no news.
+ * first snapshot (`before` is null).
  */
 export function describeChanges(
   name: string,

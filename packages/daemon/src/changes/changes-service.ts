@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
@@ -212,8 +212,9 @@ export class ChangesService {
     const inside = (candidate: string) =>
       candidate.startsWith(real.endsWith('/') ? real : real + '/');
     const full = join(real, path);
-    const target = realPath(full);
-    if (!inside(full) || (target !== null && !inside(target)))
+    let existing = full;
+    while (realPath(existing) === null && existing !== real) existing = dirname(existing);
+    if (!inside(full) || !inside(realPath(existing) + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }

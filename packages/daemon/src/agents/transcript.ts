@@ -50,8 +50,7 @@ function textOf(content: unknown): string {
 
 /**
  * Lists the text messages of the user and the agent in a Claude Code transcript (JSON
- * lines), oldest first. A tool result is not a user message. Only the end of the file
- * is read.
+ * lines), oldest first. Only the end of the file is read.
  */
 export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
   let raw: string;

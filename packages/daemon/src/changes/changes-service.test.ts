@@ -92,6 +92,16 @@ describe('ChangesService.resolveFile', () => {
     );
   });
 
+  it('refuses a new file below a symlink that points out of the folder', async () => {
+    const { dir } = repo();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-outside-')));
+    symlinkSync(outside, join(dir, 'escape'));
+    const { changes, session } = service(dir);
+    await expect(changes.resolveFile(session, dir, 'escape/new/file.txt')).rejects.toThrow(
+      /leaves the folder/,
+    );
+  });
+
   it('gives the path of a file that does not exist yet', async () => {
     const { dir } = repo();
     const { changes, session } = service(dir);

@@ -268,8 +268,7 @@ export class ClaudeAdapter {
 /**
  * Adds the agent's answer from the transcript to the comment thread that the last turn
  * answered, for agents that answered in the terminal instead of with reply_to_comment.
- * A turn answers a thread when its prompt holds the thread's `[sessionhub comment N`
- * reference, so at most one thread gets an answer per call.
+ * At most one thread gets an answer per call.
  */
 export function collectTranscriptReplies(store: Store, session: SessionRecord): number {
   if (!session.transcriptPath) return 0;

@@ -101,7 +101,6 @@ const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
  */
 export async function fetchBranch(root: string, branch: string): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
-  // A ssh command of the user's own, in the environment or in git config, stays in charge.
   const ownSsh =
     process.env.GIT_SSH_COMMAND !== undefined ||
     (await tryGit(root, ['config', '--get', 'core.sshCommand'])) !== null;
@@ -140,8 +139,7 @@ export interface LandedCandidate {
 /**
  * The changed files whose state in the working tree `ref` already has: the same content,
  * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request. A symlink compares by its target
- * path; a folder, a submodule or another file that is not a regular file never counts.
+ * way, such as a squash merge of an earlier pull request.
  */
 export async function filesOnRef(
   root: string,
