@@ -36,16 +36,24 @@ export function encodeFrame(frame: Frame): string {
 /**
  * Splits a byte stream into newline-delimited JSON frames. A frame can arrive in
  * several chunks, and one chunk can hold several frames. A line that is not a JSON
- * object is skipped, and the frames after it still arrive.
+ * object is skipped, and the frames after it still arrive. `push` throws a
+ * FrameTooLargeError when one line grows past `maxLineLength` characters; the stream
+ * is then of no further use.
  */
 export class FrameDecoder {
   private pending = '';
+  private readonly maxLineLength: number;
+
+  constructor(maxLineLength = 32 * 1024 * 1024) {
+    this.maxLineLength = maxLineLength;
+  }
 
   push(chunk: string): Frame[] {
     const frames: Frame[] = [];
     let newline = chunk.indexOf('\n');
     if (newline === -1) {
       this.pending += chunk;
+      this.checkLength(this.pending);
       return frames;
     }
     let line = this.pending + chunk.slice(0, newline);
@@ -59,7 +67,22 @@ export class FrameDecoder {
       start = newline + 1;
     }
     this.pending = chunk.slice(start);
+    this.checkLength(this.pending);
     return frames;
+  }
+
+  private checkLength(line: string): void {
+    if (line.length > this.maxLineLength) {
+      this.pending = '';
+      throw new FrameTooLargeError(this.maxLineLength);
+    }
+  }
+}
+
+export class FrameTooLargeError extends Error {
+  constructor(maxLineLength: number) {
+    super(`a frame is longer than ${maxLineLength} characters`);
+    this.name = 'FrameTooLargeError';
   }
 }
 
@@ -87,16 +110,22 @@ export function isRequest(frame: unknown): frame is RequestFrame {
 
 /** A byte stream the client writes to and reads from, such as a socket. */
 export interface Transport {
-  write(data: string): void;
+  /** `flushed` is called once the data left this process. */
+  write(data: string, flushed?: () => void): void;
   onData(listener: (chunk: string) => void): void;
   onClose(listener: () => void): void;
   close(): void;
+  /** Closes at once, and drops the data that was not sent yet. */
+  destroy(): void;
 }
 
 type Listener<N extends NotificationName> = (params: Notifications[N]) => void;
 
 export interface RequestOptions {
-  /** A request with no response after this many milliseconds rejects with the code `timeout`. */
+  /**
+   * A request with no response after this many milliseconds rejects with the code
+   * `timeout`, or with `unsent` when the request had not fully left this process.
+   */
   timeoutMs?: number;
 }
 
@@ -118,7 +147,14 @@ export class RpcClient {
     this.transport = transport;
     this.defaultTimeoutMs = options.timeoutMs;
     transport.onData((chunk) => {
-      for (const frame of this.decoder.push(chunk)) this.handle(frame);
+      let frames: Frame[];
+      try {
+        frames = this.decoder.push(chunk);
+      } catch {
+        transport.destroy();
+        return;
+      }
+      for (const frame of frames) this.handle(frame);
     });
     transport.onClose(() => {
       this.closed = true;
@@ -137,13 +173,18 @@ export class RpcClient {
     if (this.closed) return Promise.reject(new RpcError('connection closed', 'closed'));
     const id = this.nextId++;
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
+    let flushed = false;
     return new Promise<ResultOf<M>>((resolve, reject) => {
       const timer =
         timeoutMs === undefined
           ? undefined
           : setTimeout(() => {
               this.waiting.delete(id);
-              reject(new RpcError(`no answer to ${method} within ${timeoutMs} ms`, 'timeout'));
+              reject(
+                flushed
+                  ? new RpcError(`no answer to ${method} within ${timeoutMs} ms`, 'timeout')
+                  : new RpcError(`could not send ${method} within ${timeoutMs} ms`, 'unsent'),
+              );
             }, timeoutMs);
       this.waiting.set(id, {
         resolve: (value) => {
@@ -155,7 +196,7 @@ export class RpcClient {
           reject(error);
         },
       });
-      this.transport.write(encodeFrame({ id, method, params }));
+      this.transport.write(encodeFrame({ id, method, params }), () => (flushed = true));
     });
   }
 
@@ -173,8 +214,14 @@ export class RpcClient {
     return () => set.delete(listener);
   }
 
+  /** Closes after the data that was written is sent. */
   close(): void {
     this.transport.close();
+  }
+
+  /** Closes at once, and drops the data that was not sent yet. */
+  destroy(): void {
+    this.transport.destroy();
   }
 
   private handle(frame: Frame): void {

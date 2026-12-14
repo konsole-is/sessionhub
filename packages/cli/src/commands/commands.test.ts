@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,27 @@ describe('sessionhub hook', () => {
     }
     expect(existsSync(resolvePaths(env).spool)).toBe(false);
   });
+
+  it('ends in time and spools the event when the daemon accepts but never reads it', async () => {
+    const env = isolatedEnv();
+    const socket = resolvePaths(env).socket;
+    mkdirSync(join(socket, '..'), { recursive: true });
+    const accepted: Socket[] = [];
+    const server = createServer((connection) => {
+      connection.pause();
+      accepted.push(connection);
+    });
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    try {
+      const { status, ms } = await runHook(env, JSON.stringify({ big: 'x'.repeat(2_000_000) }));
+      expect(status).toBe(0);
+      expect(ms).toBeLessThan(5000);
+    } finally {
+      for (const connection of accepted) connection.destroy();
+      server.close();
+    }
+    expect(readFileSync(resolvePaths(env).spool, 'utf8')).toContain('"event":"Stop"');
+  }, 10_000);
 
   it('spools nothing for JSON that is not an object', () => {
     const env = isolatedEnv();

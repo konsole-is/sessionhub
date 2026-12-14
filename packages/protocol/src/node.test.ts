@@ -27,7 +27,7 @@ describe('resolvePaths', () => {
 });
 
 describe('daemonEnv', () => {
-  it('drops the variables of an agent session and of Electron, and keeps the rest', () => {
+  it('drops the variables of an agent session and of Electron, and keeps owner settings', () => {
     const env = daemonEnv({
       PATH: '/usr/bin',
       HOME: '/home/test',
@@ -38,8 +38,12 @@ describe('daemonEnv', () => {
       SESSIONHUB_CLI_COMMAND: '{}',
       ELECTRON_RUN_AS_NODE: '1',
       SESSIONHUB_STATE_DIR: '/tmp/state',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
     });
     expect(env).toEqual({
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
       PATH: '/usr/bin',
       HOME: '/home/test',
       SESSIONHUB_STATE_DIR: '/tmp/state',

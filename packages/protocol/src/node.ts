@@ -79,19 +79,31 @@ function isCliCommand(value: unknown): value is CliCommand {
  */
 export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const copy = { ...env };
-  for (const name of Object.keys(copy)) {
-    if (
-      name === 'CLAUDECODE' ||
-      name.startsWith('CLAUDE_CODE_') ||
-      name === 'CLAUDE_CONFIG_DIR' ||
-      name === 'SESSIONHUB_SESSION' ||
-      name === 'SESSIONHUB_CLI_COMMAND' ||
-      name === 'ELECTRON_RUN_AS_NODE'
-    )
-      delete copy[name];
-  }
+  for (const name of SESSION_VARIABLES) delete copy[name];
   return copy;
 }
+
+/**
+ * Variables that Claude Code sets for the programs that it starts, and that sessionhub
+ * sets for one session or for the launcher. Owner settings such as
+ * CLAUDE_CODE_USE_BEDROCK are not in the list.
+ */
+const SESSION_VARIABLES = [
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_EXECPATH',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_SESSION_ATTENDED',
+  'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_PID',
+  'CLAUDE_CONFIG_DIR',
+  'SESSIONHUB_SESSION',
+  'SESSIONHUB_CLI_COMMAND',
+  'ELECTRON_RUN_AS_NODE',
+];
 
 export function socketTransport(socket: Socket): Transport {
   socket.setEncoding('utf8');
@@ -99,11 +111,16 @@ export function socketTransport(socket: Socket): Transport {
   // event that follows it rejects the pending requests.
   socket.on('error', () => {});
   return {
-    write: (data) => socket.write(data),
+    write: (data, flushed) => socket.write(data, (error) => error || flushed?.()),
     onData: (listener) => socket.on('data', (chunk: string) => listener(chunk)),
     onClose: (listener) => socket.on('close', listener),
-    // A peer that never closes its side must not keep this process alive.
-    close: () => socket.end(() => socket.destroy()),
+    // A peer that never closes its side, or never reads, must not keep this process
+    // alive: the socket is destroyed when its data is sent, or after one second.
+    close: () => {
+      socket.end(() => socket.destroy());
+      setTimeout(() => socket.destroy(), 1000).unref();
+    },
+    destroy: () => socket.destroy(),
   };
 }
 

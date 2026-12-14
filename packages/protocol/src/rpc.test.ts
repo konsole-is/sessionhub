@@ -2,23 +2,39 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   encodeFrame,
   FrameDecoder,
+  FrameTooLargeError,
   isRequest,
   isResponse,
   RpcClient,
   type Transport,
 } from './rpc.ts';
 
-function fakeTransport() {
+/** A transport that records what the client writes. With `flushes` false, no write is ever sent. */
+function fakeTransport(flushes = true) {
   const written: string[] = [];
   let onData: (chunk: string) => void = () => {};
   let onClose: () => void = () => {};
+  const state = { destroyed: false };
   const transport: Transport = {
-    write: (data) => written.push(data),
+    write: (data, flushed) => {
+      written.push(data);
+      if (flushes) flushed?.();
+    },
     onData: (listener) => (onData = listener),
     onClose: (listener) => (onClose = listener),
     close: () => onClose(),
+    destroy: () => {
+      state.destroyed = true;
+      onClose();
+    },
   };
-  return { transport, written, receive: (chunk: string) => onData(chunk), close: () => onClose() };
+  return {
+    transport,
+    written,
+    state,
+    receive: (chunk: string) => onData(chunk),
+    close: () => onClose(),
+  };
 }
 
 describe('FrameDecoder', () => {
@@ -47,6 +63,14 @@ describe('FrameDecoder', () => {
 
     expect(decoder.push(chunk)).toEqual([{ id: 2, result: 'b' }]);
     expect(decoder.push(encodeFrame({ id: 3, result: 'c' }))).toEqual([{ id: 3, result: 'c' }]);
+  });
+
+  it('throws when one line grows past the limit, in one chunk or in many', () => {
+    expect(() => new FrameDecoder(10).push('x'.repeat(11))).toThrow(FrameTooLargeError);
+    const decoder = new FrameDecoder(10);
+    decoder.push('{"id":1,');
+    expect(() => decoder.push('"result":"long"')).toThrow(FrameTooLargeError);
+    expect(new FrameDecoder(10).push('{"id":1}\n')).toEqual([{ id: 1 }]);
   });
 
   it('joins a frame that arrives one character at a time', () => {
@@ -128,6 +152,32 @@ describe('RpcClient', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('rejects with the code unsent when the request did not leave in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { transport } = fakeTransport(false);
+      const client = new RpcClient(transport, { timeoutMs: 1000 });
+
+      const pending = client.request('sessions.list', {});
+      const settled = expect(pending).rejects.toMatchObject({ code: 'unsent' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes the connection when the peer sends a line that is too long', async () => {
+    const { transport, state, receive } = fakeTransport();
+    const client = new RpcClient(transport);
+
+    const pending = client.request('sessions.list', {});
+    receive('x'.repeat(32 * 1024 * 1024 + 1));
+
+    expect(state.destroyed).toBe(true);
+    await expect(pending).rejects.toMatchObject({ code: 'closed' });
   });
 
   it('lets one request set a longer timeout than the client default', async () => {

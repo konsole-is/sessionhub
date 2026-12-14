@@ -16,14 +16,14 @@ export function parentOf(pid: number): number | null {
 
 /**
  * Every process id mapped to its parent process id, read with one `ps` call.
- * Empty when `ps` fails or takes over 2 seconds.
+ * Empty when `ps` fails or takes over 1 second.
  */
 export function parentsFromPs(): Map<number, number> {
   const parents = new Map<number, number>();
   try {
     const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {
       encoding: 'utf8',
-      timeout: 2000,
+      timeout: 1000,
       killSignal: 'SIGKILL',
     });
     for (const line of output.split('\n')) {
