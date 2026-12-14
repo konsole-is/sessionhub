@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { GithubService } from './github-service.ts';
+import { ghGraphql, GithubService } from './github-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
 
@@ -45,7 +45,10 @@ function pullRequest(threads: Array<{ id: string; comments: Comment[] }> = []) {
 }
 
 /** A session in a repository whose origin is acme/widgets, and a GitHub that the test controls. */
-function setup(answer: (query: string, variables: Record<string, string>) => unknown) {
+function setup(
+  answer: (query: string, variables: Record<string, string>) => unknown,
+  runner?: (query: string, variables?: Record<string, string>) => Promise<unknown>,
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-github-')));
   execFileSync('git', ['init', '-q', dir]);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git']);
@@ -56,10 +59,12 @@ function setup(answer: (query: string, variables: Record<string, string>) => unk
     store,
     notifier: quietNotifier(),
     config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
-    graphql: async (query, variables = {}) => {
-      queries.push(query);
-      return answer(query, variables);
-    },
+    graphql:
+      runner ??
+      (async (query, variables = {}) => {
+        queries.push(query);
+        return answer(query, variables);
+      }),
     fetchBase: async () => true,
   });
   return { dir, store, github, queries };
@@ -100,11 +105,70 @@ describe('GithubService.poll', () => {
   });
 
   it('waits before asking again for a pull request that GitHub did not return', async () => {
-    const { store, github, queries } = setup(() => ({ pr0: { pullRequest: null } }));
+    const { store, github, queries } = setup(() => ({ pr0: null }));
     store.addArtifact('s', { kind: 'pr', title: 'gone', url: PR_URL });
     await github.poll(false);
     await github.poll(false);
     expect(queries).toHaveLength(1);
+  });
+
+  it('keeps polling when gh reports one pull request missing beside data for the others', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
+    const calls = join(bin, 'calls');
+    const answer = JSON.stringify({
+      data: { pr0: null, pr1: { pullRequest: pullRequest() } },
+      errors: [
+        {
+          type: 'NOT_FOUND',
+          message: "Could not resolve to a Repository with the name 'acme/gone'.",
+        },
+      ],
+    });
+    writeFileSync(join(bin, 'answer.json'), answer);
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho call >> '${calls}'\ncat '${join(bin, 'answer.json')}'\nexit 1\n`,
+    );
+    chmodSync(join(bin, 'gh'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const { store, github } = setup(() => ({}), ghGraphql);
+      store.addArtifact('s', {
+        kind: 'pr',
+        title: 'gone',
+        url: 'https://github.com/acme/gone/pull/1',
+      });
+      store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+      await github.poll(false);
+      await github.poll(false);
+      const states = Object.fromEntries(
+        store.trackedPullRequests().map((entry) => [entry.url, entry.pr?.state ?? null]),
+      );
+      expect(states).toEqual({ 'https://github.com/acme/gone/pull/1': null, [PR_URL]: 'open' });
+      expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
+  it('reads the next batch when the query of one batch fails', async () => {
+    let call = 0;
+    const { store, github } = setup((query) => {
+      if (call++ === 0) throw new Error('HTTP 502');
+      return Object.fromEntries(
+        [...query.matchAll(/(pr\d+):/g)].map((match) => [match[1], { pullRequest: pullRequest() }]),
+      );
+    });
+    for (let number = 1; number <= 25; number++) {
+      store.addArtifact('s', {
+        kind: 'pr',
+        title: `#${number}`,
+        url: `https://github.com/acme/widgets/pull/${number}`,
+      });
+    }
+    await github.poll(true);
+    expect(store.trackedPullRequests().filter((entry) => entry.pr !== null)).toHaveLength(5);
   });
 
   it('updates the other pull requests when one of them fails', async () => {
@@ -181,6 +245,33 @@ describe('GithubService.poll', () => {
     expect(messagesOf(store).sort()).toEqual(['Later reply', 'Second thread', 'Why?']);
   });
 
+  it('keeps threads where they are when a descendant starts to track the pull request', async () => {
+    const { dir, store, github } = setup(() => ({
+      pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
+    }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    store.insertSession(sessionRecord({ id: 'child', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'grandchild', cwd: dir, parentId: 'child' }));
+    store.addArtifact('grandchild', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    expect(messagesOf(store, 's')).toEqual(['Why?']);
+    expect(messagesOf(store, 'grandchild')).toEqual([]);
+  });
+
+  it('mirrors new threads only into the deepest session that tracks the pull request', async () => {
+    const { dir, store, github } = setup(() => ({
+      pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
+    }));
+    store.insertSession(sessionRecord({ id: 'child', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'grandchild', cwd: dir, parentId: 'child' }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    store.addArtifact('grandchild', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    expect(messagesOf(store, 's')).toEqual([]);
+    expect(messagesOf(store, 'grandchild')).toEqual(['Why?']);
+  });
+
   it('mirrors the threads of a pull request that a parent and its child track only into the child', async () => {
     const { dir, store, github, queries } = setup(() => ({
       pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
@@ -252,6 +343,27 @@ describe('GithubService.postReply', () => {
     postOnGithub({ id: 'C2', body: 'Because.' });
     await github.poll(true);
     expect(messagesOf(store)).toEqual(['Why?', 'Because.']);
+  });
+
+  it('does not post again after a failed post that GitHub took', async () => {
+    let mutations = 0;
+    const { store, github } = setup((query) => {
+      if (query.startsWith('mutation')) {
+        mutations++;
+        throw new Error('timed out');
+      }
+      if (query.includes('comments(last: 100)'))
+        return { node: { comments: { nodes: [{ id: 'C2', body: 'Because.' }] } } };
+      return {
+        pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
+      };
+    });
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    const messageId = await ownMessage(store, github);
+    await expect(github.postReply(messageId)).rejects.toThrow(/timed out/);
+    await github.postReply(messageId);
+    expect(mutations).toBe(1);
+    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
   });
 
   it('merges the copy that a poll added while the post was on its way', async () => {
