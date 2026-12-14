@@ -2,6 +2,8 @@ import type { Platform } from '../../platform.ts';
 
 export interface KeyInput {
   key: string;
+  /** The physical key, such as "KeyC". */
+  code?: string;
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
@@ -24,10 +26,18 @@ export const SOFT_NEWLINE = '\x1b\r';
 /** The byte that Ctrl+V sends, for agents that read an image from the clipboard themselves. */
 export const RAW_CTRL_V = '\x16';
 
+/** The key in lower case. On a layout without Latin letters, the Latin letter at the key's position. */
+function latinKey(input: KeyInput): string {
+  const key = input.key.toLowerCase();
+  if (key.length !== 1 || /[a-z]/.test(key)) return key;
+  const position = /^Key([A-Z])$/.exec(input.code ?? '');
+  return position ? position[1]!.toLowerCase() : key;
+}
+
 /**
  * Decides what a key press does in a terminal pane. Shift+Enter adds a new line.
  * On Linux, Ctrl+C copies when text is selected and interrupts otherwise, Ctrl+V pastes,
- * and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste. On macOS, every Ctrl key goes
+ * and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste, also on a layout without Latin letters. On macOS, every Ctrl key goes
  * to the terminal, and Command+C and Command+V copy and paste through the app's Edit menu.
  */
 export function terminalKeyAction(
@@ -35,7 +45,7 @@ export function terminalKeyAction(
   hasSelection: boolean,
   platform: Platform = 'other',
 ): KeyAction {
-  const key = input.key.toLowerCase();
+  const key = latinKey(input);
   if (input.altKey || input.metaKey) return { kind: 'default' };
   if (key === 'enter' && input.shiftKey && !input.ctrlKey)
     return { kind: 'send', data: SOFT_NEWLINE };
