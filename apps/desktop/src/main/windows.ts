@@ -60,6 +60,9 @@ export function createPanelWindow(position: { x: number; y: number }): BrowserWi
     alwaysOnTop: true,
     autoHideMenuBar: true,
     skipTaskbar: true,
+    // On macOS the green button then zooms the panel, which opens the main window, and
+    // does not move the panel into a full-screen space of its own.
+    fullscreenable: false,
     webPreferences,
   });
   window.setAlwaysOnTop(true, 'floating');
