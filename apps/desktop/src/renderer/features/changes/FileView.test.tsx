@@ -6,6 +6,19 @@ import { change, changeFile, fileContent, workspace } from '../../test/changes.t
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileView } from './FileView.tsx';
 
+const view = (reviewed = false) => (
+  <FileView
+    workspace={workspace()}
+    change={change()}
+    file={changeFile({ reviewed })}
+    threads={[]}
+    mode="diff"
+    onModeChange={vi.fn()}
+    focusedThread={null}
+    onOpenTest={vi.fn()}
+  />
+);
+
 const show = () =>
   renderWithQueries(
     <FileView
@@ -44,5 +57,30 @@ describe('FileView', () => {
     await userEvent.setup().click(box);
     expect(await screen.findByRole('alert')).toHaveTextContent('The session folder is gone');
     expect(box).not.toBeChecked();
+  });
+
+  it('follows a later change from elsewhere after its own change landed', async () => {
+    installBridge({
+      'files.read': () => ({ content: fileContent }),
+      'files.setReviewed': () => null,
+    });
+    const { rerender } = renderWithQueries(view(false));
+    const box = screen.getByRole('checkbox', { name: 'Reviewed' });
+    await userEvent.setup().click(box);
+    rerender(view(true));
+    expect(box).toBeChecked();
+    rerender(view(false));
+    expect(box).not.toBeChecked();
+  });
+
+  it('keeps the focus on Reviewed while the change runs', async () => {
+    installBridge({
+      'files.read': () => ({ content: fileContent }),
+      'files.setReviewed': () => new Promise(() => {}),
+    });
+    renderWithQueries(view(false));
+    const box = screen.getByRole('checkbox', { name: 'Reviewed' });
+    await userEvent.setup().click(box);
+    expect(box).toHaveFocus();
   });
 });

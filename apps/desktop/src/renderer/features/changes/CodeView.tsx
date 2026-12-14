@@ -61,7 +61,7 @@ interface CodeLineProps {
   onSelectLine: (line: number, extend: boolean) => void;
 }
 
-/** One line with its note, its threads and the new-comment form. Takes values, so a data update re-renders only the lines that changed. */
+/** One line with its note, its threads and the new-comment form. A line without threads takes only values, so a data update that leaves it as it was does not re-render it. */
 const CodeLine = memo(function CodeLine({
   type,
   oldNo,
@@ -190,10 +190,12 @@ export function CodeView({
             );
           }
           const line = row.type === 'del' ? null : row.newNo;
+          const lineThreads = (line !== null && threadsAt.get(line)) || noThreads;
           return (
-            // A deleted line has no new number, every other line has a new number of its own.
+            // A deleted line has no new number, every other line has a new number of its own. The key
+            // stays the same between the diff and the whole file, so a draft under a line survives.
             <CodeLine
-              key={`${row.type}-${row.oldNo}-${row.newNo}`}
+              key={row.type === 'del' ? `del-${row.oldNo}` : `line-${row.newNo}`}
               type={row.type}
               oldNo={row.oldNo}
               newNo={row.newNo}
@@ -209,8 +211,8 @@ export function CodeView({
                 line !== null && !!uncovered && row.type === 'add' && inRanges(line, uncovered)
               }
               note={row.newNo !== null ? notesAt.get(row.newNo) : undefined}
-              threads={(line !== null && threadsAt.get(line)) || noThreads}
-              focusedThread={focusedThread}
+              threads={lineThreads}
+              focusedThread={lineThreads.length > 0 ? focusedThread : null}
               composer={selection && line === selection.to ? composer : null}
               onSelectLine={select}
             />

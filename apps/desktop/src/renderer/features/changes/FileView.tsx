@@ -79,7 +79,7 @@ function CommentableCode({
         <Button
           size="sm"
           variant="ghost"
-          disabled={openInEditor.busy}
+          aria-disabled={openInEditor.busy}
           onClick={() =>
             void openInEditor.run(() =>
               request('files.openInEditor', {
@@ -166,6 +166,7 @@ interface FileViewProps {
   onModeChange: (mode: ViewMode) => void;
   focusedThread: number | null;
   onOpenTest: (testPath: string) => void;
+  visible?: boolean;
 }
 
 const roleLabel = {
@@ -185,6 +186,7 @@ export function FileView({
   onModeChange,
   focusedThread,
   onOpenTest,
+  visible = true,
 }: FileViewProps) {
   const diff = workspace.diff.find((candidate) => candidate.path === file.path);
   const deleted = diff?.status === 'deleted';
@@ -192,6 +194,7 @@ export function FileView({
     workspace.sessionId,
     workspace.root,
     deleted ? null : file.path,
+    visible,
   );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
@@ -201,11 +204,13 @@ export function FileView({
   }, [mode, lines, diff, expanded]);
   const role = roleLabel[file.role];
   const review = useAction();
-  // The box shows the click at once. The value counts only while the daemon still reports `from`.
+  // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
   const [pendingReview, setPendingReview] = useState<{ from: boolean; to: boolean } | null>(null);
   const reviewed =
     pendingReview && pendingReview.from === file.reviewed ? pendingReview.to : file.reviewed;
+  if (pendingReview && file.reviewed === pendingReview.to) setPendingReview(null);
   const setReviewed = (to: boolean) => {
+    if (review.busy) return;
     setPendingReview({ from: file.reviewed, to });
     void review
       .run(() =>
@@ -256,7 +261,7 @@ export function FileView({
           <input
             type="checkbox"
             checked={reviewed}
-            disabled={review.busy}
+            aria-disabled={review.busy}
             onChange={(event) => setReviewed(event.target.checked)}
           />
           Reviewed
@@ -293,6 +298,7 @@ interface TestFileViewProps {
   backLabel: string;
   onBack: () => void;
   focusedThread: number | null;
+  visible?: boolean;
 }
 
 /** A test file in full, with the agent's line for each test, open to comments. */
@@ -304,8 +310,14 @@ export function TestFileView({
   backLabel,
   onBack,
   focusedThread,
+  visible = true,
 }: TestFileViewProps) {
-  const { data: content = null, error } = useFile(workspace.sessionId, workspace.root, testPath);
+  const { data: content = null, error } = useFile(
+    workspace.sessionId,
+    workspace.root,
+    testPath,
+    visible,
+  );
   const rows = useMemo(() => (content === null ? [] : fileRows(splitLines(content))), [content]);
   return (
     <article className={styles.file}>

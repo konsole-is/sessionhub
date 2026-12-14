@@ -112,7 +112,12 @@ export function SessionView({
         {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
         <div {...panel('changes')}>
           {changesOpened && (
-            <ChangesView sessionId={session.id} focus={focus} onFocusHandled={onFocusHandled} />
+            <ChangesView
+              sessionId={session.id}
+              focus={focus}
+              onFocusHandled={onFocusHandled}
+              visible={tab === 'changes'}
+            />
           )}
         </div>
       </div>

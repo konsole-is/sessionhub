@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import type { Change, ChangeFile, ChangesView as View, Workspace } from '@sessionhub/protocol';
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  Change,
+  ChangeFile,
+  ChangesView as View,
+  Thread,
+  Workspace,
+} from '@sessionhub/protocol';
 import { useChanges } from '../../api/queries.ts';
 import { basename } from '../../components/format.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
@@ -7,6 +13,9 @@ import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import styles from './Changes.module.css';
+
+const noThreads: Thread[] = [];
+const fileKey = (root: string, path: string) => `${root}\0${path}`;
 
 interface Located {
   workspace: Workspace;
@@ -56,19 +65,31 @@ export function ChangesView({
   sessionId,
   focus,
   onFocusHandled,
+  visible = true,
 }: {
   sessionId: string;
   focus: ThreadFocus | null;
+  /** False while the tab is hidden: the view then keeps its state and stops following data updates. */
+  visible?: boolean;
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
 }) {
-  const { data: view, error } = useChanges(sessionId);
+  const { data: view, error } = useChanges(sessionId, visible);
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | null>(null);
+  // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
+  const threadsByFile = useMemo(() => {
+    const byFile = new Map<string, Thread[]>();
+    for (const thread of view?.threads ?? []) {
+      const key = fileKey(thread.root, thread.path);
+      byFile.set(key, [...(byFile.get(key) ?? []), thread]);
+    }
+    return byFile;
+  }, [view?.threads]);
 
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
   if (view && focus && handledFocus !== focus.nonce) {
@@ -111,7 +132,7 @@ export function ChangesView({
   const ref = selected ?? firstFile(view);
   const located = locate(view, ref);
   const threadsOf = (root: string, path: string) =>
-    view.threads.filter((thread) => thread.root === root && thread.path === path);
+    threadsByFile.get(fileKey(root, path)) ?? noThreads;
   const select = (file: FileRef) => {
     setSelected(file);
     setTestPath(null);
@@ -129,6 +150,7 @@ export function ChangesView({
         notes={link?.notes ?? []}
         threads={threadsOf(located.workspace.root, testPath)}
         backLabel={basename(located.file.path)}
+        visible={visible}
         onBack={() => setTestPath(null)}
         focusedThread={focusedThread}
       />
@@ -145,6 +167,7 @@ export function ChangesView({
         onModeChange={setMode}
         focusedThread={focusedThread}
         onOpenTest={setTestPath}
+        visible={visible}
       />
     );
   } else if (ref) {

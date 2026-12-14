@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
@@ -55,5 +55,18 @@ describe('SessionView', () => {
     expect(onTab).toHaveBeenLastCalledWith('overview');
     await user.keyboard('{ArrowLeft}');
     expect(onTab).toHaveBeenLastCalledWith('changes');
+  });
+
+  it('stops refetching the hidden Changes tab, and catches up when it shows again', async () => {
+    const { request } = bridge();
+    const { rerender, client } = renderWithQueries(view('changes'));
+    await screen.findByRole('button', { name: 'Select line 5' });
+    const fetches = () => request.mock.calls.filter(([method]) => method === 'changes.get').length;
+    const before = fetches();
+    rerender(view('terminal'));
+    await act(() => client.invalidateQueries({ queryKey: ['changes'] }));
+    expect(fetches()).toBe(before);
+    rerender(view('changes'));
+    await waitFor(() => expect(fetches()).toBe(before + 1));
   });
 });

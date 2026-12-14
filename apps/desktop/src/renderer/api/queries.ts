@@ -23,10 +23,12 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
-export const useChanges = (sessionId: string) =>
+/** With `subscribed` false, the data stays as it was, and the query refetches when it is true again. */
+export const useChanges = (sessionId: string, subscribed = true) =>
   useQuery({
     queryKey: keys.changes(sessionId),
     queryFn: () => request('changes.get', { sessionId }),
+    subscribed,
   });
 
 export const useTerminals = (sessionId: string) =>
@@ -35,9 +37,10 @@ export const useTerminals = (sessionId: string) =>
     queryFn: () => request('terminals.list', { sessionId }),
   });
 
-/** The current content of a file. Null while it loads or when `path` is null. */
-export const useFile = (sessionId: string, root: string, path: string | null) =>
+/** The current content of a file. Null while it loads or when `path` is null. `subscribed` works as for useChanges. */
+export const useFile = (sessionId: string, root: string, path: string | null, subscribed = true) =>
   useQuery({
+    subscribed,
     queryKey: keys.file(sessionId, root, path ?? ''),
     queryFn: () =>
       request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
