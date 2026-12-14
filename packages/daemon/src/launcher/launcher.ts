@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { access, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { Config, LauncherEntry } from '@sessionhub/protocol';
@@ -16,32 +17,41 @@ const SKIP = new Set([
 ]);
 const CACHE_MS = 60_000;
 
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
+
 /** Finds git repositories below a folder, without entering a repository once found. */
-export function findRepositories(root: string, depth: number): string[] {
+export async function findRepositories(root: string, depth: number): Promise<string[]> {
   const found: string[] = [];
-  const walk = (dir: string, level: number) => {
-    if (existsSync(join(dir, '.git'))) {
+  const walk = async (dir: string, level: number): Promise<void> => {
+    if (await exists(join(dir, '.git'))) {
       found.push(dir);
       return;
     }
     if (level >= depth) return;
     let entries: string[];
     try {
-      entries = readdirSync(dir);
+      entries = await readdir(dir);
     } catch {
       return;
     }
-    for (const entry of entries) {
-      if (entry.startsWith('.') || SKIP.has(entry)) continue;
-      const path = join(dir, entry);
-      try {
-        if (statSync(path).isDirectory()) walk(path, level + 1);
-      } catch {
-        // A broken link or a folder without permission.
-      }
-    }
+    await Promise.all(
+      entries
+        .filter((entry) => !entry.startsWith('.') && !SKIP.has(entry))
+        .map(async (entry) => {
+          const path = join(dir, entry);
+          try {
+            if ((await stat(path)).isDirectory()) await walk(path, level + 1);
+          } catch {
+            // A broken link or a folder without permission.
+          }
+        }),
+    );
   };
-  walk(root, 0);
+  await walk(root, 0);
   return found;
 }
 
@@ -76,21 +86,22 @@ function listDir(dir: string): string[] {
 
 function display(path: string): string {
   const home = homedir();
-  return path.startsWith(home) ? '~' + path.slice(home.length) : path;
+  return path === home || path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
 }
 
 /** Lists the folders that match what the owner types into the launcher. */
 export class Launcher {
   private readonly config: () => Config;
-  private cache: { at: number; repos: string[] } | null = null;
+  private cache: { at: number; repos: Promise<string[]> } | null = null;
 
   constructor(config: () => Config) {
     this.config = config;
   }
 
-  search(query: string): LauncherEntry[] {
+  async search(query: string): Promise<LauncherEntry[]> {
     const trimmed = query.trim();
     if (/^[~/.]/.test(trimmed)) return this.completePath(trimmed);
+    const repositories = await this.repositories();
     const pinned = this.config().pinned.map((path) => expandHome(path));
     const pinnedSet = new Set(pinned);
     const candidates: LauncherEntry[] = [
@@ -100,7 +111,7 @@ export class Launcher {
         kind: 'pinned' as const,
         detail: display(path),
       })),
-      ...this.repositories()
+      ...repositories
         .filter((path) => !pinnedSet.has(path))
         .map((path) => ({
           path,
@@ -112,7 +123,12 @@ export class Launcher {
     return candidates
       .map((entry) => ({ entry, score: fuzzyScore(trimmed, entry.name) }))
       .filter((item): item is { entry: LauncherEntry; score: number } => item.score !== null)
-      .sort((a, b) => b.score - a.score || (a.entry.kind === 'pinned' ? -1 : 1))
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          Number(b.entry.kind === 'pinned') - Number(a.entry.kind === 'pinned') ||
+          a.entry.path.localeCompare(b.entry.path),
+      )
       .slice(0, 30)
       .map((item) => item.entry);
   }
@@ -121,12 +137,14 @@ export class Launcher {
     this.cache = null;
   }
 
-  private repositories(): string[] {
+  private repositories(): Promise<string[]> {
     if (this.cache && Date.now() - this.cache.at < CACHE_MS) return this.cache.repos;
     const { roots, scanDepth } = this.config();
-    const repos = roots.flatMap((root) => findRepositories(expandHome(root), scanDepth));
-    this.cache = { at: Date.now(), repos: [...new Set(repos)].sort() };
-    return this.cache.repos;
+    const repos = Promise.all(
+      roots.map((root) => findRepositories(expandHome(root), scanDepth)),
+    ).then((found) => [...new Set(found.flat())].sort());
+    this.cache = { at: Date.now(), repos };
+    return repos;
   }
 
   private completePath(typed: string): LauncherEntry[] {

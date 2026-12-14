@@ -18,6 +18,15 @@ describe('Scrollback', () => {
     expect(scrollback.text()).toBe('c'.repeat(10));
   });
 
+  it('starts at a line start after it drops output, not inside an escape sequence', () => {
+    const scrollback = new Scrollback(20);
+    scrollback.append('\x1b[38;5;196mred line\r\n');
+    scrollback.append('next\r\nlast');
+    expect(scrollback.text()).toBe('next\r\nlast');
+    scrollback.append('\x1b[38;5;196m' + 'x'.repeat(10) + '\r\nshort');
+    expect(scrollback.text()).toBe('short');
+  });
+
   it('gives the last lines of the screen without escape sequences', () => {
     const scrollback = new Scrollback();
     scrollback.append('\x1b[32mfirst\x1b[0m\r\nsecond\r\n\x1b[1mDo you want to proceed?\x1b[0m');

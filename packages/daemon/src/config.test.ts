@@ -17,8 +17,14 @@ describe('fillTemplate', () => {
     ]);
   });
 
+  it('keeps a word that is only partly quoted as one word without its quotes', () => {
+    expect(
+      fillTemplate('kitty --directory="{dir}" --title \'my tab\'', { dir: '/my repo' }),
+    ).toEqual(['kitty', '--directory=/my repo', '--title', 'my tab']);
+  });
+
   it('leaves unknown placeholders as they are', () => {
-    expect(fillTemplate('edit {nope}', {})).toEqual(['edit', '{nope}']);
+    expect(fillTemplate('edit {nope} {toString}', {})).toEqual(['edit', '{nope}', '{toString}']);
   });
 });
 

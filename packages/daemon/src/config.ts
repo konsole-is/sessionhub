@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
@@ -23,15 +23,40 @@ export function loadConfig(file: string): Config {
 export function saveConfig(file: string, config: Config): Config {
   const parsed = configSchema.parse(config);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(parsed, null, 2) + '\n');
+  // The daemon watches the file and reads it on each change, so it must never see half of it.
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
+  renameSync(temporary, file);
   return parsed;
 }
 
-/** Puts values such as `{file}` into a command template and splits it into words. */
+/**
+ * Puts values such as `{file}` into a command template and splits it into words.
+ * Quotes group a part of a word, as in a shell: `--dir="{dir}"` is one word. A value
+ * never splits a word, also when it holds spaces.
+ */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  const words = template.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-  return words.map((word) => {
-    const unquoted = /^(["']).*\1$/.test(word) ? word.slice(1, -1) : word;
-    return unquoted.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
-  });
+  const words: string[] = [];
+  let word: string | null = null;
+  let quote: string | null = null;
+  for (const char of template) {
+    if (quote) {
+      if (char === quote) quote = null;
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= '';
+    } else if (/\s/.test(char)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      word = (word ?? '') + char;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words.map((part) =>
+    part.replace(/\{(\w+)\}/g, (match, key: string) =>
+      Object.hasOwn(values, key) ? values[key]! : match,
+    ),
+  );
 }
