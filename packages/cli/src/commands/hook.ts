@@ -39,12 +39,8 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing and always exits 0. Its own time limits, on `ps` and on
- * the daemon, add up to 3.3 seconds. The start of the runtime and the read of stdin come
- * on top, and the whole run must stay under the 5-second limit that the installed hooks
- * set. When no daemon accepts the event, it goes to the spool. An event that a daemon
- * accepted but did not answer in time is not spooled, so it is lost if that daemon
- * then dies before it handles the event.
+ * agent, so this prints nothing and always exits 0. When the daemon cannot be reached,
+ * the event goes to the spool.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
@@ -60,6 +56,9 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     at: Date.now(),
   };
   try {
+    // With `ps` (1 s, off Linux), these limits take up to 3.3 s. The runtime start and
+    // the stdin read come on top, and all of it must stay under the 5 s `timeout` that
+    // withHooks writes into settings.json.
     const client = await connectToDaemon(paths.socket, 800, { timeoutMs: 1500 });
     try {
       await client.request('hooks.event', params);
@@ -69,7 +68,8 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     }
   } catch (error) {
     // A daemon that is too slow to answer has the whole event in its socket already and
-    // handles it later; a spooled copy would make it handle the event twice.
+    // handles it later; a spooled copy would make it handle the event twice. If that
+    // daemon dies before it handles the event, the event is lost.
     if (error instanceof RpcError && error.code === 'timeout') return 0;
     try {
       appendToSpool(paths.spool, params);

@@ -2,8 +2,8 @@
 # Smoke test of a packaged app: runs its bundled CLI with the Node.js inside Electron,
 # starts the daemon, opens a session in a real terminal, and stops the daemon.
 # Usage: scripts/smoke-test-package.sh <path of the launcher in the package>
-# HOOK_LIMIT_MS (default 1500) is the most time that one hook can take, after a first
-# hook run that warms up the app.
+# HOOK_LIMIT_MS (default 1500) is the time in milliseconds that the second hook run
+# must take less than. The first hook run is not timed.
 set -eu
 launcher=$(CDPATH='' cd "$(dirname "$1")" && pwd)/$(basename "$1")
 base=$(mktemp -d)
@@ -46,6 +46,7 @@ until [ -e "$work/agent-ran" ]; do
   sleep 0.2
 done
 
+# A cold start of the app can take seconds, such as for the x64 app under Rosetta 2.
 echo '{}' | "$launcher" hook claude Stop || fail "the first hook failed"
 start=$(milliseconds)
 echo '{}' | "$launcher" hook claude Stop || fail "the hook failed"
