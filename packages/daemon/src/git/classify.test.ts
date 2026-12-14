@@ -52,12 +52,56 @@ describe('classifyFile', () => {
     ).toBe('mechanical');
   });
 
-  it('folds a file whose only change swaps one import path for another', () => {
-    const patch = changed([
+  it('folds a file whose only change moves imports to another path', () => {
+    const go = changed([
       ['del', '\t"example.com/app/internal/backupclient"'],
-      ['add', '\t"example.com/app/internal/backup"'],
+      ['add', '\t"example.com/app/pkg/backupclient"'],
     ]);
-    expect(classifyFile(file('cmd/main.go', patch), 'package main', false).role).toBe('mechanical');
+    go.hunks![0]!.context = 'import (';
+    expect(classifyFile(file('cmd/main.go', go), 'package main', false).role).toBe('mechanical');
+    const ts = changed([
+      ['del', "import { readConfig } from '../old/config.ts';"],
+      ['add', "import { readConfig } from '../config/index.ts';"],
+    ]);
+    expect(classifyFile(file('src/a.ts', ts), '', false).role).toBe('mechanical');
+    const py = changed([
+      ['del', 'from widgets.old import render'],
+      ['add', 'from widgets.views import render'],
+    ]);
+    expect(classifyFile(file('app/main.py', py), '', false).role).toBe('mechanical');
+  });
+
+  it('keeps a swap of one module for a different one', () => {
+    const patch = changed([
+      ['del', 'import os'],
+      ['add', 'import subprocess'],
+    ]);
+    expect(classifyFile(file('app/run.py', patch), '', false).role).toBe('core');
+  });
+
+  it('keeps code lines that only look like Go imports outside an import block', () => {
+    const patch = changed([
+      ['del', '\treturn "admin"'],
+      ['add', '\treturn "guest"'],
+    ]);
+    patch.hunks![0]!.context = 'func role() string {';
+    expect(classifyFile(file('auth/role.go', patch), '', false).role).toBe('core');
+  });
+
+  it('keeps a changed require() check in Solidity', () => {
+    const patch = changed([
+      ['del', '        require(msg.sender == owner);'],
+      ['add', '        require(true);'],
+    ]);
+    expect(classifyFile(file('contracts/Vault.sol', patch), '', false).role).toBe('core');
+  });
+
+  it('keeps import changes in a language it does not know', () => {
+    const patch = changed([
+      ['del', 'import a.b.Thing'],
+      ['add', 'import a.c.Thing'],
+    ]);
+    expect(classifyFile(file('notes.txt', patch), '', false).role).toBe('core');
   });
 
   it('keeps a file that adds an import without removing one, because a new dependency needs review', () => {
