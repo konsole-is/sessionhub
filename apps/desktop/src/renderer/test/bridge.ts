@@ -16,6 +16,7 @@ export function installBridge(handlers: Handlers = {}) {
     request,
     on: () => () => {},
     onConnection: () => () => {},
+    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0' }),
     clipboard: {
       readText: async () => '',
       writeText: async () => {},
