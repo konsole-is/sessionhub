@@ -44,7 +44,7 @@ export class FrameDecoder {
   private pending = '';
   private readonly maxLineLength: number;
 
-  constructor(maxLineLength = 32 * 1024 * 1024) {
+  constructor(maxLineLength = Infinity) {
     this.maxLineLength = maxLineLength;
   }
 
@@ -78,6 +78,12 @@ export class FrameDecoder {
     }
   }
 }
+
+/**
+ * The longest request line that the daemon reads. A client reads lines of any length,
+ * because a result such as a diff or a file can be large.
+ */
+export const MAX_REQUEST_LENGTH = 32 * 1024 * 1024;
 
 export class FrameTooLargeError extends Error {
   constructor(maxLineLength: number) {
@@ -129,6 +135,11 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+export interface RpcClientOptions extends RequestOptions {
+  /** A line from the peer longer than this closes the connection. Default: no limit. */
+  maxFrameLength?: number;
+}
+
 export class RpcClient {
   private nextId = 1;
   private readonly waiting = new Map<
@@ -136,15 +147,16 @@ export class RpcClient {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   private readonly listeners = new Map<string, Set<(params: unknown) => void>>();
-  private readonly decoder = new FrameDecoder();
+  private readonly decoder: FrameDecoder;
   private closed = false;
   private readonly transport: Transport;
 
   private readonly defaultTimeoutMs: number | undefined;
 
   /** `options.timeoutMs` applies to each request that does not set its own. */
-  constructor(transport: Transport, options: RequestOptions = {}) {
+  constructor(transport: Transport, options: RpcClientOptions = {}) {
     this.transport = transport;
+    this.decoder = new FrameDecoder(options.maxFrameLength);
     this.defaultTimeoutMs = options.timeoutMs;
     transport.onData((chunk) => {
       let frames: Frame[];

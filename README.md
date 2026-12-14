@@ -151,7 +151,7 @@ sessionhub install [--config-dir <folder>]
 sessionhub daemon start|stop|status|run
 ```
 
-`--agent` takes a name from `agents`: `claude`, `codex` or `gemini` by default. `sessionhub daemon stop` stops the daemon and every session that it hosts. While the desktop app is open, it starts the daemon again within about 10 seconds; quit the app first to keep the daemon stopped.
+`--agent` takes a name from `agents`: `claude`, `codex` or `gemini` by default. `sessionhub daemon stop` stops the daemon and every session that it hosts. While the desktop app is open, it starts the daemon again within about 10 seconds; quit the app first to keep the daemon stopped. After you upgrade sessionhub, run `sessionhub daemon stop` once, so that the new version starts its own daemon.
 
 ## Where sessionhub keeps its data
 

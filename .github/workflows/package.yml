@@ -1,22 +1,23 @@
 name: Package
 
 # Packages the app for Linux and runs the smoke test when a pull request changes what
-# the package holds: its build files, the launcher, the bundled CLI, the daemon start,
-# the PTY code or the protocol.
+# the package holds or how it is built: the build files, the launcher, the bundled CLI,
+# the packages, or the toolchain and dependency files.
 on:
   pull_request:
     paths:
       - .github/workflows/package.yml
+      - .tool-versions
+      - Makefile
       - apps/desktop/build/**
       - apps/desktop/electron-builder.yml
       - apps/desktop/electron.vite.config.ts
       - apps/desktop/package.json
       - apps/desktop/src/cli/**
-      - packages/cli/**
-      - packages/daemon/src/main.ts
-      - packages/daemon/src/pty/**
-      - packages/protocol/**
+      - package.json
+      - packages/**
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - scripts/smoke-test-package.sh
   workflow_dispatch:
 

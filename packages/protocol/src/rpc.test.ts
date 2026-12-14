@@ -4,6 +4,7 @@ import {
   FrameDecoder,
   FrameTooLargeError,
   isRequest,
+  MAX_REQUEST_LENGTH,
   isResponse,
   RpcClient,
   type Transport,
@@ -169,12 +170,25 @@ describe('RpcClient', () => {
     }
   });
 
-  it('closes the connection when the peer sends a line that is too long', async () => {
-    const { transport, state, receive } = fakeTransport();
+  it('reads a response longer than the daemon takes for a request', async () => {
+    const { transport, written, receive } = fakeTransport();
     const client = new RpcClient(transport);
 
     const pending = client.request('sessions.list', {});
-    receive('x'.repeat(32 * 1024 * 1024 + 1));
+    const { id } = JSON.parse(written[0]!) as { id: number };
+    const content = 'x'.repeat(MAX_REQUEST_LENGTH + 1);
+    const frame = encodeFrame({ id, result: { content } });
+    for (let at = 0; at < frame.length; at += 65536) receive(frame.slice(at, at + 65536));
+
+    await expect(pending).resolves.toEqual({ content });
+  });
+
+  it('closes the connection when the peer sends a line over maxFrameLength', async () => {
+    const { transport, state, receive } = fakeTransport();
+    const client = new RpcClient(transport, { maxFrameLength: 100 });
+
+    const pending = client.request('sessions.list', {});
+    receive('x'.repeat(101));
 
     expect(state.destroyed).toBe(true);
     await expect(pending).rejects.toMatchObject({ code: 'closed' });

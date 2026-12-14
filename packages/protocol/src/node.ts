@@ -86,7 +86,7 @@ export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 /**
  * Variables that Claude Code sets for the programs that it starts, and that sessionhub
  * sets for one session or for the launcher. Owner settings such as
- * CLAUDE_CODE_USE_BEDROCK are not in the list.
+ * CLAUDE_CODE_USE_BEDROCK and CLAUDE_CONFIG_DIR are not in the list.
  */
 const SESSION_VARIABLES = [
   'CLAUDECODE',
@@ -99,11 +99,16 @@ const SESSION_VARIABLES = [
   'CLAUDE_CODE_MESSAGING_SOCKET',
   'CLAUDE_CODE_MESSAGING_TOKEN',
   'CLAUDE_PID',
-  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_PROJECT_DIR',
   'SESSIONHUB_SESSION',
-  'SESSIONHUB_CLI_COMMAND',
   'ELECTRON_RUN_AS_NODE',
 ];
+
+/** Quotes one word for a POSIX shell. A word that the shell would not split or expand stays as it is. */
+export function shellQuote(word: string): string {
+  if (/^[\w@%+=:,./-]+$/.test(word)) return word;
+  return `'${word.replaceAll("'", "'\\''")}'`;
+}
 
 export function socketTransport(socket: Socket): Transport {
   socket.setEncoding('utf8');

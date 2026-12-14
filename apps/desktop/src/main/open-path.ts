@@ -60,24 +60,34 @@ const PLAIN_FILES = new Set([
   '.mkv',
 ]);
 
+export interface OpenTarget {
+  action: 'open' | 'reveal';
+  /** The path with every symlink resolved: the path that the action was judged on. */
+  path: string;
+}
+
 /**
  * How the app opens a path that the renderer asks for. `open` hands it to the desktop's
  * default app: a plain document, image, media or data file without an execute bit, or a
  * folder whose name has no extension. `reveal` shows it in its folder, for every other
- * path, such as a launcher, an app bundle or a program. `missing` for a path that does
- * not exist. A symlink is judged by the file that it names.
+ * path, such as a launcher, an app bundle or a program. Null for a path that does not
+ * exist.
  */
-export function openAction(path: string): 'open' | 'reveal' | 'missing' {
+export function openTarget(path: string): OpenTarget | null {
   let real: string;
   let stats;
   try {
     real = realpathSync(path);
     stats = statSync(real);
   } catch {
-    return 'missing';
+    return null;
   }
+  return { action: actionFor(real, stats.isDirectory(), stats.isFile(), stats.mode), path: real };
+}
+
+function actionFor(path: string, isDirectory: boolean, isFile: boolean, mode: number) {
   // A macOS bundle, such as an .app or a .prefPane, is a folder with an extension.
-  if (stats.isDirectory()) return extname(basename(real)) ? 'reveal' : 'open';
-  if (!stats.isFile() || (stats.mode & 0o111) !== 0) return 'reveal';
-  return PLAIN_FILES.has(extname(real).toLowerCase()) ? 'open' : 'reveal';
+  if (isDirectory) return extname(basename(path)) ? 'reveal' : 'open';
+  if (!isFile || (mode & 0o111) !== 0) return 'reveal';
+  return PLAIN_FILES.has(extname(path).toLowerCase()) ? 'open' : 'reveal';
 }

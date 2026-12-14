@@ -14,7 +14,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { RpcError, type InstallStatus } from '@sessionhub/protocol';
-import type { CliCommand } from '@sessionhub/protocol/node';
+import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 
@@ -67,16 +67,9 @@ function mcpFile(configDir: string): string {
     : join(configDir, '.claude.json');
 }
 
-/** Quotes each word that the shell would split or expand, so that a path with spaces stays one word. */
-function shellQuote(words: string[]): string {
-  return words
-    .map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`))
-    .join(' ');
-}
-
 /** The command line of the sessionhub hook of one event, as settings.json holds it. */
 export function hookCommandLine(cli: CliCommand, event: string): string {
-  return shellQuote([cli.command, ...cli.args, 'hook', 'claude', event]);
+  return [cli.command, ...cli.args, 'hook', 'claude', event].map(shellQuote).join(' ');
 }
 
 function hooksOf(matcher: HookMatcher): HookCommand[] {

@@ -1,8 +1,17 @@
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openAction } from './open-path.ts';
+import { openTarget } from './open-path.ts';
+
+const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
 const dir = mkdtempSync(join(tmpdir(), 'sessionhub-open-'));
 
@@ -61,8 +70,9 @@ describe('openAction', () => {
     symlinkSync(folder('Calc.app'), link);
     expect(openAction(link)).toBe('reveal');
     const docLink = join(dir, 'doc-link.app');
-    symlinkSync(file('plain.md'), docLink);
-    expect(openAction(docLink)).toBe('open');
+    const doc = file('plain.md');
+    symlinkSync(doc, docLink);
+    expect(openTarget(docLink)).toEqual({ action: 'open', path: realpathSync(doc) });
   });
 
   it('reports a path that does not exist', () => {

@@ -15,7 +15,7 @@ import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openAction } from './open-path.ts';
+import { openTarget } from './open-path.ts';
 import { readX11Setting } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 
@@ -95,9 +95,9 @@ function registerIpc(connection: DaemonConnection): void {
   // its folder keeps it one click away and runs nothing.
   handle(channels.openPath, async (_event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
-    const action = openAction(path);
-    if (action === 'reveal') shell.showItemInFolder(path);
-    else if (action === 'open') await shell.openPath(path);
+    const target = openTarget(path);
+    if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    else if (target?.action === 'open') await shell.openPath(target.path);
   });
   handle(channels.openPanel, () => {
     if (panelWindow && !panelWindow.isDestroyed()) return panelWindow.show();
@@ -124,12 +124,18 @@ if (!app.requestSingleInstanceLock()) {
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
     contents.once('destroyed', () => connection.forgetWindow(id));
+    // A reload starts the page again with no pane attached.
+    contents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) connection.forgetWindow(id);
+    });
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
       callback(false),
     );
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
     registerIpc(connection);
     connection.on('state', (state) => broadcast(channels.connection, state));

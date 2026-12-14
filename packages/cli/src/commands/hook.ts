@@ -39,9 +39,12 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing and always exits 0. Its time limits on `ps` and on the
- * daemon add up to 3.3 seconds, under the 5-second limit that the installed hooks set.
- * When no daemon accepts the event, it goes to the spool.
+ * agent, so this prints nothing and always exits 0. Its own time limits, on `ps` and on
+ * the daemon, add up to 3.3 seconds. The start of the runtime and the read of stdin come
+ * on top, and the whole run must stay under the 5-second limit that the installed hooks
+ * set. When no daemon accepts the event, it goes to the spool. An event that a daemon
+ * accepted but did not answer in time is not spooled, so it is lost if that daemon
+ * then dies before it handles the event.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();

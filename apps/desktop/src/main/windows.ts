@@ -1,13 +1,15 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
 const page = join(import.meta.dirname, '../renderer/index.html');
 
+/** The page of `make dev`. A packaged app ignores the variable and loads its own files. */
+const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+
 /** Whether `url` is the app's own page, in a packaged app or under `make dev`. */
 export function isAppPage(url: string): boolean {
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
   try {
     if (devUrl) return new URL(url).origin === new URL(devUrl).origin;
   } catch {
@@ -17,7 +19,6 @@ export function isAppPage(url: string): boolean {
 }
 
 function load(window: BrowserWindow, hash: string): void {
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) void window.loadURL(`${devUrl}#${hash}`);
   else void window.loadFile(page, { hash });
 }

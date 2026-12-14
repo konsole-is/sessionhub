@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cliCommandFromEnv, daemonEnv, resolvePaths } from './node.ts';
+import { cliCommandFromEnv, daemonEnv, resolvePaths, shellQuote } from './node.ts';
 
 describe('resolvePaths', () => {
   it('uses each SESSIONHUB_*_DIR folder as it is given', () => {
@@ -33,15 +33,16 @@ describe('daemonEnv', () => {
       HOME: '/home/test',
       CLAUDECODE: '1',
       CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_PROJECT_DIR: '/home/test/widgets-api',
       CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       SESSIONHUB_SESSION: 'session-1',
-      SESSIONHUB_CLI_COMMAND: '{}',
       ELECTRON_RUN_AS_NODE: '1',
       SESSIONHUB_STATE_DIR: '/tmp/state',
       CLAUDE_CODE_USE_BEDROCK: '1',
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
     });
     expect(env).toEqual({
+      CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       CLAUDE_CODE_USE_BEDROCK: '1',
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
       PATH: '/usr/bin',
@@ -68,5 +69,14 @@ describe('cliCommandFromEnv', () => {
 
   it('is null when neither is set', () => {
     expect(cliCommandFromEnv({})).toBeNull();
+  });
+});
+
+describe('shellQuote', () => {
+  it('leaves a plain word as it is and quotes the rest as one word', () => {
+    expect(shellQuote('/opt/sessionhub/bin/sessionhub')).toBe('/opt/sessionhub/bin/sessionhub');
+    expect(shellQuote('/Applications/My Apps/x')).toBe("'/Applications/My Apps/x'");
+    expect(shellQuote("it's")).toBe("'it'\\''s'");
+    expect(shellQuote('')).toBe("''");
   });
 });
