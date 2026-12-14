@@ -15,7 +15,7 @@ export const CONTROL_CHARACTER = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
  */
 export function toSubmittedInput(text: string): string {
   const plain = text
-    .replace(/\r\n/g, '\n')
+    .replace(/\r\n?/g, '\n')
     .replace(/\t/g, '    ')
     .replace(new RegExp(CONTROL_CHARACTER.source, 'g'), '');
   return plain.replace(/\n/g, SOFT_NEWLINE) + '\r';

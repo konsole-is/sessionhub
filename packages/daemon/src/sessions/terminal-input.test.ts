@@ -23,7 +23,9 @@ describe('toSubmittedInput', () => {
   });
 
   it('drops control characters and turns tabs into spaces, so the text cannot press keys', () => {
-    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe('a[201~bcdef    g\r');
+    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe(
+      `a[201~bc${SOFT_NEWLINE}def    g\r`,
+    );
   });
 });
 
