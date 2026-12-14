@@ -41,6 +41,7 @@ describe('sessionhubd', () => {
     const env = {
       PATH: process.env.PATH,
       HOME: home,
+      TMPDIR: process.env.TMPDIR,
       SHELL: '/bin/sh',
       SESSIONHUB_RUNTIME_DIR: join(home, 'run'),
       SESSIONHUB_STATE_DIR: join(home, 'state', 'sessionhub'),

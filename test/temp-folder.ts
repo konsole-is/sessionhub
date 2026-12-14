@@ -1,15 +1,61 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * Gives the test run one folder for temporary files and deletes it when the run ends.
- * Tests make folders with mkdtemp and do not delete them, and some hold whole git
- * repositories, so runs without this fill /tmp. Workers and the programs that tests
- * start find the folder through TMPDIR.
+ * Marks a folder as the temporary folder of a test run, so that a later run may delete it.
+ * Folders without it are never deleted, whatever their name.
+ */
+const MARK = '.sessionhub-test-run';
+
+/** Whether a process with this id runs. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function remove(folder: string): void {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    process.stderr.write(`could not delete the test folder ${folder}: ${String(error)}\n`);
+  }
+}
+
+/**
+ * Gives the test run one folder for temporary files, and deletes it when the run ends,
+ * also after Ctrl-C. Tests make folders with mkdtemp and do not delete them, and some hold
+ * whole git repositories, so runs without this fill /tmp. The test workers, and the
+ * programs that inherit their environment, find the folder through TMPDIR.
+ *
+ * The folder name stays short: daemon sockets go below it, and macOS allows 104 bytes for
+ * a socket path, of which its temporary folder already takes about 48. A folder that a run
+ * left when it was killed is deleted by the next run, once no process has its id.
  */
 export default function setup(): () => void {
-  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-test-run-'));
+  const base = tmpdir();
+  for (const name of readdirSync(base)) {
+    const match = /^sh-t(\d+)$/.exec(name);
+    if (match && !alive(Number(match[1])) && existsSync(join(base, name, MARK)))
+      remove(join(base, name));
+  }
+  const folder = join(base, `sh-t${process.pid}`);
+  if (existsSync(join(folder, MARK))) remove(folder);
+  mkdirSync(folder, { mode: 0o700 });
+  writeFileSync(join(folder, MARK), '');
+  const before = process.env.TMPDIR;
   process.env.TMPDIR = folder;
-  return () => rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  const teardown = () => {
+    process.off('exit', teardown);
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    remove(folder);
+  };
+  // Vitest exits without its teardown after Ctrl-C or SIGTERM.
+  process.once('exit', teardown);
+  return teardown;
 }
