@@ -100,16 +100,23 @@ export class SocketServer {
   private accept(socket: Socket): void {
     socket.setEncoding('utf8');
     const decoder = new FrameDecoder();
+    // Notification bytes written since the write buffer was last empty. Replies do not
+    // count, so a large reply never closes the connection.
+    let pendingNotifications = 0;
+    socket.on('drain', () => (pendingNotifications = 0));
     const connection = {
       id: this.nextId++,
       socket,
       attached: new Set<string>(),
       notify: <N extends NotificationName>(name: N, params: Notifications[N]) => {
         if (socket.destroyed) return;
+        if (socket.writableLength === 0) pendingNotifications = 0;
         // A client that falls this far behind would make the daemon hold its output
         // without limit. The app connects again and attaches for the buffer.
-        if (socket.writableLength >= MAX_PENDING_OUTPUT) return void socket.destroy();
-        socket.write(encodeFrame({ method: name, params }));
+        if (pendingNotifications >= MAX_PENDING_OUTPUT) return void socket.destroy();
+        const frame = encodeFrame({ method: name, params });
+        pendingNotifications += Buffer.byteLength(frame);
+        socket.write(frame);
       },
     };
     this.connections.add(connection);
