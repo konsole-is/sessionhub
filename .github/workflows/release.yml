@@ -2,9 +2,11 @@ name: Release
 
 # Pushing a tag such as v0.2.0 packages the app for Linux and macOS and publishes
 # a GitHub release with the packages. The tag must match apps/desktop/package.json.
+# A manual run packages and tests the app without a release.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ jobs:
           node-version-file: .tool-versions
           cache: pnpm
       - name: Check that the tag matches the app version
+        if: github.ref_type == 'tag'
         run: test "v$(node -p "require('./apps/desktop/package.json').version")" = "$GITHUB_REF_NAME"
       - run: make deps
       - run: make dist
@@ -43,6 +46,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-latest
     permissions:

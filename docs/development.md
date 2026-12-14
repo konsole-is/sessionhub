@@ -60,7 +60,7 @@ A release packages the app for Linux and macOS and publishes the packages on Git
    git push origin v0.2.0
    ```
 
-The tag starts `.github/workflows/release.yml`. It checks that the tag matches the version, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package, and publishes a release with the `.deb` and the two `.dmg` files. To test a package before a release, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
+The tag starts `.github/workflows/release.yml`. It checks that the tag matches the version, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package, and publishes a release with the `.deb` and the two `.dmg` files. To package and test the app on both systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
 
 The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The README tells users how to open them.
 
