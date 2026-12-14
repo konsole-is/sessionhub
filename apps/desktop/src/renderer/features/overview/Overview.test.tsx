@@ -35,6 +35,37 @@ describe('Overview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
   });
 
+  it('offers Allow and Deny for a permission prompt, whatever its text', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Edit retry.go',
+            attentionKind: 'permission',
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByRole('button', { name: 'Allow once' })).toBeInTheDocument();
+  });
+
+  it('offers no Allow or Deny for a review request, even one that starts with "Wants to"', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Wants to merge: a reviewer approved',
+            attentionKind: 'review',
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByText('Wants to merge: a reviewer approved')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument();
+  });
+
   it('says so when the prompt is gone and the answer did nothing', async () => {
     installBridge({
       'overview.get': () =>

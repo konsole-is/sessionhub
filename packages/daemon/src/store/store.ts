@@ -94,7 +94,8 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-const sessionColumns: Record<keyof Omit<SessionRecord, 'id'>, string> = {
+// attentionKind has no column yet: the daemon core change adds it.
+const sessionColumns: Record<keyof Omit<SessionRecord, 'id' | 'attentionKind'>, string> = {
   title: 'title',
   cwd: 'cwd',
   agent: 'agent',
