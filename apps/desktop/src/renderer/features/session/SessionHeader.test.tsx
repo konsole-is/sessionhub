@@ -21,7 +21,9 @@ describe('SessionHeader', () => {
     installBridge();
     render(<SessionHeader session={session({ state: 'ended' })} childCount={2} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Archive' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('the 2 sessions it started');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Archiving also stops and archives every session that this session started.',
+    );
   });
 
   it('archives an ended session without children at once', async () => {
@@ -59,5 +61,50 @@ describe('SessionHeader', () => {
     render(<SessionHeader session={session()} childCount={0} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Stop' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The daemon stopped');
+  });
+
+  it('renames while another header action runs', async () => {
+    const { request } = installBridge({
+      'sessions.stop': () => new Promise(() => {}),
+      'sessions.rename': () => null,
+    });
+    render(<SessionHeader session={session()} childCount={0} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    await user.click(screen.getByRole('button', { name: /Add retries/ }));
+    await user.keyboard('{Control>}a{/Control}Retry restores{Enter}');
+    expect(request).toHaveBeenCalledWith('sessions.rename', {
+      sessionId: 's1',
+      title: 'Retry restores',
+    });
+  });
+
+  it('keeps the typed title when the rename fails', async () => {
+    installBridge({
+      'sessions.rename': () => {
+        throw new Error('The title is too long');
+      },
+    });
+    render(<SessionHeader session={session()} childCount={0} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Add retries/ }));
+    await user.keyboard('{Control>}a{/Control}Retry restores{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The title is too long');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveValue('Retry restores');
+  });
+
+  it('names the title button as a rename', () => {
+    installBridge();
+    render(<SessionHeader session={session()} childCount={0} />);
+    expect(screen.getByRole('button', { name: 'Rename Add retries' })).toBeInTheDocument();
+  });
+
+  it('keeps the focus on an action button while its request runs', async () => {
+    installBridge({ 'sessions.stop': () => new Promise(() => {}) });
+    render(<SessionHeader session={session()} childCount={0} />);
+    const stop = screen.getByRole('button', { name: 'Stop' });
+    await userEvent.setup().click(stop);
+    expect(stop).toHaveFocus();
+    expect(stop).toHaveAttribute('aria-disabled', 'true');
   });
 });

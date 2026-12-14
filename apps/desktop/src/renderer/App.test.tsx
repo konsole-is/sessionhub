@@ -1,13 +1,16 @@
-import { fireEvent, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
+import { changesView, thread } from './test/changes.ts';
 import { session } from './test/fixtures.ts';
 import { renderWithQueries } from './test/render.tsx';
-import type { Session } from '@sessionhub/protocol';
+import type { Artifact, Overview, Session } from '@sessionhub/protocol';
 
-const setup = (sessions: Session[]) => {
+const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {
   const bridge = installBridge({
+    ...handlers,
     'sessions.list': () => sessions,
     'terminals.list': () => [],
     'launcher.search': () => [],
@@ -50,5 +53,74 @@ describe('App shortcuts', () => {
     expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
     openShell();
     expect(shellCalls(request)).toHaveLength(0);
+  });
+
+  it('drops the shell error when the owner moves to another session', async () => {
+    setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    openShell();
+    await screen.findByText(/The shell did not open/);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Fix login/ }));
+    expect(screen.queryByText(/The shell did not open/)).not.toBeInTheDocument();
+  });
+});
+
+const prUrl = 'https://github.com/acme/widgets-api/pull/7';
+const pr: Artifact = {
+  id: 1,
+  sessionId: 's1',
+  kind: 'pr',
+  title: '#7 · Add retries',
+  url: prUrl,
+  path: null,
+  savedCopy: false,
+  createdAt: 0,
+  pr: {
+    state: 'open',
+    reviewDecision: null,
+    checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
+    unresolvedThreads: 1,
+    fetchedAt: 0,
+    baseRefName: 'main',
+    headRefName: 'feat/retries',
+  },
+};
+
+describe('App thread focus', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('does not show a thread that one session asked for in another session', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const overview: Overview = {
+      session: session(),
+      status: null,
+      lastMessage: null,
+      children: [],
+      artifacts: [pr],
+      activity: [],
+    };
+    const githubThread = thread({
+      id: 9,
+      sessionId: 's2',
+      github: { prUrl, threadId: 'T9', outdated: false },
+    });
+    setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'overview.get': () => overview,
+      'changes.get': ({ sessionId }) =>
+        sessionId === 's1'
+          ? new Promise(() => {})
+          : changesView({ sessionId: 's2', threads: [githubThread] }),
+      'files.read': () => ({ content: '' }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', ctrlKey: true });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '1 unresolved thread' }));
+    await user.click(screen.getByRole('button', { name: /Fix login/ }));
+    await screen.findByRole('heading', { name: 'Fix login' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.getElementById('thread-9')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

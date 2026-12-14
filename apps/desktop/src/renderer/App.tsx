@@ -7,6 +7,7 @@ import { useConnection } from './api/useConnection.ts';
 import { IconButton } from './components/Button.tsx';
 import { Icon } from './components/Icon.tsx';
 import { Kbd } from './components/Kbd.tsx';
+import { isLive } from './components/StateDot.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -19,7 +20,6 @@ import styles from './App.module.css';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
-const isLive = (session: Session) => session.state !== 'ended' && session.state !== 'archived';
 
 export function App() {
   const connection = useConnection();
@@ -36,6 +36,8 @@ export function App() {
   const clearFocus = useCallback(() => setFocus(null), []);
   const shell = useAction();
   const runShell = shell.run;
+  // The session of the last shell request, so its error does not follow the owner to another session.
+  const [shellSession, setShellSession] = useState<string | null>(null);
 
   const selected =
     sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
@@ -75,6 +77,7 @@ export function App() {
       else if (action.kind === 'tab') setTab(action.tab);
       else if (action.kind === 'shell' && selected && !selected.outside && isLive(selected)) {
         const sessionId = selected.id;
+        setShellSession(sessionId);
         setTab('terminal');
         void runShell(() => request('terminals.openShell', { sessionId }));
       } else if (action.kind === 'session') {
@@ -96,7 +99,7 @@ export function App() {
             : 'The daemon stopped. Reconnecting'}
         </div>
       )}
-      {shell.error && (
+      {shell.error && shellSession === selected?.id && (
         <div className={styles.actionError} role="alert">
           The shell did not open: {shell.error}
           <IconButton label="Dismiss" onClick={shell.dismiss}>
