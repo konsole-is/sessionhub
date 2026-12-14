@@ -26,3 +26,12 @@ export class Notifier extends EventEmitter<NotifierEvents> {
     });
   }
 }
+
+/** Tells the Changes view of a session and of each session above it, which shows its threads. */
+export function changesChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+): void {
+  for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('changes', id);
+}

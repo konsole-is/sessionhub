@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
@@ -375,7 +375,8 @@ describe('collectTranscriptReplies', () => {
   function setupThreads(count: number) {
     const store = memoryStore();
     const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 't.jsonl');
-    const session = sessionRecord({ id: 'hosted', transcriptPath: transcript });
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    const session = sessionRecord({ id: 'hosted', parentId: 'parent', transcriptPath: transcript });
     store.insertSession(session);
     const threads = Array.from({ length: count }, (_, index) => {
       const threadId = store.createThread({
@@ -447,6 +448,25 @@ describe('collectTranscriptReplies', () => {
     );
     adapter.handle(hook('Stop', {}, env));
     expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
+  });
+
+  it('tells the Changes views of the session and of the sessions above it about the answer', () => {
+    const { store, threads, write } = setupThreads(1);
+    const id = threads[0]!;
+    const notifier = quietNotifier();
+    const changed = vi.spyOn(notifier, 'changed');
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier,
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
+    expect(changed).toHaveBeenCalledWith('changes', 'hosted');
+    expect(changed).toHaveBeenCalledWith('changes', 'parent');
   });
 
   it('skips text that Claude Code adds itself when it looks for the last prompt', () => {

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
@@ -225,7 +225,7 @@ export class ClaudeAdapter {
           (commentId !== null || !seen) &&
           collectTranscriptReplies(this.store, current, commentId) > 0
         )
-          this.notifier.changed('changes', session.id);
+          changesChanged(this.notifier, this.store, session.id);
         break;
       }
       case 'SessionEnd':

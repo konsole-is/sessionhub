@@ -2,7 +2,7 @@ import type { Config } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fetchBranch, githubSlug, remoteUrl, repoRoot } from '../git/git.ts';
 import { run } from '../git/run.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import {
   buildQuery,
@@ -235,8 +235,7 @@ export class GithubService {
       if (!root) continue;
       roots.add(root);
       this.syncThreads(sessionId, root, prUrl, snapshot);
-      for (const id of [sessionId, ...this.store.ancestorsOf(sessionId)])
-        this.notifier.changed('changes', id);
+      changesChanged(this.notifier, this.store, sessionId);
     }
     if (!snapshot.status.baseRefName) return;
     // The Changes view diffs against the base branch, so keep it current: a merge of
@@ -320,8 +319,7 @@ export class GithubService {
     } finally {
       this.posting.delete(messageId);
     }
-    for (const id of [thread.sessionId, ...this.store.ancestorsOf(thread.sessionId)])
-      this.notifier.changed('changes', id);
+    changesChanged(this.notifier, this.store, thread.sessionId);
   }
 
   /**
