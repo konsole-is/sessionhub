@@ -37,8 +37,8 @@ export function encodeFrame(frame: Frame): string {
  * Splits a byte stream into newline-delimited JSON frames. A frame can arrive in
  * several chunks, and one chunk can hold several frames. A line that is not a JSON
  * object is skipped, and the frames after it still arrive. `push` throws a
- * FrameTooLargeError when the unfinished line at the end of a chunk is longer than
- * `maxLineLength` characters.
+ * FrameTooLargeError when a line, finished or not, is longer than `maxLineLength`
+ * characters.
  */
 export class FrameDecoder {
   private pending = '';
@@ -59,6 +59,7 @@ export class FrameDecoder {
     let line = this.pending + chunk.slice(0, newline);
     let start = newline + 1;
     for (;;) {
+      this.checkLength(line);
       const frame = parseFrame(line);
       if (frame) frames.push(frame);
       newline = chunk.indexOf('\n', start);

@@ -66,12 +66,19 @@ describe('FrameDecoder', () => {
     expect(decoder.push(encodeFrame({ id: 3, result: 'c' }))).toEqual([{ id: 3, result: 'c' }]);
   });
 
-  it('throws when one line grows past the limit, in one chunk or in many', () => {
+  it('throws when an unfinished line grows past the limit, in one chunk or in many', () => {
     expect(() => new FrameDecoder(10).push('x'.repeat(11))).toThrow(FrameTooLargeError);
     const decoder = new FrameDecoder(10);
     decoder.push('{"id":1,');
     expect(() => decoder.push('"result":"long"')).toThrow(FrameTooLargeError);
     expect(new FrameDecoder(10).push('{"id":1}\n')).toEqual([{ id: 1 }]);
+  });
+
+  it('throws for a finished line past the limit, in one chunk or ending in a later one', () => {
+    expect(() => new FrameDecoder(10).push('{"id":"long"}\n')).toThrow(FrameTooLargeError);
+    const decoder = new FrameDecoder(10);
+    decoder.push('{"id":');
+    expect(() => decoder.push('"long"}\n')).toThrow(FrameTooLargeError);
   });
 
   it('joins a frame that arrives one character at a time', () => {
