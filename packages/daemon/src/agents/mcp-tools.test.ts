@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -140,7 +140,9 @@ describe('McpTools.call', () => {
     await tools.call(caller, 'declare_workspace', { path: '../charts' });
     await tools.call(caller, 'declare_workspace', { path: '../charts/' });
     await tools.call(caller, 'declare_workspace', { path: join(home, 'charts', '.') });
-    expect(store.getSession('a')!.workspaces).toEqual([join(home, 'charts')]);
+    symlinkSync(join(home, 'charts'), join(home, 'charts-link'));
+    await tools.call(caller, 'declare_workspace', { path: join(home, 'charts-link') });
+    expect(store.getSession('a')!.workspaces).toEqual([join(realpathSync(home), 'charts')]);
   });
 
   it('refuses to add a path that is not a folder', async () => {

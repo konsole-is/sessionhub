@@ -1,12 +1,12 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
-import { readRegularFile } from '../changes/regular-file.ts';
-import { parseCoverage } from '../coverage/parse.ts';
+import { readRegularFile, readRegularFileAsync } from '../changes/regular-file.ts';
+import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
@@ -23,7 +23,7 @@ export interface McpToolsOptions {
   notifier: Notifier;
 }
 
-const MAX_COVERAGE_BYTES = 256 * 1024 * 1024;
+const MAX_COVERAGE_BYTES = 64 * 1024 * 1024;
 
 function readModulePath(root: string): string | null {
   const start = readRegularFile(join(root, 'go.mod'), 64 * 1024, { followSymlinks: true });
@@ -32,15 +32,15 @@ function readModulePath(root: string): string | null {
 
 /** Reads a coverage report. Refuses a file that is not a regular file or is too large. */
 async function readCoverage(root: string, path: string) {
-  const start = readRegularFile(path, MAX_COVERAGE_BYTES, { followSymlinks: true });
+  const start = await readRegularFileAsync(path, MAX_COVERAGE_BYTES, { followSymlinks: true });
   if (!start) throw new RpcError(`${path} is not a file that sessionhub can read`, 'invalid');
-  if (start.truncated) throw new RpcError(`${path} is larger than 256 MiB`, 'invalid');
+  if (start.truncated) throw new RpcError(`${path} is larger than 64 MiB`, 'invalid');
   const text = start.bytes.toString('utf8');
   return parseCoverage(
     text,
     root,
     readModulePath(root),
-    text.trimStart().startsWith('mode:') ? await repoFiles(root) : [],
+    detectFormat(text) === 'go' ? await repoFiles(root) : [],
   );
 }
 
@@ -256,8 +256,9 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.declare_workspace>,
   ): string {
-    const path = resolve(session.cwd, args.path);
-    if (!isFolder(path)) throw new RpcError(`${path} is not a folder`, 'invalid');
+    const given = resolve(session.cwd, args.path);
+    if (!isFolder(given)) throw new RpcError(`${given} is not a folder`, 'invalid');
+    const path = realpathSync(given);
     if (!session.workspaces.includes(path)) {
       this.store.updateSession(session.id, { workspaces: [...session.workspaces, path] });
       this.store.addActivity(
