@@ -21,13 +21,18 @@ export function makePrivateDir(dir: string): void {
 
 /**
  * Closes the runtime and state folders of sessionhub to everyone but the owner, also
- * when they already exist with a wider mode. A state folder other than the default of
- * resolvePaths for `env`, such as one set with SESSIONHUB_STATE_DIR, keeps its mode.
+ * when they already exist with a wider mode. A folder other than the default of
+ * resolvePaths for `env`, such as one set with SESSIONHUB_RUNTIME_DIR or
+ * SESSIONHUB_STATE_DIR, keeps its mode.
  */
 export function closeOwnFolders(paths: Paths, env: NodeJS.ProcessEnv): void {
-  // resolvePaths always adds a folder named sessionhub for the runtime folder.
-  const own = [paths.runtimeDir];
-  if (paths.stateDir === resolvePaths({ ...env, SESSIONHUB_STATE_DIR: undefined }).stateDir)
-    own.push(paths.stateDir);
+  const defaults = resolvePaths({
+    ...env,
+    SESSIONHUB_RUNTIME_DIR: undefined,
+    SESSIONHUB_STATE_DIR: undefined,
+  });
+  const own = [paths.runtimeDir, paths.stateDir].filter(
+    (dir) => dir === defaults.runtimeDir || dir === defaults.stateDir,
+  );
   for (const dir of own) if (existsSync(dir)) chmodSync(dir, 0o700);
 }

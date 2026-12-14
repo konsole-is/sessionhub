@@ -37,4 +37,14 @@ describe('closeOwnFolders', () => {
     closeOwnFolders(resolvePaths({ HOME: home, SESSIONHUB_STATE_DIR: chosen }), { HOME: home });
     expect(mode(chosen)).toBe(0o755);
   });
+
+  it('leaves a shared runtime folder that the owner chose', () => {
+    const home = mkdtempSync(join(tmpdir(), 'sessionhub-dir-'));
+    const shared = join(home, 'shared');
+    mkdirSync(shared);
+    chmodSync(shared, 0o755);
+    const env = { HOME: home, SESSIONHUB_RUNTIME_DIR: shared };
+    closeOwnFolders(resolvePaths(env), env);
+    expect(mode(shared)).toBe(0o755);
+  });
 });
