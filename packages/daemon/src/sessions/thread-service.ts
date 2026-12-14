@@ -50,21 +50,30 @@ export class ThreadService {
    * Adds the owner's message and types it into the session. On a GitHub thread the
    * first message also carries the reviewer's comment, so the agent sees it. On a
    * GitHub thread the reply goes to a copy of the thread in the session with the id
-   * viewerId or in one of its descendant sessions, and the result is that copy.
+   * viewerId or in one of its descendant sessions, and the result is that copy. Without
+   * viewerId, as from an app older than this parameter, the session of the thread is the
+   * viewer. The thread must be in the session viewerId or in one of its descendants.
    */
-  reply(threadId: number, body: string, viewerId: string): Thread {
+  reply(threadId: number, body: string, viewerId?: string): Thread {
     return this.store.transaction(() =>
       this.addAndSend(this.replyTarget(threadId, viewerId), body),
     );
   }
 
-  private replyTarget(threadId: number, viewerId: string): number {
+  /** The params of an RPC request come unchecked, so viewerArg can be of any type. */
+  private replyTarget(threadId: number, viewerArg: unknown): number {
     const thread = this.get(threadId);
-    if (!thread.github) return threadId;
+    if (viewerArg !== undefined && typeof viewerArg !== 'string')
+      throw new RpcError(`no session ${JSON.stringify(viewerArg)}`, 'not_found');
+    const viewerId = viewerArg ?? thread.sessionId;
+    this.sessions.get(viewerId);
     const shown = new Set([
       viewerId,
       ...this.store.descendantsOf(viewerId).map((session) => session.id),
     ]);
+    if (!shown.has(thread.sessionId))
+      throw new RpcError(`comment ${threadId} is not in this view`, 'invalid');
+    if (!thread.github) return threadId;
     const copies = this.store
       .githubThreadCopies(thread.github.threadId)
       .filter((copy) => shown.has(copy.sessionId));
@@ -104,7 +113,8 @@ export class ThreadService {
       authorName: 'You',
       body: body.trim() || 'Look at this review comment.',
     });
-    if (thread.resolved) this.store.updateThread(threadId, { resolved: false });
+    const resolved = this.copiesOf(thread).filter((copy) => copy.resolved);
+    for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
     if (!this.sessions.sendToAgent(thread.sessionId, text)) {
       throw new RpcError(
         thread.github
@@ -113,6 +123,7 @@ export class ThreadService {
         'invalid',
       );
     }
+    for (const copy of resolved) this.changed(copy.sessionId);
     this.changed(thread.sessionId);
     return this.get(threadId);
   }
@@ -134,7 +145,7 @@ export class ThreadService {
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
     if (thread.github) await this.github.setResolved(threadId, resolved);
-    const copies = thread.github ? this.store.githubThreadCopies(thread.github.threadId) : [thread];
+    const copies = this.copiesOf(thread);
     this.store.transaction(() => {
       for (const copy of copies) this.store.updateThread(copy.id, { resolved });
     });
@@ -146,6 +157,11 @@ export class ThreadService {
     await this.github.postReply(messageId);
     const message = this.store.getMessage(messageId)!;
     return this.get(message.threadId);
+  }
+
+  /** Every copy of a GitHub thread in every session, or the thread alone. */
+  private copiesOf(thread: Thread): Thread[] {
+    return thread.github ? this.store.githubThreadCopies(thread.github.threadId) : [thread];
   }
 
   private changed(sessionId: string): void {

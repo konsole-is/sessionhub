@@ -121,8 +121,46 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       ['A', 'B', 'X'],
     );
     reopen('X');
+    expect(() => threads.reply(copyOf['X']!, 'Fix it', 'A')).toThrow(
+      `comment ${copyOf['X']} is not in this view`,
+    );
     expect(() => threads.reply(copyOf['A']!, 'Fix it', 'A')).toThrow(/no running session/);
     expect(authorsIn('X')).toEqual(['github']);
+  });
+
+  it('takes the session of the thread as the viewer when the request names none', () => {
+    const { threads, copyOf, reopen, authorsIn } = setup(
+      [{ id: 'A' }, { id: 'B', parentId: 'A' }],
+      ['A', 'B'],
+    );
+    reopen('A');
+    reopen('B');
+    threads.reply(copyOf['B']!, 'Fix it');
+    expect(authorsIn('B')).toEqual(['github', 'you']);
+    expect(authorsIn('A')).toEqual(['github']);
+  });
+
+  it('refuses a viewer that is no session', () => {
+    const { threads, copyOf, reopen } = setup([{ id: 'A' }], ['A']);
+    reopen('A');
+    expect(() => threads.reply(copyOf['A']!, 'Fix it', 'nope')).toThrow(
+      expect.objectContaining({ code: 'not_found' }),
+    );
+    expect(() => threads.reply(copyOf['A']!, 'Fix it', 7 as unknown as string)).toThrow(
+      expect.objectContaining({ code: 'not_found' }),
+    );
+  });
+
+  it('opens every copy of a resolved thread again, so the view shows it open', async () => {
+    const { store, threads, copyOf, reopen, view } = setup(
+      [{ id: 'A' }, { id: 'B', parentId: 'A' }],
+      ['A', 'B'],
+    );
+    for (const id of ['A', 'B']) store.updateThread(copyOf[id]!, { resolved: true });
+    reopen('B');
+    threads.reply(copyOf['A']!, 'Look again', 'A');
+    for (const id of ['A', 'B']) expect(store.getThread(copyOf[id]!)!.resolved).toBe(false);
+    expect((await view('A')).map((thread) => thread.resolved)).toEqual([false]);
   });
 });
 

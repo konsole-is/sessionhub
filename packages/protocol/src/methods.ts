@@ -91,10 +91,11 @@ export interface Methods {
   'threads.create': { params: CreateThreadParams; result: Thread };
   /**
    * `sessionId` is the session whose Changes view the reply comes from. On a GitHub review
-   * thread it picks which session's copy gets the reply.
+   * thread it picks which session's copy gets the reply. Without it, the session of the
+   * thread is the viewer.
    */
   'threads.reply': {
-    params: { threadId: number; body: string; sessionId: string };
+    params: { threadId: number; body: string; sessionId?: string };
     result: Thread;
   };
   'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
