@@ -620,7 +620,13 @@ describe('ClaudeAdapter', () => {
   it('keeps saved copies in a private folder, readable by the owner only', () => {
     const store = memoryStore();
     const savedCopiesDir = join(mkdtempSync(join(tmpdir(), 'state-')), 'saved');
-    const adapter = new ClaudeAdapter({ store, notifier: quietNotifier(), savedCopiesDir });
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir,
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+    });
     store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
     const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
     writeFileSync(file, '# Plan');
