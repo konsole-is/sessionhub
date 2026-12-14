@@ -60,7 +60,7 @@ dev: node_modules/.modules.yaml ## Run the desktop app with hot reload.
 .PHONY: start
 start: node_modules/.modules.yaml build ## Build the desktop app and run it.
 	scripts/dev-sandbox.sh --check
-	$(DESKTOP) electron-vite preview
+	$(DESKTOP) electron-vite preview --skipBuild
 
 .PHONY: dev-sandbox
 dev-sandbox: ## Let the Electron of a checkout use its sandbox on Ubuntu 24.04 and later (asks for sudo).
