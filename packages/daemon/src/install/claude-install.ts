@@ -91,19 +91,43 @@ function readJson<T>(file: string, fallback: T): T {
 export function withHooks(settings: Settings, cli: CliCommand): Settings {
   const hooks: Record<string, HookMatcher[]> = { ...(settings.hooks ?? {}) };
   for (const event of HOOK_EVENTS) {
-    const kept = (hooks[event] ?? [])
-      .map((matcher) =>
-        Array.isArray(matcher.hooks)
-          ? { ...matcher, hooks: matcher.hooks.filter((hook) => !OURS.test(hook.command)) }
-          : matcher,
-      )
-      .filter((matcher) => !Array.isArray(matcher.hooks) || matcher.hooks.length > 0);
+    const kept = withoutOurs(hooks[event] ?? []);
     kept.push({
       hooks: [{ type: 'command', command: hookCommandLine(cli, event), timeout: 5 }],
     });
     hooks[event] = kept;
   }
   return { ...settings, hooks };
+}
+
+/** The matchers without sessionhub's hooks, and without a matcher that this leaves empty. */
+function withoutOurs(matchers: HookMatcher[]): HookMatcher[] {
+  return matchers
+    .map((matcher) =>
+      Array.isArray(matcher.hooks)
+        ? { ...matcher, hooks: matcher.hooks.filter((hook) => !OURS.test(hook.command)) }
+        : matcher,
+    )
+    .filter((matcher) => !Array.isArray(matcher.hooks) || matcher.hooks.length > 0);
+}
+
+/**
+ * Removes sessionhub's hooks from a Claude settings object, whatever CLI path they run.
+ * Hooks of other tools stay. An event, or the hooks object, that this leaves empty goes.
+ */
+export function withoutHooks(settings: Settings): Settings {
+  if (!settings.hooks || typeof settings.hooks !== 'object') return settings;
+  const hooks: Record<string, HookMatcher[]> = {};
+  for (const [event, matchers] of Object.entries(settings.hooks)) {
+    if (!Array.isArray(matchers)) {
+      hooks[event] = matchers;
+      continue;
+    }
+    const kept = withoutOurs(matchers);
+    if (kept.length > 0) hooks[event] = kept;
+  }
+  const { hooks: _removed, ...rest } = settings;
+  return Object.keys(hooks).length > 0 ? { ...rest, hooks } : rest;
 }
 
 interface McpServer {
@@ -194,9 +218,7 @@ export function skillFile(configDir: string): string {
  */
 export async function install(configDirInput: string, cli: CliCommand): Promise<InstallStatus> {
   const configDir = expandHome(configDirInput);
-  const linkedSettings = join(configDir, 'settings.json');
-  // Write through a symlink to the file it names, so that the link stays.
-  const settingsFile = existsSync(linkedSettings) ? realpathSync(linkedSettings) : linkedSettings;
+  const settingsFile = settingsFileOf(configDir);
   const settings = readSettings(settingsFile);
   mkdirSync(dirname(skillFile(configDir)), { recursive: true });
   writeFileSync(skillFile(configDir), SKILL_MARKDOWN);
@@ -207,13 +229,46 @@ export async function install(configDirInput: string, cli: CliCommand): Promise<
 }
 
 /**
+ * Removes the hooks, the sessionhub skill and the MCP server from one Claude
+ * configuration folder. Hooks of other tools stay. Throws an RpcError when
+ * `claude mcp remove` fails.
+ */
+export async function uninstall(configDirInput: string): Promise<void> {
+  const configDir = expandHome(configDirInput);
+  const settingsFile = settingsFileOf(configDir);
+  if (existsSync(settingsFile)) {
+    const settings = readSettings(settingsFile);
+    writeAtomically(settingsFile, JSON.stringify(withoutHooks(settings), null, 2) + '\n');
+  }
+  rmSync(dirname(skillFile(configDir)), { recursive: true, force: true });
+  if (!registeredServer(configDir)) return;
+  try {
+    await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], claudeEnv(configDir));
+  } catch (error) {
+    throw new RpcError(`claude mcp remove failed: ${(error as Error).message}`, 'install_failed');
+  }
+}
+
+/** settings.json of a folder. Through a symlink, the file it names, so that the link stays. */
+function settingsFileOf(configDir: string): string {
+  const linked = join(configDir, 'settings.json');
+  return existsSync(linked) ? realpathSync(linked) : linked;
+}
+
+/** The environment for a `claude` that works on the configuration folder `configDir`. */
+function claudeEnv(configDir: string): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (isDefaultDir(configDir)) delete env.CLAUDE_CONFIG_DIR;
+  else env.CLAUDE_CONFIG_DIR = configDir;
+  return env;
+}
+
+/**
  * Registers the MCP server with `claude mcp add`. When that fails, the registration
  * that was there before is put back, and the error is thrown.
  */
 async function registerMcpServer(configDir: string, cli: CliCommand): Promise<void> {
-  const env = { ...process.env };
-  if (isDefaultDir(configDir)) delete env.CLAUDE_CONFIG_DIR;
-  else env.CLAUDE_CONFIG_DIR = configDir;
+  const env = claudeEnv(configDir);
   const previous = registeredServer(configDir);
   // `claude mcp add` refuses a name that is registered already.
   await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], env).catch(() => {});

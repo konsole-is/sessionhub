@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
@@ -16,7 +17,9 @@ import {
   install,
   installStatus,
   skillFile,
+  uninstall,
   withHooks,
+  withoutHooks,
 } from './claude-install.ts';
 
 const cli = (command: string, ...args: string[]) => ({ command, args });
@@ -199,5 +202,52 @@ describe('install', () => {
     const status = await withFakeClaude(`echo "$*" >> ${calls}`, () => install(dir, bare));
     expect(status.mcp).toBe(true);
     expect(() => readFileSync(calls, 'utf8')).toThrow();
+  });
+});
+
+describe('withoutHooks', () => {
+  it('removes the sessionhub hooks of any CLI path and keeps the hooks of other tools', () => {
+    const other = { hooks: [{ type: 'command' as const, command: 'notify-send done' }] };
+    const installed = withHooks(
+      { model: 'opus', hooks: { Stop: [other] } },
+      cli('/opt/x/sessionhub'),
+    );
+    expect(withoutHooks(installed)).toEqual({ model: 'opus', hooks: { Stop: [other] } });
+    expect(withoutHooks(withHooks({ model: 'opus' }, bare))).toEqual({ model: 'opus' });
+  });
+});
+
+describe('uninstall', () => {
+  it('removes the hooks, the skill and the MCP server, and keeps the file mode', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'calls.log');
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    await withFakeClaude('exit 0', () => install(dir, bare));
+    chmodSync(join(dir, 'settings.json'), 0o664);
+    expect(existsSync(skillFile(dir))).toBe(true);
+
+    await withFakeClaude(`echo "$*" >> ${calls}`, () => uninstall(dir));
+    expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
+    expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
+    expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
+    expect(readFileSync(calls, 'utf8')).toBe('mcp remove --scope user sessionhub\n');
+  });
+
+  it('does not run claude when no MCP server is registered, and reports a failed remove', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'calls.log');
+    await withFakeClaude(`echo "$*" >> ${calls}`, () => uninstall(dir));
+    expect(existsSync(calls)).toBe(false);
+
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    await expect(withFakeClaude('exit 1', () => uninstall(dir))).rejects.toMatchObject({
+      code: 'install_failed',
+    });
   });
 });

@@ -72,6 +72,8 @@ sessionhub learns what a Claude session does from Claude Code hooks and from an 
 
 You can also run `sessionhub install --config-dir <folder>`. Without `--config-dir`, it installs into `$CLAUDE_CONFIG_DIR`, or into `~/.claude` when that variable is not set. If one folder needs its own `CLAUDE_CONFIG_DIR`, set it in the startup file of your interactive shell (such as `~/.bashrc`) or with direnv. The terminals of sessionhub use the value of the daemon wherever the shell sets none. The install keeps the hooks of other tools in `settings.json`, and you can run it again safely.
 
+To remove sessionhub from a configuration folder, run `sessionhub uninstall --config-dir <folder>`. It picks the folder in the same way as the install. It removes the sessionhub hooks from `settings.json`, the `sessionhub` skill and the MCP server registration. The hooks of other tools stay. It does not need a running daemon.
+
 After the install, Claude sessions that you start in another terminal also appear in sessionhub, marked "outside". sessionhub cannot type comments into such a session. To move it into sessionhub, exit Claude in the other terminal. Then open the session in sessionhub and click Take over on its Terminal tab: sessionhub resumes the session in its own terminal.
 
 ## Use it
@@ -148,6 +150,7 @@ The configuration file is `~/.config/sessionhub/config.json`. Every key is optio
 sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
 sessionhub status
 sessionhub install [--config-dir <folder>]
+sessionhub uninstall [--config-dir <folder>]
 sessionhub daemon start|stop|status|run
 ```
 

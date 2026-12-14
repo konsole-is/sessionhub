@@ -291,6 +291,35 @@ describe('sessionhub daemon', () => {
   });
 });
 
+describe('sessionhub uninstall', () => {
+  it('removes the hooks and the skill from a relative --config-dir, without a daemon', () => {
+    const env = isolatedEnv();
+    const dir = join(env.HOME!, 'claude-config');
+    mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
+    writeFileSync(join(dir, 'skills', 'sessionhub', 'SKILL.md'), 'skill');
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sessionhub hook claude Stop' }] }] },
+      }),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [bin, 'uninstall', '--config-dir', 'claude-config'],
+      {
+        env,
+        cwd: env.HOME,
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    );
+    expect(result).toMatchObject({ status: 0, stdout: `Removed sessionhub from ${dir}.\n` });
+    expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
+    expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
+    expect(existsSync(resolvePaths(env).socket)).toBe(false);
+  });
+});
+
 describe('sessionhub', () => {
   it('prints the usage for an unknown command and exits 2', () => {
     const result = spawnSync(process.execPath, [bin, 'frobnicate'], {

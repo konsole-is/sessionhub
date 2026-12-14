@@ -13,12 +13,21 @@ Usage:
   sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
   sessionhub status
   sessionhub install [--config-dir <folder>]
+  sessionhub uninstall [--config-dir <folder>]
   sessionhub daemon start|stop|status|run
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
 `;
 
 /** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
+/** The --config-dir of `args`, or $CLAUDE_CONFIG_DIR, or ~/.claude. */
+function configDirArg(args: string[]): string {
+  const { values } = parseArgs({ args, options: { 'config-dir': { type: 'string' } } });
+  // The daemon runs in another folder, so a relative path is resolved here.
+  const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
+  return given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+}
+
 async function withDaemon<T>(
   work: (client: RpcClient) => Promise<T>,
   timeoutMs = 30_000,
@@ -159,10 +168,7 @@ async function run(argv: string[]): Promise<number> {
       return 0;
     }
     case 'install': {
-      const { values } = parseArgs({ args: rest, options: { 'config-dir': { type: 'string' } } });
-      // The daemon runs in another folder, so a relative path is resolved here.
-      const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
-      const configDir = given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+      const configDir = configDirArg(rest);
       // The install runs up to three `claude mcp` commands, each with a 30 s limit.
       const status = await withDaemon(
         (client) => client.request('install.run', { configDir }),
@@ -172,6 +178,13 @@ async function run(argv: string[]): Promise<number> {
         `Installed into ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}.\n`,
       );
       return status.hooks && status.mcp ? 0 : 1;
+    }
+    case 'uninstall': {
+      const configDir = configDirArg(rest);
+      const { uninstall } = await import('@sessionhub/daemon/install');
+      await uninstall(configDir);
+      process.stdout.write(`Removed sessionhub from ${configDir}.\n`);
+      return 0;
     }
     case undefined:
     case 'help':
