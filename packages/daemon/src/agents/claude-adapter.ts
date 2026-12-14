@@ -25,6 +25,7 @@ const payloadSchema = z
     tool_response: z.unknown().optional(),
     source: z.string().optional(),
     reason: z.string().optional(),
+    tool_use_id: z.string().optional(),
   })
   .passthrough();
 
@@ -34,8 +35,10 @@ export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
-  /** SessionService.agentRunning. */
-  agentRunning: (sessionId: string) => boolean;
+  /** SessionService.agentProcessRunning. */
+  agentProcessRunning: (sessionId: string) => boolean;
+  /** SessionService.inAgentForeground. */
+  inAgentForeground: (sessionId: string, ancestors: number[]) => boolean | null;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
@@ -159,7 +162,11 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
-  private readonly agentRunning: (sessionId: string) => boolean;
+  private readonly agentProcessRunning: (sessionId: string) => boolean;
+  private readonly inAgentForeground: (sessionId: string, ancestors: number[]) => boolean | null;
+  private readonly newestHookAt = new Map<string, number>();
+  private stale = false;
+  private readonly pendingTools = new Map<string, string>();
   /**
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
@@ -170,7 +177,8 @@ export class ClaudeAdapter {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
-    this.agentRunning = options.agentRunning;
+    this.agentProcessRunning = options.agentProcessRunning;
+    this.inAgentForeground = options.inAgentForeground;
   }
 
   /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
@@ -182,7 +190,10 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return;
-    if (!session.outside && !this.fromRecordedAgent(session, event.event, payload)) return;
+    if (!session.outside && !this.fromRecordedAgent(session, event, payload)) return;
+    // The spool can hold events older than ones that came over the socket.
+    this.stale = event.at < (this.newestHookAt.get(session.id) ?? -Infinity);
+    if (!this.stale) this.newestHookAt.set(session.id, event.at);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (payload.session_id) patch.agentSessionId = payload.session_id;
     if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
@@ -213,11 +224,16 @@ export class ClaudeAdapter {
       case 'PreToolUse':
         this.setState(session, 'working');
         break;
-      case 'PostToolUse':
-        this.setState(session, 'working');
+      case 'PostToolUse': {
+        const pending = this.pendingTools.get(session.id);
+        if (session.attentionKind !== 'permission' || !pending || payload.tool_use_id === pending)
+          this.setState(session, 'working');
         this.collectArtifacts(session, payload);
         break;
+      }
       case 'PermissionRequest':
+        if (payload.tool_use_id) this.pendingTools.set(session.id, payload.tool_use_id);
+        else this.pendingTools.delete(session.id);
         this.needsYou(
           session,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
@@ -250,7 +266,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'SessionEnd':
-        if (session.state === 'archived' || payload.reason === 'clear') break;
+        if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: event.at,
@@ -268,12 +284,18 @@ export class ClaudeAdapter {
    * a `claude -p` that the agent runs, once the session has started and has an agent
    * session id.
    */
-  private fromRecordedAgent(session: SessionRecord, event: string, payload: Payload): boolean {
+  private fromRecordedAgent(
+    session: SessionRecord,
+    event: HookEventParams,
+    payload: Payload,
+  ): boolean {
     if (!session.agentSessionId || !payload.session_id || session.state === 'starting') return true;
     if (payload.session_id === session.agentSessionId) return true;
-    return (
-      event === 'SessionStart' && ['clear', 'resume', 'compact'].includes(payload.source ?? '')
-    );
+    if (event.event !== 'SessionStart') return false;
+    // Only the agent terminal names the session.
+    if (session.state === 'ended') return true;
+    if (!['clear', 'resume'].includes(payload.source ?? '')) return false;
+    return this.inAgentForeground(session.id, event.ancestors) !== false;
   }
 
   private resolveSession(event: HookEventParams, payload: Payload): SessionRecord | null {
@@ -322,8 +344,8 @@ export class ClaudeAdapter {
    * setState and needsYou change a hosted session only while its agent runs.
    */
   private live(session: SessionRecord): boolean {
-    if (session.state === 'archived') return false;
-    return session.outside || this.agentRunning(session.id);
+    if (session.state === 'archived' || this.stale) return false;
+    return session.outside || this.agentProcessRunning(session.id);
   }
 
   private setState(session: SessionRecord, state: SessionRecord['state']): void {

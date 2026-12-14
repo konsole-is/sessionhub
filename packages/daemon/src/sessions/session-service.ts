@@ -12,6 +12,7 @@ import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import { changesChanged, type Notifier } from '../notifier.ts';
+import { processGroupOf } from '../pty/process-group.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -82,11 +83,6 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
-  /**
-   * The foreground process name of each agent terminal before the agent started. It can
-   * differ from the shell's file name: macOS's /bin/sh runs bash.
-   */
-  private readonly shellNames = new Map<string, string>();
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -115,7 +111,10 @@ export class SessionService {
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
     if (params.prompt !== undefined)
-      rejectUnsafePrompt(params.prompt, /(^|\s)--\s/.test(agentConfig.prompt ?? ''));
+      rejectUnsafePrompt(
+        params.prompt,
+        /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
+      );
     if (params.parentId) this.checkParent(params.parentId);
     const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const now = Date.now();
@@ -251,7 +250,7 @@ export class SessionService {
         : (agentConfig?.command ?? session.agent);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
-    if (!agentTerminal || !this.agentRunning(sessionId)) {
+    if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
       if (agentTerminal) {
         // The shell of an agent that exited stays open.
         this.host.kill(agentTerminal.id);
@@ -339,19 +338,44 @@ export class SessionService {
   }
 
   /**
-   * True when the agent runs: its terminal is alive, the session has not ended, and the
-   * terminal's foreground process is not the bare shell.
+   * True when the session is known and not ended or archived, and the shell of its agent
+   * terminal runs a job in the foreground, so that typed text reaches that job. When the
+   * process groups cannot be read, a job whose program has the shell's name counts as none.
    */
   agentRunning(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     if (!session || session.state === 'ended' || session.state === 'archived') return false;
+    return this.agentProcessRunning(sessionId);
+  }
+
+  /**
+   * True when the shell of the agent terminal runs a job in the foreground, whatever the
+   * state of the session. When the process groups cannot be read, a job whose program has
+   * the shell's name counts as none.
+   */
+  agentProcessRunning(sessionId: string): boolean {
     const terminal = this.agentTerminal(sessionId);
-    const foreground = terminal ? this.host.foreground(terminal.id) : null;
-    if (foreground === null) return false;
-    const name = programName(foreground);
+    if (!terminal || !this.host.isAlive(terminal.id)) return false;
+    const job = this.host.runsJob(terminal.id);
+    if (job !== null) return job;
+    // On macOS /bin/sh runs bash, so there the bare shell of /bin/sh counts as a job.
+    const foreground = this.host.foreground(terminal.id);
     return (
-      name !== programName(this.shellCommand().shell) && name !== this.shellNames.get(terminal!.id)
+      foreground !== null && programName(foreground) !== programName(this.shellCommand().shell)
     );
+  }
+
+  /**
+   * True when the parent or grandparent of the hook process is in the foreground process
+   * group of the agent terminal. `ancestors` must list process ids nearest first, starting
+   * at the parent of the hook process. Null when the session has no running agent terminal
+   * or its foreground process group cannot be read.
+   */
+  inAgentForeground(sessionId: string, ancestors: number[]): boolean | null {
+    const terminal = this.agentTerminal(sessionId);
+    const group = terminal ? this.host.foregroundGroup(terminal.id) : null;
+    if (group === null) return null;
+    return ancestors.slice(0, 2).some((pid) => processGroupOf(pid) === group);
   }
 
   /** Types a message into the agent's input box. Returns false when the agent does not run. */
@@ -503,8 +527,6 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
-    const bare = this.host.foreground(record.id);
-    if (bare) this.shellNames.set(record.id, programName(bare));
     this.host.write(record.id, command + '\r');
     this.notifier.changed('terminals', session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
@@ -523,7 +545,6 @@ export class SessionService {
   }
 
   private onTerminalExit(terminalId: string): void {
-    this.shellNames.delete(terminalId);
     let terminal: TerminalRecord;
     try {
       terminal = this.findTerminal(terminalId);

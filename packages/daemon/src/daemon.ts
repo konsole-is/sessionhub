@@ -110,7 +110,8 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
-      agentRunning: (id) => this.sessions.agentRunning(id),
+      agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
+      inAgentForeground: (id, ancestors) => this.sessions.inAgentForeground(id, ancestors),
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());

@@ -740,6 +740,47 @@ describe('daemon over its socket', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it('counts an agent that a wrapper script starts as running, and the bare shell not', async () => {
+    const wrapper = join(home, 'agent-wrapper.sh');
+    // No exec: the script stays in the foreground, and the agent runs below it.
+    writeFileSync(wrapper, `export WIDGETS=1\n${process.execPath} ${fakeAgent} "$@"\n`);
+    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    const { session, terminal } = await startSession();
+    expect(daemon.sessions.agentRunning(session.id)).toBe(true);
+    await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });
+    await waitFor(() => !daemon.sessions.agentRunning(session.id));
+  });
+
+  it('tells whether a hook comes from the foreground job of the agent terminal', async () => {
+    const { session, terminal } = await startSession();
+    const agentPid = daemon.host.foregroundGroup(terminal.id)!;
+    expect(daemon.sessions.inAgentForeground(session.id, [agentPid, 1])).toBe(true);
+    // The test runner stands for a Claude that the agent started in a group of its own:
+    // the agent is then a farther ancestor of the hook.
+    expect(
+      daemon.sessions.inAgentForeground(session.id, [process.pid, process.ppid, agentPid]),
+    ).toBe(false);
+  });
+
+  it('brings an ended session back, and keeps its agent on a reopen, when Claude runs again', async () => {
+    const { session, terminal } = await startSession();
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'claude-1' }, env));
+    await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-1' }, env));
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    await client.request('sessions.reopen', { sessionId: session.id });
+    expect(daemon.sessions.agentTerminal(session.id)!.id).toBe(terminal.id);
+    expect(daemon.host.isAlive(terminal.id)).toBe(true);
+    await client.request(
+      'hooks.event',
+      hookEvent('SessionStart', { session_id: 'claude-2', source: 'startup' }, env),
+    );
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'idle',
+      agentSessionId: 'claude-2',
+    });
+  });
+
   it('starts a new agent when a reopen finds only the shell of an agent that exited', async () => {
     const { session, terminal } = await startSession();
     await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });
@@ -792,6 +833,21 @@ describe('daemon over its socket', () => {
     await expect(
       client.request('sessions.create', { cwd: repo, prompt: 'logout' }),
     ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('refuses an option as the prompt when `--` is not right before it in the template', async () => {
+    for (const prompt of ['-- --model x {prompt}', '{prompt} --', '-- "x" {prompt}']) {
+      await setConfig({ agents: { fake: { command: 'agent', resume: null, prompt } } });
+      await expect(
+        client.request('sessions.create', { cwd: repo, prompt: '--version' }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
+    await setConfig({
+      agents: { fake: { command: 'agent', resume: null, prompt: "-- '{prompt}'" } },
+    });
+    await expect(
+      client.request('sessions.create', { cwd: repo, prompt: '--version' }),
+    ).resolves.toHaveProperty('id');
   });
 
   it('applies a spooled end of a session before it marks live sessions for a reopen', async () => {

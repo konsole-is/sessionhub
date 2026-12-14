@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import * as pty from 'node-pty';
+import { foregroundGroupOf } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
@@ -25,13 +26,17 @@ export interface TerminalHostEvents {
   exit: [id: string, code: number | null];
 }
 
+const JOB_CACHE_MS = 500;
+
 /** Runs the pseudo-terminals of all sessions and keeps their recent output. */
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
+  private readonly jobs = new Map<string, { at: number; value: boolean | null }>();
   private checkedHelper = false;
 
   /** Kills a process that still runs with the same id, and keeps only the new one. */
   spawn(options: SpawnOptions): void {
+    this.jobs.delete(options.id);
     const previous = this.running.get(options.id);
     if (previous) {
       this.running.delete(options.id);
@@ -99,6 +104,32 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   /** The name of the foreground process of the terminal, or null when it is not running. */
   foreground(id: string): string | null {
     return this.running.get(id)?.process.process ?? null;
+  }
+
+  /**
+   * True when the shell of the terminal runs a job in the foreground, such as an agent
+   * or a script that starts one. Off Linux the answer can be up to 500 ms old. Null when
+   * the terminal is not running or its process groups cannot be read.
+   */
+  runsJob(id: string): boolean | null {
+    const pid = this.pid(id);
+    if (pid === null) return null;
+    const cached = this.jobs.get(id);
+    if (cached && Date.now() - cached.at < JOB_CACHE_MS) return cached.value;
+    const group = foregroundGroupOf(pid);
+    const value = group === null ? null : group !== pid;
+    // ps runs for each read off Linux, and a hook or a view can ask often.
+    if (process.platform !== 'linux') this.jobs.set(id, { at: Date.now(), value });
+    return value;
+  }
+
+  /**
+   * The foreground process group of the terminal, or null when the terminal is not running
+   * or the group cannot be read.
+   */
+  foregroundGroup(id: string): number | null {
+    const pid = this.pid(id);
+    return pid === null ? null : foregroundGroupOf(pid);
   }
 
   pid(id: string): number | null {

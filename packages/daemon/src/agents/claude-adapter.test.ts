@@ -15,12 +15,13 @@ import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 
 function setup() {
   const store = memoryStore();
-  const agent = { running: true };
+  const agent = { running: true, foreground: null as boolean | null };
   const adapter = new ClaudeAdapter({
     store,
     notifier: quietNotifier(),
     savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-    agentRunning: () => agent.running,
+    agentProcessRunning: () => agent.running,
+    inAgentForeground: () => agent.foreground,
   });
   return { store, adapter, agent };
 }
@@ -121,7 +122,8 @@ describe('ClaudeAdapter', () => {
       store,
       notifier,
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-      agentRunning: () => true,
+      agentProcessRunning: () => true,
+      inAgentForeground: () => null,
     });
     store.insertSession(sessionRecord({ id: 'parent' }));
     store.insertSession(sessionRecord({ id: 'child', parentId: 'parent' }));
@@ -129,13 +131,49 @@ describe('ClaudeAdapter', () => {
     expect(changed).toHaveBeenCalledWith('overview', 'parent');
   });
 
+  it('takes a new Claude session id only from the agent itself', () => {
+    const { store, adapter, agent } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('SessionStart', { session_id: 'child', source: 'compact' }, env));
+    agent.foreground = false;
+    adapter.handle(hook('SessionStart', { session_id: 'child', source: 'resume' }, env));
+    expect(store.getSession('hosted')!.agentSessionId).toBe('claude-1');
+    agent.foreground = true;
+    adapter.handle(hook('SessionStart', { session_id: 'claude-2', source: 'resume' }, env));
+    expect(store.getSession('hosted')!.agentSessionId).toBe('claude-2');
+  });
+
+  it('brings an ended session back when Claude starts again in its terminal', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('SessionEnd', { reason: 'prompt_input_exit' }, env));
+    expect(store.getSession('hosted')!.state).toBe('ended');
+    adapter.handle(hook('SessionStart', { session_id: 'claude-2', source: 'startup' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', agentSessionId: 'claude-2' });
+  });
+
+  it('changes no state for an event older than one that it applied', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 2000 }));
+    adapter.handle(hook('PreToolUse', {}, { ...env, at: 1000 }));
+    adapter.handle(hook('SessionEnd', {}, { ...env, at: 1500 }));
+    expect(store.getSession('hosted')!.state).toBe('idle');
+  });
+
   it('marks a permission prompt as such and clears the mark with the attention', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
-    adapter.handle(hook('PermissionRequest', { tool_name: 'Bash' }, env));
+    adapter.handle(hook('PermissionRequest', { tool_name: 'Bash', tool_use_id: 't1' }, env));
     expect(store.getSession('hosted')).toMatchObject({ attentionKind: 'permission' });
-    adapter.handle(hook('PostToolUse', {}, env));
+    // Another call ends while the prompt still waits.
+    adapter.handle(hook('PostToolUse', { tool_use_id: 't0' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ attentionKind: 'permission' });
+    adapter.handle(hook('PostToolUse', { tool_use_id: 't1' }, env));
     expect(store.getSession('hosted')).toMatchObject({
       state: 'working',
       attention: null,
@@ -552,7 +590,8 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-      agentRunning: () => true,
+      agentProcessRunning: () => true,
+      inAgentForeground: () => null,
     });
     write([
       { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
@@ -577,7 +616,8 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier,
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-      agentRunning: () => true,
+      agentProcessRunning: () => true,
+      inAgentForeground: () => null,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
@@ -618,7 +658,8 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-      agentRunning: () => true,
+      agentProcessRunning: () => true,
+      inAgentForeground: () => null,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
@@ -635,7 +676,8 @@ describe('collectTranscriptReplies', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
-      agentRunning: () => true,
+      agentProcessRunning: () => true,
+      inAgentForeground: () => null,
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
