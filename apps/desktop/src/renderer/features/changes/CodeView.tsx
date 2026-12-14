@@ -4,6 +4,7 @@ import type { DiffLineKind, LineNote, Thread } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 import type { Row } from './rows.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
+import { noThreads } from './threads.ts';
 import styles from './Changes.module.css';
 
 export interface LineRange {
@@ -27,7 +28,6 @@ interface CodeViewProps {
   focusedThread: number | null;
 }
 
-const noThreads: Thread[] = [];
 const noNotes: LineNote[] = [];
 
 function Code({ text, tokens }: { text: string; tokens: ThemedToken[] | undefined }) {

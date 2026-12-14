@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useSessions } from '../../api/queries.ts';
-import { StateDot, statusText } from '../../components/StateDot.tsx';
+import { StateDot } from '../../components/StateDot.tsx';
+import { statusText } from '../../components/sessionState.ts';
 import { groupSessions } from '../sidebar/grouping.ts';
 import styles from './Panel.module.css';
 

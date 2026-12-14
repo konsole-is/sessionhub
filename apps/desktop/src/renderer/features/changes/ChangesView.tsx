@@ -12,10 +12,8 @@ import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
+import { fileKey, noThreads } from './threads.ts';
 import styles from './Changes.module.css';
-
-const noThreads: Thread[] = [];
-const fileKey = (root: string, path: string) => `${root}\0${path}`;
 
 interface Located {
   workspace: Workspace;

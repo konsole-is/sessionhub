@@ -4,6 +4,7 @@ import { Badge } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
 import { DiffStat } from './DiffStat.tsx';
+import { fileKey } from './threads.ts';
 import styles from './Changes.module.css';
 
 export interface FileRef {
@@ -17,8 +18,6 @@ interface FileNavProps {
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
 }
-
-const fileKey = (root: string, path: string) => `${root}\0${path}`;
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { statusText } from './StateDot.tsx';
+import { statusText } from './sessionState.ts';
 
 describe('statusText', () => {
   it('shows what a session waits for when it needs the owner', () => {

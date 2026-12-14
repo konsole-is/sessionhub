@@ -1,5 +1,5 @@
 import type { Session } from '@sessionhub/protocol';
-import { isLive } from '../../components/StateDot.tsx';
+import { isLive } from '../../components/sessionState.ts';
 
 export interface SessionGroup {
   session: Session;
