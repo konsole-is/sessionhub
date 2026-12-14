@@ -55,6 +55,9 @@ describe('openAction', () => {
       'app.flatpakref',
       'app.deb',
       'tool.py',
+      'page.html',
+      'page.htm',
+      'image.svg',
       'README',
     ])
       expect(openAction(file(name))).toBe('reveal');

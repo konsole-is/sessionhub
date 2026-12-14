@@ -4,7 +4,7 @@ import { basename, extname } from 'node:path';
 /**
  * Extensions of plain documents, images, media and data files. The default app of each
  * shows the file and runs nothing. Source code is left out: macOS can open a `.py` or
- * `.sh` file in an app that runs it.
+ * `.sh` file in an app that runs it. So are HTML and SVG, whose scripts a browser runs.
  */
 const PLAIN_FILES = new Set([
   // Text and data
@@ -23,8 +23,6 @@ const PLAIN_FILES = new Set([
   '.diff',
   '.patch',
   '.lcov',
-  '.html',
-  '.htm',
   // Documents
   '.pdf',
   '.rtf',
@@ -41,7 +39,6 @@ const PLAIN_FILES = new Set([
   '.jpeg',
   '.gif',
   '.webp',
-  '.svg',
   '.bmp',
   '.tif',
   '.tiff',
