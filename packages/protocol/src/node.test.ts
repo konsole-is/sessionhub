@@ -65,6 +65,32 @@ describe('daemonEnv', () => {
   });
 });
 
+describe('daemonEnv and the launch of a source run', () => {
+  it('drops the variables that pnpm, electron-vite and Electron set for the app', () => {
+    const env = daemonEnv({
+      PATH: '/usr/bin',
+      NODE_ENV: 'production',
+      NODE_ENV_ELECTRON_VITE: 'production',
+      ELECTRON_CLI_ARGS: '[]',
+      ELECTRON_EXEC_PATH: '/home/test/widgets-api/node_modules/electron/dist/electron',
+      ELECTRON_MAJOR_VER: '45',
+      CHROME_DESKTOP: 'sessionhub-app.desktop',
+      INIT_CWD: '/home/test/widgets-api',
+      PNPM_PACKAGE_NAME: '@sessionhub/desktop',
+      npm_command: 'exec',
+      npm_config_user_agent: 'pnpm/12.16.1',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin' });
+  });
+
+  it('keeps a NODE_ENV that the owner set, when electron-vite did not start the app', () => {
+    expect(daemonEnv({ PATH: '/usr/bin', NODE_ENV: 'development' })).toEqual({
+      PATH: '/usr/bin',
+      NODE_ENV: 'development',
+    });
+  });
+});
+
 describe('cliCommandFromEnv', () => {
   it('reads the command and its arguments from SESSIONHUB_CLI_COMMAND', () => {
     const command = { command: '/usr/bin/node', args: ['/opt/my apps/sessionhub.js'] };

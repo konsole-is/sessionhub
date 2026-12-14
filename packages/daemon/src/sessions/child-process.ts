@@ -1,20 +1,18 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { RpcError } from '@sessionhub/protocol';
-import { SESSION_VARIABLES } from '@sessionhub/protocol/node';
-
-const INHERITED_ONLY = new Set(SESSION_VARIABLES);
+import { inheritedOnly } from '@sessionhub/protocol/node';
 
 /**
  * Copies an environment for a program that the daemon starts, without the variables
- * that a parent Claude Code session or Electron left in the daemon's own environment
- * (SESSION_VARIABLES).
+ * that a parent Claude Code session or the launch of the app left in the daemon's own
+ * environment (inheritedOnly).
  * The owner's own settings, such as CLAUDE_CONFIG_DIR or CLAUDE_CODE_USE_BEDROCK, stay.
  */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && !INHERITED_ONLY.has(key)) result[key] = value;
+    if (value !== undefined && !inheritedOnly(key, env)) result[key] = value;
   }
   return result;
 }
