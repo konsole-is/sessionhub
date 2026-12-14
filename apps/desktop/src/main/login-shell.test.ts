@@ -24,6 +24,17 @@ describe('loginShellPath', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  it('resolves as soon as the shell prints the PATH, when the shell stays open', async () => {
+    const shell = fakeShell(
+      `PATH=/opt/tools/bin; eval "$2"; trap '' TERM; while :; do sleep 1; done`,
+    );
+    const started = Date.now();
+    await expect(loginShellPath(shell, 1500)).resolves.toBe('/opt/tools/bin');
+    expect(Date.now() - started).toBeLessThan(1000);
+    // Lets the timer kill the shell before the test ends.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  });
+
   it('resolves to null when the shell cannot run', async () => {
     await expect(loginShellPath('/nonexistent/shell')).resolves.toBeNull();
   });

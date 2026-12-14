@@ -1,7 +1,8 @@
 name: Package
 
-# Packages the app for Linux and runs the smoke test when a change can break the
-# package: its build files, the launcher, the bundled CLI or how the CLI starts the daemon.
+# Packages the app for Linux and runs the smoke test when a pull request changes what
+# the package holds: its build files, the launcher, the bundled CLI, the daemon start,
+# the PTY code or the protocol.
 on:
   pull_request:
     paths:
@@ -13,23 +14,11 @@ on:
       - apps/desktop/src/cli/**
       - packages/cli/**
       - packages/daemon/src/main.ts
-      - packages/protocol/src/node.ts
+      - packages/daemon/src/pty/**
+      - packages/protocol/**
       - pnpm-lock.yaml
       - scripts/smoke-test-package.sh
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/package.yml
-      - apps/desktop/build/**
-      - apps/desktop/electron-builder.yml
-      - apps/desktop/electron.vite.config.ts
-      - apps/desktop/package.json
-      - apps/desktop/src/cli/**
-      - packages/cli/**
-      - packages/daemon/src/main.ts
-      - packages/protocol/src/node.ts
-      - pnpm-lock.yaml
-      - scripts/smoke-test-package.sh
+  workflow_dispatch:
 
 permissions:
   contents: read

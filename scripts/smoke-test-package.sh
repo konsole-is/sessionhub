@@ -2,8 +2,9 @@
 # Smoke test of a packaged app: runs its bundled CLI with the Node.js inside Electron,
 # starts the daemon, opens a session in a real terminal, and stops the daemon.
 # Usage: scripts/smoke-test-package.sh <path of the launcher in the package>
+# HOOK_LIMIT_MS (default 1500) is the most time that one hook can take.
 set -eu
-launcher=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+launcher=$(CDPATH='' cd "$(dirname "$1")" && pwd)/$(basename "$1")
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 # The work folder name holds a space, so that each path below it does.
@@ -33,6 +34,8 @@ milliseconds() {
 cd "$work"
 "$launcher" daemon start || fail "the daemon did not start"
 "$work/bin/sessionhub" daemon status || fail "the launcher does not run through a symlink"
+(cd "$(dirname "$(dirname "$launcher")")" && CDPATH=/ bin/sessionhub daemon status) ||
+  fail "the launcher does not run by a relative path with CDPATH set"
 "$launcher" open "$work/repo" || fail "no session opened"
 "$launcher" status | grep -q repo || fail "the session is not listed"
 tries=0
@@ -45,7 +48,7 @@ done
 start=$(milliseconds)
 echo '{}' | "$launcher" hook claude Stop || fail "the hook failed"
 elapsed=$(($(milliseconds) - start))
-[ "$elapsed" -lt 1500 ] || fail "the hook took $elapsed ms"
+[ "$elapsed" -lt "${HOOK_LIMIT_MS:-1500}" ] || fail "the hook took $elapsed ms"
 
 "$launcher" daemon stop || fail "the daemon did not stop"
 if "$launcher" daemon status >/dev/null; then fail "the daemon still answers after stop"; fi

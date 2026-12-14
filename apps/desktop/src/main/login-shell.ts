@@ -15,11 +15,11 @@ export function loginShellPath(
   return new Promise((resolve) => {
     let output = '';
     let settled = false;
+    const path = () => new RegExp(`${MARK}(.*)${MARK}`).exec(output)?.[1] || null;
     const finish = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      resolve(new RegExp(`${MARK}(.*)${MARK}`).exec(output)?.[1] || null);
+      resolve(path());
     };
     // Its own process group, so that the kill also reaches what the shell's startup
     // files start. An interactive shell ignores SIGTERM, so the kill is SIGKILL.
@@ -36,8 +36,16 @@ export function loginShellPath(
       finish();
     }, timeoutMs);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => (output += chunk));
+    // A shell whose startup files leave a program running can stay open after it printed
+    // the PATH; the timer still kills it then.
+    child.stdout.on('data', (chunk: string) => {
+      output += chunk;
+      if (path() !== null) finish();
+    });
     child.on('error', finish);
-    child.on('close', finish);
+    child.on('close', () => {
+      clearTimeout(timer);
+      finish();
+    });
   });
 }

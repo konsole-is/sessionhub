@@ -39,12 +39,15 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           test "v$(node -p "require('./apps/desktop/package.json').version")" = "$GITHUB_REF_NAME"
-          grep -q "^export const VERSION = '${GITHUB_REF_NAME#v}';$" packages/protocol/src/version.ts
+          grep -qxF "export const VERSION = '${GITHUB_REF_NAME#v}';" packages/protocol/src/version.ts
       - run: make deps
       - run: make dist
       - run: scripts/smoke-test-package.sh "${{ matrix.launcher }}"
       - name: Smoke-test the x64 app under Rosetta 2
         if: matrix.x64_launcher
+        # Rosetta translates the app on its first runs, so a hook takes longer.
+        env:
+          HOOK_LIMIT_MS: 3000
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           scripts/smoke-test-package.sh "${{ matrix.x64_launcher }}"

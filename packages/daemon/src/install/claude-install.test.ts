@@ -1,4 +1,12 @@
-import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -136,6 +144,14 @@ describe('install', () => {
       code: 'invalid_settings',
     });
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(invalid);
+  });
+
+  it('keeps the permissions of settings.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    writeFileSync(join(dir, 'settings.json'), '{}');
+    chmodSync(join(dir, 'settings.json'), 0o600);
+    await withFakeClaude('exit 0', () => install(dir, bare));
+    expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o600);
   });
 
   it('writes the file that a symlinked settings.json names, and keeps the link', async () => {

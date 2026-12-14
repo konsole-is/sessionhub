@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -13,23 +13,56 @@ function file(name: string, mode = 0o644): string {
   return path;
 }
 
+function folder(name: string): string {
+  const path = join(dir, name);
+  mkdirSync(path);
+  return path;
+}
+
 describe('openAction', () => {
-  it('opens a document and a folder', () => {
-    expect(openAction(file('report.md'))).toBe('open');
-    expect(openAction(dir)).toBe('open');
+  it('opens plain documents, images and data files, and a plain folder', () => {
+    for (const name of ['report.md', 'Notes.PDF', 'chart.png', 'data.json', 'clip.mp4'])
+      expect(openAction(file(name))).toBe('open');
+    expect(openAction(folder('results'))).toBe('open');
   });
 
-  it('reveals a file with an execute bit instead of running it', () => {
+  it('reveals a file with an execute bit, even with a plain extension', () => {
     expect(openAction(file('build', 0o755))).toBe('reveal');
+    expect(openAction(file('notes.txt', 0o755))).toBe('reveal');
   });
 
-  it('reveals launchers and app bundles, whatever their mode', () => {
-    expect(openAction(file('start.desktop'))).toBe('reveal');
-    expect(openAction(file('run.COMMAND'))).toBe('reveal');
-    expect(openAction(file('setup.sh'))).toBe('reveal');
-    const bundle = join(dir, 'Widgets.app');
-    mkdirSync(bundle);
-    expect(openAction(bundle)).toBe('reveal');
+  it('reveals each file type that it does not know as plain', () => {
+    for (const name of [
+      'start.desktop',
+      'run.command',
+      'setup.sh',
+      'link.fileloc',
+      'page.webloc',
+      'site.inetloc',
+      'setup.exe',
+      'setup.msi',
+      'run.bat',
+      'app.lnk',
+      'app.flatpakref',
+      'app.deb',
+      'tool.py',
+      'README',
+    ])
+      expect(openAction(file(name))).toBe('reveal');
+  });
+
+  it('reveals a folder with an extension, such as an app bundle', () => {
+    expect(openAction(folder('Widgets.app'))).toBe('reveal');
+    expect(openAction(folder('Widgets.prefPane'))).toBe('reveal');
+  });
+
+  it('judges a symlink by the path that it names', () => {
+    const link = join(dir, 'calc-link');
+    symlinkSync(folder('Calc.app'), link);
+    expect(openAction(link)).toBe('reveal');
+    const docLink = join(dir, 'doc-link.app');
+    symlinkSync(file('plain.md'), docLink);
+    expect(openAction(docLink)).toBe('open');
   });
 
   it('reports a path that does not exist', () => {

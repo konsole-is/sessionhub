@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -168,11 +171,22 @@ function readSettings(file: string): Settings {
   return value as Settings;
 }
 
-/** Replaces `file` in one step: a reader sees the old content or the new, never a part. */
+/**
+ * Replaces `file` in one step: a reader sees the old content or the new, never a part.
+ * The file keeps its permissions.
+ */
 function writeAtomically(file: string, content: string): void {
   const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`);
-  writeFileSync(temp, content);
-  renameSync(temp, file);
+  const mode = existsSync(file) ? statSync(file).mode & 0o7777 : 0o600;
+  try {
+    writeFileSync(temp, content, { mode });
+    // The umask can take bits away from the mode that writeFileSync sets.
+    chmodSync(temp, mode);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 /** The file of the sessionhub skill in a Claude configuration folder. */

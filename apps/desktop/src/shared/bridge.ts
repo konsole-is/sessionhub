@@ -31,7 +31,7 @@ export interface Bridge {
     hasOnlyImage(): Promise<boolean>;
   };
   openUrl(url: string): Promise<void>;
-  /** Opens a file or folder with its default app. A file that would run is shown in its folder instead. */
+  /** Opens a plain document, data file or folder with its default app. Any other path is shown in its folder. */
   openPath(path: string): Promise<void>;
   openPanel(): Promise<void>;
   /** Brings the main window forward and shows a session in it. */
