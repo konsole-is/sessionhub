@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import type {
@@ -8,7 +8,10 @@ import type {
   ParamsOf,
   ResultOf,
 } from '@sessionhub/protocol';
-import { encodeFrame, FrameDecoder, isRequest, RpcError } from '@sessionhub/protocol';
+import { encodeFrame, FrameDecoder, RpcError } from '@sessionhub/protocol';
+import { makePrivateDir } from '../private-dir.ts';
+
+export const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
 
 export interface Connection {
   readonly id: number;
@@ -48,15 +51,30 @@ export class SocketServer {
     this.server = createServer((socket) => this.accept(socket));
   }
 
+  /** Rejects when another daemon answers on the socket. */
   async listen(path: string): Promise<void> {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    if (await isSocketAlive(path)) throw new Error(`another daemon already listens on ${path}`);
-    rmSync(path, { force: true });
-    await new Promise<void>((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(path, () => resolve());
-    });
+    makePrivateDir(dirname(path));
+    try {
+      await this.bind(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+      if (await isSocketAlive(path))
+        throw new Error(`another daemon already listens on ${path}`, { cause: error });
+      // A daemon that crashed left the socket file behind.
+      rmSync(path, { force: true });
+      await this.bind(path);
+    }
     chmodSync(path, 0o600);
+  }
+
+  private bind(path: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(path, () => {
+        this.server.off('error', reject);
+        resolve();
+      });
+    });
   }
 
   broadcast<N extends NotificationName>(name: N, params: Notifications[N]): void {
@@ -82,26 +100,36 @@ export class SocketServer {
   private accept(socket: Socket): void {
     socket.setEncoding('utf8');
     const decoder = new FrameDecoder();
+    // Notification bytes that the socket has not yet handed to the system. Replies do
+    // not count, so a large reply never closes the connection.
+    let pendingNotifications = 0;
     const connection = {
       id: this.nextId++,
       socket,
       attached: new Set<string>(),
       notify: <N extends NotificationName>(name: N, params: Notifications[N]) => {
-        if (!socket.destroyed) socket.write(encodeFrame({ method: name, params }));
+        if (socket.destroyed) return;
+        // A client that falls this far behind would make the daemon hold its output
+        // without limit. The app connects again and attaches for the buffer.
+        if (pendingNotifications >= MAX_PENDING_OUTPUT) return void socket.destroy();
+        const frame = encodeFrame({ method: name, params });
+        const bytes = Buffer.byteLength(frame);
+        pendingNotifications += bytes;
+        socket.write(frame, () => (pendingNotifications -= bytes));
       },
     };
     this.connections.add(connection);
     socket.on('data', (chunk: string) => {
-      let frames;
       try {
-        frames = decoder.push(chunk);
+        for (const frame of decoder.push(chunk) as unknown[]) {
+          if (typeof frame !== 'object' || frame === null || Array.isArray(frame))
+            throw new Error('not a frame');
+          const { id, method, params } = frame as Record<string, unknown>;
+          if (typeof id === 'number' && typeof method === 'string')
+            void this.dispatch(connection, socket, id, method, params);
+        }
       } catch {
         socket.destroy();
-        return;
-      }
-      for (const frame of frames) {
-        if (isRequest(frame))
-          void this.dispatch(connection, socket, frame.id, frame.method, frame.params);
       }
     });
     socket.on('close', () => this.connections.delete(connection));
@@ -115,7 +143,9 @@ export class SocketServer {
     method: string,
     params: unknown,
   ): Promise<void> {
-    const handler = this.handlers[method as MethodName] as Handler<MethodName> | undefined;
+    const handler = Object.hasOwn(this.handlers, method)
+      ? (this.handlers[method as MethodName] as Handler<MethodName>)
+      : undefined;
     try {
       if (!handler) throw new RpcError(`unknown method ${method}`, 'unknown_method');
       const result = await handler(params as never, connection);

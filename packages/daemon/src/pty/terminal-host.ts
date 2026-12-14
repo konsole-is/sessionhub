@@ -16,6 +16,7 @@ export interface SpawnOptions {
 interface Running {
   process: pty.IPty;
   scrollback: Scrollback;
+  exited: Promise<void>;
 }
 
 export interface TerminalHostEvents {
@@ -28,7 +29,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
   private checkedHelper = false;
 
+  /** Kills a process that still runs with the same id, and keeps only the new one. */
   spawn(options: SpawnOptions): void {
+    const previous = this.running.get(options.id);
+    if (previous) {
+      this.running.delete(options.id);
+      try {
+        previous.process.kill('SIGKILL');
+      } catch {
+        // The process already ended.
+      }
+    }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
     const child = pty.spawn(options.shell, options.args, {
@@ -38,13 +49,19 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       cwd: options.cwd,
       env: options.env,
     });
-    const entry: Running = { process: child, scrollback: new Scrollback() };
+    let markExited = () => {};
+    const exited = new Promise<void>((resolve) => (markExited = resolve));
+    const entry: Running = { process: child, scrollback: new Scrollback(), exited };
     this.running.set(options.id, entry);
     child.onData((data) => {
+      if (this.running.get(options.id) !== entry) return;
       entry.scrollback.append(data);
       this.emit('data', options.id, data);
     });
     child.onExit(({ exitCode }) => {
+      markExited();
+      // A shell tab that reopens keeps its id, so a new process can hold it by now.
+      if (this.running.get(options.id) !== entry) return;
       this.running.delete(options.id);
       this.emit('exit', options.id, exitCode);
     });
@@ -85,6 +102,26 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     }
   }
 
+  /**
+   * Resolves once the terminal has exited. A terminal that is still alive after
+   * timeoutMs gets SIGKILL. Resolves at once for a terminal that is not running.
+   */
+  async waitForExit(id: string, timeoutMs: number): Promise<void> {
+    const entry = this.running.get(id);
+    if (!entry) return;
+    const timedOut = await Promise.race([
+      entry.exited.then(() => false),
+      delay(timeoutMs).then(() => true),
+    ]);
+    if (!timedOut) return;
+    try {
+      entry.process.kill('SIGKILL');
+    } catch {
+      // The process already ended.
+    }
+    await Promise.race([entry.exited, delay(timeoutMs)]);
+  }
+
   killAll(): void {
     for (const id of this.running.keys()) this.kill(id);
   }
@@ -106,3 +143,5 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     });
   }
 }
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());

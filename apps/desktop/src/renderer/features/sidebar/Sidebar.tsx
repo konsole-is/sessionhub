@@ -3,7 +3,8 @@ import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
-import { StateDot, stateLabel } from '../../components/StateDot.tsx';
+import { StateDot } from '../../components/StateDot.tsx';
+import { statusText } from '../../components/sessionState.ts';
 import { basename } from '../../components/format.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
@@ -19,12 +20,7 @@ interface SidebarProps {
 }
 
 function meta(session: Session): string {
-  const parts = [
-    session.attention && session.state === 'needs_you'
-      ? session.attention
-      : stateLabel[session.state],
-    basename(session.cwd),
-  ];
+  const parts = [statusText(session), basename(session.cwd)];
   if (session.outside) parts.push('outside');
   if (session.needsReopen) parts.push('reopen');
   return parts.join(' · ');

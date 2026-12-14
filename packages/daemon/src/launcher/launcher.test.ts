@@ -20,16 +20,16 @@ function tree(): string {
 }
 
 describe('findRepositories', () => {
-  it('finds repositories within the depth and does not enter one once found', () => {
+  it('finds repositories within the depth and does not enter one once found', async () => {
     const root = tree();
-    expect(findRepositories(root, 3).sort()).toEqual([
+    expect((await findRepositories(root, 3)).sort()).toEqual([
       join(root, 'work/widgets-api'),
       join(root, 'work/widgets-docs'),
     ]);
   });
 
-  it('stops at the depth limit', () => {
-    expect(findRepositories(tree(), 1)).toEqual([]);
+  it('stops at the depth limit', async () => {
+    expect(await findRepositories(tree(), 1)).toEqual([]);
   });
 });
 
@@ -48,28 +48,55 @@ describe('fuzzyScore', () => {
 });
 
 describe('Launcher', () => {
-  it('lists pinned folders, even when they are not repositories, and matching repositories', () => {
+  it('lists pinned folders, even when they are not repositories, and matching repositories', async () => {
     const root = tree();
     const config = { ...defaultConfig(), roots: [root], pinned: [join(root, 'personal/notes')] };
     const launcher = new Launcher(() => config);
-    expect(launcher.search('wid').map((entry) => entry.name)).toEqual([
+    expect((await launcher.search('wid')).map((entry) => entry.name)).toEqual([
       'widgets-api',
       'widgets-docs',
     ]);
-    expect(launcher.search('notes')).toMatchObject([
+    expect(await launcher.search('notes')).toMatchObject([
       { kind: 'pinned', path: join(root, 'personal/notes') },
     ]);
   });
 
-  it('completes a typed path to its folders', () => {
+  it('completes a typed path to its folders', async () => {
     const root = tree();
     const launcher = new Launcher(() => defaultConfig());
-    expect(launcher.search(join(root, 'work/widgets-a')).map((entry) => entry.name)).toEqual([
-      'widgets-api',
+    expect(
+      (await launcher.search(join(root, 'work/widgets-a'))).map((entry) => entry.name),
+    ).toEqual(['widgets-api']);
+    expect((await launcher.search(join(root, 'work') + '/')).map((entry) => entry.kind)).toEqual([
+      'repo',
+      'repo',
     ]);
-    expect(launcher.search(join(root, 'work') + '/').map((entry) => entry.kind)).toEqual([
-      'repo',
-      'repo',
+  });
+
+  it('shortens only paths inside the home folder to ~', async () => {
+    const root = tree();
+    const previous = process.env.HOME;
+    process.env.HOME = join(root, 'work/widgets');
+    try {
+      const pinned = [join(root, 'work/widgets-docs'), join(root, 'work/widgets/notes')];
+      const launcher = new Launcher(() => ({ ...defaultConfig(), pinned }));
+      expect((await launcher.search('')).map((entry) => entry.detail)).toEqual([
+        join(root, 'work/widgets-docs'),
+        '~/notes',
+      ]);
+    } finally {
+      process.env.HOME = previous;
+    }
+  });
+
+  it('orders entries with the same score by path, pinned ones first', async () => {
+    const root = tree();
+    const pinned = [join(root, 'b/notes'), join(root, 'z/notes'), join(root, 'a/notes')];
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root], pinned }));
+    expect((await launcher.search('notes')).map((entry) => entry.path)).toEqual([
+      join(root, 'a/notes'),
+      join(root, 'b/notes'),
+      join(root, 'z/notes'),
     ]);
   });
 });

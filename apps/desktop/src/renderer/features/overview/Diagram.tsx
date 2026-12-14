@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { token } from '../../styles/tokens.ts';
 import styles from './Overview.module.css';
 
 /** A Mermaid diagram. When the source does not parse, the source is shown instead. */
@@ -16,7 +17,7 @@ export function Diagram({ source }: { source: string }) {
           startOnLoad: false,
           theme: 'dark',
           securityLevel: 'strict',
-          fontFamily: 'Geist, Inter, system-ui, sans-serif',
+          fontFamily: token('--font-sans'),
         });
         const result = await mermaid.render(`diagram-${id}`, source);
         if (!cancelled) {

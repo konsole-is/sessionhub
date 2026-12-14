@@ -1,8 +1,11 @@
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { plural } from '../../components/format.ts';
 import styles from './RestartDialog.module.css';
 
 function List({ sessions }: { sessions: Session[] }) {
@@ -20,9 +23,10 @@ function List({ sessions }: { sessions: Session[] }) {
 /** Whether the computer can restart without cutting a session off mid-turn, and the sessions to reopen after it. */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   const status = useRestartStatus().data;
+  const reopen = useAction();
   if (!status) return null;
   return (
-    <Dialog label="Restart" onClose={onClose} width={520}>
+    <Dialog label="Restart" onClose={onClose} busy={reopen.busy} width={520}>
       <div className={styles.body}>
         {status.needsReopen.length > 0 ? (
           <>
@@ -31,17 +35,23 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
             <List sessions={status.needsReopen} />
             <Button
               variant="primary"
-              onClick={() => void request('sessions.reopenAll', {}).then(onClose)}
+              aria-disabled={reopen.busy}
+              onClick={() =>
+                void reopen
+                  .run(() => request('sessions.reopenAll', {}))
+                  .then((ok) => ok && onClose())
+              }
             >
               Reopen all
             </Button>
+            <ErrorText error={reopen.error} />
           </>
         ) : status.safe ? (
           <>
             <h2 className={styles.title}>Safe to restart</h2>
             <p>
               No session is in the middle of a turn. After the restart, sessionhub offers to reopen{' '}
-              {status.live.length} sessions.
+              {plural(status.live.length, 'session')}.
             </p>
           </>
         ) : (

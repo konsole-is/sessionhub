@@ -3,12 +3,25 @@ import type { Thread } from '@sessionhub/protocol';
 /** ESC followed by carriage return: a new line inside the agent's input box. */
 export const SOFT_NEWLINE = '\x1b\r';
 
+/** A control character, line feed, tab, C1 characters and DEL included. */
+// eslint-disable-next-line no-control-regex
+export const ANY_CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+
+/** A control character other than a line feed or a tab. */
+export const CONTROL_CHARACTER = new RegExp(`(?![\\n\\t])${ANY_CONTROL_CHARACTER.source}`);
+
 /**
  * Turns text into keystrokes for an agent's input box: each line break becomes a
- * soft new line, so only the final carriage return submits the message.
+ * soft new line, so only the final carriage return submits the message. Control
+ * characters other than line breaks are dropped and a tab becomes spaces, so the
+ * text cannot send keys such as Escape, Tab, Ctrl+C or Enter.
  */
 export function toSubmittedInput(text: string): string {
-  return text.replace(/\r?\n/g, SOFT_NEWLINE) + '\r';
+  const plain = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, '    ')
+    .replace(new RegExp(CONTROL_CHARACTER.source, 'g'), '');
+  return plain.replace(/\n/g, SOFT_NEWLINE) + '\r';
 }
 
 export function describeRange(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {

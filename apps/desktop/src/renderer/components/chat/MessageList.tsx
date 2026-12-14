@@ -1,11 +1,40 @@
+import { useState } from 'react';
 import type { Message } from '@sessionhub/protocol';
+import { useAction } from '../../api/useAction.ts';
+import { ErrorText } from '../ErrorText.tsx';
 import { clock } from '../format.ts';
 import styles from './Chat.module.css';
 
 interface MessageListProps {
   messages: Message[];
   /** Shown on the owner's unposted messages in a GitHub thread. */
-  onPostToGithub?: (message: Message) => void;
+  onPostToGithub?: (message: Message) => Promise<unknown>;
+}
+
+function PostButton({ message, onPost }: { message: Message; onPost: () => Promise<unknown> }) {
+  const action = useAction();
+  // The message as it was when its post succeeded. New data for it that is still unposted
+  // enables the button again; data that is posted hides it.
+  const [postedVersion, setPostedVersion] = useState<Pick<Message, 'id' | 'body'> | null>(null);
+  const posted = postedVersion?.id === message.id && postedVersion.body === message.body;
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.post}
+        aria-disabled={action.busy || posted}
+        onClick={() => {
+          if (!posted)
+            void action
+              .run(onPost)
+              .then((ok) => ok && setPostedVersion({ id: message.id, body: message.body }));
+        }}
+      >
+        Post to GitHub
+      </button>
+      <ErrorText error={action.error} />
+    </>
+  );
 }
 
 const senderClass = { you: styles.you, agent: styles.agent, github: styles.github } as const;
@@ -32,9 +61,7 @@ export function MessageList({ messages, onPostToGithub }: MessageListProps) {
           </div>
           <div className={styles.body}>{message.body}</div>
           {onPostToGithub && message.author !== 'github' && !message.postedToGithub && (
-            <button type="button" className={styles.post} onClick={() => onPostToGithub(message)}>
-              Post to GitHub
-            </button>
+            <PostButton message={message} onPost={() => onPostToGithub(message)} />
           )}
         </li>
       ))}

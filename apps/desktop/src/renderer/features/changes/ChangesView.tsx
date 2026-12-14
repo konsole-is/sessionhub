@@ -1,11 +1,20 @@
-import { useEffect, useState } from 'react';
-import type { Change, ChangeFile, ChangesView as View, Workspace } from '@sessionhub/protocol';
-import { useChanges } from '../../api/queries.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type {
+  Change,
+  ChangeFile,
+  ChangesView as View,
+  Thread,
+  Workspace,
+} from '@sessionhub/protocol';
+import { keys, useChanges } from '../../api/queries.ts';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { basename } from '../../components/format.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
+import { fileKey, noThreads } from './threads.ts';
 import styles from './Changes.module.css';
 
 interface Located {
@@ -55,19 +64,38 @@ function testOwner(
 export function ChangesView({
   sessionId,
   focus,
+  onFocusHandled,
+  visible = true,
 }: {
   sessionId: string;
   focus: ThreadFocus | null;
+  /** False while the tab is hidden: the view then keeps its state and stops refetching. */
+  visible?: boolean;
+  /** Called once the view has moved to `focus`, so the owner can drop the request. */
+  onFocusHandled?: () => void;
 }) {
-  const { data: view, error } = useChanges(sessionId);
+  const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
+  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | null>(null);
+  // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
+  const threadsByFile = useMemo(() => {
+    const byFile = new Map<string, Thread[]>();
+    for (const thread of view?.threads ?? []) {
+      const key = fileKey(thread.root, thread.path);
+      byFile.set(key, [...(byFile.get(key) ?? []), thread]);
+    }
+    return byFile;
+  }, [view?.threads]);
 
-  // Only a new request moves the view. Later data updates keep the owner's place.
-  if (view && focus && handledFocus !== focus.nonce) {
+  // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
+  // Data from while the view was hidden can lack the thread, so the request waits for its refetch
+  // to settle. A failed refetch uses up the request, so the view does not jump much later.
+  if (view && (!isStale || error) && !isFetching && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
     const thread = findFocusedThread(view.threads, focus);
     if (thread) {
@@ -79,28 +107,47 @@ export function ChangesView({
       );
       setTestPath(owner ? thread.path : null);
       setFocusedThread(thread.id);
+      setScrollTarget({ threadId: thread.id });
     }
   }
 
   useEffect(() => {
-    if (focusedThread === null) return;
-    const frame = requestAnimationFrame(() =>
-      document.getElementById(`thread-${focusedThread}`)?.scrollIntoView({ block: 'center' }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [focusedThread, selected, testPath, view]);
+    if (handledFocus !== null) onFocusHandled?.();
+  }, [handledFocus, onFocusHandled]);
 
-  if (error) return <p className={styles.empty}>{error.message}</p>;
-  if (!view) return null;
+  useEffect(() => {
+    if (!scrollTarget) return;
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
+      // above the code until the file loads, and then it moves into the code.
+      if (queryClient.isFetching({ queryKey: keys.filesOf(sessionId) }) > 0) {
+        frame = requestAnimationFrame(attempt);
+        return;
+      }
+      const element = document.getElementById(`thread-${scrollTarget.threadId}`);
+      if (element) element.scrollIntoView({ block: 'center' });
+      // A thread that is not there by now does not render, such as one in a test file that failed
+      // to load. A later file load must not scroll to it.
+      if (element || ++tries >= 120) setScrollTarget(null);
+      else frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
+    return () => cancelAnimationFrame(frame);
+  }, [scrollTarget, queryClient, sessionId]);
+
+  if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
   const ref = selected ?? firstFile(view);
   const located = locate(view, ref);
   const threadsOf = (root: string, path: string) =>
-    view.threads.filter((thread) => thread.root === root && thread.path === path);
+    threadsByFile.get(fileKey(root, path)) ?? noThreads;
   const select = (file: FileRef) => {
     setSelected(file);
     setTestPath(null);
     setFocusedThread(null);
+    setScrollTarget(null);
   };
 
   let main;
@@ -108,12 +155,17 @@ export function ChangesView({
     const link = located.file.tests.find((test) => test.testPath === testPath);
     main = (
       <TestFileView
+        key={`${located.workspace.root}/${testPath}`}
         workspace={located.workspace}
         testPath={testPath}
         notes={link?.notes ?? []}
         threads={threadsOf(located.workspace.root, testPath)}
         backLabel={basename(located.file.path)}
-        onBack={() => setTestPath(null)}
+        visible={visible}
+        onBack={() => {
+          setTestPath(null);
+          setScrollTarget(null);
+        }}
         focusedThread={focusedThread}
       />
     );
@@ -129,6 +181,7 @@ export function ChangesView({
         onModeChange={setMode}
         focusedThread={focusedThread}
         onOpenTest={setTestPath}
+        visible={visible}
       />
     );
   } else if (ref) {
@@ -156,7 +209,10 @@ export function ChangesView({
         selected={located ? { root: located.workspace.root, path: located.file.path } : null}
         onSelect={select}
       />
-      <div className={styles.main}>{main}</div>
+      <div className={styles.main}>
+        <ErrorText error={error?.message ?? null} />
+        {main}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 .input {
   width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 44px var(--space-3) var(--space-4);
   border: 0;
   border-bottom: 1px solid var(--border);
   outline: 0;
@@ -16,7 +16,7 @@
   list-style: none;
 }
 
-.results button {
+.results [role='option'] {
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
@@ -29,7 +29,7 @@
   cursor: pointer;
 }
 
-.results li[aria-selected='true'] button {
+.results [role='option'][aria-selected='true'] {
   background: var(--accent-tint);
 }
 
@@ -53,6 +53,7 @@
 }
 
 .none {
+  margin: 0;
   padding: var(--space-3);
   color: var(--text-dim);
 }

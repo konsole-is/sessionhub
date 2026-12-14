@@ -54,3 +54,10 @@
   padding: var(--space-5);
   color: var(--text-muted);
 }
+
+.bar > [role='alert'] {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

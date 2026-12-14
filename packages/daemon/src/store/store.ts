@@ -121,6 +121,19 @@ function toColumnValue(value: unknown): string | number | null {
   return value as string | number | null;
 }
 
+/** The number of activity entries that each session keeps. */
+export const ACTIVITY_KEPT = 200;
+
+function toTerminal(row: Row): TerminalRecord {
+  return {
+    id: row.id as string,
+    sessionId: row.session_id as string,
+    kind: row.kind as 'agent' | 'shell',
+    title: row.title as string,
+    cwd: row.cwd as string,
+  };
+}
+
 function toMessage(row: Row): Message {
   return {
     id: row.id as number,
@@ -236,10 +249,6 @@ export class Store {
     return ids;
   }
 
-  deleteSession(id: string): void {
-    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
-  }
-
   // Terminals
 
   insertTerminal(terminal: TerminalRecord): void {
@@ -262,13 +271,12 @@ export class Store {
       this.db
         .prepare('SELECT * FROM terminals WHERE session_id = ? ORDER BY created_at')
         .all(sessionId) as Row[]
-    ).map((row) => ({
-      id: row.id as string,
-      sessionId: row.session_id as string,
-      kind: row.kind as 'agent' | 'shell',
-      title: row.title as string,
-      cwd: row.cwd as string,
-    }));
+    ).map(toTerminal);
+  }
+
+  getTerminal(id: string): TerminalRecord | null {
+    const row = this.db.prepare('SELECT * FROM terminals WHERE id = ?').get(id) as Row | undefined;
+    return row ? toTerminal(row) : null;
   }
 
   deleteTerminal(id: string): void {
@@ -300,10 +308,17 @@ export class Store {
     };
   }
 
+  /** Adds an entry and keeps only the newest ACTIVITY_KEPT entries of the session. */
   addActivity(sessionId: string, text: string, tone: ActivityTone = 'info', at = Date.now()): void {
     this.db
       .prepare('INSERT INTO activity (session_id, at, text, tone) VALUES (?, ?, ?, ?)')
       .run(sessionId, at, text, tone);
+    this.db
+      .prepare(
+        `DELETE FROM activity WHERE session_id = ? AND id NOT IN
+         (SELECT id FROM activity WHERE session_id = ? ORDER BY at DESC, id DESC LIMIT ?)`,
+      )
+      .run(sessionId, sessionId, ACTIVITY_KEPT);
   }
 
   activityOf(sessionIds: string[], limit = 50): Activity[] {
@@ -499,6 +514,7 @@ export class Store {
     }));
   }
 
+  /** Adds a report and replaces the earlier reports of the session for the same root. */
   addCoverage(sessionId: string, report: Omit<CoverageRecord, 'id' | 'at'>): number {
     const result = this.db
       .prepare(
@@ -513,7 +529,11 @@ export class Store {
         JSON.stringify(report.lines),
         Date.now(),
       );
-    return Number(result.lastInsertRowid);
+    const id = Number(result.lastInsertRowid);
+    this.db
+      .prepare('DELETE FROM coverage_reports WHERE session_id = ? AND root = ? AND id <> ?')
+      .run(sessionId, report.root, id);
+    return id;
   }
 
   latestCoverage(sessionId: string, root: string): CoverageRecord | null {
@@ -601,8 +621,8 @@ export class Store {
     posted?: boolean;
     fromTranscript?: boolean;
     githubId?: string | null;
-  }): number {
-    const result = this.db
+  }): void {
+    this.db
       .prepare(
         `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, github_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
@@ -617,7 +637,6 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.githubId ?? null,
       );
-    return Number(result.lastInsertRowid);
   }
 
   /**

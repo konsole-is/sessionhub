@@ -1,4 +1,5 @@
 import type { Session } from '@sessionhub/protocol';
+import { isLive } from '../../components/sessionState.ts';
 
 export interface SessionGroup {
   session: Session;
@@ -19,8 +20,6 @@ const urgency: Record<Session['state'], number> = {
   archived: 4,
 };
 
-const isActive = (session: Session) => session.state !== 'ended' && session.state !== 'archived';
-
 /**
  * Groups sessions for the sidebar. Active sessions come first, the ones that need the
  * owner at the top, then the newest. A child sits under its parent while the parent
@@ -31,9 +30,9 @@ export function groupSessions(sessions: Session[]): GroupedSessions {
   const childrenOf = new Map<string, Session[]>();
   const tops: Session[] = [];
   for (const session of sessions) {
-    if (!isActive(session)) continue;
+    if (!isLive(session)) continue;
     const parent = session.parentId ? byId.get(session.parentId) : undefined;
-    if (parent && isActive(parent))
+    if (parent && isLive(parent))
       childrenOf.set(parent.id, [...(childrenOf.get(parent.id) ?? []), session]);
     else tops.push(session);
   }

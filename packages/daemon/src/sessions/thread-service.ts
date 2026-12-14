@@ -30,14 +30,16 @@ export class ThreadService {
   create(params: CreateThreadParams): Thread {
     if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
     this.sessions.get(params.sessionId);
-    const threadId = this.store.createThread({
-      sessionId: params.sessionId,
-      root: params.root,
-      path: params.path,
-      fromLine: params.fromLine,
-      toLine: params.toLine,
+    return this.store.transaction(() => {
+      const threadId = this.store.createThread({
+        sessionId: params.sessionId,
+        root: params.root,
+        path: params.path,
+        fromLine: params.fromLine,
+        toLine: params.toLine,
+      });
+      return this.addAndSend(threadId, params.body);
     });
-    return this.reply(threadId, params.body);
   }
 
   /**
@@ -45,6 +47,15 @@ export class ThreadService {
    * first message also carries the reviewer's comment, so the agent sees it.
    */
   reply(threadId: number, body: string): Thread {
+    return this.store.transaction(() => this.addAndSend(threadId, body));
+  }
+
+  /**
+   * Call it inside a transaction: it types the message last and throws when the
+   * message cannot reach the agent, so the rollback leaves no message that the agent
+   * did not get.
+   */
+  private addAndSend(threadId: number, body: string): Thread {
     const thread = this.get(threadId);
     const firstToAgent = !thread.messages.some((message) => message.author === 'you');
     const reviewer = thread.github
@@ -64,6 +75,13 @@ export class ThreadService {
       body,
       reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
     );
+    this.store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: body.trim() || 'Look at this review comment.',
+    });
+    if (thread.resolved) this.store.updateThread(threadId, { resolved: false });
     if (!this.sessions.sendToAgent(thread.sessionId, text)) {
       throw new RpcError(
         thread.github
@@ -72,13 +90,6 @@ export class ThreadService {
         'invalid',
       );
     }
-    this.store.addMessage({
-      threadId,
-      author: 'you',
-      authorName: 'You',
-      body: body.trim() || 'Look at this review comment.',
-    });
-    if (thread.resolved) this.store.updateThread(threadId, { resolved: false });
     this.changed(thread.sessionId);
     return this.get(threadId);
   }

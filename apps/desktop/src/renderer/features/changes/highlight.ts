@@ -3,6 +3,9 @@ import type { HighlighterGeneric, ThemedToken } from 'shiki';
 
 const THEME = 'vitesse-dark';
 const MAX_LINES = 8000;
+const MAX_CHARS = 500_000;
+// A longer line, such as minified code, stays plain text instead of blocking the page.
+const MAX_LINE_LENGTH = 2000;
 
 const byExtension: Record<string, string> = {
   ts: 'typescript',
@@ -57,6 +60,13 @@ export function languageOf(path: string): string | null {
   return byExtension[extension] ?? null;
 }
 
+/** The language to highlight the code in, or null when the code is plain text or too large to highlight. */
+export function highlightLanguage(code: string, path: string): string | null {
+  const lang = languageOf(path);
+  if (!lang || code.length > MAX_CHARS || code.split('\n').length > MAX_LINES) return null;
+  return lang;
+}
+
 type Highlighter = HighlighterGeneric<string, string>;
 
 let highlighter: Promise<Highlighter> | null = null;
@@ -84,15 +94,19 @@ interface Highlighted {
 export function useTokens(code: string | null, path: string): ThemedToken[][] | null {
   const [highlighted, setHighlighted] = useState<Highlighted | null>(null);
   useEffect(() => {
-    const lang = languageOf(path);
-    if (code === null || !lang || code.split('\n').length > MAX_LINES) return;
+    const lang = code === null ? null : highlightLanguage(code, path);
+    if (code === null || !lang) return;
     let cancelled = false;
     void (async () => {
       try {
         const instance = await loadHighlighter();
         if (!instance.getLoadedLanguages().includes(lang))
           await instance.loadLanguage(lang as never);
-        const result = instance.codeToTokensBase(code, { lang, theme: THEME });
+        const result = instance.codeToTokensBase(code, {
+          lang,
+          theme: THEME,
+          tokenizeMaxLineLength: MAX_LINE_LENGTH,
+        });
         if (!cancelled) setHighlighted({ code, path, tokens: result });
       } catch {
         // An unknown language stays plain text.

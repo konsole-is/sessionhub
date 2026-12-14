@@ -64,8 +64,8 @@ export function TestsDrawer({
               </Button>
             </div>
             <ul className={styles.testNotes}>
-              {test.notes.map((note) => (
-                <li key={note.line}>
+              {test.notes.map((note, index) => (
+                <li key={`${note.line}-${index}`}>
                   <span className={styles.muted}>line {note.line}</span> {note.text}
                 </li>
               ))}

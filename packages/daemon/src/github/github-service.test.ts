@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { ghGraphql, GithubService } from './github-service.ts';
 
@@ -399,7 +399,7 @@ describe('GithubService.poll', () => {
     store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
     const threadId = store.threadsOf('s')[0]!.id;
-    const reply = store.addMessage({
+    const reply = addMessageId(store, {
       threadId,
       author: 'you',
       authorName: 'You',
@@ -514,7 +514,7 @@ describe('GithubService.postReply', () => {
   async function ownMessage(store: ReturnType<typeof memoryStore>, github: GithubService) {
     await github.poll(true);
     const threadId = store.threadsOf('s')[0]!.id;
-    return store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Because.' });
+    return addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Because.' });
   }
 
   it('posts a message once when it is posted twice at the same time', async () => {
@@ -662,9 +662,14 @@ describe('GithubService.postReply', () => {
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
     const threadId = store.threadsOf('s')[0]!.id;
-    const first = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    const first = addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Done' });
     await github.postReply(first);
-    const second = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    const second = addMessageId(store, {
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Done',
+    });
     failNext = true;
     await expect(github.postReply(second)).rejects.toThrow(/network down/);
     await github.postReply(second);
@@ -684,7 +689,7 @@ describe('GithubService.postReply', () => {
     await github.poll(true);
     await new Promise((resolve) => setImmediate(resolve));
     const threadId = store.threadsOf('c')[0]!.id;
-    const reply = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Ok' });
+    const reply = addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Ok' });
     const seen: string[] = [];
     notifier.on('changed', (event) => {
       if (event.topic === 'changes') seen.push(event.sessionId ?? '');

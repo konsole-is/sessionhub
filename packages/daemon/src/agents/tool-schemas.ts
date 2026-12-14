@@ -90,7 +90,11 @@ export const toolSchemas = {
   }),
   spawn_session: z.object({
     cwd: z.string().describe('The folder of the new session.'),
-    prompt: z.string().describe('The first message for the new session.'),
+    prompt: z
+      .string()
+      .describe(
+        'The first message for the new session. It must not start with "-", must not be a single lowercase word, and must be at most 100 KB.',
+      ),
     title: z.string().optional().describe('A short task name, not a branch name.'),
   }),
   declare_workspace: z.object({

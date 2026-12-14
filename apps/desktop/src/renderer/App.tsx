@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
+import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
+import { Kbd } from './components/Kbd.tsx';
+import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -10,7 +13,7 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { platform, shortcutLabels } from './platform.ts';
-import { appShortcut, stepSession } from './shortcuts.ts';
+import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 
 const LAST_SESSION = 'sessionhub.lastSession';
@@ -26,7 +29,19 @@ export function App() {
   const [tab, setTab] = useState<Tab>('terminal');
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [focus, setFocus] = useState<ThreadFocus | null>(null);
+  // Kept with its session, so a request that a session did not use does not reach another one.
+  const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
+  const clearFocus = useCallback(() => setFocus(null), []);
+  const shell = useKeyedAction();
+  const runShell = shell.run;
+  const openShell = useCallback(
+    (sessionId: string) =>
+      void runShell(sessionId, () => {
+        setTab('terminal');
+        return request('terminals.openShell', { sessionId });
+      }),
+    [runShell],
+  );
 
   const selected =
     sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
@@ -44,15 +59,28 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = appShortcut(event, platform);
+      // A dialog takes the keyboard while it is open.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const action = appShortcut(
+        {
+          key: event.key,
+          code: event.code,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          metaKey: event.metaKey,
+          isComposing: event.isComposing,
+          inTextField: isTextField(event.target),
+        },
+        platform,
+      );
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
       if (action.kind === 'launcher') setLauncherOpen(true);
       else if (action.kind === 'tab') setTab(action.tab);
-      else if (action.kind === 'shell' && selected && !selected.outside) {
-        setTab('terminal');
-        void request('terminals.openShell', { sessionId: selected.id });
+      else if (action.kind === 'shell' && selected && !selected.outside && isLive(selected)) {
+        openShell(selected.id);
       } else if (action.kind === 'session') {
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, action.step);
         if (next) select(next);
@@ -61,7 +89,7 @@ export function App() {
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected]);
+  }, [grouped, selected, openShell]);
 
   return (
     <div className={styles.app}>
@@ -87,13 +115,15 @@ export function App() {
             childCount={childCount}
             tab={tab}
             onTab={setTab}
-            focus={focus}
+            focus={focus?.sessionId === selected.id ? focus.focus : null}
+            onFocusHandled={clearFocus}
             onShowSession={select}
             onOpenThreads={(prUrl) => {
               setTab('changes');
-              setFocus({ prUrl, nonce: Date.now() });
+              setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
             }}
             connectionEpoch={connection.epoch}
+            shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
           />
         ) : (
           <div className={styles.empty}>
@@ -103,7 +133,7 @@ export function App() {
               {shortcutLabels()
                 .launcher.split(' ')
                 .map((key) => (
-                  <kbd key={key}>{key}</kbd>
+                  <Kbd key={key}>{key}</Kbd>
                 ))}{' '}
               to open a repo and start an agent in it.
             </p>

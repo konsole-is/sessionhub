@@ -42,6 +42,21 @@ describe('terminalKeyAction', () => {
     });
   });
 
+  it('copies and pastes by key position on a layout without Latin letters', () => {
+    expect(terminalKeyAction(key({ key: 'с', code: 'KeyC', ctrlKey: true }), true)).toEqual({
+      kind: 'copy',
+    });
+    expect(terminalKeyAction(key({ key: 'м', code: 'KeyV', ctrlKey: true }), false)).toEqual({
+      kind: 'paste',
+    });
+  });
+
+  it('follows the letter, not the key position, on a Latin layout such as Dvorak', () => {
+    expect(terminalKeyAction(key({ key: 'j', code: 'KeyC', ctrlKey: true }), true)).toEqual({
+      kind: 'default',
+    });
+  });
+
   it('leaves other shortcuts to the terminal', () => {
     expect(terminalKeyAction(key({ key: 'd', ctrlKey: true }), false)).toEqual({ kind: 'default' });
     expect(terminalKeyAction(key({ key: 'v', ctrlKey: true, altKey: true }), false)).toEqual({

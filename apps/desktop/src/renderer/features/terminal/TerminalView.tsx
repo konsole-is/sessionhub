@@ -1,10 +1,29 @@
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useTerminals } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
 import styles from './Terminal.module.css';
+
+function ShellHeader({ terminalId }: { terminalId: string }) {
+  const close = useAction();
+  return (
+    <header className={styles.bar}>
+      <span>shell</span>
+      <ErrorText error={close.error} />
+      <IconButton
+        label="Close shell"
+        aria-disabled={close.busy}
+        onClick={() => void close.run(() => request('terminals.close', { terminalId }))}
+      >
+        <Icon name="close" size={14} />
+      </IconButton>
+    </header>
+  );
+}
 
 /** The agent terminal of a session, with its shells beside it. */
 export function TerminalView({
@@ -16,6 +35,7 @@ export function TerminalView({
 }) {
   const terminals = useTerminals(session.id).data ?? [];
   const config = useConfig().data;
+  const action = useAction();
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
   const shells = terminals.filter((terminal) => terminal.kind === 'shell' && terminal.alive);
   const settings = {
@@ -38,10 +58,14 @@ export function TerminalView({
         </p>
         <Button
           variant="primary"
-          onClick={() => void request('sessions.takeOver', { sessionId: session.id })}
+          aria-disabled={action.busy}
+          onClick={() =>
+            void action.run(() => request('sessions.takeOver', { sessionId: session.id }))
+          }
         >
           Take over
         </Button>
+        <ErrorText error={action.error} />
       </div>
     );
   }
@@ -64,10 +88,14 @@ export function TerminalView({
             </p>
             <Button
               variant="primary"
-              onClick={() => void request('sessions.reopen', { sessionId: session.id })}
+              aria-disabled={action.busy}
+              onClick={() =>
+                void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+              }
             >
               Reopen
             </Button>
+            <ErrorText error={action.error} />
           </div>
         )}
       </section>
@@ -75,15 +103,7 @@ export function TerminalView({
         <div className={styles.shells}>
           {shells.map((shell) => (
             <section key={shell.id} className={styles.column} aria-label="Shell">
-              <header className={styles.bar}>
-                <span>shell</span>
-                <IconButton
-                  label="Close shell"
-                  onClick={() => void request('terminals.close', { terminalId: shell.id })}
-                >
-                  <Icon name="close" size={14} />
-                </IconButton>
-              </header>
+              <ShellHeader terminalId={shell.id} />
               <TerminalPane terminalId={shell.id} autoFocus {...settings} />
             </section>
           ))}

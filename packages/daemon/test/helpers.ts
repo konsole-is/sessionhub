@@ -58,3 +58,9 @@ export function waitingFifo() {
     },
   };
 }
+
+/** Adds a message and returns its id, the highest id in its thread. */
+export function addMessageId(store: Store, input: Parameters<Store['addMessage']>[0]): number {
+  store.addMessage(input);
+  return Math.max(...store.getThread(input.threadId)!.messages.map((message) => message.id));
+}

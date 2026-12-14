@@ -65,7 +65,7 @@ export function Composer({
           type="button"
           className={styles.send}
           aria-label="Send"
-          disabled={!canSend}
+          aria-disabled={!canSend}
           onClick={() => void send()}
         >
           <Icon name="send" size={14} />

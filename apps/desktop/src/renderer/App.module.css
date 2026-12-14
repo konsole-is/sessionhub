@@ -30,10 +30,3 @@
 .empty p {
   margin: 4px 0;
 }
-
-.empty kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-}

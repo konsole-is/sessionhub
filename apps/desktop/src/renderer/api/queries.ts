@@ -8,6 +8,8 @@ export const keys = {
   changes: (sessionId: string) => ['changes', sessionId] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
+  allFiles: ['file'] as const,
+  filesOf: (sessionId: string) => ['file', sessionId] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
   config: ['config'] as const,
@@ -23,10 +25,15 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
-export const useChanges = (sessionId: string) =>
+/**
+ * With `active` false, the query keeps its data and does not refetch. When `active` turns true,
+ * a query that went stale in the meantime refetches.
+ */
+export const useChanges = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.changes(sessionId),
     queryFn: () => request('changes.get', { sessionId }),
+    enabled: active,
   });
 
 export const useTerminals = (sessionId: string) =>
@@ -35,13 +42,13 @@ export const useTerminals = (sessionId: string) =>
     queryFn: () => request('terminals.list', { sessionId }),
   });
 
-/** The current content of a file. Null while it loads or when `path` is null. */
-export const useFile = (sessionId: string, root: string, path: string | null) =>
+/** The current content of a file. Null while it loads or when `path` is null. `active` works as for useChanges. */
+export const useFile = (sessionId: string, root: string, path: string | null, active = true) =>
   useQuery({
     queryKey: keys.file(sessionId, root, path ?? ''),
     queryFn: () =>
       request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
-    enabled: path !== null,
+    enabled: path !== null && active,
   });
 
 export const useRestartStatus = () =>
@@ -57,6 +64,8 @@ export const useLauncher = (query: string) =>
   useQuery({
     queryKey: keys.launcher(query),
     queryFn: () => request('launcher.search', { query }),
+    // The daemon sends no notice when a repository appears on disk, so each open searches again.
+    staleTime: 0,
     placeholderData: (previous: LauncherEntry[] | undefined) => previous,
   });
 
@@ -75,7 +84,7 @@ export function invalidateTopic(
     return;
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
-  if (topic === 'changes') void client.invalidateQueries({ queryKey: ['file'] });
+  if (topic === 'changes') void client.invalidateQueries({ queryKey: keys.allFiles });
 }
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */
