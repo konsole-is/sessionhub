@@ -1,6 +1,6 @@
 import type { Config } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
-import { fetchBranch, githubSlug, remoteUrl, repoRoot } from '../git/git.ts';
+import { githubSlug, remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import { run } from '../git/run.ts';
 import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
@@ -27,6 +27,7 @@ const FETCH_CONCURRENCY = 3;
 
 /** A fetch of one base branch, for the folders and sessions of its pull requests. */
 interface BaseFetch {
+  slug: string;
   branch: string;
   roots: Set<string>;
   sessionIds: Set<string>;
@@ -70,8 +71,8 @@ export interface GithubServiceOptions {
   notifier: Notifier;
   config: () => Config;
   graphql?: GraphqlRunner;
-  /** Updates `origin/<branch>` in a folder. Tests pass a fake. */
-  fetchBase?: (root: string, branch: string) => Promise<boolean>;
+  /** Fetches the base branch `branch` of `slug`, with the origin URL of the folder `root`. Without it, the poll fetches nothing. */
+  fetchBase?: (root: string, branch: string, slug: string) => Promise<FetchResult>;
 }
 
 /**
@@ -83,7 +84,7 @@ export class GithubService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly graphql: GraphqlRunner;
-  private readonly fetchBase: (root: string, branch: string) => Promise<boolean>;
+  private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   /** When GitHub last returned no pull request for an artifact, by artifact id. */
@@ -101,7 +102,7 @@ export class GithubService {
     this.notifier = options.notifier;
     this.config = options.config;
     this.graphql = options.graphql ?? ghGraphql;
-    this.fetchBase = options.fetchBase ?? fetchBranch;
+    this.fetchBase = options.fetchBase ?? (async () => 'skipped');
   }
 
   start(): void {
@@ -263,6 +264,7 @@ export class GithubService {
     if (!snapshot.status.baseRefName || roots.size === 0) return;
     const key = `${slug}\0${snapshot.status.baseRefName}`;
     const fetch = fetches.get(key) ?? {
+      slug,
       branch: snapshot.status.baseRefName,
       roots: new Set<string>(),
       sessionIds: new Set<string>(),
@@ -281,7 +283,14 @@ export class GithubService {
     const queue = [...fetches.values()];
     const worker = async () => {
       for (let fetch = queue.shift(); fetch; fetch = queue.shift()) {
-        for (const root of fetch.roots) if (await this.fetchBase(root, fetch.branch)) break;
+        // Only a folder that cannot fetch moves on to the next one: a timeout or a network
+        // error would fail the same way in each folder of the repository.
+        let result: FetchResult = 'skipped';
+        for (const root of fetch.roots) {
+          result = await this.fetchBase(root, fetch.branch, fetch.slug);
+          if (result !== 'skipped') break;
+        }
+        if (result !== 'fetched') continue;
         for (const sessionId of fetch.sessionIds)
           changesChanged(this.notifier, this.store, sessionId);
       }

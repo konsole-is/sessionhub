@@ -141,7 +141,7 @@ describe('the base of the Changes view, from the mirror of the repository', () =
 describe('GithubService', () => {
   it('fetches the base branch of a pull request into the folder of its session', async () => {
     const { dir, store } = setup();
-    const fetched: Array<[string, string]> = [];
+    const fetched: Array<[string, string, string]> = [];
     const github = new GithubService({
       store,
       notifier: quietNotifier(),
@@ -160,13 +160,13 @@ describe('GithubService', () => {
           },
         },
       }),
-      fetchBase: async (root, branch) => {
-        fetched.push([root, branch]);
-        return true;
+      fetchBase: async (root, branch, slug) => {
+        fetched.push([root, branch, slug]);
+        return 'fetched';
       },
     });
     await github.poll(true);
-    expect(fetched).toEqual([[dir, 'main']]);
+    expect(fetched).toEqual([[dir, 'main', 'acme/widgets']]);
     expect(store.trackedPullRequests()[0]!.pr).toMatchObject({
       state: 'merged',
       baseRefName: 'main',

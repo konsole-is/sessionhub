@@ -93,7 +93,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       config,
-      fetchBase: (root, branch) => fetchBranch(root, branch, mirrors),
+      fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({

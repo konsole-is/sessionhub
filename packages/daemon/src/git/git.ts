@@ -1,8 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
@@ -22,11 +21,18 @@ const NO_REPO_COMMANDS = [
 
 /**
  * The environment of each git call. A partial clone fetches no missing object, because
- * that fetch runs with the repository's own transport settings.
+ * that fetch runs with the repository's own transport settings. Replace refs do not
+ * change what an object holds.
  */
 function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_NO_LAZY_FETCH: '1', ...extra };
+  return { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', ...extra };
 }
+
+/** The git processes that ran out of time and were killed. */
+const timedOut = new WeakSet<ChildProcess>();
+
+/** The error of a git call that ran out of time. */
+export class GitTimeout extends Error {}
 
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
@@ -57,7 +63,10 @@ function spawnGit(
     detached: true,
     stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
-  const timer = setTimeout(() => killGroup(child), timeout);
+  const timer = setTimeout(() => {
+    timedOut.add(child);
+    killGroup(child);
+  }, timeout);
   child.on('error', () => clearTimeout(timer));
   child.on('close', () => {
     clearTimeout(timer);
@@ -100,6 +109,7 @@ function runGit(
     child.on('error', reject);
     child.on('close', (code) => {
       if (failure) reject(failure);
+      else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
       else if (code !== 0) reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
       else resolve(stdout);
     });
@@ -217,37 +227,45 @@ export interface Base {
   commit: string | null;
   /** Such as "origin/main". Null when the diff starts from HEAD. */
   ref: string | null;
-  /** What names the tip of that branch for git: a commit, or `ref`. */
+  /**
+   * What names the tip of that branch for git: a commit, or `ref`. Null when nothing
+   * trustworthy has the tip, so no file counts as already on that branch.
+   */
   tip: string | null;
-  /** The objects folder of a mirror that git needs to read `tip`, or null. */
-  objects: string | null;
+  /** The mirror that holds `tip`, or null when `tip` is in the repository itself. */
+  mirror: string | null;
 }
 
 /**
  * The commit the session's work starts from: the merge base of HEAD with `branch`, the
- * branch that its pull request merges into. The tip of `branch` comes first from the mirror
- * of the repository in `mirrors`, or else from the refs of the repository. Without either,
- * the merge base with the default branch. On the base branch itself, that is HEAD, so the
+ * branch that its pull request merges into. The tip of `branch` comes first from the
+ * mirror of `from.slug` in `from.mirrors`, or else from the refs of the repository.
+ * Without either, the merge base with the default branch. On the base branch itself, that is HEAD, so the
  * diff shows the uncommitted work.
  */
 export async function resolveBase(
   root: string,
   branch: string | null = null,
-  mirrors: string | null = null,
+  from: { mirrors: string; slug: string } | null = null,
 ): Promise<Base> {
-  if (branch && mirrors) {
-    const mirrored = await mirroredBranch(root, branch, mirrors);
-    if (mirrored) {
+  // The refs of the repository are the agent's, so they never name the tip of a base
+  // branch that the daemon fetches into a mirror.
+  let trustRefs = true;
+  if (branch && from) {
+    trustRefs = false;
+    const mirror = mirrorFor(from.mirrors, from.slug);
+    const tip = mirror ? await mirroredTip(mirror, branch) : null;
+    if (mirror && tip) {
       const commit = await git(
         root,
-        ['merge-base', 'HEAD', mirrored.tip],
+        ['merge-base', 'HEAD', tip],
         undefined,
-        withObjects(mirrored.objects),
+        withObjects(join(mirror, 'objects')),
       ).then(
         (out) => out.trim(),
         () => null,
       );
-      if (commit) return { commit, ref: `origin/${branch}`, ...mirrored };
+      if (commit) return { commit, ref: `origin/${branch}`, tip, mirror };
     }
   }
   const candidates = branch ? [`origin/${branch}`, branch] : [];
@@ -256,13 +274,13 @@ export async function resolveBase(
   for (const ref of candidates) {
     if (!(await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
     const commit = await tryGit(root, ['merge-base', 'HEAD', ref]);
-    if (commit) return { commit, ref, tip: ref, objects: null };
+    if (commit) return { commit, ref, tip: trustRefs ? ref : null, mirror: null };
   }
   return {
     commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
     ref: null,
     tip: null,
-    objects: null,
+    mirror: null,
   };
 }
 
@@ -397,14 +415,12 @@ const GITHUB_FETCH_URL =
 
 /**
  * The bare repository in `mirrors` that holds the fetched branches of the GitHub
- * repository at `url`. Null when `url` is not a github.com repository.
+ * repository `slug`, such as "acme/widgets". Null when `slug` names no repository.
  */
-function mirrorFor(mirrors: string, url: string | null): string | null {
-  const slug = githubSlug(url);
-  if (!slug) return null;
-  const [owner, repo] = slug.split('/') as [string, string];
-  if ([owner, repo].some((part) => part === '.' || part === '..')) return null;
-  return join(mirrors, owner, `${repo}.git`);
+function mirrorFor(mirrors: string, slug: string): string | null {
+  const match = /^([\w.-]+)\/([\w.-]+)$/.exec(slug);
+  if (!match || [match[1], match[2]].some((part) => part === '.' || part === '..')) return null;
+  return join(mirrors, match[1]!, `${match[2]}.git`);
 }
 
 /** An environment for git in the mirror `mirror`, with no path of another repository. */
@@ -422,25 +438,15 @@ function mirrorEnv(mirror: string, extra: NodeJS.ProcessEnv = {}): NodeJS.Proces
 }
 
 /** An environment in which git also reads the objects of the mirror folder `objects`. */
-function withObjects(objects: string | null): NodeJS.ProcessEnv | undefined {
-  if (!objects) return undefined;
+function withObjects(objects: string): NodeJS.ProcessEnv {
   // Git splits the variable at colons unless the entry is quoted.
   const quoted = `"${objects.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
   return gitEnv({ GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted });
 }
 
-/**
- * The tip of `branch` in the mirror of the repository at `root`, and the objects folder
- * of that mirror. Null when no fetch put the branch there.
- */
-async function mirroredBranch(
-  root: string,
-  branch: string,
-  mirrors: string,
-): Promise<{ tip: string; objects: string } | null> {
-  if (!BRANCH.test(branch)) return null;
-  const mirror = mirrorFor(mirrors, await remoteUrl(root));
-  if (!mirror || !existsSync(mirror)) return null;
+/** The tip of `branch` in `mirror`, or null when no fetch put the branch there. */
+async function mirroredTip(mirror: string, branch: string): Promise<string | null> {
+  if (!BRANCH.test(branch) || !existsSync(mirror)) return null;
   try {
     const tip = await git(
       mirror,
@@ -448,32 +454,45 @@ async function mirroredBranch(
       undefined,
       mirrorEnv(mirror),
     );
-    return { tip: tip.trim(), objects: join(mirror, 'objects') };
+    return tip.trim();
   } catch {
     return null;
   }
 }
 
+/**
+ * What a fetch did: `skipped` when the folder cannot fetch, `failed` when a fetch failed
+ * or the mirror waits after a timeout.
+ */
+export type FetchResult = 'fetched' | 'skipped' | 'failed';
+
 /** The fetch that runs in each mirror, so that two fetches into one mirror wait in turn. */
 const mirrorQueues = new Map<string, Promise<unknown>>();
 
+/** When each mirror whose last fetch timed out may fetch again, and how long it waited. */
+const backoff = new Map<string, { until: number; wait: number }>();
+const FIRST_BACKOFF = 60_000;
+const MAX_BACKOFF = 30 * 60_000;
+
 /**
- * Fetches `branch` of the repository at `root` into its mirror in `mirrors`, without
- * prompts: a fetch that needs a password fails instead of waiting. The repository at
- * `root` gives only the URL of its origin, which must be one HTTPS or SSH URL on
- * github.com, and git writes nothing into it. Returns false when nothing was fetched.
+ * Fetches `branch` of the GitHub repository `slug` into its mirror in `mirrors`. The
+ * repository at `root` gives only the URL of its origin, which must be one HTTPS or SSH
+ * URL of `slug` on github.com, and git writes nothing into it. After a fetch that timed
+ * out, the mirror fetches nothing for up to 30 minutes.
  */
 export async function fetchBranch(
   root: string,
   branch: string,
-  mirrors = join(tmpdir(), 'sessionhub-mirrors'),
-): Promise<boolean> {
-  if (!BRANCH.test(branch)) return false;
+  mirrors: string,
+  slug: string,
+): Promise<FetchResult> {
+  if (!BRANCH.test(branch)) return 'skipped';
   const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
-  if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return false;
+  if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return 'skipped';
   const url = urls[0]!;
-  const mirror = mirrorFor(mirrors, url);
-  if (!mirror) return false;
+  const mirror = mirrorFor(mirrors, slug);
+  if (!mirror || githubSlug(url) !== slug.toLowerCase()) return 'skipped';
+  if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
   const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(() =>
     fetchIntoMirror(mirrors, mirror, url, branch),
   );
@@ -485,19 +504,52 @@ export async function fetchBranch(
   }
 }
 
+/** Removes the files that a killed fetch leaves in the objects folder of `mirror`. */
+function removeTemporaryObjects(mirror: string): void {
+  const objects = join(mirror, 'objects');
+  const remove = (dir: string, prefix: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names)
+      if (name.startsWith(prefix)) rmSync(join(dir, name), { recursive: true, force: true });
+  };
+  remove(join(objects, 'pack'), 'tmp_');
+  let folders: string[] = [];
+  try {
+    folders = readdirSync(objects).filter((name) => /^[0-9a-f]{2}$/.test(name));
+  } catch {
+    // No objects yet.
+  }
+  for (const folder of folders) remove(join(objects, folder), 'tmp_obj_');
+}
+
 async function fetchIntoMirror(
   mirrors: string,
   mirror: string,
   url: string,
   branch: string,
-): Promise<boolean> {
+): Promise<FetchResult> {
   try {
     makePrivateDir(mirrors);
-    if (!existsSync(join(mirror, 'HEAD'))) {
-      mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
-      await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
-    }
+    mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
+    // A second init only completes what a first one left undone.
+    await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
+    // Only this daemon writes here, and fetches into one mirror wait in turn.
+    removeTemporaryObjects(mirror);
     const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+    const config = async (key: string, value: string) =>
+      git(mirror, ['config', key, value], undefined, env);
+    // The Changes view reads only commits and trees of the mirror, so blobs stay remote.
+    await config('core.repositoryformatversion', '1');
+    await config('extensions.partialClone', 'origin');
+    await config('remote.origin.url', url);
+    await config('remote.origin.promisor', 'true');
+    await config('remote.origin.partialclonefilter', 'blob:none');
+    const first = (await mirroredTip(mirror, branch)) === null;
     const configuredSsh = await git(mirror, ['config', '--get', 'core.sshCommand'], undefined, env)
       .then((out) => out.trim())
       .catch(() => '');
@@ -527,15 +579,27 @@ async function fetchIntoMirror(
         '--quiet',
         '--no-tags',
         '--no-recurse-submodules',
-        url,
+        '--filter=blob:none',
+        'origin',
         `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
       ],
       mirror,
-      { env, timeout: 60_000 },
+      { env, timeout: first ? 10 * 60_000 : 60_000 },
     );
-    return true;
-  } catch {
-    return false;
+    backoff.delete(mirror);
+    await git(
+      mirror,
+      ['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'],
+      undefined,
+      env,
+    ).catch(() => {});
+    return 'fetched';
+  } catch (error) {
+    if (error instanceof GitTimeout) {
+      const wait = Math.min((backoff.get(mirror)?.wait ?? FIRST_BACKOFF / 2) * 2, MAX_BACKOFF);
+      backoff.set(mirror, { until: Date.now() + wait, wait });
+    }
+    return 'failed';
   }
 }
 
@@ -554,7 +618,7 @@ export async function filesOnRef(
   root: string,
   ref: string,
   files: LandedCandidate[],
-  objects: string | null = null,
+  mirror: string | null = null,
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -564,9 +628,9 @@ export async function filesOnRef(
   const onRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
     const entries = await gitEntries(
-      root,
+      mirror ?? root,
       ['--literal-pathspecs', 'ls-tree', '-z', ref, '--', ...paths.slice(index, index + 500)],
-      withObjects(objects),
+      mirror ? mirrorEnv(mirror) : undefined,
     );
     if (entries === null) return landed;
     for (const entry of entries) {

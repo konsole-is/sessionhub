@@ -72,7 +72,7 @@ function setup(
       }),
     fetchBase: async (root, branch) => {
       fetches.push([root, branch]);
-      return true;
+      return 'fetched';
     },
   });
   return { dir, store, github, queries, notifier, fetches };
@@ -464,6 +464,35 @@ describe('GithubService.poll', () => {
     expect(fetchedBefore.at(-1)).toBe(1);
   });
 
+  it('tries the next folder of a repository only when a folder cannot fetch', async () => {
+    for (const [first, calls] of [
+      ['failed', 1],
+      ['skipped', 2],
+    ] as const) {
+      const store = memoryStore();
+      for (const id of ['s1', 's2']) {
+        store.insertSession(sessionRecord({ id, cwd: widgetsRepo() }));
+        store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
+      }
+      const tried: string[] = [];
+      const github = new GithubService({
+        store,
+        notifier: quietNotifier(),
+        config: () => ({
+          ...defaultConfig(),
+          github: { ...defaultConfig().github, enabled: true },
+        }),
+        graphql: async () => ({ pr0: { pullRequest: pullRequest() } }),
+        fetchBase: async (root, _branch, slug) => {
+          tried.push(slug);
+          return tried.length === 1 ? first : 'fetched';
+        },
+      });
+      await github.poll(true);
+      expect(tried).toEqual(Array(calls).fill('acme/widgets'));
+    }
+  });
+
   it('fetches the base branches of other repositories while one fetch hangs', async () => {
     const store = memoryStore();
     for (let index = 1; index <= 4; index++) {
@@ -498,7 +527,7 @@ describe('GithubService.poll', () => {
       fetchBase: async (root) => {
         started.push(root);
         if (started.length === 1) await hung;
-        return true;
+        return 'fetched';
       },
     });
     const poll = github.poll(true);
@@ -804,7 +833,7 @@ describe('GithubService.postReply', () => {
       notifier: quietNotifier(),
       config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
       graphql: ghGraphql,
-      fetchBase: async () => true,
+      fetchBase: async () => 'fetched',
     });
     await withFakeGh(refusal, 1, () =>
       expect(failing.postReply(messageId)).rejects.toThrow(

@@ -12,7 +12,7 @@ import {
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   currentBranch,
   diffText,
@@ -57,7 +57,7 @@ describe('resolveBase', () => {
       commit: tipOfA,
       ref: 'feat/a',
       tip: 'feat/a',
-      objects: null,
+      mirror: null,
     });
   });
 
@@ -66,7 +66,7 @@ describe('resolveBase', () => {
     const init = git('rev-parse', 'HEAD');
     git('switch', '-q', '-c', 'feat/b');
     commit(git, dir, 'b.txt', 'b\n');
-    const main = { commit: init, ref: 'main', tip: 'main', objects: null };
+    const main = { commit: init, ref: 'main', tip: 'main', mirror: null };
     expect(await resolveBase(dir, 'feat/gone')).toEqual(main);
     expect(await resolveBase(dir)).toEqual(main);
   });
@@ -272,9 +272,9 @@ describe('fetchBranch', () => {
     const before = stateOf(dir);
     const mirrors = mirrorsDir();
     const fetched = await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-      fetchBranch(dir, 'main', mirrors),
+      fetchBranch(dir, 'main', mirrors, 'acme/widgets'),
     );
-    expect(fetched).toBe(true);
+    expect(fetched).toBe('fetched');
     expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
       remote.git('rev-parse', 'HEAD'),
     );
@@ -290,9 +290,9 @@ describe('fetchBranch', () => {
     const userSsh = script(join(dir, 'user ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
     const fetched = await withGlobalConfig('', async () => {
       process.env.GIT_SSH = userSsh;
-      return fetchBranch(dir, 'main', mirrorsDir());
+      return fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets');
     });
-    expect(fetched).toBe(true);
+    expect(fetched).toBe('fetched');
     expect(readFileSync(marker, 'utf8')).toContain(userSsh);
   });
 
@@ -312,10 +312,14 @@ describe('fetchBranch', () => {
     const mirrors = mirrorsDir();
     const inPack = () =>
       Number(/in-pack: (\d+)/.exec(inMirror(mirrors, 'count-objects', '-v'))![1]);
-    expect(await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors))).toBe(true);
+    expect(
+      await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors, 'acme/widgets')),
+    ).toBe('fetched');
     const first = inPack();
     commit(remote.git, remote.dir, 'new.txt', 'new\n');
-    expect(await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors))).toBe(true);
+    expect(
+      await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors, 'acme/widgets')),
+    ).toBe('fetched');
     expect(inPack() - first).toBeLessThan(10);
     expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
       remote.git('rev-parse', 'HEAD'),
@@ -354,7 +358,7 @@ describe('fetchBranch', () => {
     try {
       for (const agent of [plain, fifo]) {
         await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-          fetchBranch(agent.dir, 'main', mirrorsDir()),
+          fetchBranch(agent.dir, 'main', mirrorsDir(), 'acme/widgets'),
         );
       }
     } finally {
@@ -379,9 +383,9 @@ describe('fetchBranch', () => {
     );
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-        fetchBranch(dir, 'main', mirrorsDir()),
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
       ),
-    ).toBe(true);
+    ).toBe('fetched');
     expect(readFileSync(target, 'utf8')).toBe('');
   });
 
@@ -397,9 +401,9 @@ describe('fetchBranch', () => {
     );
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-        fetchBranch(dir, 'main', mirrorsDir()),
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
       ),
-    ).toBe(true);
+    ).toBe('fetched');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     const alive = () => {
       try {
@@ -418,7 +422,7 @@ describe('fetchBranch', () => {
     const { dir, git } = repo();
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
     writeFileSync(join(dir, 'mirrors'), 'a file, not a folder\n');
-    expect(await fetchBranch(dir, 'main', join(dir, 'mirrors'))).toBe(false);
+    expect(await fetchBranch(dir, 'main', join(dir, 'mirrors'), 'acme/widgets')).toBe('failed');
   });
 
   it('reads no configuration of the repository in the fetch, also when it changes after the check', async () => {
@@ -460,7 +464,7 @@ describe('fetchBranch', () => {
     });
     try {
       await withGlobalConfig(`[http]\n\tproxy = ${user.url}\n`, () =>
-        fetchBranch(dir, 'main', mirrorsDir()),
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
       );
     } finally {
       process.kill(-writer.pid!, 'SIGKILL');
@@ -476,26 +480,161 @@ describe('fetchBranch', () => {
     const { dir, git } = repo();
     git('remote', 'add', 'origin', remote.dir);
     const mirrors = mirrorsDir();
-    expect(await fetchBranch(dir, 'main', mirrors)).toBe(false);
+    expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
     git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
     git('config', `url.${remote.dir}.insteadOf`, 'https://github.com/');
-    expect(await fetchBranch(dir, 'main', mirrors)).toBe(false);
+    expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
     expect(existsSync(mirrors)).toBe(false);
   });
 
   it('refuses a branch name that could change the refspec, and reports a failed fetch', async () => {
     const { dir, git } = repo();
     const mirrors = mirrorsDir();
-    expect(await fetchBranch(dir, 'main:refs/heads/x', mirrors)).toBe(false);
+    expect(await fetchBranch(dir, 'main:refs/heads/x', mirrors, 'acme/widgets')).toBe('skipped');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
     const failSsh = join(dir, 'fail.sh');
     script(failSsh, join(dir, 'ran'));
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${failSsh}\n`, () =>
-        fetchBranch(dir, 'main', mirrors),
+        fetchBranch(dir, 'main', mirrors, 'acme/widgets'),
       ),
-    ).toBe(false);
+    ).toBe('failed');
     rmSync(dir, { recursive: true });
+  });
+});
+
+describe('fetchBranch and the mirror', () => {
+  /** A remote with `count` files that allows partial fetches, a folder whose origin is acme/widgets, and a user ssh command for the remote. */
+  function setupFetch(count = 1) {
+    const remote = repo();
+    remote.git('config', 'uploadpack.allowFilter', 'true');
+    for (let index = 0; index < count; index++)
+      commit(remote.git, remote.dir, `f${index}.txt`, `${index}\n`);
+    const agent = repo();
+    agent.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(
+      join(agent.dir, 'user-ssh.sh'),
+      join(agent.dir, 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    const mirrors = mirrorsDir();
+    const fetch = (slug = 'acme/widgets') =>
+      withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+        fetchBranch(agent.dir, 'main', mirrors, slug),
+      );
+    return { remote, agent, mirrors, fetch };
+  }
+
+  it('fetches commits and trees, but no blobs', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    const blob = remote.git('rev-parse', 'HEAD:f0.txt');
+    const tree = remote.git('rev-parse', 'HEAD^{tree}');
+    expect(inMirror(mirrors, 'cat-file', '-t', tree)).toBe('tree');
+    expect(() => inMirror(mirrors, 'cat-file', '-e', blob)).toThrow();
+  });
+
+  it('removes what a killed fetch left in the mirror before the next fetch', async () => {
+    const { mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    const objects = join(mirrors, 'acme', 'widgets.git', 'objects');
+    writeFileSync(join(objects, 'pack', 'tmp_pack_left'), 'x'.repeat(1000));
+    mkdirSync(join(objects, 'ab'), { recursive: true });
+    writeFileSync(join(objects, 'ab', 'tmp_obj_left'), 'x');
+    expect(await fetch()).toBe('fetched');
+    expect(existsSync(join(objects, 'pack', 'tmp_pack_left'))).toBe(false);
+    expect(existsSync(join(objects, 'ab', 'tmp_obj_left'))).toBe(false);
+  });
+
+  it('completes a mirror that a crash left with only a HEAD', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    mkdirSync(join(mirrors, 'acme', 'widgets.git'), { recursive: true });
+    writeFileSync(join(mirrors, 'acme', 'widgets.git', 'HEAD'), 'ref: refs/heads/main\n');
+    expect(await fetch()).toBe('fetched');
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
+  });
+
+  it('waits longer after each fetch that timed out before it fetches again', async () => {
+    const agent = repo();
+    agent.git('remote', 'add', 'origin', 'git@github.com:acme/slow.git');
+    const marker = join(agent.dir, 'ran');
+    const hang = script(join(agent.dir, 'hang.sh'), marker, 'exec sleep 600');
+    const mirrors = mirrorsDir();
+    const runs = () =>
+      existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').length - 1 : 0;
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await withGlobalConfig(`[core]\n\tsshCommand = ${hang}\n`, async () => {
+        const timedOut = async (limit: number) => {
+          const fetch = fetchBranch(agent.dir, 'main', mirrors, 'acme/slow');
+          const before = runs();
+          for (let index = 0; runs() === before && index < 5000; index++) await tick();
+          let settled = false;
+          void fetch.finally(() => (settled = true));
+          await vi.advanceTimersByTimeAsync(limit - 1000);
+          // Gives a killed fetch real time to exit.
+          for (const start = performance.now(); performance.now() - start < 500;) await tick();
+          expect(settled).toBe(false);
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(await fetch).toBe('failed');
+        };
+        // A first fetch gets ten minutes.
+        await timedOut(10 * 60_000);
+        expect(await fetchBranch(agent.dir, 'main', mirrors, 'acme/slow')).toBe('failed');
+        expect(runs()).toBe(1);
+        vi.setSystemTime(Date.now() + 61_000);
+        await timedOut(10 * 60_000);
+        expect(runs()).toBe(2);
+        // The wait doubled to two minutes.
+        vi.setSystemTime(Date.now() + 61_000);
+        expect(await fetchBranch(agent.dir, 'main', mirrors, 'acme/slow')).toBe('failed');
+        expect(runs()).toBe(2);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fetches nothing when origin names another repository than the pull request', async () => {
+    const { agent, mirrors, fetch } = setupFetch();
+    agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/huge.git');
+    expect(await fetch()).toBe('skipped');
+    expect(existsSync(mirrors)).toBe(false);
+  });
+
+  it('reads the mirror of the pull request, whatever origin the folder names now', async () => {
+    const { remote, agent, mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/other.git');
+    const base = await resolveBase(agent.dir, 'main', { mirrors, slug: 'acme/widgets' });
+    expect(base.tip).toBe(remote.git('rev-parse', 'HEAD'));
+  });
+});
+
+describe('the base of a pull request without a mirror', () => {
+  it('trusts no ref of the folder for files already on the base branch', async () => {
+    const { dir, git } = repo();
+    git('switch', '-q', '-c', 'feat/b');
+    const base = await resolveBase(dir, 'main', { mirrors: mirrorsDir(), slug: 'acme/widgets' });
+    expect(base).toMatchObject({ ref: 'main', tip: null, mirror: null });
+  });
+});
+
+describe('replace refs of the folder', () => {
+  it('change neither the base nor the diff', async () => {
+    const { dir, git } = repo();
+    const start = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'mine.txt', 'mine\n');
+    // A commit whose tree already has mine.txt stands in for the base commit.
+    const fake = git('commit-tree', 'HEAD^{tree}', '-m', 'fake');
+    git('replace', start, fake);
+    const base = await resolveBase(dir, 'main');
+    expect(base.commit).toBe(start);
+    expect((await diffText(dir, start)).text).toContain('+++ b/mine.txt');
   });
 });
 
@@ -520,7 +659,7 @@ describe('resolveBase with a mirror', () => {
     const mirrors = mirrorsDir();
     execFileSync('git', ['init', '-q', '--bare', join(mirrors, 'acme', 'widgets.git')]);
     inMirror(mirrors, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main');
-    const base = await resolveBase(dir, 'main', mirrors);
+    const base = await resolveBase(dir, 'main', { mirrors, slug: 'acme/widgets' });
     expect(base).toMatchObject({
       commit: start,
       ref: 'origin/main',
@@ -530,7 +669,7 @@ describe('resolveBase with a mirror', () => {
       { path: 'landed.txt', status: 'added' },
       { path: 'mine.txt', status: 'added' },
     ];
-    expect(await filesOnRef(dir, base.tip!, files, base.objects)).toEqual(new Set(['landed.txt']));
+    expect(await filesOnRef(dir, base.tip!, files, base.mirror)).toEqual(new Set(['landed.txt']));
     expect(await filesOnRef(dir, base.tip!, files)).toEqual(new Set());
   });
 });
