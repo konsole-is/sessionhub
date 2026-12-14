@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useSessions } from '../../api/queries.ts';
-import { StateDot, stateLabel } from '../../components/StateDot.tsx';
+import { StateDot, statusText } from '../../components/StateDot.tsx';
 import { groupSessions } from '../sidebar/grouping.ts';
 import styles from './Panel.module.css';
 
@@ -32,11 +32,7 @@ export function Panel() {
               <StateDot state={session.state} />
               <span className={styles.text}>
                 <span className={styles.title}>{session.title}</span>
-                <span className={styles.meta}>
-                  {session.state === 'needs_you' && session.attention
-                    ? session.attention
-                    : stateLabel[session.state]}
-                </span>
+                <span className={styles.meta}>{statusText(session)}</span>
               </span>
             </button>
           </li>

@@ -1,4 +1,4 @@
-import type { SessionState } from '@sessionhub/protocol';
+import type { Session, SessionState } from '@sessionhub/protocol';
 import styles from './StateDot.module.css';
 
 export const stateLabel: Record<SessionState, string> = {
@@ -9,6 +9,13 @@ export const stateLabel: Record<SessionState, string> = {
   ended: 'Ended',
   archived: 'Archived',
 };
+
+/** What a session waits for when it needs the owner, otherwise the name of its state. */
+export function statusText(session: Pick<Session, 'state' | 'attention'>): string {
+  return session.state === 'needs_you' && session.attention
+    ? session.attention
+    : stateLabel[session.state];
+}
 
 export function StateDot({ state }: { state: SessionState }) {
   return (
