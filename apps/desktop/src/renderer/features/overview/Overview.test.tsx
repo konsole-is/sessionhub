@@ -131,4 +131,48 @@ describe('Overview', () => {
       expect(screen.getByText('· reported 5m ago')).toBeInTheDocument();
     });
   });
+
+  describe('side panel', () => {
+    afterEach(() => localStorage.clear());
+
+    const withLists = () =>
+      overview({
+        artifacts: [
+          {
+            id: 1,
+            sessionId: 's1',
+            kind: 'pr',
+            title: 'Fix the restore',
+            url: 'https://github.com/test/widgets-api/pull/7',
+            path: null,
+            pr: null,
+            savedCopy: false,
+            createdAt: 1000,
+          },
+        ],
+        activity: [{ id: 1, sessionId: 's1', at: 1000, text: 'You asked: fix it', tone: 'info' }],
+      });
+
+    it('shows the artifacts first, with the size of each list on its tab', async () => {
+      installBridge({ 'overview.get': () => withLists() });
+      show();
+      expect(await screen.findByText('Fix the restore')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Artifacts 1' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      expect(screen.queryByText('You asked: fix it')).not.toBeInTheDocument();
+    });
+
+    it('shows the activity on its tab, and opens on that tab the next time', async () => {
+      installBridge({ 'overview.get': () => withLists() });
+      const first = show();
+      await userEvent.setup().click(await screen.findByRole('tab', { name: 'Activity 1' }));
+      expect(screen.getByText('You asked: fix it')).toBeInTheDocument();
+      expect(screen.queryByText('Fix the restore')).not.toBeInTheDocument();
+      first.unmount();
+      show();
+      expect(await screen.findByText('You asked: fix it')).toBeInTheDocument();
+    });
+  });
 });
