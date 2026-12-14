@@ -46,6 +46,16 @@ describe('coverage parsers', () => {
     expect(performance.now() - started).toBeLessThan(3000);
   });
 
+  it('refuses a Go cover profile whose blocks name too many lines', () => {
+    const huge = Array.from({ length: 8 }, (_, i) => `f${i}.go:1.1,16000000.1 1 0`).join('\n');
+    expect(() => parseGoProfile(`mode: set\n${huge}\n`, null)).toThrow('block of lines 1 to');
+    expect(() => parseGoProfile('mode: set\na.go:9.1,2.1 1 1\n', null)).toThrow(
+      'block of lines 9 to 2',
+    );
+    const many = Array.from({ length: 6 }, (_, i) => `f${i}.go:1.1,999999.1 1 0`).join('\n');
+    expect(() => parseGoProfile(`mode: set\n${many}\n`, null)).toThrow('more than 5000000 lines');
+  });
+
   it('reads Cobertura attributes in any order and quote style', () => {
     const report = `<coverage><sources><source>/repo</source></sources><classes>
       <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>

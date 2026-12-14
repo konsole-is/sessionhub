@@ -154,11 +154,16 @@ export function parseCobertura(text: string, root: string): Coverage {
   return collector.result();
 }
 
+/** The most lines of one block of a Go cover profile, and of all its blocks together. */
+const MAX_GO_BLOCK_LINES = 1_000_000;
+const MAX_GO_LINES = 5_000_000;
+
 /**
  * Parses a Go cover profile. Its paths start with a module path, which `modulePath`, the
  * module of the root's go.mod, removes. A path outside that module, such as a nested one,
  * becomes the file of `repoFiles` that ends with the longest part of it, when that part
- * holds a folder or no other file has the same name.
+ * holds a folder or no other file has the same name. Throws when a block ends before it
+ * starts, or when a block or the whole profile names too many lines.
  */
 export function parseGoProfile(
   text: string,
@@ -170,6 +175,7 @@ export function parseGoProfile(
   const matched = new Map<string, string>();
   const collector = new Collector();
   const entry = /^(.+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/;
+  let total = 0;
   for (const raw of text.split('\n').slice(1)) {
     const match = raw.trim().match(entry);
     if (!match) continue;
@@ -184,6 +190,11 @@ export function parseGoProfile(
     const start = Number(match[2]);
     const end = Number(match[3]);
     const hits = Number(match[4]);
+    if (end < start || end - start >= MAX_GO_BLOCK_LINES)
+      throw new Error(`the Go cover profile has a block of lines ${start} to ${end}`);
+    total += end - start + 1;
+    if (total > MAX_GO_LINES)
+      throw new Error(`the Go cover profile names more than ${MAX_GO_LINES} lines`);
     for (let line = start; line <= end; line++) collector.add(file, line, hits);
   }
   return collector.result();
