@@ -16,8 +16,11 @@ function isolatedEnv(): Record<string, string> {
   return { PATH: process.env.PATH ?? '', HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') };
 }
 
-/** A socket server at the daemon's socket that answers each request with `null`, or never. */
-async function fakeDaemon(env: Record<string, string>, answer: boolean): Promise<Server> {
+/** A socket server at the daemon's socket that answers each request with `null`, an error, or never. */
+async function fakeDaemon(
+  env: Record<string, string>,
+  answer: 'result' | 'error' | 'never',
+): Promise<Server> {
   const socket = resolvePaths(env).socket;
   mkdirSync(join(socket, '..'), { recursive: true });
   const server = createServer((connection) => {
@@ -29,7 +32,11 @@ async function fakeDaemon(env: Record<string, string>, answer: boolean): Promise
       while ((newline = pending.indexOf('\n')) !== -1) {
         const { id } = JSON.parse(pending.slice(0, newline)) as { id: number };
         pending = pending.slice(newline + 1);
-        if (answer) connection.write(JSON.stringify({ id, result: null }) + '\n');
+        const reply =
+          answer === 'error'
+            ? { error: { message: 'bad event', code: 'invalid' } }
+            : { result: null };
+        if (answer !== 'never') connection.write(JSON.stringify({ id, ...reply }) + '\n');
       }
     });
   });
@@ -50,7 +57,7 @@ function runHook(env: Record<string, string>, input: string) {
 describe('sessionhub hook', () => {
   it('ends soon after the daemon answers', async () => {
     const env = isolatedEnv();
-    const server = await fakeDaemon(env, true);
+    const server = await fakeDaemon(env, 'result');
     try {
       // Wake up the CLI's module cache, so that the time below is the hook's own.
       await runHook(env, '{}');
@@ -65,11 +72,22 @@ describe('sessionhub hook', () => {
 
   it('ends within a few seconds and spools nothing when the daemon accepts but never answers', async () => {
     const env = isolatedEnv();
-    const server = await fakeDaemon(env, false);
+    const server = await fakeDaemon(env, 'never');
     try {
       const { status, ms } = await runHook(env, '{}');
       expect(status).toBe(0);
       expect(ms).toBeLessThan(4000);
+    } finally {
+      server.close();
+    }
+    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+  });
+
+  it('spools nothing when the daemon answers with an error', async () => {
+    const env = isolatedEnv();
+    const server = await fakeDaemon(env, 'error');
+    try {
+      expect((await runHook(env, '{}')).status).toBe(0);
     } finally {
       server.close();
     }

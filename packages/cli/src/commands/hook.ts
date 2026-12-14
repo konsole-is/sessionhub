@@ -40,7 +40,8 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
  * agent, so this prints nothing and always exits 0. When the daemon cannot be reached,
- * the event goes to the spool.
+ * or the event could not be sent, the event goes to the spool. An event that the daemon
+ * refused with an error is not spooled, since the daemon would refuse it again.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
@@ -67,10 +68,10 @@ export async function hookCommand(agent: string, event: string): Promise<number>
       client.destroy();
     }
   } catch (error) {
-    // A daemon that is too slow to answer has the whole event in its socket already and
-    // handles it later; a spooled copy would make it handle the event twice. If that
-    // daemon dies before it handles the event, the event is lost.
-    if (error instanceof RpcError && error.code === 'timeout') return 0;
+    // A daemon that is too slow to answer ('timeout') has the whole event in its socket
+    // already and handles it later; a spooled copy would make it handle the event twice.
+    // If that daemon dies before it handles the event, the event is lost.
+    if (error instanceof RpcError && error.code !== 'unsent' && error.code !== 'closed') return 0;
     try {
       appendToSpool(paths.spool, params);
     } catch {
