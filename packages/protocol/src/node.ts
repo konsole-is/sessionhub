@@ -74,7 +74,8 @@ function isCliCommand(value: unknown): value is CliCommand {
 
 /**
  * The environment for a daemon that this process starts: a copy of `env` without the
- * variables that tie a process to one agent session or to Electron. The daemon outlives
+ * variables that tie a process to one agent session or to the launch of the app
+ * (inheritedOnly). The daemon outlives
  * the process that starts it, and passes its environment to every terminal.
  * CLAUDE_CONFIG_DIR stays, also when a Claude Code session starts the daemon, as the MCP
  * server and an agent-run install do. The terminals of the daemon run a non-login
@@ -83,8 +84,36 @@ function isCliCommand(value: unknown): value is CliCommand {
  */
 export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const copy = { ...env };
-  for (const name of SESSION_VARIABLES) delete copy[name];
+  for (const name of Object.keys(copy)) if (inheritedOnly(name, env)) delete copy[name];
   return copy;
+}
+
+/**
+ * Variables that the tools which start a source run of the app set for it: pnpm or npm,
+ * electron-vite and Electron. They describe that launch, not the owner's environment.
+ */
+const LAUNCH_VARIABLES = new Set([
+  'NODE_ENV_ELECTRON_VITE',
+  'ELECTRON_CLI_ARGS',
+  'ELECTRON_ENTRY',
+  'ELECTRON_EXEC_PATH',
+  'ELECTRON_MAJOR_VER',
+  'ELECTRON_RENDERER_URL',
+  'CHROME_DESKTOP',
+  'INIT_CWD',
+  'PNPM_PACKAGE_NAME',
+  'PNPM_SCRIPT_SRC_DIR',
+]);
+
+/**
+ * Whether the variable `name` of `env` belongs to the process that holds it and must not
+ * reach the daemon or its terminals: a session variable (SESSION_VARIABLES), a variable
+ * of the launch of the app, or NODE_ENV when electron-vite set it.
+ */
+export function inheritedOnly(name: string, env: NodeJS.ProcessEnv): boolean {
+  if (SESSION_VARIABLES.includes(name) || LAUNCH_VARIABLES.has(name)) return true;
+  if (name.startsWith('npm_')) return true;
+  return name === 'NODE_ENV' && env.NODE_ENV_ELECTRON_VITE !== undefined;
 }
 
 /**
