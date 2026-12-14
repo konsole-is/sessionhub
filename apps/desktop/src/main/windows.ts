@@ -48,8 +48,9 @@ export function createMainWindow(): BrowserWindow {
 }
 
 /** A small window that stays above other windows and lists the sessions that need the owner. */
-export function createPanelWindow(): BrowserWindow {
+export function createPanelWindow(position: { x: number; y: number }): BrowserWindow {
   const window = new BrowserWindow({
+    ...position,
     width: 320,
     height: 420,
     minWidth: 260,
