@@ -1,4 +1,5 @@
-import type { Activity, Phase, Session } from '@sessionhub/protocol';
+import { useState } from 'react';
+import type { Activity, Artifact, Phase, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useOverview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -92,6 +93,78 @@ function ActivityList({ activity }: { activity: Activity[] }) {
   );
 }
 
+type SideTab = 'artifacts' | 'activity';
+
+/** Remembers the tab of the side panel, for every session and the next start. */
+const SIDE_TAB = 'sessionhub.overviewSideTab';
+
+function readSideTab(): SideTab {
+  return localStorage.getItem(SIDE_TAB) === 'activity' ? 'activity' : 'artifacts';
+}
+
+/**
+ * The full-height panel beside the summary: the artifacts or the activity of the
+ * session, one at a time, in a list that scrolls on its own.
+ */
+function SidePanel({
+  artifacts,
+  activity,
+  onOpenThreads,
+}: {
+  artifacts: Artifact[];
+  activity: Activity[];
+  onOpenThreads: (prUrl: string) => void;
+}) {
+  const [tab, setTab] = useState<SideTab>(readSideTab);
+  const choose = (next: SideTab) => {
+    setTab(next);
+    localStorage.setItem(SIDE_TAB, next);
+  };
+  const tabs: Array<{ id: SideTab; label: string; count: number }> = [
+    { id: 'artifacts', label: 'Artifacts', count: artifacts.length },
+    { id: 'activity', label: 'Activity', count: activity.length },
+  ];
+  return (
+    <aside className={styles.side}>
+      <div className={styles.sideTabs} role="tablist" aria-label="Artifacts and activity">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            id={`overview-${item.id}-tab`}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            aria-controls="overview-side-panel"
+            onClick={() => choose(item.id)}
+          >
+            {item.label}
+            {item.count > 0 && (
+              <>
+                {' '}
+                <span className={styles.count}>{item.count}</span>
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+      <div
+        id="overview-side-panel"
+        className={styles.sideBody}
+        role="tabpanel"
+        aria-labelledby={`overview-${tab}-tab`}
+      >
+        {tab === 'artifacts' ? (
+          <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+        ) : activity.length === 0 ? (
+          <p className={styles.empty}>What the session does appears here.</p>
+        ) : (
+          <ActivityList activity={activity} />
+        )}
+      </div>
+    </aside>
+  );
+}
+
 /** What the session did, what comes next, and what it produced. */
 export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
@@ -131,15 +204,6 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
             <Phases phases={status.phases} />
           </section>
         )}
-        {status?.diagram && (
-          <section className={styles.card} aria-label="Diagram">
-            <h2 className={styles.heading}>Diagram</h2>
-            <Diagram source={status.diagram} />
-          </section>
-        )}
-      </div>
-      <div className={styles.side}>
-        <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
         {children.length > 0 && (
           <section className={styles.card} aria-label="Sessions">
             <h2 className={styles.heading}>Sessions it started</h2>
@@ -156,11 +220,14 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
             </ul>
           </section>
         )}
-        <section className={styles.card} aria-label="Activity">
-          <h2 className={styles.heading}>Activity</h2>
-          <ActivityList activity={activity} />
-        </section>
+        {status?.diagram && (
+          <section className={styles.card} aria-label="Diagram">
+            <h2 className={styles.heading}>Diagram</h2>
+            <Diagram source={status.diagram} />
+          </section>
+        )}
       </div>
+      <SidePanel artifacts={artifacts} activity={activity} onOpenThreads={onOpenThreads} />
     </div>
   );
 }

@@ -38,8 +38,7 @@ export function Artifacts({
   const shown = filterArtifacts(artifacts, filters.includes(filter) ? filter : 'all');
 
   return (
-    <section className={styles.card} aria-label="Artifacts">
-      <h2 className={styles.heading}>Artifacts</h2>
+    <>
       {artifacts.length === 0 ? (
         <p className={styles.empty}>
           The pull requests, issues and documents of the session appear here.
@@ -100,6 +99,6 @@ export function Artifacts({
           </ul>
         </>
       )}
-    </section>
+    </>
   );
 }
