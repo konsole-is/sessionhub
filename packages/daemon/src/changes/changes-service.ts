@@ -196,7 +196,6 @@ export class ChangesService {
     while (real !== null) {
       const match = own.find((ref) => realPath(ref.root) === real);
       if (match) return match.root;
-      // A folder outside git can be named by any folder below it.
       const parent = gitRoot === null ? dirname(real) : real;
       real = parent === real ? null : parent;
     }
