@@ -25,7 +25,10 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
   const github = thread.github;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const resolve = useAction();
-  const waitingForFirstReply = github !== null && thread.firstReply === true;
+  // A daemon older than firstReply does not send it.
+  const firstReply =
+    thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
+  const waitingForFirstReply = github !== null && firstReply;
   const resolveLabel = github
     ? thread.resolved
       ? 'Unresolve on GitHub'

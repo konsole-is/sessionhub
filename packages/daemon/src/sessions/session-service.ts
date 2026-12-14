@@ -11,7 +11,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -444,6 +444,8 @@ export class SessionService {
     await this.host.waitForOutput(record.id, 3000);
     this.host.write(record.id, command + '\r');
     this.notifier.changed('terminals', session.id);
+    // A running agent takes replies to review threads, which changes their firstReply.
+    changesChanged(this.notifier, this.store, session.id);
   }
 
   private spawnShell(record: TerminalRecord): void {
@@ -475,6 +477,7 @@ export class SessionService {
         this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');
+      changesChanged(this.notifier, this.store, terminal.sessionId);
     }
     this.notifier.changed('terminals', terminal.sessionId);
   }

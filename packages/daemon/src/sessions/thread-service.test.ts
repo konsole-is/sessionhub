@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -21,6 +21,18 @@ class FakeHost extends EventEmitter {
 
   write(id: string, data: string): void {
     this.written.push([id, data]);
+  }
+
+  spawn({ id }: { id: string }): void {
+    this.alive.add(id);
+  }
+
+  async waitForOutput(): Promise<void> {}
+
+  /** Ends a terminal as its process would. */
+  exit(id: string): void {
+    this.alive.delete(id);
+    this.emit('exit', id, 0);
   }
 }
 
@@ -83,7 +95,19 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   const view = async (id: string) => (await changes.view(store.getSession(id)!)).threads;
   const authorsIn = (sessionId: string) =>
     store.getThread(copyOf[sessionId]!)!.messages.map((message) => message.author);
-  return { store, host, threads, copyOf, reopen, stop, view, authorsIn, mutations };
+  return {
+    store,
+    host,
+    notifier,
+    sessionService,
+    threads,
+    copyOf,
+    reopen,
+    stop,
+    view,
+    authorsIn,
+    mutations,
+  };
 }
 
 describe('ThreadService.reply on a GitHub review thread', () => {
@@ -192,5 +216,23 @@ describe('ChangesService.view of a GitHub review thread', () => {
     expect((await view('A')).map((thread) => [thread.id, thread.firstReply])).toEqual([
       [copyOf['A'], true],
     ]);
+  });
+});
+
+describe('SessionService and the Changes views', () => {
+  it('tells the views of a session and of the sessions above it when its agent starts or exits', async () => {
+    const { store, host, notifier, sessionService } = setup(
+      [{ id: 'A' }, { id: 'B', parentId: 'A' }],
+      ['A', 'B'],
+    );
+    const changed = vi.spyOn(notifier, 'changed');
+    await sessionService.reopen('B');
+    expect(changed).toHaveBeenCalledWith('changes', 'B');
+    expect(changed).toHaveBeenCalledWith('changes', 'A');
+    changed.mockClear();
+    host.exit(sessionService.agentTerminal('B')!.id);
+    expect(changed).toHaveBeenCalledWith('changes', 'B');
+    expect(changed).toHaveBeenCalledWith('changes', 'A');
+    expect(store.getSession('B')!.state).toBe('ended');
   });
 });
