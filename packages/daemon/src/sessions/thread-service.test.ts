@@ -301,6 +301,16 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     expect(host.written).toEqual([]);
     expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
   });
+
+  it('refuses an empty reply before it reopens the thread on GitHub', async () => {
+    const { store, threads, copyOf, reopen, queries } = setup([{ id: 'A' }], ['A']);
+    store.addMessage({ threadId: copyOf['A']!, author: 'you', authorName: 'You', body: 'Why?' });
+    store.updateThread(copyOf['A']!, { resolved: true });
+    reopen('A');
+    await expect(threads.reply(copyOf['A']!, ' ', 'A')).rejects.toThrow('the message is empty');
+    expect(queries).toEqual([]);
+    expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
+  });
 });
 
 describe('ThreadService.resolve on a GitHub review thread', () => {
