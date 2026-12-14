@@ -23,6 +23,8 @@ class Collector {
   private readonly files = new Map<string, { ran: Set<number>; missed: Set<number> }>();
 
   add(path: string, line: number, hits: number): void {
+    // A report can name any number, and a line past this one is no line of a file.
+    if (!Number.isSafeInteger(line) || line < 1) return;
     const entry = this.files.get(path) ?? { ran: new Set(), missed: new Set() };
     this.files.set(path, entry);
     if (hits > 0) {
@@ -162,8 +164,9 @@ const MAX_GO_LINES = 5_000_000;
  * Parses a Go cover profile. Its paths start with a module path, which `modulePath`, the
  * module of the root's go.mod, removes. A path outside that module, such as a nested one,
  * becomes the file of `repoFiles` that ends with the longest part of it, when that part
- * holds a folder or no other file has the same name. Throws when a block ends before it
- * starts, or when a block or the whole profile names too many lines.
+ * holds a folder or no other file has the same name. Throws when a block does not start
+ * at a line number, ends before it starts, or when a block or the whole profile names too
+ * many lines.
  */
 export function parseGoProfile(
   text: string,
@@ -174,7 +177,7 @@ export function parseGoProfile(
   const byName = Map.groupBy(repoFiles, (file) => file.slice(file.lastIndexOf('/') + 1));
   const matched = new Map<string, string>();
   const collector = new Collector();
-  const entry = /^(.+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/;
+  const entry = /^(.+):(\d{1,30})\.\d{1,30},(\d{1,30})\.\d{1,30} \d{1,30} (\d{1,30})$/;
   let total = 0;
   for (const raw of text.split('\n').slice(1)) {
     const match = raw.trim().match(entry);
@@ -190,7 +193,13 @@ export function parseGoProfile(
     const start = Number(match[2]);
     const end = Number(match[3]);
     const hits = Number(match[4]);
-    if (end < start || end - start >= MAX_GO_BLOCK_LINES)
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 1 ||
+      end < start ||
+      end - start >= MAX_GO_BLOCK_LINES
+    )
       throw new Error(`the Go cover profile has a block of lines ${start} to ${end}`);
     total += end - start + 1;
     if (total > MAX_GO_LINES)

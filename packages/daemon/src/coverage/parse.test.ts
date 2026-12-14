@@ -56,6 +56,20 @@ describe('coverage parsers', () => {
     expect(() => parseGoProfile(`mode: set\n${many}\n`, null)).toThrow('more than 5000000 lines');
   });
 
+  it('refuses a Go block past the largest safe integer, and skips a number of 400 digits', () => {
+    const at = (n: string) => `mode: set\nexample.com/m/a.go:${n}.1,${n}.2 1 1\n`;
+    expect(() => parseGoProfile(at('9007199254740992'), 'example.com/m')).toThrow('block of lines');
+    expect(() => parseGoProfile(at('0'), 'example.com/m')).toThrow('block of lines');
+    expect(parseGoProfile(at('9'.repeat(400)), 'example.com/m')).toEqual({});
+  });
+
+  it('skips a line number that is no safe positive integer in LCOV and Cobertura', () => {
+    const lcov = `SF:/r/a.ts\nDA:9007199254740993,1\nDA:0,1\nDA:${'9'.repeat(400)},1\nDA:3,1\nend_of_record\n`;
+    expect(parseLcov(lcov, '/r')).toEqual({ 'a.ts': { ran: [3], missed: [] } });
+    const cobertura = `<coverage><class filename="a.ts"><lines><line number="${'9'.repeat(400)}" hits="1"/><line number="4" hits="0"/></lines></class></coverage>`;
+    expect(parseCobertura(cobertura, '/r')).toEqual({ 'a.ts': { ran: [], missed: [4] } });
+  });
+
   it('reads Cobertura attributes in any order and quote style', () => {
     const report = `<coverage><sources><source>/repo</source></sources><classes>
       <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>
