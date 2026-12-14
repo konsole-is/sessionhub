@@ -19,8 +19,10 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
+  /** The shell until the service types the agent command. */
   foreground(id: string): string | null {
-    return this.alive.has(id) ? 'claude' : null;
+    if (!this.alive.has(id)) return null;
+    return this.written.some(([terminal]) => terminal === id) ? 'claude' : 'sh';
   }
 
   kill(id: string): void {

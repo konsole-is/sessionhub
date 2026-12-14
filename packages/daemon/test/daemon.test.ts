@@ -467,11 +467,11 @@ describe('daemon over its socket', () => {
     rmSync(folder, { recursive: true });
     await expect(
       client.request('terminals.openExternal', { sessionId: session.id }),
-    ).rejects.toMatchObject({ message: `${folder} is not a folder` });
+    ).rejects.toMatchObject({ message: `${session.cwd} is not a folder` });
     writeFileSync(folder, '');
     await expect(
       client.request('terminals.openExternal', { sessionId: session.id }),
-    ).rejects.toMatchObject({ message: `${folder} is not a folder` });
+    ).rejects.toMatchObject({ message: `${session.cwd} is not a folder` });
   });
 
   it('refuses to reopen a session while it is being archived', async () => {

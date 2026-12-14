@@ -82,6 +82,11 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  /**
+   * The foreground process name of each agent terminal before the agent started. It can
+   * differ from the shell's file name: macOS's /bin/sh runs bash.
+   */
+  private readonly shellNames = new Map<string, string>();
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -342,8 +347,10 @@ export class SessionService {
     if (!session || session.state === 'ended' || session.state === 'archived') return false;
     const terminal = this.agentTerminal(sessionId);
     const foreground = terminal ? this.host.foreground(terminal.id) : null;
+    if (foreground === null) return false;
+    const name = programName(foreground);
     return (
-      foreground !== null && programName(foreground) !== programName(this.shellCommand().shell)
+      name !== programName(this.shellCommand().shell) && name !== this.shellNames.get(terminal!.id)
     );
   }
 
@@ -496,6 +503,8 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
+    const bare = this.host.foreground(record.id);
+    if (bare) this.shellNames.set(record.id, programName(bare));
     this.host.write(record.id, command + '\r');
     this.notifier.changed('terminals', session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
@@ -514,6 +523,7 @@ export class SessionService {
   }
 
   private onTerminalExit(terminalId: string): void {
+    this.shellNames.delete(terminalId);
     let terminal: TerminalRecord;
     try {
       terminal = this.findTerminal(terminalId);
