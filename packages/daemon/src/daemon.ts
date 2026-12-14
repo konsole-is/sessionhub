@@ -68,7 +68,7 @@ export class Daemon {
       host: this.host,
       notifier: this.notifier,
       config,
-      ...(options.env ? { env: options.env } : {}),
+      env: this.env,
     });
     this.github = new GithubService({
       store: this.store,

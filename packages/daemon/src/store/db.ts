@@ -149,7 +149,8 @@ export type Database = DatabaseSync;
 export function openDatabase(file: string): Database {
   if (file !== ':memory:') makePrivateDir(dirname(file));
   const db = new DatabaseSync(file);
-  // SQLite gives the -wal and -shm files the mode of the database file.
+  // SQLite gives new -wal and -shm files the mode of the database file. The loop below
+  // covers such files that an older version left with a wider mode.
   if (file !== ':memory:') chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
   migrate(db);
