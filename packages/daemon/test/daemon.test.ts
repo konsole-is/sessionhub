@@ -384,6 +384,23 @@ describe('daemon over its socket', () => {
     expect(child.cwd).toBe(join(repo, 'web'));
   });
 
+  it('archives every descendant and shows their artifacts in the overview', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+    const grandchild = await daemon.sessions.create({ cwd: '.', prompt: 'B', parentId: child.id });
+    daemon.store.addArtifact(grandchild.id, {
+      kind: 'issue',
+      title: 'app #3',
+      url: 'https://github.com/acme/app/issues/3',
+    });
+    const overview = await client.request('overview.get', { sessionId: parent.id });
+    expect(overview.children.map((session) => session.id)).toEqual([child.id]);
+    expect(overview.artifacts.map((artifact) => artifact.title)).toEqual(['app #3']);
+    await daemon.sessions.archive(parent.id);
+    for (const session of [parent, child, grandchild])
+      expect(daemon.sessions.get(session.id).state).toBe('archived');
+  });
+
   it('reports a missing folder, not a missing command, when the external terminal cannot start', async () => {
     await setConfig({ externalTerminal: 'sh -c true' });
     const folder = join(home, 'gone');

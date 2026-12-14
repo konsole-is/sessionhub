@@ -1,28 +1,26 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 export interface TranscriptMessage {
   at: number;
   text: string;
 }
 
-/** Reads the end of a file, so that a long transcript does not load whole. */
-function readTail(file: string, bytes: number): string {
-  const size = statSync(file).size;
-  const length = Math.min(size, bytes);
-  const buffer = Buffer.alloc(length);
-  const fd = openSync(file, 'r');
-  try {
-    readSync(fd, buffer, 0, length, size - length);
-  } finally {
-    closeSync(fd);
-  }
-  const text = buffer.toString('utf8');
-  // The first line can be cut in the middle when the read did not start at 0.
-  return length < size ? text.slice(text.indexOf('\n') + 1) : text;
+export interface TranscriptEntry extends TranscriptMessage {
+  role: 'user' | 'assistant';
 }
 
-interface TranscriptEntry {
+/** Reads the end of a regular file, so that a long transcript does not load whole. */
+function readTail(file: string, bytes: number): string | null {
+  const tail = readRegularFile(file, bytes, { followSymlinks: true, fromEnd: true });
+  if (!tail) return null;
+  const text = tail.bytes.toString('utf8');
+  // The first line can be cut in the middle when the read did not start at 0.
+  return tail.truncated ? text.slice(text.indexOf('\n') + 1) : text;
+}
+
+interface RawEntry {
   type?: string;
+  isMeta?: boolean;
   timestamp?: string;
   message?: { role?: string; content?: unknown };
 }
@@ -40,33 +38,32 @@ function textOf(content: unknown): string {
 }
 
 /**
- * Lists the agent's text messages in a Claude Code transcript (JSON lines), oldest
- * first. Only the end of the file is read.
+ * Lists the text messages of the user and the agent in a Claude Code transcript (JSON
+ * lines), in the order of the file, without entries marked `isMeta`. Only the end of the
+ * file is read.
  */
-export function assistantMessages(file: string, tailBytes = 512_000): TranscriptMessage[] {
-  let raw: string;
-  try {
-    raw = readTail(file, tailBytes);
-  } catch {
-    return [];
-  }
-  const messages: TranscriptMessage[] = [];
+export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
+  const raw = readTail(file, tailBytes);
+  if (raw === null) return [];
+  const entries: TranscriptEntry[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    let entry: TranscriptEntry;
+    let entry: RawEntry;
     try {
-      entry = JSON.parse(line) as TranscriptEntry;
+      entry = JSON.parse(line) as RawEntry;
     } catch {
       continue;
     }
-    if (entry.type !== 'assistant' || entry.message?.role !== 'assistant') continue;
-    const text = textOf(entry.message.content).trim();
+    const role = entry.message?.role;
+    if ((role !== 'user' && role !== 'assistant') || entry.type !== role || entry.isMeta) continue;
+    const text = textOf(entry.message!.content).trim();
     if (!text) continue;
-    messages.push({ at: entry.timestamp ? Date.parse(entry.timestamp) : 0, text });
+    entries.push({ role, at: entry.timestamp ? Date.parse(entry.timestamp) : 0, text });
   }
-  return messages;
+  return entries;
 }
 
 export function lastAssistantMessage(file: string): TranscriptMessage | null {
-  return assistantMessages(file).at(-1) ?? null;
+  const last = transcriptEntries(file).findLast((entry) => entry.role === 'assistant');
+  return last ? { at: last.at, text: last.text } : null;
 }

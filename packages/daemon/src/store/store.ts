@@ -147,6 +147,9 @@ function toMessage(row: Row): Message {
   };
 }
 
+/** The most levels of parent links that a walk follows. */
+const MAX_DEPTH = 50;
+
 /** All reads and writes of the database. Only the daemon opens it. */
 export class Store {
   readonly db: Database;
@@ -214,6 +217,36 @@ export class Store {
         .prepare('SELECT * FROM sessions WHERE parent_id = ? ORDER BY created_at')
         .all(parentId) as Row[]
     ).map(toSession);
+  }
+
+  /**
+   * The children of a session, their children, and so on, nearest first. Stops at
+   * `MAX_DEPTH` levels, so a cycle in the parent links cannot loop.
+   */
+  descendantsOf(id: string): SessionRecord[] {
+    return (
+      this.db
+        .prepare(
+          `WITH RECURSIVE tree(id, depth) AS (
+             SELECT id, 1 FROM sessions WHERE parent_id = ?
+             UNION SELECT s.id, tree.depth + 1 FROM sessions s JOIN tree ON s.parent_id = tree.id
+             WHERE tree.depth < ?)
+           SELECT s.* FROM sessions s JOIN (SELECT id, MIN(depth) AS depth FROM tree GROUP BY id) t
+           ON s.id = t.id WHERE s.id != ? ORDER BY t.depth, s.created_at`,
+        )
+        .all(id, MAX_DEPTH, id) as Row[]
+    ).map(toSession);
+  }
+
+  /** The ids of the parent of a session, its parent, and so on, nearest first, up to `MAX_DEPTH`. */
+  ancestorsOf(id: string): string[] {
+    const ids: string[] = [];
+    let current = this.getSession(id)?.parentId ?? null;
+    while (current !== null && current !== id && ids.length < MAX_DEPTH && !ids.includes(current)) {
+      ids.push(current);
+      current = this.getSession(current)?.parentId ?? null;
+    }
+    return ids;
   }
 
   // Terminals
@@ -606,10 +639,57 @@ export class Store {
       );
   }
 
+  /**
+   * Marks a message as posted to GitHub with the id of its GitHub copy. A copy that a poll
+   * already added to the thread is merged into the message.
+   */
   markPosted(messageId: number, githubId: string): void {
-    this.db
-      .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
-      .run(githubId, messageId);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `DELETE FROM messages WHERE github_id = ? AND id != ? AND author = 'github'
+           AND thread_id = (SELECT thread_id FROM messages WHERE id = ?)`,
+        )
+        .run(githubId, messageId, messageId);
+      this.db
+        .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
+        .run(githubId, messageId);
+    });
+  }
+
+  /**
+   * The GitHub comment ids of the messages that were written here and posted, in every
+   * copy of one GitHub review thread.
+   */
+  postedGithubIds(githubThreadId: string): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT m.github_id FROM messages m JOIN threads t ON t.id = m.thread_id
+         WHERE json_extract(t.github, '$.threadId') = ? AND m.author != 'github'
+         AND m.github_id IS NOT NULL`,
+      )
+      .all(githubThreadId) as Row[];
+    return new Set(rows.map((row) => row.github_id as string));
+  }
+
+  /** Every copy of one GitHub review thread, in every session, oldest first. */
+  githubThreadCopies(githubThreadId: string): Thread[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM threads WHERE json_extract(github, '$.threadId') = ? ORDER BY id`)
+        .all(githubThreadId) as Row[]
+    ).map((row) => this.toThread(row));
+  }
+
+  /** The GitHub comment id of each message in these threads that has one, by message id. */
+  githubIdsOf(threadIds: number[]): Map<number, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, github_id FROM messages
+         WHERE github_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(threadIds)) as Row[];
+    return new Map(rows.map((row) => [row.id as number, row.github_id as string]));
   }
 
   getMessage(messageId: number): Message | null {

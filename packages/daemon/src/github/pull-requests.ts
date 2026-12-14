@@ -6,9 +6,40 @@ export interface PullRequestRef {
   number: number;
 }
 
+/** A link to a pull request on github.com, anywhere in a text. */
+export const PULL_REQUEST_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
+
+/** The largest number GraphQL's Int holds. */
+const MAX_NUMBER = 2 ** 31 - 1;
+
+/** Reads a pull request link. Null for another link, or a number GitHub cannot have. */
 export function parsePullRequestUrl(url: string): PullRequestRef | null {
-  const match = url.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/);
-  return match ? { owner: match[1]!, repo: match[2]!, number: Number(match[3]) } : null;
+  const match = url.match(new RegExp(`^${PULL_REQUEST_URL.source}(?:[/?#]|$)`));
+  if (!match) return null;
+  const number = Number(match[3]);
+  if (number < 1 || number > MAX_NUMBER) return null;
+  return { owner: match[1]!, repo: match[2]!, number };
+}
+
+/**
+ * Runs a GraphQL request and resolves with its `data`. Rejects with a `GraphqlError` when
+ * GitHub answers with errors.
+ */
+export type GraphqlRunner = (query: string, variables?: Record<string, string>) => Promise<unknown>;
+
+/** GitHub's error messages, and the `data` that came with them, which can be partial. */
+export class GraphqlError extends Error {
+  readonly data: unknown;
+
+  constructor(message: string, data: unknown) {
+    super(message);
+    this.data = data;
+  }
+}
+
+/** The same key for every link to one pull request, such as `.../pull/5` and `.../pull/5/files`. */
+export function pullRequestKey(ref: PullRequestRef): string {
+  return `${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
 }
 
 export interface ReviewComment {
@@ -35,17 +66,19 @@ export interface PullRequestSnapshot {
   threads: ReviewThread[];
 }
 
+const page = 'pageInfo { hasNextPage endCursor }';
+const commentFields = 'id body createdAt author { login }';
+const threadFields = `id isResolved isOutdated path line startLine
+  comments(first: 50) { ${page} nodes { ${commentFields} } }`;
+
 const fields = `
-  title state isDraft reviewDecision baseRefName headRefName
+  id title state isDraft reviewDecision baseRefName headRefName
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion }
     ... on StatusContext { context state }
   } } } } } }
-  reviewThreads(first: 100) { nodes {
-    id isResolved isOutdated path line startLine
-    comments(first: 50) { nodes { id body createdAt author { login } } }
-  } }
+  reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
 /** One GraphQL query for several pull requests, one alias each. */
@@ -66,7 +99,30 @@ interface CheckNode {
   state?: string;
 }
 
-interface PullRequestNode {
+interface PageInfo {
+  hasNextPage: boolean;
+  endCursor: string | null;
+}
+
+interface CommentNode {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: { login: string } | null;
+}
+
+interface ThreadNode {
+  id: string;
+  isResolved: boolean;
+  isOutdated: boolean;
+  path: string;
+  line: number | null;
+  startLine: number | null;
+  comments: { pageInfo?: PageInfo; nodes: CommentNode[] };
+}
+
+export interface PullRequestNode {
+  id?: string;
   title: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
@@ -76,24 +132,44 @@ interface PullRequestNode {
   commits: {
     nodes: Array<{ commit: { statusCheckRollup: { contexts: { nodes: CheckNode[] } } | null } }>;
   };
-  reviewThreads: {
-    nodes: Array<{
-      id: string;
-      isResolved: boolean;
-      isOutdated: boolean;
-      path: string;
-      line: number | null;
-      startLine: number | null;
-      comments: {
-        nodes: Array<{
-          id: string;
-          body: string;
-          createdAt: string;
-          author: { login: string } | null;
-        }>;
-      };
-    }>;
-  };
+  reviewThreads: { pageInfo?: PageInfo; nodes: ThreadNode[] };
+}
+
+/** The result of `buildQuery`: one entry per alias, null for a repository GitHub did not find. */
+export type QueryResult = Record<string, { pullRequest: PullRequestNode | null } | null>;
+
+/**
+ * Adds the review threads and comments past the first page of `node`, so a pull request
+ * with many threads or a long thread loses none.
+ */
+export async function fetchRemainingPages(
+  node: PullRequestNode,
+  graphql: GraphqlRunner,
+): Promise<void> {
+  let threads = node.reviewThreads.pageInfo;
+  while (node.id && threads?.hasNextPage && threads.endCursor) {
+    const data = (await graphql(
+      `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequest {
+        reviewThreads(first: 100, after: $after) { ${page} nodes { ${threadFields} } } } } }`,
+      { id: node.id, after: threads.endCursor },
+    )) as { node: { reviewThreads: PullRequestNode['reviewThreads'] } | null };
+    if (!data.node) break;
+    node.reviewThreads.nodes.push(...data.node.reviewThreads.nodes);
+    threads = data.node.reviewThreads.pageInfo;
+  }
+  for (const thread of node.reviewThreads.nodes) {
+    let comments = thread.comments.pageInfo;
+    while (comments?.hasNextPage && comments.endCursor) {
+      const data = (await graphql(
+        `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequestReviewThread {
+          comments(first: 100, after: $after) { ${page} nodes { ${commentFields} } } } } }`,
+        { id: thread.id, after: comments.endCursor },
+      )) as { node: { comments: ThreadNode['comments'] } | null };
+      if (!data.node) break;
+      thread.comments.nodes.push(...data.node.comments.nodes);
+      comments = data.node.comments.pageInfo;
+    }
+  }
 }
 
 const passing = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
@@ -175,20 +251,10 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
   };
 }
 
-export function parseQueryResult(
-  data: Record<string, { pullRequest: PullRequestNode | null } | null>,
-  count: number,
-  fetchedAt: number,
-): Array<PullRequestSnapshot | null> {
-  const snapshots: Array<PullRequestSnapshot | null> = [];
-  for (let index = 0; index < count; index++) {
-    const node = data[`pr${index}`]?.pullRequest;
-    snapshots.push(node ? toSnapshot(node, fetchedAt) : null);
-  }
-  return snapshots;
-}
-
-/** What changed between two snapshots that the owner wants to hear about. */
+/**
+ * What changed between two snapshots that the owner wants to hear about. Nothing for the
+ * first snapshot (`before` is null).
+ */
 export function describeChanges(
   name: string,
   before: PullRequestStatus | null,
@@ -196,8 +262,9 @@ export function describeChanges(
 ): Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> {
   const events: Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> =
     [];
+  if (!before) return events;
   const newlyFailing = after.checks.failing.filter(
-    (check) => !before?.checks.failing.includes(check),
+    (check) => !before.checks.failing.includes(check),
   );
   if (newlyFailing.length > 0) {
     events.push({
@@ -206,7 +273,7 @@ export function describeChanges(
       attention: true,
     });
   }
-  if (after.reviewDecision !== before?.reviewDecision) {
+  if (after.reviewDecision !== before.reviewDecision) {
     if (after.reviewDecision === 'approved')
       events.push({ text: `${name} was approved`, tone: 'done', attention: false });
     if (after.reviewDecision === 'changes_requested') {
@@ -217,15 +284,15 @@ export function describeChanges(
       });
     }
   }
-  if (after.unresolvedThreads > (before?.unresolvedThreads ?? 0)) {
-    const added = after.unresolvedThreads - (before?.unresolvedThreads ?? 0);
+  if (after.unresolvedThreads > before.unresolvedThreads) {
+    const added = after.unresolvedThreads - before.unresolvedThreads;
     events.push({
       text: `${name}: ${added} new unresolved review ${added === 1 ? 'thread' : 'threads'}`,
       tone: 'info',
       attention: false,
     });
   }
-  if (after.state !== before?.state && (after.state === 'merged' || after.state === 'closed')) {
+  if (after.state !== before.state && (after.state === 'merged' || after.state === 'closed')) {
     events.push({ text: `${name} was ${after.state}`, tone: 'done', attention: false });
   }
   return events;

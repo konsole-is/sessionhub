@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
+import { run } from './run.ts';
 
 export async function git(
   cwd: string,
@@ -17,6 +16,15 @@ export async function git(
 async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   try {
     return (await git(cwd, args)).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
+async function gitEntries(cwd: string, args: string[]): Promise<string[] | null> {
+  try {
+    return (await git(cwd, args)).split('\0').filter(Boolean);
   } catch {
     return null;
   }
@@ -67,6 +75,30 @@ export async function resolveBase(root: string, branch: string | null = null): P
   return { commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']), ref: null };
 }
 
+/**
+ * The unified diff of the working tree against `commit`, with renames found. The options
+ * keep the user's git settings (quoted paths, other prefixes, an external diff program,
+ * text conversion) out of the output, so `parseDiff` can read it.
+ */
+export function diffText(root: string, commit: string): Promise<string> {
+  return git(root, [
+    '-c',
+    'core.quotePath=false',
+    '-c',
+    'diff.suppressBlankEmpty=false',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--submodule=short',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--find-renames',
+    '-U3',
+    commit,
+  ]);
+}
+
 /** The branch that HEAD is on, or null for a detached HEAD. */
 export function currentBranch(root: string): Promise<string | null> {
   return tryGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
@@ -81,6 +113,9 @@ const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
  */
 export async function fetchBranch(root: string, branch: string): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
+  const ownSsh =
+    process.env.GIT_SSH_COMMAND !== undefined ||
+    (await tryGit(root, ['config', '--get', 'core.sshCommand'])) !== null;
   try {
     await run(
       'git',
@@ -97,7 +132,7 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
-          GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+          ...(ownSsh ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
         },
       },
     );
@@ -116,7 +151,7 @@ export interface LandedCandidate {
 /**
  * The changed files whose state in the working tree `ref` already has: the same content,
  * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request.
+ * way, such as a squash merge of an earlier pull request. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
@@ -130,68 +165,129 @@ export async function filesOnRef(
   ];
   const onRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
-    const out = await tryGit(root, [
+    const entries = await gitEntries(root, [
+      '--literal-pathspecs',
       'ls-tree',
       '-z',
       ref,
       '--',
       ...paths.slice(index, index + 500),
     ]);
-    for (const entry of (out ?? '').split('\0').filter(Boolean)) {
-      const [meta, path] = entry.split('\t');
-      const hash = meta?.split(' ')[2];
-      if (path && hash) onRef.set(path, hash);
+    if (entries === null) return landed;
+    for (const entry of entries) {
+      const tab = entry.indexOf('\t');
+      const hash = entry.slice(0, tab).split(' ')[2];
+      if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
     }
   }
-  const present = files.filter(
-    (file) => file.status !== 'deleted' && existsSync(join(root, file.path)),
-  );
-  const hashes = present.length
-    ? (
-        await gitWithInput(
-          root,
-          ['hash-object', '--stdin-paths'],
-          present.map((file) => file.path).join('\n') + '\n',
-        )
-      )
-        .trim()
-        .split('\n')
-    : [];
-  const working = new Map(present.map((file, index) => [file.path, hashes[index]]));
+  const working = new Map<string, string>();
+  const regular: string[] = [];
+  for (const file of files) {
+    if (file.status === 'deleted') continue;
+    const full = join(root, file.path);
+    let stat;
+    try {
+      stat = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (stat.isFile()) regular.push(file.path);
+    else if (stat.isSymbolicLink()) {
+      const hash = onRef.get(file.path);
+      if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
+    }
+  }
+  for (let index = 0; index < regular.length; index += 500) {
+    const chunk = regular.slice(index, index + 500);
+    const hashes = (await git(root, ['hash-object', '--', ...chunk])).trim().split('\n');
+    chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+  }
   for (const file of files) {
     if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
     const same =
       file.status === 'deleted'
         ? !onRef.has(file.path)
-        : working.get(file.path) === onRef.get(file.path);
-    if (same && (file.status === 'deleted' || onRef.has(file.path))) landed.add(file.path);
+        : working.has(file.path) && working.get(file.path) === onRef.get(file.path);
+    if (same) landed.add(file.path);
   }
   return landed;
 }
 
+/** The git object id of a blob, for a repository whose ids have `length` hex digits. */
+function blobHash(content: Buffer, length: number): string {
+  const hash = createHash(length === 64 ? 'sha256' : 'sha1');
+  hash.update(`blob ${content.length}\0`);
+  hash.update(content);
+  return hash.digest('hex');
+}
+
+/**
+ * Runs git with `input` on stdin. Rejects when git fails or when the write of `input`
+ * fails, as it does when git exits before it reads all of it.
+ */
 function gitWithInput(cwd: string, args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
+    let inputError: Error | undefined;
     const child = execFile(
       'git',
       args,
       { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout) => {
+        const failure = error ?? inputError;
+        if (failure) reject(failure);
+        else resolve(stdout);
+      },
     );
+    child.stdin?.on('error', (error) => (inputError = error));
     child.stdin?.end(input);
   });
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {
-  const out = await tryGit(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  return out ? out.split('\0').filter(Boolean) : [];
+  return (await gitEntries(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? [];
+}
+
+/** Which of `paths` are files (or symlinks) in the tree of `ref`. Empty when git fails. */
+export async function filesAt(root: string, ref: string, paths: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let start = 0; start < paths.length; start += 500) {
+    const entries = await gitEntries(root, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-z',
+      ref,
+      '--',
+      ...paths.slice(start, start + 500),
+    ]);
+    for (const entry of entries ?? []) {
+      const tab = entry.indexOf('\t');
+      if (entry.split(' ')[1] === 'blob') found.add(entry.slice(tab + 1));
+    }
+  }
+  return found;
+}
+
+/** Every file that git tracks or would add, relative to the root. */
+export async function repoFiles(root: string): Promise<string[]> {
+  return (
+    (await gitEntries(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])) ?? []
+  );
 }
 
 /** Paths that `.gitattributes` marks as generated. */
 export async function generatedByAttributes(root: string, paths: string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set();
-  const out = await tryGit(root, ['check-attr', '-z', 'linguist-generated', '--', ...paths]);
+  let out: string;
+  try {
+    out = await gitWithInput(
+      root,
+      ['check-attr', '-z', '--stdin', 'linguist-generated'],
+      paths.join('\0') + '\0',
+    );
+  } catch {
+    return new Set();
+  }
   const generated = new Set<string>();
-  if (!out) return generated;
   const fields = out.split('\0');
   for (let i = 0; i + 2 < fields.length; i += 3) {
     if (fields[i + 2] === 'true' || fields[i + 2] === 'set') generated.add(fields[i]!);
@@ -206,7 +302,7 @@ export function remoteUrl(root: string): Promise<string | null> {
 /** `owner/repo` of a GitHub remote URL, for SSH and HTTPS remotes. */
 export function githubSlug(url: string | null): string | null {
   if (!url) return null;
-  const match = url.match(/github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/);
+  const match = url.match(/(?:^|@|\/\/)github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 

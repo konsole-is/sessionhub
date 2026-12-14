@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase } from './db.ts';
 import { ACTIVITY_KEPT, Store } from './store.ts';
 
@@ -176,5 +176,37 @@ describe('openDatabase', () => {
     }
     expect(statSync(join(base, 'local')).mode & 0o777).toBe(0o755);
     expect(statSync(join(base, 'local', 'state', 'sessionhub')).mode & 0o777).toBe(0o700);
+  });
+
+  it('never deletes another written message that holds the same GitHub id', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      github: { prUrl: 'https://github.com/acme/app/pull/1', threadId: 'T1', outdated: false },
+    });
+    const first = addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Done' });
+    store.markPosted(first, 'C2');
+    const second = addMessageId(store, {
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Done',
+    });
+    expect(() => store.markPosted(second, 'C2')).toThrow();
+    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
+  });
+
+  it('lists every descendant of a session, nearest first, and every ancestor', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'b', parentId: 'a' }));
+    store.insertSession(sessionRecord({ id: 'c', parentId: 'b' }));
+    expect(store.descendantsOf('a').map((session) => session.id)).toEqual(['b', 'c']);
+    expect(store.ancestorsOf('c')).toEqual(['b', 'a']);
   });
 });

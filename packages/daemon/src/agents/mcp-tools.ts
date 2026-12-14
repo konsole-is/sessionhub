@@ -1,12 +1,14 @@
-import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
-import { parseCoverage } from '../coverage/parse.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
+import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
+import { repoFiles } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
@@ -21,12 +23,48 @@ export interface McpToolsOptions {
   notifier: Notifier;
 }
 
+const MAX_COVERAGE_BYTES = 64 * 1024 * 1024;
+
 function readModulePath(root: string): string | null {
+  const start = readRegularFile(join(root, 'go.mod'), 64 * 1024, { followSymlinks: true });
+  return start?.bytes.toString('utf8').match(/^module\s+(\S+)/m)?.[1] ?? null;
+}
+
+/** Reads a coverage report. Refuses a file that is not a regular file or is too large. */
+async function readCoverage(root: string, path: string) {
+  const start = await readRegularFileAsync(path, MAX_COVERAGE_BYTES, { followSymlinks: true });
+  if (!start) throw new RpcError(`${path} is not a file that sessionhub can read`, 'invalid');
+  if (start.truncated) throw new RpcError(`${path} is larger than 64 MiB`, 'invalid');
+  const text = start.bytes.toString('utf8');
+  return parseCoverage(
+    text,
+    root,
+    readModulePath(root),
+    detectFormat(text) === 'go' ? await repoFiles(root) : [],
+  );
+}
+
+function isFolder(path: string): boolean {
   try {
-    return readFileSync(join(root, 'go.mod'), 'utf8').match(/^module\s+(\S+)/m)?.[1] ?? null;
+    return statSync(path).isDirectory();
   } catch {
-    return null;
+    return false;
   }
+}
+
+/**
+ * A path relative to `root`, in the form the diff uses: no `./`, no trailing slash.
+ * Throws for a path outside `root`.
+ */
+function repoPath(root: string, path: string): string {
+  const relativePath = isAbsolute(path) ? relative(root, path) : path;
+  const normalized = posix
+    .normalize(relativePath)
+    .replace(/^(\.\/)+/, '')
+    .replace(/\/$/, '');
+  if (normalized === '..' || normalized.startsWith('../') || isAbsolute(normalized))
+    throw new RpcError(`${path} is outside ${root}`, 'invalid');
+  return normalized;
 }
 
 export class McpTools {
@@ -52,7 +90,12 @@ export class McpTools {
     }
     const match = this.store
       .listSessions()
-      .filter((session) => session.ancestors.includes(caller.parentPid))
+      .filter(
+        (session) =>
+          session.state !== 'ended' &&
+          session.state !== 'archived' &&
+          session.ancestors.includes(caller.parentPid),
+      )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!match) {
       throw new RpcError(
@@ -111,7 +154,7 @@ export class McpTools {
         title: change.title,
         summary: change.summary,
         files: change.files.map((file) => ({
-          path: file.path,
+          path: repoPath(root, file.path),
           readOrder: file.read_order,
           note: file.note,
         })),
@@ -127,34 +170,32 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.link_tests>,
   ): Promise<string> {
     const root = await this.changes.rootOf(session, args.root);
-    const coveragePath = args.coverage_file ? this.absolute(root, args.coverage_file) : null;
+    const coveragePath = args.coverage_file ? resolve(root, args.coverage_file) : null;
+    const codePath = repoPath(root, args.code_path);
+    const testPath = repoPath(root, args.test_path);
     this.store.upsertTestLink(session.id, {
       root,
-      codePath: args.code_path,
-      testPath: args.test_path,
+      codePath,
+      testPath,
       notes: args.tests.map((test) => ({ line: test.line, text: test.text })),
       coveragePath,
     });
-    let result = `Linked ${args.test_path} to ${args.code_path}.`;
+    let result = `Linked ${testPath} to ${codePath}.`;
     if (coveragePath) {
-      const { coverage } = parseCoverage(
-        readFileSync(coveragePath, 'utf8'),
-        root,
-        readModulePath(root),
-      );
+      const { coverage } = await readCoverage(root, coveragePath);
       const { files } = await workspaceDiff(
         root,
         await pullRequestBase(this.store, session.id, root),
       );
-      const file = files.find((candidate) => candidate.path === args.code_path);
+      const file = files.find((candidate) => candidate.path === codePath);
       const changed = file ? addedLines(file) : [];
-      const ran = new Set(coverage[args.code_path]?.ran ?? []);
+      const ran = new Set(coverage[codePath]?.ran ?? []);
       const confirmed = changed.length === 0 ? ran.size > 0 : changed.some((line) => ran.has(line));
       this.store.setTestLinkCheck(
         session.id,
         root,
-        args.code_path,
-        args.test_path,
+        codePath,
+        testPath,
         confirmed ? 'confirmed' : 'missed',
       );
       result += confirmed
@@ -170,12 +211,8 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.report_coverage>,
   ): Promise<string> {
     const root = await this.changes.rootOf(session, args.root);
-    const path = this.absolute(root, args.path);
-    const { format, coverage } = parseCoverage(
-      readFileSync(path, 'utf8'),
-      root,
-      readModulePath(root),
-    );
+    const path = resolve(root, args.path);
+    const { format, coverage } = await readCoverage(root, path);
     const fileTimes: Record<string, number> = {};
     for (const file of Object.keys(coverage)) {
       try {
@@ -225,7 +262,9 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.declare_workspace>,
   ): string {
-    const path = this.absolute(session.cwd, args.path);
+    const given = resolve(session.cwd, args.path);
+    if (!isFolder(given)) throw new RpcError(`${given} is not a folder`, 'invalid');
+    const path = realpathSync(given);
     if (!session.workspaces.includes(path)) {
       this.store.updateSession(session.id, { workspaces: [...session.workspaces, path] });
       this.store.addActivity(
@@ -235,9 +274,5 @@ export class McpTools {
     }
     this.notifier.changed('changes', session.id);
     return `Recorded ${path}.`;
-  }
-
-  private absolute(base: string, path: string): string {
-    return isAbsolute(path) ? path : join(base, path);
   }
 }

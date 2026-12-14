@@ -3,7 +3,7 @@ import type { Config, Overview } from '@sessionhub/protocol';
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
-import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
@@ -84,7 +84,7 @@ export class Daemon {
       github: this.github,
       notifier: this.notifier,
     });
-    this.changes = new ChangesService(this.store);
+    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id));
     this.mcp = new McpTools({
       store: this.store,
       sessions: this.sessions,
@@ -96,10 +96,6 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
-      onTurnEnd: (session) => {
-        if (collectTranscriptReplies(this.store, session) > 0)
-          this.notifier.changed('changes', session.id);
-      },
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());
@@ -152,7 +148,7 @@ export class Daemon {
   overview(sessionId: string): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
-    const ids = [sessionId, ...children.map((child) => child.id)];
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
     const status = this.store.getStatus(sessionId);
     return {
       session: publicSession(session),
@@ -237,7 +233,8 @@ export class Daemon {
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
-      'threads.reply': ({ threadId, body }) => this.threads.reply(threadId, body),
+      'threads.reply': ({ threadId, body, sessionId }) =>
+        this.threads.reply(threadId, body, sessionId),
       'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
       'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
       'restart.status': () => this.sessions.restartStatus(),

@@ -1,13 +1,15 @@
-import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
-import type { Notifier } from '../notifier.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
+import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
-import { assistantMessages } from './transcript.ts';
+import { transcriptEntries } from './transcript.ts';
 
 const payloadSchema = z
   .object({
@@ -31,11 +33,95 @@ export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
-  /** Called after a turn ends, to look for comment replies in the transcript. */
-  onTurnEnd?: (session: SessionRecord) => void;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
+
+/** The thread id in a prompt that sessionhub typed for a comment. */
+function commentIdOf(prompt: string): number | null {
+  const id = prompt.match(/^\[sessionhub comment (\d+) /)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
+/** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
+const AGENT_SESSION_ID = /^\w[\w-]*$/;
+
+/** A line that is only a pull request link. */
+const BARE_PULL_REQUEST_URL = new RegExp(`^${PULL_REQUEST_URL.source}$`);
+
+/** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
+function createdUrlIn(value: unknown, depth = 0): string | null {
+  if (depth > 3 || value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    if (BARE_PULL_REQUEST_URL.test(value.trim())) return value.trim();
+    try {
+      return createdUrlIn(JSON.parse(value), depth + 1);
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const url = createdUrlIn((item as { text?: unknown } | null)?.text ?? item, depth + 1);
+      if (url) return url;
+    }
+    return null;
+  }
+  if (typeof value !== 'object') return null;
+  const fields = value as Record<string, unknown>;
+  for (const key of ['html_url', 'url']) {
+    const url = fields[key];
+    if (typeof url === 'string' && parsePullRequestUrl(url)) return url;
+  }
+  return createdUrlIn(fields.content ?? fields.stdout ?? null, depth + 1);
+}
+
+/**
+ * The link of the pull request that a call opened: with `gh pr create`, with `gh api`
+ * posting to `repos/<owner>/<repo>/pulls`, or with an MCP tool named `create_pull_request`.
+ * Null for any other call.
+ */
+function openedPullRequest(payload: Payload): string | null {
+  if (/^mcp__.+__create_pull_request$/.test(payload.tool_name ?? ''))
+    return createdUrlIn(payload.tool_response);
+  const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
+  if (payload.tool_name !== 'Bash' || typeof command !== 'string') return null;
+  const segments = command.split(/\|\||&&|[;|\n]/).filter((segment) => segment.trim());
+  const create = segments.findIndex((segment) =>
+    /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(segment),
+  );
+  if (create !== -1) {
+    const stdout = (payload.tool_response as { stdout?: unknown } | undefined)?.stdout;
+    const text = typeof stdout === 'string' ? stdout : flattenToText(payload.tool_response);
+    // gh pr create prints the link of the new pull request on a line of its own. The
+    // payload has no exit status, so a link that a command before it printed looks the
+    // same as the link of a pull request that it opened.
+    const bare =
+      create === 0
+        ? text
+            .split('\n')
+            .map((line) => line.trim())
+            .find((line) => BARE_PULL_REQUEST_URL.test(line))
+        : undefined;
+    if (bare) return bare;
+    const urls = new Set(
+      [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))].map((match) => match[0]),
+    );
+    return urls.size === 1 ? [...urls][0]! : null;
+  }
+  if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
+  return null;
+}
+
+/** True for one `gh api` command that posts to `repos/<owner>/<repo>/pulls`. */
+function postsPullRequest(segment: string): boolean {
+  if (!/^\s*(?:\w+=\S*\s+)*gh\s+api\b/.test(segment)) return false;
+  if (!/\brepos\/[\w.-]+\/[\w.-]+\/pulls(?=['"\s]|$)/.test(segment)) return false;
+  const method = segment.match(/(?:-X|--method)[\s=]*['"]?(\w+)/i)?.[1];
+  // gh api sends a POST when the command gives fields, unless it names another method.
+  if (method) return method.toUpperCase() === 'POST';
+  return /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(segment);
+}
 
 function truncate(text: string, length: number): string {
   const line = text.replace(/\s+/g, ' ').trim();
@@ -60,17 +146,25 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
-  private readonly onTurnEnd: ((session: SessionRecord) => void) | undefined;
+  /**
+   * The comment that the current turn of each session answers, by session id, or null
+   * when its prompt was not a comment.
+   */
+  private readonly turnComments = new Map<string, number | null>();
 
   constructor(options: ClaudeAdapterOptions) {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
-    this.onTurnEnd = options.onTurnEnd;
   }
 
+  /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
   handle(event: HookEventParams): void {
-    const payload = payloadSchema.parse(event.payload);
+    const parsed = payloadSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    const payload = parsed.data;
+    if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
+      delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
@@ -86,9 +180,11 @@ export class ClaudeAdapter {
         if (session.state === 'starting' || session.state === 'ended')
           this.setState(session, 'idle');
         break;
-      case 'UserPromptSubmit':
+      case 'UserPromptSubmit': {
         this.setState(session, 'working');
-        if (payload.prompt && !payload.prompt.startsWith('[sessionhub comment')) {
+        const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
+        this.turnComments.set(session.id, commentId);
+        if (payload.prompt && commentId === null) {
           this.store.addActivity(
             session.id,
             `You asked: ${truncate(payload.prompt, 160)}`,
@@ -97,6 +193,7 @@ export class ClaudeAdapter {
           );
         }
         break;
+      }
       case 'PreToolUse':
         this.setState(session, 'working');
         break;
@@ -120,10 +217,21 @@ export class ClaudeAdapter {
           this.setState(session, 'idle');
         }
         break;
-      case 'Stop':
+      case 'Stop': {
         this.setState(session, 'idle');
-        this.onTurnEnd?.(this.store.getSession(session.id)!);
+        const current = this.store.getSession(session.id)!;
+        const seen = this.turnComments.has(session.id);
+        const commentId = this.turnComments.get(session.id) ?? null;
+        this.turnComments.delete(session.id);
+        // Without the prompt of the turn, as after a restart of the daemon, the transcript
+        // tells which comment the turn answered.
+        if (
+          (commentId !== null || !seen) &&
+          collectTranscriptReplies(this.store, current, commentId) > 0
+        )
+          changesChanged(this.notifier, this.store, session.id);
         break;
+      }
       case 'SessionEnd':
         this.store.updateSession(session.id, {
           state: 'ended',
@@ -187,9 +295,18 @@ export class ClaudeAdapter {
     this.store.addActivity(session.id, attention, 'attention', at);
   }
 
+  /**
+   * Links issues and Claude artifacts named in a tool's input or output, and the pull
+   * request that the call opened. sessionhub tracks only the pull requests that the
+   * session opened; the agent adds others with add_artifact.
+   */
   private collectArtifacts(session: SessionRecord, payload: Payload): void {
-    const text = flattenToText(payload.tool_response) + '\n' + flattenToText(payload.tool_input);
-    for (const link of findArtifactLinks(text)) {
+    const output = flattenToText(payload.tool_response);
+    const opened = openedPullRequest(payload);
+    const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
+      (link) => link.kind !== 'pr',
+    );
+    for (const link of [...(opened ? findArtifactLinks(opened) : []), ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
@@ -215,15 +332,19 @@ export class ClaudeAdapter {
     let savedPath = path;
     let savedCopy = false;
     if (temporary) {
-      try {
-        if (statSync(path).size <= MAX_SAVED_COPY_BYTES) {
+      const start = readRegularFile(path, MAX_SAVED_COPY_BYTES, { followSymlinks: true });
+      if (!start) return;
+      if (!start.truncated) {
+        try {
           mkdirSync(this.savedCopiesDir, { recursive: true });
-          savedPath = join(this.savedCopiesDir, `${session.id}-${basename(path)}`);
-          copyFileSync(path, savedPath);
+          // One copy per source file: two files with one name do not overwrite each other.
+          const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
+          savedPath = join(this.savedCopiesDir, `${session.id}-${source}-${basename(path)}`);
+          writeFileSync(savedPath, start.bytes);
           savedCopy = true;
+        } catch {
+          return;
         }
-      } catch {
-        return;
       }
     }
     this.store.addArtifact(session.id, {
@@ -236,28 +357,38 @@ export class ClaudeAdapter {
 }
 
 /**
- * Adds the agent's answer from the transcript to each comment thread that waits for
- * it, for agents that answered in the terminal instead of with reply_to_comment.
+ * Adds the agent's answer from the transcript to the comment thread that the last turn
+ * answered, for agents that answered in the terminal instead of with reply_to_comment.
+ * `commentId` names that thread when the caller saw the prompt of the turn; otherwise the
+ * last prompt in the transcript must start with the thread's reference. At most one
+ * thread gets an answer per call.
  */
-export function collectTranscriptReplies(store: Store, session: SessionRecord): number {
+export function collectTranscriptReplies(
+  store: Store,
+  session: SessionRecord,
+  commentId: number | null = null,
+): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
-  const messages = assistantMessages(session.transcriptPath);
-  let added = 0;
-  for (const thread of waiting) {
-    const asked = thread.messages.at(-1)!.at;
-    const answer = messages.filter((message) => message.at > asked).at(-1);
-    if (!answer) continue;
-    store.addMessage({
-      threadId: thread.id,
-      author: 'agent',
-      authorName: 'Claude',
-      body: answer.text,
-      at: answer.at,
-      fromTranscript: true,
-    });
-    added++;
-  }
-  return added;
+  const entries = transcriptEntries(session.transcriptPath);
+  const prompt = entries.findLastIndex((entry) => entry.role === 'user');
+  const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
+  const thread = waiting.find((candidate) => candidate.id === id);
+  if (!thread) return 0;
+  const asked = thread.messages.at(-1)!.at;
+  const answer = entries
+    .slice(commentId === null ? prompt + 1 : 0)
+    .filter((entry) => entry.role === 'assistant' && entry.at > asked)
+    .at(-1);
+  if (!answer) return 0;
+  store.addMessage({
+    threadId: thread.id,
+    author: 'agent',
+    authorName: 'Claude',
+    body: answer.text,
+    at: answer.at,
+    fromTranscript: true,
+  });
+  return 1;
 }

@@ -4,8 +4,8 @@ import {
   buildQuery,
   describeChanges,
   parsePullRequestUrl,
-  parseQueryResult,
   summarizeChecks,
+  toSnapshot,
 } from './pull-requests.ts';
 
 const status = (patch: Partial<PullRequestStatus> = {}): PullRequestStatus => ({
@@ -30,6 +30,14 @@ describe('parsePullRequestUrl', () => {
 
   it('returns null for other links', () => {
     expect(parsePullRequestUrl('https://github.com/acme/widgets/issues/42')).toBeNull();
+    expect(parsePullRequestUrl('https://evilgithub.com/acme/widgets/pull/42')).toBeNull();
+    expect(parsePullRequestUrl('https://example.com/?u=https://github.com/a/b/pull/1')).toBeNull();
+  });
+
+  it('returns null for a number that GraphQL cannot hold', () => {
+    expect(parsePullRequestUrl('https://github.com/acme/widgets/pull/2147483647')).not.toBeNull();
+    expect(parsePullRequestUrl('https://github.com/acme/widgets/pull/2147483648')).toBeNull();
+    expect(parsePullRequestUrl('https://github.com/acme/widgets/pull/0')).toBeNull();
   });
 });
 
@@ -57,46 +65,40 @@ describe('summarizeChecks', () => {
   });
 });
 
-describe('parseQueryResult', () => {
+describe('toSnapshot', () => {
   it('maps a pull request to its status and review threads', () => {
-    const [snapshot, missing] = parseQueryResult(
+    const snapshot = toSnapshot(
       {
-        pr0: {
-          pullRequest: {
-            title: 'Add restore',
-            state: 'OPEN',
-            isDraft: true,
-            baseRefName: 'main',
-            headRefName: 'feat/restore',
-            reviewDecision: 'CHANGES_REQUESTED',
-            commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-            reviewThreads: {
-              nodes: [
-                {
-                  id: 'T1',
-                  isResolved: false,
-                  isOutdated: false,
-                  path: 'a.go',
-                  line: 38,
-                  startLine: 36,
-                  comments: {
-                    nodes: [
-                      {
-                        id: 'C1',
-                        body: 'Why?',
-                        createdAt: '2026-12-13T10:00:00Z',
-                        author: { login: 'octocat' },
-                      },
-                    ],
+        title: 'Add restore',
+        state: 'OPEN',
+        isDraft: true,
+        baseRefName: 'main',
+        headRefName: 'feat/restore',
+        reviewDecision: 'CHANGES_REQUESTED',
+        commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+        reviewThreads: {
+          nodes: [
+            {
+              id: 'T1',
+              isResolved: false,
+              isOutdated: false,
+              path: 'a.go',
+              line: 38,
+              startLine: 36,
+              comments: {
+                nodes: [
+                  {
+                    id: 'C1',
+                    body: 'Why?',
+                    createdAt: '2026-12-13T10:00:00Z',
+                    author: { login: 'octocat' },
                   },
-                },
-              ],
+                ],
+              },
             },
-          },
+          ],
         },
-        pr1: null,
       },
-      2,
       99,
     );
     expect(snapshot!.status).toEqual({
@@ -110,11 +112,25 @@ describe('parseQueryResult', () => {
     });
     expect(snapshot!.threads[0]).toMatchObject({ id: 'T1', path: 'a.go', startLine: 36, line: 38 });
     expect(snapshot!.threads[0]!.comments[0]).toMatchObject({ author: 'octocat', body: 'Why?' });
-    expect(missing).toBeNull();
   });
 });
 
 describe('describeChanges', () => {
+  it('reports nothing for the first snapshot', () => {
+    expect(
+      describeChanges(
+        'app #1',
+        null,
+        status({
+          state: 'merged',
+          unresolvedThreads: 3,
+          reviewDecision: 'approved',
+          checks: { total: 1, passed: 0, failed: 1, running: 0, failing: ['lint'] },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it('reports a newly failing check as needing the owner', () => {
     const after = status({
       checks: { total: 2, passed: 1, failed: 1, running: 0, failing: ['lint'] },

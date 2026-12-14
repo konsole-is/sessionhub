@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
@@ -11,14 +11,16 @@ import type {
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
-import { classifyFile } from '../git/classify.ts';
+import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
+import { mergeGithubCopies, type AgentRunning } from './thread-copies.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
+  diffText,
   filesOnRef,
   generatedByAttributes,
-  git,
   githubSlug,
+  filesAt,
   remoteUrl,
   repoRoot,
   resolveBase,
@@ -27,10 +29,12 @@ import {
 } from '../git/git.ts';
 import { parsePullRequestUrl } from '../github/pull-requests.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
 const MAX_UNTRACKED_BYTES = 1_000_000;
+const MAX_READ_BYTES = 16_000_000;
 
 interface RootRef {
   root: string;
@@ -39,11 +43,33 @@ interface RootRef {
 }
 
 function readHead(path: string): string | null {
+  return readRegularFile(path, 2000)?.bytes.toString('utf8') ?? null;
+}
+
+/**
+ * The text of an untracked file as `git add` would store it: the target path of a symlink,
+ * or the content of a regular file. Null for a binary or too large file. Undefined for
+ * anything else, such as a FIFO, which git cannot add.
+ */
+function untrackedContent(full: string): string | null | undefined {
+  let stat;
   try {
-    return readFileSync(path, 'utf8').slice(0, 2000);
+    stat = lstatSync(full);
   } catch {
-    return null;
+    return undefined;
   }
+  if (stat.isSymbolicLink()) {
+    try {
+      return readlinkSync(full, 'utf8');
+    } catch {
+      return undefined;
+    }
+  }
+  if (!stat.isFile()) return undefined;
+  const start = readRegularFile(full, MAX_UNTRACKED_BYTES);
+  if (!start) return undefined;
+  if (start.truncated || start.bytes.includes(0)) return null;
+  return start.bytes.toString('utf8');
 }
 
 function mtime(path: string): number | null {
@@ -93,22 +119,10 @@ export async function workspaceDiff(
   branch: string | null = null,
 ): Promise<{ base: Base; files: DiffFile[] }> {
   const base = await resolveBase(root, branch);
-  const files = base.commit
-    ? parseDiff(await git(root, ['diff', '--no-color', '--find-renames', '-U3', base.commit]))
-    : [];
+  const files = base.commit ? parseDiff(await diffText(root, base.commit)) : [];
   for (const path of await untrackedFiles(root)) {
-    const full = join(root, path);
-    let content: string | null = null;
-    try {
-      const size = statSync(full).size;
-      if (size <= MAX_UNTRACKED_BYTES) {
-        const text = readFileSync(full, 'utf8');
-        content = text.includes('\0') ? null : text;
-      }
-    } catch {
-      continue;
-    }
-    files.push(untrackedFileDiff(path, content));
+    const content = untrackedContent(join(root, path));
+    if (content !== undefined) files.push(untrackedFileDiff(path, content));
   }
   return { base, files };
 }
@@ -147,15 +161,18 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
  */
 export class ChangesService {
   private readonly store: Store;
+  private readonly running: AgentRunning;
 
-  constructor(store: Store) {
+  /** `running` tells which sessions can take a reply to a review thread now. */
+  constructor(store: Store, running: AgentRunning) {
     this.store = store;
+    this.running = running;
   }
 
   async roots(session: SessionRecord): Promise<RootRef[]> {
     const refs: RootRef[] = [];
     const seen = new Set<string>();
-    const sessions = [session, ...this.store.childrenOf(session.id)];
+    const sessions = [session, ...this.store.descendantsOf(session.id)];
     for (const owner of sessions) {
       for (const dir of [owner.cwd, ...owner.workspaces]) {
         if (!existsSync(dir)) continue;
@@ -169,40 +186,69 @@ export class ChangesService {
     return refs;
   }
 
+  /**
+   * The folder of the session that `root` names, as `view` lists it: the repository that
+   * holds it, or outside git, the session folder that holds it. A relative `root` starts at the session's
+   * folder. Without `root`, the folder of the session's own working directory. Throws when
+   * the folder is not one of the session's own folders.
+   */
   async rootOf(session: SessionRecord, root?: string): Promise<string> {
-    if (root) return root;
-    return (await repoRoot(session.cwd)) ?? session.cwd;
+    if (!root) return (await repoRoot(session.cwd)) ?? session.cwd;
+    const dir = resolve(session.cwd, root);
+    const gitRoot = await repoRoot(dir);
+    const own = (await this.roots(session)).filter((ref) => ref.sessionId === session.id);
+    let real = realPath(gitRoot ?? dir);
+    while (real !== null) {
+      const match = own.find((ref) => realPath(ref.root) === real);
+      if (match) return match.root;
+      const parent = gitRoot === null ? dirname(real) : real;
+      real = parent === real ? null : parent;
+    }
+    throw new RpcError(`${root} is not a folder of this session`, 'invalid');
   }
 
   async view(session: SessionRecord): Promise<ChangesView> {
     const workspaces: Workspace[] = [];
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
-    const threads = [session, ...this.store.childrenOf(session.id)].flatMap((owner) =>
+    const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
       this.store.threadsOf(owner.id),
     );
-    return { sessionId: session.id, workspaces, threads };
+    return {
+      sessionId: session.id,
+      workspaces,
+      threads: mergeGithubCopies(this.store, all, session.id, this.running),
+    };
   }
 
-  /** The full path of a file in one of the session's folders. Refuses other folders and paths that leave the folder. */
+  /**
+   * The full path of a file in one of the session's folders. Refuses other folders, and
+   * paths that leave the folder, also through a symlink. The file need not exist.
+   */
   async resolveFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const real = realPath(root);
     const roots = await this.roots(session);
     if (real === null || !roots.some((ref) => realPath(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
     const full = join(real, path);
-    if (!full.startsWith(real.endsWith('/') ? real : real + '/'))
+    let existing = full;
+    while (!entryExists(existing) && existing !== real) existing = dirname(existing);
+    const target = realPath(existing);
+    if (!isInside(real, full) || target === null || !isInside(real, target + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }
 
-  /** Reads a file in one of the session's folders. */
+  /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
   async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const full = await this.resolveFile(session, root, path);
-    try {
-      return readFileSync(full, 'utf8');
-    } catch {
-      throw new RpcError(`cannot read ${path}`, 'not_found');
-    }
+    const target = realPath(full);
+    const folder = realPath(root);
+    if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
+    if (!isInside(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
+    const start = await readRegularFileAsync(target, MAX_READ_BYTES);
+    if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
+    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
+    return start.bytes.toString('utf8');
   }
 
   private async workspace(ref: RootRef): Promise<Workspace> {
@@ -225,7 +271,9 @@ export class ChangesService {
       ref.root,
       await pullRequestBase(this.store, ref.sessionId, ref.root),
     );
-    const landed = base.ref ? await filesOnRef(ref.root, base.ref, files) : new Set<string>();
+    const landed = base.ref
+      ? await filesOnRef(ref.root, base.ref, files).catch(() => new Set<string>())
+      : new Set<string>();
     const generated = await generatedByAttributes(
       ref.root,
       files.map((file) => file.path),
@@ -234,7 +282,16 @@ export class ChangesService {
     const links = this.store.testLinksOf(ref.sessionId, ref.root);
     const reviewed = this.store.reviewedOf(ref.sessionId, ref.root);
     const testPaths = new Set(links.map((link) => link.testPath));
+    const linksByCode = Map.groupBy(links, (link) => link.codePath);
     const byPath = new Map(files.map((file) => [file.path, file]));
+    const wanted = files.flatMap((file) => importCandidates(file) ?? []);
+    const before = [...new Set(wanted.flatMap((paths) => paths.before))];
+    const after = [...new Set(wanted.flatMap((paths) => paths.after))];
+    const moves = fileMoves(
+      files,
+      before.length > 0 ? await filesAt(ref.root, base.commit!, before) : new Set(),
+      new Set(after.filter((path) => isFile(join(ref.root, path)))),
+    );
 
     const describe = (
       file: DiffFile,
@@ -242,7 +299,7 @@ export class ChangesService {
     ): ChangeFile => {
       const head =
         file.status === 'deleted' || file.binary ? null : readHead(join(ref.root, file.path));
-      const classification = classifyFile(file, head, generated.has(file.path));
+      const classification = classifyFile(file, head, generated.has(file.path), moves);
       const role: FileRole = testPaths.has(file.path) ? 'test' : classification.role;
       return {
         path: file.path,
@@ -251,9 +308,7 @@ export class ChangesService {
         readOrder: extra?.readOrder ?? null,
         note: extra?.note ?? (classification.reason ? classification.reason : null),
         noteBy: extra?.note ? 'agent' : classification.reason ? 'sessionhub' : null,
-        tests: links
-          .filter((link) => link.codePath === file.path)
-          .map((link) => toTestLink(ref.root, link)),
+        tests: (linksByCode.get(file.path) ?? []).map((link) => toTestLink(ref.root, link)),
         uncovered: role === 'core' ? uncoveredRanges(file, coverage) : null,
         reviewed: reviewed.has(file.path),
       };
@@ -339,6 +394,29 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
       (a.readOrder ?? Number.MAX_SAFE_INTEGER) - (b.readOrder ?? Number.MAX_SAFE_INTEGER) ||
       a.path.localeCompare(b.path),
   );
+}
+
+/** True when `path` is below the folder `root`. */
+function isInside(root: string, path: string): boolean {
+  return path.startsWith(root.endsWith('/') ? root : root + '/');
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** True when the path names a file, a folder or a symlink, also a symlink to nothing. */
+function entryExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The path with every symlink resolved, so that two names of one folder compare equal. Null when it does not exist. */

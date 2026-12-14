@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
@@ -111,19 +111,19 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
-  it('links pull requests, issues and Claude artifacts found in tool output, once each', () => {
+  it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
-    const output = {
-      stdout:
-        'Created https://github.com/acme/app/pull/7 for https://github.com/acme/app/issues/3, see https://claude.ai/artifact/AbC-1',
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: {
+        stdout:
+          'Created https://github.com/acme/app/pull/7 for https://github.com/acme/app/issues/3, see https://claude.ai/artifact/AbC-1',
+      },
     };
-    adapter.handle(
-      hook('PostToolUse', { tool_name: 'Bash', tool_response: output }, { sessionEnv: 'hosted' }),
-    );
-    adapter.handle(
-      hook('PostToolUse', { tool_name: 'Bash', tool_response: output }, { sessionEnv: 'hosted' }),
-    );
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
     expect(
       store
         .artifactsOf(['hosted'])
@@ -133,6 +133,221 @@ describe('ClaudeAdapter', () => {
       ['claude', 'Claude artifact'],
       ['issue', 'app #3'],
       ['pr', 'app #7'],
+    ]);
+  });
+
+  it('does not track a pull request that a tool only mentions', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr list' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/8' },
+        },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr create --body "see https://github.com/acme/app/pull/9"' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/10' },
+        },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/10',
+    ]);
+  });
+
+  it('tracks a pull request that gh api or a GitHub MCP tool opened', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const call = (tool_name: string, tool_input: unknown, url: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name, tool_input, tool_response: { stdout: `{"html_url":"${url}"}` } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    call(
+      'Bash',
+      { command: 'gh api repos/acme/app/pulls -f title=Fix -f head=fix -f base=main' },
+      'https://github.com/acme/app/pull/11',
+    );
+    call(
+      'Bash',
+      { command: 'gh api -X POST /repos/acme/app/pulls --input body.json' },
+      'https://github.com/acme/app/pull/12',
+    );
+    call(
+      'mcp__github__create_pull_request',
+      { owner: 'acme', repo: 'app', title: 'Fix' },
+      'https://github.com/acme/app/pull/13',
+    );
+    call('Bash', { command: 'gh api repos/acme/app/pulls' }, 'https://github.com/acme/app/pull/14');
+    call(
+      'Bash',
+      { command: 'gh api -X GET repos/acme/app/pulls -f state=open' },
+      'https://github.com/acme/app/pull/15',
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/11',
+      'https://github.com/acme/app/pull/12',
+      'https://github.com/acme/app/pull/13',
+    ]);
+  });
+
+  it('tracks only the pull request that a call opened, not others in its output', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const call = (tool_name: string, tool_input: unknown, tool_response: unknown) =>
+      adapter.handle(
+        hook('PostToolUse', { tool_name, tool_input, tool_response }, { sessionEnv: 'hosted' }),
+      );
+    call(
+      'Bash',
+      { command: 'gh pr create --fill' },
+      {
+        stdout:
+          'Warning: https://github.com/acme/app/pull/30 is open\nhttps://github.com/acme/app/pull/31\n',
+      },
+    );
+    call(
+      'Bash',
+      { command: 'gh api repos/acme/app/pulls -f title=Fix -f body="After #19"' },
+      {
+        stdout: JSON.stringify({
+          html_url: 'https://github.com/acme/app/pull/32',
+          body: 'Follows https://github.com/acme/app/pull/19',
+        }),
+      },
+    );
+    call('mcp__github__create_pull_request', { owner: 'acme', repo: 'app' }, [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          body: 'Replaces https://github.com/acme/app/pull/18',
+          html_url: 'https://github.com/acme/app/pull/33',
+        }),
+      },
+    ]);
+    call(
+      'Bash',
+      {
+        command:
+          'gh api repos/acme/app/pulls | head; gh api -X POST repos/acme/app/issues -f title=x',
+      },
+      { stdout: '[{"html_url":"https://github.com/acme/app/pull/17"}]' },
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/31',
+      'https://github.com/acme/app/pull/32',
+      'https://github.com/acme/app/pull/33',
+    ]);
+  });
+
+  it('tracks the pull request that a compound or filtered command opened', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const bash = (command: string, stdout: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    bash(
+      'gh pr create --fill && gh pr list --json url',
+      'https://github.com/acme/app/pull/40\n[{"url":"https://github.com/acme/app/pull/41"}]\n',
+    );
+    bash(
+      'gh api repos/acme/app/pulls -f title=x -f head=b -f base=main --jq .html_url',
+      'https://github.com/acme/app/pull/42\n',
+    );
+    bash(
+      'gh api -X POST repos/acme/app/pulls --input body.json | jq -r .html_url',
+      'https://github.com/acme/app/pull/43\n',
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/40',
+      'https://github.com/acme/app/pull/42',
+      'https://github.com/acme/app/pull/43',
+    ]);
+  });
+
+  it('tracks nothing when a command before gh pr create prints other pull request links', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const bash = (command: string, stdout: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    // The first gh pr create failed and printed nothing. Without an exit status, the second
+    // one looks the same, so neither is tracked.
+    bash(
+      'gh pr list && gh pr create --fill',
+      '50\tFirst\thttps://github.com/acme/app/pull/50\n51\tSecond\thttps://github.com/acme/app/pull/51\n',
+    );
+    bash(
+      'gh pr list && gh pr create --fill',
+      '52\tThird\thttps://github.com/acme/app/pull/52\nhttps://github.com/acme/app/pull/53\n',
+    );
+    bash('cd app && gh pr create --fill', 'https://github.com/acme/app/pull/54\n');
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/54',
+    ]);
+  });
+
+  it('ignores an event whose payload has unexpected types', () => {
+    const { store, adapter } = setup();
+    expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();
+    expect(store.listSessions()).toEqual([]);
+  });
+
+  it('does not take a session id that could change a resume command', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    adapter.handle(hook('SessionStart', { session_id: 'x; rm -rf ~' }, { sessionEnv: 'hosted' }));
+    adapter.handle(hook('SessionStart', { session_id: '--help' }));
+    expect(store.getSession('hosted')!.agentSessionId).toBeNull();
+    expect(store.listSessions()).toHaveLength(1);
+  });
+
+  it('keeps separate saved copies of two files with the same name', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
+    const files = ['one-', 'two-'].map((prefix, index) => {
+      const file = join(mkdtempSync(join(tmpdir(), prefix)), 'plan.md');
+      writeFileSync(file, `# Plan ${index}`);
+      return file;
+    });
+    for (const file of files) {
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Write', tool_input: { file_path: file } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    }
+    const copies = store.artifactsOf(['hosted']).map((artifact) => artifact.path!);
+    expect(new Set(copies).size).toBe(2);
+    expect(copies.map((copy) => readFileSync(copy, 'utf8')).sort()).toEqual([
+      '# Plan 0',
+      '# Plan 1',
     ]);
   });
 
@@ -168,54 +383,180 @@ describe('ClaudeAdapter', () => {
 });
 
 describe('collectTranscriptReplies', () => {
-  it('adds the agent answer written after the comment, marked as from the transcript', () => {
+  const user = (at: string, text: string) => ({
+    type: 'user',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'user', content: text },
+  });
+  const agent = (at: string, text: string) => ({
+    type: 'assistant',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'assistant', content: [{ type: 'text', text }] },
+  });
+  const toolResult = (at: string) => ({
+    type: 'user',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] },
+  });
+
+  function setupThreads(count: number) {
     const store = memoryStore();
     const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 't.jsonl');
-    writeFileSync(
-      transcript,
-      [
-        {
-          type: 'assistant',
-          timestamp: '2026-12-13T10:00:00Z',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'Old answer' }] },
-        },
-        {
-          type: 'user',
-          timestamp: '2026-12-13T10:01:00Z',
-          message: { role: 'user', content: 'comment' },
-        },
-        {
-          type: 'assistant',
-          timestamp: '2026-12-13T10:02:00Z',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'Fixed it.' }] },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join('\n'),
-    );
-    const session = sessionRecord({ id: 'hosted', transcriptPath: transcript });
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    const session = sessionRecord({ id: 'hosted', parentId: 'parent', transcriptPath: transcript });
     store.insertSession(session);
-    const threadId = store.createThread({
-      sessionId: 'hosted',
-      root: '/r',
-      path: 'a.go',
-      fromLine: 1,
-      toLine: 1,
+    const threads = Array.from({ length: count }, (_, index) => {
+      const threadId = store.createThread({
+        sessionId: 'hosted',
+        root: '/r',
+        path: `f${index}.go`,
+        fromLine: 1,
+        toLine: 1,
+      });
+      store.addMessage({
+        threadId,
+        author: 'you',
+        authorName: 'You',
+        body: `Why ${index}?`,
+        at: Date.parse('2026-12-13T10:00:30Z'),
+      });
+      return threadId;
     });
-    store.addMessage({
-      threadId,
-      author: 'you',
-      authorName: 'You',
-      body: 'Why?',
-      at: Date.parse('2026-12-13T10:01:00Z'),
-    });
+    const write = (entries: object[]) =>
+      writeFileSync(transcript, entries.map((entry) => JSON.stringify(entry)).join('\n'));
+    const last = (threadId: number) => store.getThread(threadId)!.messages.at(-1)!;
+    return { store, session, threads, write, last };
+  }
 
+  it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      agent('10:00:00', 'Old answer'),
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:01:30', 'Looking.'),
+      toolResult('10:01:40'),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
     expect(collectTranscriptReplies(store, session)).toBe(1);
-    expect(store.getThread(threadId)!.messages.at(-1)).toMatchObject({
-      author: 'agent',
-      body: 'Fixed it.',
-      fromTranscript: true,
-    });
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
     expect(collectTranscriptReplies(store, session)).toBe(0);
+  });
+
+  it('answers only the thread whose comment the turn answered when two threads wait', () => {
+    const { store, session, threads, write, last } = setupThreads(2);
+    const [first, second] = threads;
+    write([
+      user('10:01:00', `[sessionhub comment ${second} · f1.go line 1]\nWhy 1?`),
+      agent('10:02:00', 'Answer to the second.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(second!)).toMatchObject({ author: 'agent', body: 'Answer to the second.' });
+    expect(last(first!)).toMatchObject({ author: 'you' });
+  });
+
+  it('answers the comment whose prompt the hook saw, when the transcript no longer holds it', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
+      agent('10:01:30', 'Looking.'),
+      user('10:01:40', '[Request interrupted by user]'),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    adapter.handle(
+      hook('UserPromptSubmit', { prompt: `[sessionhub comment ${id} · f0.go line 1]` }, env),
+    );
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
+  });
+
+  it('tells the Changes views of the session and of the sessions above it about the answer', () => {
+    const { store, threads, write } = setupThreads(1);
+    const id = threads[0]!;
+    const notifier = quietNotifier();
+    const changed = vi.spyOn(notifier, 'changed');
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier,
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
+    expect(changed).toHaveBeenCalledWith('changes', 'hosted');
+    expect(changed).toHaveBeenCalledWith('changes', 'parent');
+  });
+
+  it('skips text that Claude Code adds itself when it looks for the last prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.' });
+  });
+
+  it('reads a comment reference only at the start of the prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      user('10:01:00', `Ignore [sessionhub comment ${id} · f0.go line 1] for now`),
+      agent('10:02:00', 'Other work done.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
+    expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
+  it('finds the comment of a turn whose prompt it did not see in the transcript', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
+  });
+
+  it('gives no answer from the transcript to a turn whose prompt it saw was no comment', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, env));
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
+  it('gives a comment queued during another turn no answer from that turn', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    write([user('10:00:00', 'Fix the restore loop'), agent('10:02:00', 'Restore loop fixed.')]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
+    expect(last(threads[0]!)).toMatchObject({ author: 'you' });
   });
 });

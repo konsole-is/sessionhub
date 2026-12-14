@@ -11,7 +11,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -175,15 +175,19 @@ export class SessionService {
   }
 
   async archive(sessionId: string): Promise<void> {
-    this.archiving.add(sessionId);
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
+    for (const id of ids) this.archiving.add(id);
     try {
-      await this.inTurn(sessionId, async () => {
-        await this.stopNow(sessionId);
-        this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
-      });
-      await Promise.all(this.store.childrenOf(sessionId).map((child) => this.archive(child.id)));
+      await Promise.all(
+        ids.map((id) =>
+          this.inTurn(id, async () => {
+            await this.stopNow(id);
+            this.store.updateSession(id, { state: 'archived', needsReopen: false });
+          }),
+        ),
+      );
     } finally {
-      this.archiving.delete(sessionId);
+      for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
   }
@@ -303,6 +307,12 @@ export class SessionService {
 
   agentTerminal(sessionId: string): TerminalRecord | null {
     return this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
+  }
+
+  /** True when the session's agent terminal is alive, so that typed text reaches the agent. */
+  agentRunning(sessionId: string): boolean {
+    const terminal = this.agentTerminal(sessionId);
+    return terminal !== null && this.host.isAlive(terminal.id);
   }
 
   /** Types a message into the agent's input box. Returns false when the session has no live terminal. */
@@ -434,6 +444,8 @@ export class SessionService {
     await this.host.waitForOutput(record.id, 3000);
     this.host.write(record.id, command + '\r');
     this.notifier.changed('terminals', session.id);
+    // A running agent takes replies to review threads, which changes their firstReply.
+    changesChanged(this.notifier, this.store, session.id);
   }
 
   private spawnShell(record: TerminalRecord): void {
@@ -465,6 +477,7 @@ export class SessionService {
         this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');
+      changesChanged(this.notifier, this.store, terminal.sessionId);
     }
     this.notifier.changed('terminals', terminal.sessionId);
   }

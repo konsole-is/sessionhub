@@ -1,4 +1,5 @@
 import type { ArtifactKind } from '@sessionhub/protocol';
+import { PULL_REQUEST_URL } from '../github/pull-requests.ts';
 
 export interface FoundLink {
   kind: ArtifactKind;
@@ -13,7 +14,7 @@ const patterns: Array<{
 }> = [
   {
     kind: 'pr',
-    pattern: /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g,
+    pattern: new RegExp(PULL_REQUEST_URL.source, 'g'),
     title: (match) => `${match[2]} #${match[3]}`,
   },
   {

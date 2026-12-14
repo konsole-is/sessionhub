@@ -214,4 +214,50 @@ describe('ChangesView', () => {
       stepped.restore();
     }
   });
+
+  it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
+    const message = (id: number, author: 'github' | 'you', body: string) => ({
+      id,
+      threadId: 7,
+      author,
+      authorName: author,
+      body,
+      at: id,
+      postedToGithub: false,
+      fromTranscript: false,
+    });
+    const review = (sessionId: string, firstReply: boolean) =>
+      thread({
+        id: 7,
+        sessionId,
+        github: { prUrl: 'https://github.com/acme/app/pull/2', threadId: 'T1', outdated: false },
+        // A message that the owner wrote to another copy, whose session stopped.
+        messages: [message(1, 'github', 'Why?'), message(2, 'you', 'Fix it')],
+        firstReply,
+      });
+    let view = changesView({ sessionId: 'parent', threads: [review('child-b', true)] });
+    const { request } = installBridge({
+      'changes.get': () => view,
+      'files.read': () => ({ content: fileContent }),
+      'threads.reply': () => review('child-c', false),
+    });
+    const { client, findByRole } = renderWithQueries(
+      <ChangesView sessionId="parent" focus={null} />,
+    );
+    const user = userEvent.setup();
+    await user.type(
+      await findByRole('textbox', { name: 'Ask the session about this review comment' }),
+      'Look again',
+    );
+    view = changesView({ sessionId: 'parent', threads: [review('child-c', false)] });
+    act(() => client.setQueryData(keys.changes('parent'), view));
+    const field = await findByRole('textbox', { name: 'Reply to the session' });
+    expect(field).toHaveValue('Look again');
+    await user.type(field, '{Enter}');
+    expect(request).toHaveBeenCalledWith('threads.reply', {
+      threadId: 7,
+      body: 'Look again',
+      sessionId: 'parent',
+    });
+  });
 });

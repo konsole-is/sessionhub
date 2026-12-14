@@ -25,6 +25,54 @@ describe('coverage parsers', () => {
     expect(parseCobertura(report, '/repo')).toEqual({ 'pkg/m.py': { ran: [4], missed: [3] } });
   });
 
+  it('gives a self-closing class no lines of the class after it', () => {
+    const report = `<coverage><sources><source>/repo</source></sources><classes>
+      <class name="a" filename="a.py"/>
+      <class name="b" filename="b.py"><lines><line number="1" hits="0"/></lines></class>
+      </classes></coverage>`;
+    expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [], missed: [1] } });
+  });
+
+  it('reads Cobertura attributes in any order and quote style', () => {
+    const report = `<coverage><sources><source>/repo</source></sources><classes>
+      <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>
+      <line number='8' hits='0'/></lines></class></classes></coverage>`;
+    expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [7], missed: [8] } });
+  });
+
+  it('places Go profile paths without a root go.mod, or of a nested module, by suffix', () => {
+    const report =
+      'mode: set\nexample.com/app/x.go:1.1,1.5 1 1\nexample.com/tools/gen/main.go:3.1,3.4 1 0\n';
+    expect(parseGoProfile(report, null, ['x.go', 'tools/gen/main.go', 'main.go'])).toEqual({
+      'x.go': { ran: [1], missed: [] },
+      'tools/gen/main.go': { ran: [], missed: [3] },
+    });
+  });
+
+  it('keeps a Go path of the root module where the module puts it', () => {
+    const report = 'mode: set\nexample.com/app/pkg/x.go:1.1,1.5 1 1\n';
+    expect(parseGoProfile(report, 'example.com/app', ['x.go'])).toEqual({
+      'pkg/x.go': { ran: [1], missed: [] },
+    });
+  });
+
+  it('does not place a Go path on a root file whose name other files share', () => {
+    const report = 'mode: set\ngithub.com/x/y/util.go:1.1,1.5 1 1\n';
+    expect(parseGoProfile(report, null, ['util.go', 'internal/util.go'])).toEqual({
+      'github.com/x/y/util.go': { ran: [1], missed: [] },
+    });
+  });
+
+  it('places the paths of a large Go profile in a large repository quickly', () => {
+    const repo = Array.from({ length: 200_000 }, (_, i) => `pkg${i % 2000}/sub/file${i}.go`);
+    const lines = ['mode: set'];
+    for (let i = 0; i < 5000; i++)
+      lines.push(`example.com/nested/pkg${i}/sub/f${i}.go:1.1,5.2 1 1`);
+    const start = performance.now();
+    parseGoProfile(lines.join('\n'), 'example.com/root', repo);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('reads a Go profile and strips the module path', () => {
     const report =
       'mode: set\nexample.com/app/internal/restore.go:10.2,12.3 2 1\nexample.com/app/internal/restore.go:14.2,14.9 1 0\n';

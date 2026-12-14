@@ -1,3 +1,4 @@
+import { use } from 'react';
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -7,6 +8,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Changes.module.css';
+import { ViewerContext } from './threads.ts';
 
 export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
   if (thread.fromLine === null || thread.toLine === null) return 'Whole file';
@@ -21,9 +23,12 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
  */
 export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
   const github = thread.github;
+  const viewer = use(ViewerContext) ?? thread.sessionId;
   const resolve = useAction();
-  const waitingForFirstReply =
-    github !== null && !thread.messages.some((message) => message.author === 'you');
+  // A daemon older than firstReply does not send it.
+  const firstReply =
+    thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
+  const waitingForFirstReply = github !== null && firstReply;
   const resolveLabel = github
     ? thread.resolved
       ? 'Unresolve on GitHub'
@@ -73,7 +78,9 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
             : 'Reply to the session'
         }
         allowEmpty={waitingForFirstReply}
-        onSend={(body) => request('threads.reply', { threadId: thread.id, body })}
+        onSend={(body) =>
+          request('threads.reply', { threadId: thread.id, body, sessionId: viewer })
+        }
       />
     </div>
   );
