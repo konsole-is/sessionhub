@@ -167,4 +167,16 @@ describe('openDatabase', () => {
       process.umask(previous);
     }
   });
+
+  it('gives missing parent folders of the state folder the usual mode', () => {
+    const base = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+    const previous = process.umask(0o022);
+    try {
+      openDatabase(join(base, 'local', 'state', 'sessionhub', 'db.sqlite')).close();
+    } finally {
+      process.umask(previous);
+    }
+    expect(statSync(join(base, 'local')).mode & 0o777).toBe(0o755);
+    expect(statSync(join(base, 'local', 'state', 'sessionhub')).mode & 0o777).toBe(0o700);
+  });
 });
