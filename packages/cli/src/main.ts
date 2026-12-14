@@ -19,7 +19,6 @@ Usage:
   sessionhub mcp                      (run by agents as an MCP server)
 `;
 
-/** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
 /** The --config-dir of `args`, or $CLAUDE_CONFIG_DIR, or ~/.claude. */
 function configDirArg(args: string[]): string {
   const { values } = parseArgs({ args, options: { 'config-dir': { type: 'string' } } });
@@ -28,6 +27,7 @@ function configDirArg(args: string[]): string {
   return given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
 }
 
+/** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
 async function withDaemon<T>(
   work: (client: RpcClient) => Promise<T>,
   timeoutMs = 30_000,
@@ -181,9 +181,28 @@ async function run(argv: string[]): Promise<number> {
     }
     case 'uninstall': {
       const configDir = configDirArg(rest);
-      const { uninstall } = await import('@sessionhub/daemon/install');
-      await uninstall(configDir);
-      process.stdout.write(`Removed sessionhub from ${configDir}.\n`);
+      const { uninstall, mcpRemoveCommand } = await import('@sessionhub/daemon/install');
+      const result = await uninstall(configDir);
+      if (!result.found) {
+        process.stderr.write(
+          `sessionhub: ${result.configDir} does not exist. Nothing to remove.\n`,
+        );
+        return 1;
+      }
+      const removed = [
+        result.hooks && 'the hooks',
+        result.skill && 'the skill',
+        result.mcp && 'the MCP server',
+      ].filter(Boolean);
+      process.stdout.write(
+        removed.length > 0
+          ? `Removed from ${result.configDir}: ${removed.join(', ')}.\n`
+          : `Nothing to remove in ${result.configDir}.\n`,
+      );
+      if (result.mcpLeftIn)
+        process.stderr.write(
+          `sessionhub: claude was not found, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
+        );
       return 0;
     }
     case undefined:

@@ -176,13 +176,13 @@ function readSettings(file: string): Settings {
     value = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
     throw new RpcError(
-      `${file} is not valid JSON (${(error as Error).message}). Correct it, then install again.`,
+      `${file} is not valid JSON (${(error as Error).message}). Correct it, then try again.`,
       'invalid_settings',
     );
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new RpcError(
-      `${file} does not hold a JSON object. Correct it, then install again.`,
+      `${file} does not hold a JSON object. Correct it, then try again.`,
       'invalid_settings',
     );
   return value as Settings;
@@ -230,23 +230,65 @@ export async function install(configDirInput: string, cli: CliCommand): Promise<
 
 /**
  * Removes the hooks, the sessionhub skill and the MCP server from one Claude
- * configuration folder. Hooks of other tools stay. Throws an RpcError when
- * `claude mcp remove` fails.
+ * configuration folder, and reports what it removed. Hooks of other tools stay, and a
+ * settings.json without sessionhub hooks is not written. Throws an RpcError when
+ * `claude mcp remove` fails, but not when `claude` is not found.
  */
-export async function uninstall(configDirInput: string): Promise<void> {
+export async function uninstall(configDirInput: string): Promise<UninstallResult> {
   const configDir = expandHome(configDirInput);
+  const result: UninstallResult = {
+    configDir,
+    found: existsSync(configDir),
+    hooks: false,
+    skill: false,
+    mcp: false,
+    mcpLeftIn: null,
+  };
+  if (!result.found) return result;
   const settingsFile = settingsFileOf(configDir);
   if (existsSync(settingsFile)) {
     const settings = readSettings(settingsFile);
-    writeAtomically(settingsFile, JSON.stringify(withoutHooks(settings), null, 2) + '\n');
+    const kept = withoutHooks(settings);
+    if (JSON.stringify(kept) !== JSON.stringify(settings)) {
+      writeAtomically(settingsFile, JSON.stringify(kept, null, 2) + '\n');
+      result.hooks = true;
+    }
   }
-  rmSync(dirname(skillFile(configDir)), { recursive: true, force: true });
-  if (!registeredServer(configDir)) return;
+  const skillDir = dirname(skillFile(configDir));
+  if (existsSync(skillDir)) {
+    rmSync(skillDir, { recursive: true, force: true });
+    result.skill = true;
+  }
+  if (!registeredServer(configDir)) return result;
   try {
     await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], claudeEnv(configDir));
+    result.mcp = true;
   } catch (error) {
-    throw new RpcError(`claude mcp remove failed: ${(error as Error).message}`, 'install_failed');
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw new RpcError(`claude mcp remove failed: ${(error as Error).message}`, 'install_failed');
+    result.mcpLeftIn = mcpFile(configDir);
   }
+  return result;
+}
+
+/** What `uninstall` removed from a Claude configuration folder. */
+export interface UninstallResult {
+  configDir: string;
+  /** False when the folder does not exist. Then nothing else was done. */
+  found: boolean;
+  hooks: boolean;
+  skill: boolean;
+  mcp: boolean;
+  /** The file that still registers the MCP server, because `claude` was not found. */
+  mcpLeftIn: string | null;
+}
+
+/** The command that removes the MCP server from `configDir`, for the owner to run. */
+export function mcpRemoveCommand(configDir: string): string {
+  const command = 'claude mcp remove --scope user sessionhub';
+  return isDefaultDir(configDir)
+    ? command
+    : `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} ${command}`;
 }
 
 /** settings.json of a folder. Through a symlink, the file it names, so that the link stays. */
