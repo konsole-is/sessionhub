@@ -2,10 +2,11 @@ import { RpcError, type MethodName } from '@sessionhub/protocol';
 
 /**
  * The daemon methods that the renderer may call through the main process: the methods
- * that the app's pages use. A page that runs foreign code must not stop the daemon, send
- * hook events or MCP calls in a session's name, or rewrite the configuration.
+ * that the app's pages use. This blocks the direct paths to daemon.stop, hooks.event,
+ * mcp.call and config.set, as defense in depth. It is not the boundary: terminal input
+ * already runs code, so the boundary is that the renderer runs no foreign code.
  */
-const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
+export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'sessions.list',
   'sessions.create',
   'sessions.rename',
