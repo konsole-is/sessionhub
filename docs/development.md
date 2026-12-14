@@ -19,9 +19,12 @@ The Makefile is the one entry point, and CI runs the same targets. Run `make` to
 ```sh
 make deps        # install the dependencies from the lockfile
 make check       # lint, typecheck, test and build, as CI does
+make shellcheck  # check the launcher and the scripts with ShellCheck (CI runs it on Linux)
 make dev         # run the desktop app with hot reload
 make dist        # package the app for this system into apps/desktop/dist
 ```
+
+A pull request that changes the packaging, the launcher or the bundled CLI also runs `.github/workflows/package.yml`, which packages the app for Linux and runs the smoke test.
 
 Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
 
@@ -46,7 +49,7 @@ SESSIONHUB_RUNTIME_DIR=/tmp/sh-run SESSIONHUB_STATE_DIR=/tmp/sh-state SESSIONHUB
   node packages/cli/bin/sessionhub.js daemon run
 ```
 
-The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
+Each variable names the folder itself: the daemon puts its socket at `$SESSIONHUB_RUNTIME_DIR/daemon.sock` and reads `$SESSIONHUB_CONFIG_DIR/config.json`. The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
 
 ## Release
 
@@ -60,7 +63,7 @@ A release packages the app for Linux and macOS and publishes the packages on Git
    git push origin v0.2.0
    ```
 
-The tag starts `.github/workflows/release.yml`. It checks that the tag matches the version, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package, and publishes a release with the `.deb` and the two `.dmg` files. To package and test the app on both systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
+The tag starts `.github/workflows/release.yml`. It checks that the tag matches both version files, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package (the x64 macOS app under Rosetta 2, because the macOS runner is arm64), and publishes a release with the `.deb`, the two `.dmg` files and a `SHA256SUMS` file. To package and test the app on both systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
 
 The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The README tells users how to open them.
 

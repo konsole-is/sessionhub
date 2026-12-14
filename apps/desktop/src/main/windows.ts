@@ -1,12 +1,21 @@
 import { join } from 'node:path';
-import { BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
+import { isPageUrl } from './page-url.ts';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
+const page = join(import.meta.dirname, '../renderer/index.html');
+
+/** The page of `make dev`. A packaged app ignores the variable and loads its own files. */
+const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+
+/** Whether `url` is the app's own page, in a packaged app or under `make dev`. */
+export function isAppPage(url: string): boolean {
+  return isPageUrl(url, page, devUrl);
+}
 
 function load(window: BrowserWindow, hash: string): void {
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (devUrl) void window.loadURL(`${devUrl}#${hash}`);
-  else void window.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash });
+  else void window.loadFile(page, { hash });
 }
 
 /** Opens http links in the browser and keeps every window on the app's own page. */

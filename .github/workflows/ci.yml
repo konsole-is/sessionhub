@@ -31,6 +31,9 @@ jobs:
           cache: pnpm
       - run: make deps
       - run: make lint
+      - run: make lint-promises
+      - if: runner.os == 'Linux'
+        run: make shellcheck
       - run: make typecheck
       - run: make test
       - run: make build

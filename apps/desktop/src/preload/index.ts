@@ -37,6 +37,7 @@ const bridge: Bridge = {
     void (ipcRenderer.invoke(channels.connectionState) as Promise<ConnectionState>).then(listener);
     return subscribe(channels.connection, listener);
   },
+  daemonInfo: () => ipcRenderer.invoke(channels.daemonInfo),
   clipboard: {
     readText: () => ipcRenderer.invoke(channels.clipboardRead),
     writeText: (text) => ipcRenderer.invoke(channels.clipboardWrite, text),
@@ -45,7 +46,7 @@ const bridge: Bridge = {
   openUrl: (url) => ipcRenderer.invoke(channels.openUrl, url),
   openPath: (path) => ipcRenderer.invoke(channels.openPath, path),
   openPanel: () => ipcRenderer.invoke(channels.openPanel),
-  showSession: (sessionId) => ipcRenderer.invoke(channels.showSession, sessionId),
+  showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
 };
 

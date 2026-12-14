@@ -1,0 +1,178 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type Server, type Socket } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolvePaths } from '@sessionhub/protocol/node';
+import { DaemonConnection } from './daemon-connection.ts';
+
+let work: string;
+let log: string;
+let connection: DaemonConnection | null = null;
+let server: Server | null = null;
+const saved = { ...process.env };
+
+/** A CLI that records each start of the daemon: the CLAUDECODE it sees and its folder. */
+function fakeCli() {
+  const file = join(work, 'sessionhub');
+  writeFileSync(file, `#!/bin/sh\necho "$* \${CLAUDECODE:-unset} $(pwd)" >> ${log}\n`);
+  chmodSync(file, 0o755);
+  return { command: file, args: [] };
+}
+
+function starts(): string[] {
+  return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+}
+
+/**
+ * A daemon at the socket that answers hello with `version`, and every other request with
+ * null, or accepts and never answers. `methods` collects the methods of the requests.
+ */
+async function fakeDaemon(
+  version: string | null,
+  sockets: Socket[] = [],
+  methods: string[] = [],
+): Promise<Server> {
+  const socket = resolvePaths().socket;
+  mkdirSync(join(socket, '..'), { recursive: true });
+  const created = createServer((connection) => {
+    sockets.push(connection);
+    connection.setEncoding('utf8');
+    connection.on('data', (chunk: string) => {
+      for (const line of chunk.split('\n').filter(Boolean)) {
+        const { id, method } = JSON.parse(line) as { id: number; method: string };
+        methods.push(method);
+        const result = method === 'hello' ? { version, pid: 1 } : { buffer: '' };
+        if (version) connection.write(JSON.stringify({ id, result }) + '\n');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => created.listen(socket, resolve));
+  return created;
+}
+
+beforeEach(() => {
+  work = mkdtempSync(join(tmpdir(), 'sessionhub-desktop-'));
+  log = join(work, 'starts.log');
+  process.env.SESSIONHUB_RUNTIME_DIR = join(work, 'run');
+  process.env.CLAUDECODE = '1';
+});
+
+afterEach(() => {
+  connection?.close();
+  connection = null;
+  server?.close();
+  server = null;
+  process.env = { ...saved };
+});
+
+describe('DaemonConnection', () => {
+  it('starts the daemon only after beforeStart settles, without the agent variables, in the home folder', async () => {
+    let ready = () => {};
+    const beforeStart = new Promise<void>((resolve) => (ready = resolve));
+    connection = new DaemonConnection({ cli: fakeCli(), beforeStart });
+    connection.connect();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(starts()).toEqual([]);
+
+    ready();
+    await vi.waitFor(() => expect(starts()).toEqual([`daemon start unset ${homedir()}`]));
+  });
+
+  it('closes a connection whose daemon does not answer hello, and starts the daemon', async () => {
+    const sockets: Socket[] = [];
+    server = await fakeDaemon(null, sockets);
+    connection = new DaemonConnection({ cli: fakeCli(), helloTimeoutMs: 200 });
+    connection.connect();
+
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    await vi.waitFor(() => expect(sockets[0]?.closed).toBe(true));
+    expect(connection.state).toBe('connecting');
+  });
+
+  it('starts the daemon again after the daemon that it started stops', async () => {
+    connection = new DaemonConnection({ cli: fakeCli(), restartIntervalMs: 0 });
+    connection.connect();
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+
+    const sockets: Socket[] = [];
+    server = await fakeDaemon('0.1.0', sockets);
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+    const before = starts().length;
+
+    server.close();
+    for (const socket of sockets) socket.destroy();
+    await vi.waitFor(() => expect(starts().length).toBeGreaterThan(before), { timeout: 3000 });
+  });
+
+  it('reports the version of the daemon that answered', async () => {
+    server = await fakeDaemon('0.0.9');
+    connection = new DaemonConnection({ cli: fakeCli() });
+    expect(connection.daemonInfo.daemon).toBeNull();
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+    expect(connection.daemonInfo).toEqual({ app: expect.any(String), daemon: '0.0.9' });
+  });
+
+  it('does not detach a terminal for a pane whose attach is still on its way', async () => {
+    const methods: string[] = [];
+    server = await fakeDaemon('0.1.0', [], methods);
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+
+    await connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    const secondAttach = connection.request('terminals.attach', { terminalId: 't1' }, 2);
+    await connection.request('terminals.detach', { terminalId: 't1' }, 1);
+    await secondAttach;
+
+    expect(methods.filter((method) => method.startsWith('terminals.'))).toEqual([
+      'terminals.attach',
+      'terminals.attach',
+    ]);
+  });
+
+  it('keeps the count of a reloaded page when an attach of the old page fails late', async () => {
+    const methods: string[] = [];
+    let failFirstAttach = () => {};
+    const socket = resolvePaths().socket;
+    mkdirSync(join(socket, '..'), { recursive: true });
+    server = createServer((peer) => {
+      peer.setEncoding('utf8');
+      let attaches = 0;
+      peer.on('data', (chunk: string) => {
+        for (const line of chunk.split('\n').filter(Boolean)) {
+          const { id, method } = JSON.parse(line) as { id: number; method: string };
+          methods.push(method);
+          const answer = (frame: object) => peer.write(JSON.stringify({ id, ...frame }) + '\n');
+          if (method === 'terminals.attach' && ++attaches === 1)
+            failFirstAttach = () => answer({ error: { message: 'gone', code: 'error' } });
+          else answer({ result: method === 'hello' ? { version: '0.1.0', pid: 1 } : null });
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server!.listen(socket, resolve));
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+
+    const oldAttach = connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    await vi.waitFor(() => expect(methods).toContain('terminals.attach'));
+    connection.forgetWindow(1);
+    await connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    await connection.request('terminals.attach', { terminalId: 't1' }, 2);
+    failFirstAttach();
+    await expect(oldAttach).rejects.toThrow('gone');
+    methods.length = 0;
+
+    await connection.request('terminals.detach', { terminalId: 't1' }, 2);
+    expect(methods).toEqual([]);
+  });
+});
