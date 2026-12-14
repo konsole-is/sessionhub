@@ -309,6 +309,51 @@ describe('collectTranscriptReplies', () => {
     expect(last(first!)).toMatchObject({ author: 'you' });
   });
 
+  it('answers the comment whose prompt the hook saw, when the transcript no longer holds it', () => {
+    const { store, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+    });
+    write([
+      { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
+      agent('10:01:30', 'Looking.'),
+      user('10:01:40', '[Request interrupted by user]'),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    adapter.handle(
+      hook('UserPromptSubmit', { prompt: `[sessionhub comment ${id} · f0.go line 1]` }, env),
+    );
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
+  });
+
+  it('skips text that Claude Code adds itself when it looks for the last prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      { ...user('10:01:10', 'Base directory for this skill: ...'), isMeta: true },
+      agent('10:02:00', 'Fixed it.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.' });
+  });
+
+  it('reads a comment reference only at the start of the prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      user('10:01:00', `Ignore [sessionhub comment ${id} · f0.go line 1] for now`),
+      agent('10:02:00', 'Other work done.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
+    expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
   it('gives a comment queued during another turn no answer from that turn', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     write([user('10:00:00', 'Fix the restore loop'), agent('10:02:00', 'Restore loop fixed.')]);

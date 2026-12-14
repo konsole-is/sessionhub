@@ -67,7 +67,7 @@ Hooks also collect artifacts without the agent's help: issue and Claude artifact
 
 ## Comments
 
-When you comment on code, the daemon types the comment into the agent terminal. It starts with a reference such as `[sessionhub comment 12 · internal/restore.go lines 52-53]`. The agent answers with `reply_to_comment`. When it answers in plain text instead, the daemon reads the answer from the transcript (the JSONL log that Claude Code writes for each session) when the agent's turn ends, that is, on the `Stop` hook. It takes the answer only when the prompt of that turn holds the comment's reference, so one turn answers at most one comment.
+When you comment on code, the daemon types the comment into the agent terminal. It starts with a reference such as `[sessionhub comment 12 · internal/restore.go lines 52-53]`. The agent answers with `reply_to_comment`. When it answers in plain text instead, the daemon reads the answer from the transcript (the JSONL log that Claude Code writes for each session) when the agent's turn ends, that is, on the `Stop` hook. It takes the answer only when the prompt of that turn starts with the comment's reference, so one turn answers at most one comment.
 
 A GitHub review thread is a thread like any other. Your first message also carries the reviewer's comment to the agent. Each message of the session in the thread has a "Post to GitHub" button, which posts that message as a reply on GitHub. "Resolve on GitHub" resolves the thread there.
 

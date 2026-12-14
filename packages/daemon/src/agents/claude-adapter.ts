@@ -38,6 +38,12 @@ export interface ClaudeAdapterOptions {
 
 const MAX_SAVED_COPY_BYTES = 512_000;
 
+/** The thread id in a prompt that sessionhub typed for a comment. */
+function commentIdOf(prompt: string): number | null {
+  const id = prompt.match(/^\[sessionhub comment (\d+) /)?.[1];
+  return id === undefined ? null : Number(id);
+}
+
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
@@ -75,6 +81,8 @@ export class ClaudeAdapter {
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
   private readonly onTurnEnd: ((session: SessionRecord) => void) | undefined;
+  /** The comment that the current turn of each session answers, by session id. */
+  private readonly turnComments = new Map<string, number>();
 
   constructor(options: ClaudeAdapterOptions) {
     this.store = options.store;
@@ -105,9 +113,12 @@ export class ClaudeAdapter {
         if (session.state === 'starting' || session.state === 'ended')
           this.setState(session, 'idle');
         break;
-      case 'UserPromptSubmit':
+      case 'UserPromptSubmit': {
         this.setState(session, 'working');
-        if (payload.prompt && !payload.prompt.startsWith('[sessionhub comment')) {
+        const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
+        if (commentId === null) this.turnComments.delete(session.id);
+        else this.turnComments.set(session.id, commentId);
+        if (payload.prompt && commentId === null) {
           this.store.addActivity(
             session.id,
             `You asked: ${truncate(payload.prompt, 160)}`,
@@ -116,6 +127,7 @@ export class ClaudeAdapter {
           );
         }
         break;
+      }
       case 'PreToolUse':
         this.setState(session, 'working');
         break;
@@ -139,10 +151,16 @@ export class ClaudeAdapter {
           this.setState(session, 'idle');
         }
         break;
-      case 'Stop':
+      case 'Stop': {
         this.setState(session, 'idle');
-        this.onTurnEnd?.(this.store.getSession(session.id)!);
+        const current = this.store.getSession(session.id)!;
+        const commentId = this.turnComments.get(session.id) ?? null;
+        this.turnComments.delete(session.id);
+        if (commentId !== null && collectTranscriptReplies(this.store, current, commentId) > 0)
+          this.notifier.changed('changes', session.id);
+        this.onTurnEnd?.(current);
         break;
+      }
       case 'SessionEnd':
         this.store.updateSession(session.id, {
           state: 'ended',
@@ -268,21 +286,26 @@ export class ClaudeAdapter {
 /**
  * Adds the agent's answer from the transcript to the comment thread that the last turn
  * answered, for agents that answered in the terminal instead of with reply_to_comment.
- * At most one thread gets an answer per call.
+ * `commentId` names that thread when the caller saw the prompt of the turn; otherwise the
+ * last prompt in the transcript must start with the thread's reference. At most one
+ * thread gets an answer per call.
  */
-export function collectTranscriptReplies(store: Store, session: SessionRecord): number {
+export function collectTranscriptReplies(
+  store: Store,
+  session: SessionRecord,
+  commentId: number | null = null,
+): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath);
   const prompt = entries.findLastIndex((entry) => entry.role === 'user');
-  if (prompt === -1) return 0;
-  const id = entries[prompt]!.text.match(/\[sessionhub comment (\d+) /)?.[1];
-  const thread = waiting.find((candidate) => String(candidate.id) === id);
+  const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
+  const thread = waiting.find((candidate) => candidate.id === id);
   if (!thread) return 0;
   const asked = thread.messages.at(-1)!.at;
   const answer = entries
-    .slice(prompt + 1)
+    .slice(commentId === null ? prompt + 1 : 0)
     .filter((entry) => entry.role === 'assistant' && entry.at > asked)
     .at(-1);
   if (!answer) return 0;
