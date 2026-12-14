@@ -1,0 +1,134 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
+import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { GithubService } from '../github/github-service.ts';
+import { ChangesService } from './changes-service.ts';
+
+const PR_URL = 'https://github.com/acme/widgets/pull/2';
+
+/** A repository whose origin is acme/widgets on GitHub, on branch feat/b, with a session in it. */
+function setup() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-prbase-')));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  const commit = (file: string, text: string, message = file) => {
+    writeFileSync(join(dir, file), text);
+    git('add', '.');
+    git('commit', '-q', '-m', message);
+  };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  commit('base.txt', 'base\n');
+  const store = memoryStore();
+  store.insertSession(sessionRecord({ id: 's', cwd: dir }));
+  const pr = store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL }).id;
+  const status = (patch: Partial<PullRequestStatus>): PullRequestStatus => ({
+    state: 'open',
+    reviewDecision: null,
+    checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
+    unresolvedThreads: 0,
+    fetchedAt: 0,
+    baseRefName: 'main',
+    headRefName: 'feat/b',
+    ...patch,
+  });
+  const view = async () =>
+    (await new ChangesService(store).view(store.getSession('s')!)).workspaces[0]!;
+  return { dir, git, commit, store, pr, status, view };
+}
+
+const titles = (workspace: Awaited<ReturnType<ReturnType<typeof setup>['view']>>) =>
+  workspace.changes.map((change) => [
+    change.kind,
+    change.title,
+    change.files.map((file) => file.path),
+  ]);
+
+describe('the base of the Changes view', () => {
+  it('shows only the work of a stacked pull request, against the branch it merges into', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/a');
+    commit('a.txt', 'a\n');
+    git('switch', '-q', '-c', 'feat/b');
+    commit('b.txt', 'b\n');
+    store.setPullRequest(pr, '#2 · B', status({ baseRefName: 'feat/a' }));
+    const workspace = await view();
+    expect(workspace.baseRef).toBe('feat/a');
+    expect(titles(workspace)).toEqual([['unexplained', 'Not explained', ['b.txt']]]);
+  });
+
+  it('uses the default branch without a pull request for the branch', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/a');
+    commit('a.txt', 'a\n');
+    git('switch', '-q', '-c', 'feat/b');
+    commit('b.txt', 'b\n');
+    store.setPullRequest(
+      pr,
+      '#2 · B',
+      status({ headRefName: 'feat/other', baseRefName: 'feat/a' }),
+    );
+    const workspace = await view();
+    expect(workspace.baseRef).toBe('main');
+    expect(titles(workspace)).toEqual([['unexplained', 'Not explained', ['a.txt', 'b.txt']]]);
+  });
+
+  it('groups files that a squash merge already put on the base branch, last', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/b');
+    commit('a.txt', 'from the merged pull request\n');
+    commit('b.txt', 'this pull request\n');
+    git('switch', '-q', 'main');
+    commit('a.txt', 'from the merged pull request\n', 'Squash of the earlier pull request');
+    git('switch', '-q', 'feat/b');
+    store.setPullRequest(pr, '#2 · B', status({}));
+    store.replaceExplanations('s', (await view()).root, [
+      { title: 'Both files', summary: 'x', files: [{ path: 'a.txt' }, { path: 'b.txt' }] },
+    ]);
+    expect(titles(await view())).toEqual([
+      ['explained', 'Both files', ['b.txt']],
+      ['landed', 'Already on main', ['a.txt']],
+    ]);
+  });
+});
+
+describe('GithubService', () => {
+  it('fetches the base branch of a pull request into the folder of its session', async () => {
+    const { dir, store } = setup();
+    const fetched: Array<[string, string]> = [];
+    const github = new GithubService({
+      store,
+      notifier: quietNotifier(),
+      config: () => defaultConfig(),
+      graphql: async () => ({
+        pr0: {
+          pullRequest: {
+            title: 'B',
+            state: 'MERGED',
+            isDraft: false,
+            baseRefName: 'main',
+            headRefName: 'feat/b',
+            reviewDecision: null,
+            commits: { nodes: [] },
+            reviewThreads: { nodes: [] },
+          },
+        },
+      }),
+      fetchBase: async (root, branch) => {
+        fetched.push([root, branch]);
+        return true;
+      },
+    });
+    await github.poll(true);
+    expect(fetched).toEqual([[dir, 'main']]);
+    expect(store.trackedPullRequests()[0]!.pr).toMatchObject({
+      state: 'merged',
+      baseRefName: 'main',
+    });
+  });
+});

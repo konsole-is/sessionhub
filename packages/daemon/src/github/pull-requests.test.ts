@@ -14,6 +14,8 @@ const status = (patch: Partial<PullRequestStatus> = {}): PullRequestStatus => ({
   checks: { total: 2, passed: 2, failed: 0, running: 0, failing: [] },
   unresolvedThreads: 0,
   fetchedAt: 0,
+  baseRefName: 'main',
+  headRefName: 'feat/a',
   ...patch,
 });
 
@@ -64,6 +66,8 @@ describe('parseQueryResult', () => {
             title: 'Add restore',
             state: 'OPEN',
             isDraft: true,
+            baseRefName: 'main',
+            headRefName: 'feat/restore',
             reviewDecision: 'CHANGES_REQUESTED',
             commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
             reviewThreads: {
@@ -101,6 +105,8 @@ describe('parseQueryResult', () => {
       checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
       unresolvedThreads: 1,
       fetchedAt: 99,
+      baseRefName: 'main',
+      headRefName: 'feat/restore',
     });
     expect(snapshot!.threads[0]).toMatchObject({ id: 'T1', path: 'a.go', startLine: 36, line: 38 });
     expect(snapshot!.threads[0]!.comments[0]).toMatchObject({ author: 'octocat', body: 'Why?' });

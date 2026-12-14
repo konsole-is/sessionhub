@@ -72,6 +72,8 @@ function ChangeGroup(props: {
 }) {
   const { workspace, change, threads, selected, onSelect } = props;
   const [showFolded, setShowFolded] = useState(false);
+  // Files that the base branch already has are not this session's work: they start folded.
+  const [open, setOpen] = useState(change.kind !== 'landed');
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
   const row = (file: ChangeFile) => (
@@ -85,13 +87,27 @@ function ChangeGroup(props: {
     />
   );
   return (
-    <li className={styles.navChange} data-explained={change.explained}>
-      <div className={styles.navChangeTitle}>
-        {change.title}
-        {change.tooBig && <Badge tone="attention">too big to review well</Badge>}
-      </div>
-      <ul>{main.map(row)}</ul>
-      {rest.length > 0 && (
+    <li className={styles.navChange} data-kind={change.kind}>
+      {change.kind === 'landed' ? (
+        <button
+          type="button"
+          className={styles.navChangeTitle}
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          title={change.summary}
+        >
+          {change.title}
+          <Badge>{change.files.length}</Badge>
+        </button>
+      ) : (
+        <div className={styles.navChangeTitle}>
+          {change.title}
+          {change.tooBig && <Badge tone="attention">too big to review well</Badge>}
+        </div>
+      )}
+      {open && change.kind === 'landed' && <p className={styles.navNote}>{change.summary}</p>}
+      {open && <ul>{main.map(row)}</ul>}
+      {open && rest.length > 0 && (
         <>
           <button
             type="button"
@@ -115,6 +131,11 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
       {workspaces.map((workspace) => (
         <section key={workspace.root}>
           {workspaces.length > 1 && <h3 className={styles.navWorkspace}>{workspace.name}</h3>}
+          {workspace.baseRef && (
+            <p className={styles.navBase} title={workspace.base ?? undefined}>
+              against {workspace.baseRef.replace(/^origin\//, '')}
+            </p>
+          )}
           {workspace.changes.length === 0 ? (
             <p className={styles.muted}>
               {workspace.isGit ? 'No changes against the base branch.' : 'Not a git repository.'}

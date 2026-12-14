@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
-import { workspaceDiff } from '../changes/changes-service.ts';
+import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
 import { parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import type { Notifier } from '../notifier.ts';
@@ -142,7 +142,10 @@ export class McpTools {
         root,
         readModulePath(root),
       );
-      const { files } = await workspaceDiff(root);
+      const { files } = await workspaceDiff(
+        root,
+        await pullRequestBase(this.store, session.id, root),
+      );
       const file = files.find((candidate) => candidate.path === args.code_path);
       const changed = file ? addedLines(file) : [];
       const ran = new Set(coverage[args.code_path]?.ran ?? []);

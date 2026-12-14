@@ -73,7 +73,11 @@ A GitHub review thread is a thread like any other. Your first message also carri
 
 ## The changes view
 
-For each folder of a session, the daemon diffs the working tree against the merge base with the default branch, and adds untracked files. It folds (collapses) a file only when it can check a fact about the file: a lockfile name, `linguist-generated` in `.gitattributes`, a "Code generated ... DO NOT EDIT" header, a pure rename, or a change that only swaps import paths. Files that the agent did not explain appear first, under "Not explained".
+For each folder of a session, the daemon diffs the working tree against a base commit, and adds untracked files. The base is the merge base of HEAD with the branch that the session's pull request merges into, so a stacked pull request shows only its own work. The daemon picks the pull request of the session whose branch is the branch of the folder, an open one before a merged one. Without such a pull request, or with GitHub polling off, the base is the merge base with the default branch. After each poll of a pull request, the daemon fetches its base branch into `origin/<branch>`, without prompts, so that a merge shows up without a manual fetch.
+
+A squash merge of an earlier pull request does not move the merge base, because its commits never reach the base branch. So the daemon also compares each changed file with the tip of the base branch. Files that are the same there, or deleted there too, go into a last group, "Already on <branch>", which starts folded. They drop out of the view when the branch is rebased.
+
+It folds (collapses) a file only when it can check a fact about the file: a lockfile name, `linguist-generated` in `.gitattributes`, a "Code generated ... DO NOT EDIT" header, a pure rename, or a change that only swaps import paths. Files that the agent did not explain appear first, under "Not explained".
 
 ## The desktop app
 

@@ -64,8 +64,26 @@
   font-weight: 500;
 }
 
-.navChange[data-explained='false'] .navChangeTitle {
+.navChange[data-kind='unexplained'] .navChangeTitle {
   color: var(--attention);
+}
+
+.navChange[data-kind='landed'] .navChangeTitle {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.navNote,
+.navBase {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-1);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
 }
 
 .navFile {

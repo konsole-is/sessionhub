@@ -20,6 +20,8 @@ const artifacts: Artifact[] = [
       checks: { total: 2, passed: 2, failed: 0, running: 0, failing: [] },
       unresolvedThreads: 2,
       fetchedAt: 0,
+      baseRefName: 'main',
+      headRefName: 'feat/a',
     },
   },
   {

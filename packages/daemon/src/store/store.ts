@@ -341,7 +341,7 @@ export class Store {
       path: str(row.path),
       savedCopy: row.saved_copy === 1,
       createdAt: row.created_at as number,
-      pr: json<PullRequestStatus | null>(row.pr, null),
+      pr: pullRequestStatus(row.pr),
     }));
   }
 
@@ -363,7 +363,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       url: row.url as string,
-      pr: json<PullRequestStatus | null>(row.pr, null),
+      pr: pullRequestStatus(row.pr),
     }));
   }
 
@@ -662,4 +662,16 @@ export class Store {
       .all(sessionId, root) as Row[];
     return new Set(rows.map((row) => row.path as string));
   }
+}
+
+/** A stored pull request status. Statuses from before 0.2 have no branch names. */
+function pullRequestStatus(value: unknown): PullRequestStatus | null {
+  const status = json<PullRequestStatus | null>(value, null);
+  return (
+    status && {
+      ...status,
+      baseRefName: status.baseRefName ?? null,
+      headRefName: status.headRefName ?? null,
+    }
+  );
 }

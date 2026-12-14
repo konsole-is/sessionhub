@@ -20,6 +20,8 @@ const pr = (patch: Partial<PullRequestStatus> = {}): PullRequestStatus => ({
   checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
   unresolvedThreads: 0,
   fetchedAt: 0,
+  baseRefName: 'main',
+  headRefName: 'feat/a',
   ...patch,
 });
 

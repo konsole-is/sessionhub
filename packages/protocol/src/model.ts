@@ -77,6 +77,10 @@ export interface PullRequestStatus {
   checks: CheckSummary;
   unresolvedThreads: number;
   fetchedAt: number;
+  /** The branch the pull request merges into, such as "main". Null in data from before 0.2. */
+  baseRefName: string | null;
+  /** The branch of the pull request. Null in data from before 0.2. */
+  headRefName: string | null;
 }
 
 export interface Artifact {
@@ -165,11 +169,17 @@ export interface ChangeFile {
   reviewed: boolean;
 }
 
+/**
+ * "explained": a change the agent described. "unexplained": files that no change claims.
+ * "landed": files whose content the base branch already has, for example after a squash merge.
+ */
+export type ChangeKind = 'explained' | 'unexplained' | 'landed';
+
 export interface Change {
   id: string;
   title: string;
   summary: string;
-  explained: boolean;
+  kind: ChangeKind;
   tooBig: boolean;
   files: ChangeFile[];
 }
@@ -180,7 +190,10 @@ export interface Workspace {
   root: string;
   name: string;
   isGit: boolean;
+  /** The commit the diff starts from. */
   base: string | null;
+  /** The branch that `base` comes from, such as "origin/main". Null when there is none. */
+  baseRef: string | null;
   diff: DiffFile[];
   changes: Change[];
   coverageAt: number | null;

@@ -13,7 +13,19 @@ import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile } from '../git/classify.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
-import { baseCommit, generatedByAttributes, git, repoRoot, untrackedFiles } from '../git/git.ts';
+import {
+  currentBranch,
+  filesOnRef,
+  generatedByAttributes,
+  git,
+  githubSlug,
+  remoteUrl,
+  repoRoot,
+  resolveBase,
+  untrackedFiles,
+  type Base,
+} from '../git/git.ts';
+import { parsePullRequestUrl } from '../github/pull-requests.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
 
 /** More core files than this in one change is more than one person can review well. */
@@ -42,13 +54,47 @@ function mtime(path: string): number | null {
   }
 }
 
-/** The files that changed in a folder, against the base of the session's work. */
+/**
+ * The branch that the session's pull request for this folder merges into: the pull request
+ * of the session whose branch is the branch of the folder, an open one before a merged one.
+ * Null when the session has no such pull request, or GitHub polling is off.
+ */
+export async function pullRequestBase(
+  store: Store,
+  sessionId: string,
+  root: string,
+): Promise<string | null> {
+  const branch = await currentBranch(root);
+  if (!branch) return null;
+  const slug = githubSlug(await remoteUrl(root));
+  const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
+  const matches = store
+    .trackedPullRequests()
+    .filter((tracked) => {
+      const ref = parsePullRequestUrl(tracked.url);
+      return (
+        tracked.sessionId === sessionId &&
+        tracked.pr?.headRefName === branch &&
+        tracked.pr.baseRefName &&
+        ref &&
+        `${ref.owner}/${ref.repo}`.toLowerCase() === slug
+      );
+    })
+    .sort((a, b) => rank(a.pr!.state) - rank(b.pr!.state) || b.id - a.id);
+  return matches[0]?.pr?.baseRefName ?? null;
+}
+
+/**
+ * The files that changed in a folder, against the base of the session's work: the branch
+ * that its pull request merges into (`branch`), or the default branch.
+ */
 export async function workspaceDiff(
   root: string,
-): Promise<{ base: string | null; files: DiffFile[] }> {
-  const base = await baseCommit(root);
-  const files = base
-    ? parseDiff(await git(root, ['diff', '--no-color', '--find-renames', '-U3', base]))
+  branch: string | null = null,
+): Promise<{ base: Base; files: DiffFile[] }> {
+  const base = await resolveBase(root, branch);
+  const files = base.commit
+    ? parseDiff(await git(root, ['diff', '--no-color', '--find-renames', '-U3', base.commit]))
     : [];
   for (const path of await untrackedFiles(root)) {
     const full = join(root, path);
@@ -168,13 +214,18 @@ export class ChangesService {
         name,
         isGit: false,
         base: null,
+        baseRef: null,
         diff: [],
         changes: [],
         coverageAt: null,
         coverageStale: false,
       };
     }
-    const { base, files } = await workspaceDiff(ref.root);
+    const { base, files } = await workspaceDiff(
+      ref.root,
+      await pullRequestBase(this.store, ref.sessionId, ref.root),
+    );
+    const landed = base.ref ? await filesOnRef(ref.root, base.ref, files) : new Set<string>();
     const generated = await generatedByAttributes(
       ref.root,
       files.map((file) => file.path),
@@ -214,7 +265,7 @@ export class ChangesService {
       const changeFiles: ChangeFile[] = [];
       for (const entry of explanation.files) {
         const file = byPath.get(entry.path);
-        if (!file || claimed.has(file.path)) continue;
+        if (!file || claimed.has(file.path) || landed.has(file.path)) continue;
         claimed.add(file.path);
         changeFiles.push(describe(file, entry));
       }
@@ -223,14 +274,16 @@ export class ChangesService {
         id: `explained-${explanation.id}`,
         title: explanation.title,
         summary: explanation.summary,
-        explained: true,
+        kind: 'explained',
         tooBig: changeFiles.filter((file) => file.role === 'core').length > TOO_BIG,
         files: sortFiles(changeFiles),
       });
     }
 
     const unexplained = files
-      .filter((file) => !claimed.has(file.path) && !testPaths.has(file.path))
+      .filter(
+        (file) => !claimed.has(file.path) && !testPaths.has(file.path) && !landed.has(file.path),
+      )
       .map((file) => describe(file));
     // Files that no change claims come first, so the reviewer does not miss them.
     if (unexplained.length > 0) {
@@ -241,9 +294,23 @@ export class ChangesService {
           changes.length === 0
             ? 'The session has not explained its changes yet. Ask it to, or read the files below.'
             : 'No change claims these files. Comment on them to ask the session why, or check them yourself.',
-        explained: false,
+        kind: 'unexplained',
         tooBig: unexplained.filter((file) => file.role === 'core').length > TOO_BIG,
         files: sortFiles(unexplained),
+      });
+    }
+
+    if (landed.size > 0) {
+      const branch = base.ref!.replace(/^origin\//, '');
+      changes.push({
+        id: 'landed',
+        title: `Already on ${branch}`,
+        summary: `${branch} already has these files as they are here, for example after a squash merge of an earlier pull request. Rebase the branch on ${branch} to drop them from this view.`,
+        kind: 'landed',
+        tooBig: false,
+        files: sortFiles(
+          files.filter((file) => landed.has(file.path)).map((file) => describe(file)),
+        ),
       });
     }
 
@@ -252,7 +319,8 @@ export class ChangesService {
       root: ref.root,
       name,
       isGit: true,
-      base,
+      base: base.commit,
+      baseRef: base.ref,
       diff: files,
       changes,
       coverageAt: coverage?.at ?? null,

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Config } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
-import { githubSlug, remoteUrl, repoRoot } from '../git/git.ts';
+import { fetchBranch, githubSlug, remoteUrl, repoRoot } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import {
@@ -35,6 +35,8 @@ export interface GithubServiceOptions {
   notifier: Notifier;
   config: () => Config;
   graphql?: GraphqlRunner;
+  /** Updates `origin/<branch>` in a folder. Tests pass a fake. */
+  fetchBase?: (root: string, branch: string) => Promise<boolean>;
 }
 
 /**
@@ -46,6 +48,7 @@ export class GithubService {
   private readonly notifier: Notifier;
   private readonly config: () => Config;
   private readonly graphql: GraphqlRunner;
+  private readonly fetchBase: (root: string, branch: string) => Promise<boolean>;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
@@ -54,6 +57,7 @@ export class GithubService {
     this.notifier = options.notifier;
     this.config = options.config;
     this.graphql = options.graphql ?? ghGraphql;
+    this.fetchBase = options.fetchBase ?? fetchBranch;
   }
 
   start(): void {
@@ -118,12 +122,13 @@ export class GithubService {
       }
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
-    await this.syncThreads(
-      tracked.sessionId,
-      tracked.url,
-      `${ref.owner}/${ref.repo}`.toLowerCase(),
-      snapshot,
-    );
+    const root = await this.rootFor(tracked.sessionId, `${ref.owner}/${ref.repo}`.toLowerCase());
+    if (root) {
+      await this.syncThreads(tracked.sessionId, root, tracked.url, snapshot);
+      // The Changes view diffs against the base branch, so keep it current: a merge of
+      // an earlier pull request then leaves this view without a manual fetch.
+      if (snapshot.status.baseRefName) await this.fetchBase(root, snapshot.status.baseRefName);
+    }
     this.notifier.changed('overview', tracked.sessionId);
     this.notifier.changed('changes', tracked.sessionId);
     this.notifier.changed('sessions');
@@ -142,12 +147,10 @@ export class GithubService {
 
   private async syncThreads(
     sessionId: string,
+    root: string,
     prUrl: string,
-    slug: string,
     snapshot: PullRequestSnapshot,
   ): Promise<void> {
-    const root = await this.rootFor(sessionId, slug);
-    if (!root) return;
     for (const thread of snapshot.threads) {
       const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
       let threadId = this.store.findGithubThread(sessionId, thread.id);

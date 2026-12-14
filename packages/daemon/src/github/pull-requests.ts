@@ -36,7 +36,7 @@ export interface PullRequestSnapshot {
 }
 
 const fields = `
-  title state isDraft reviewDecision
+  title state isDraft reviewDecision baseRefName headRefName
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion }
@@ -70,6 +70,8 @@ interface PullRequestNode {
   title: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
+  baseRefName: string;
+  headRefName: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
     nodes: Array<{ commit: { statusCheckRollup: { contexts: { nodes: CheckNode[] } } | null } }>;
@@ -166,6 +168,8 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
       checks,
       unresolvedThreads: threads.filter((thread) => !thread.resolved).length,
       fetchedAt,
+      baseRefName: node.baseRefName,
+      headRefName: node.headRefName,
     },
     threads,
   };

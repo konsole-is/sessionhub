@@ -9,7 +9,7 @@ It runs on Linux and macOS. Claude Code is the first supported agent. Codex and 
 - A launcher (Ctrl+Space, or Command+K on macOS) that finds your repositories and starts an agent in one.
 - Agent terminals that a background daemon owns. When you close the window, the sessions keep running.
 - An overview per session: a summary, phases, an optional diagram, and the pull requests, issues and documents that the session made. Pull requests show their checks, review decision and unresolved review threads.
-- A changes view that groups the diff as the agent explained it, folds generated files, and shows which tests run the changed lines. GitHub review threads appear in the same view, as a chat with the session.
+- A changes view that groups the diff as the agent explained it, compares against the branch that the pull request merges into, folds generated files and files that the base branch already has, and shows which tests run the changed lines. GitHub review threads appear in the same view, as a chat with the session.
 - A floating panel that stays above other windows and lists the sessions that wait for you.
 - A restart check that tells you if a session is in the middle of a turn before you restart the computer, and reopens every session after the restart.
 

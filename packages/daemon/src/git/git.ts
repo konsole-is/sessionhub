@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -40,18 +42,143 @@ export async function defaultBranch(root: string): Promise<string | null> {
   return null;
 }
 
+/** The commit a diff starts from, and the branch it comes from. */
+export interface Base {
+  commit: string | null;
+  /** Such as "origin/main". Null when the diff starts from HEAD. */
+  ref: string | null;
+}
+
 /**
- * The commit the session's work starts from: the merge base of HEAD with the default
- * branch. On the default branch itself that is HEAD, so the diff shows the
- * uncommitted work.
+ * The commit the session's work starts from: the merge base of HEAD with `branch`, the
+ * branch that its pull request merges into, when that branch exists here. Otherwise the
+ * merge base with the default branch. On the base branch itself, that is HEAD, so the diff
+ * shows the uncommitted work.
  */
-export async function baseCommit(root: string): Promise<string | null> {
-  const branch = await defaultBranch(root);
-  if (branch) {
-    const base = await tryGit(root, ['merge-base', 'HEAD', branch]);
-    if (base) return base;
+export async function resolveBase(root: string, branch: string | null = null): Promise<Base> {
+  const candidates = branch ? [`origin/${branch}`, branch] : [];
+  const fallback = await defaultBranch(root);
+  if (fallback) candidates.push(fallback);
+  for (const ref of candidates) {
+    if (!(await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
+    const commit = await tryGit(root, ['merge-base', 'HEAD', ref]);
+    if (commit) return { commit, ref };
   }
-  return tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  return { commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']), ref: null };
+}
+
+/** The branch that HEAD is on, or null for a detached HEAD. */
+export function currentBranch(root: string): Promise<string | null> {
+  return tryGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+}
+
+/** A branch name that is safe to put in a refspec: no colon, no "..", no leading dash. */
+const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
+
+/**
+ * Updates `origin/<branch>` from the remote, without prompts: a fetch that needs a
+ * password fails instead of waiting. Returns false when the fetch fails.
+ */
+export async function fetchBranch(root: string, branch: string): Promise<boolean> {
+  if (!BRANCH.test(branch)) return false;
+  try {
+    await run(
+      'git',
+      [
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        'origin',
+        `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+      ],
+      {
+        cwd: root,
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+        },
+      },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface LandedCandidate {
+  path: string;
+  oldPath?: string | null | undefined;
+  status: string;
+}
+
+/**
+ * The changed files whose state in the working tree `ref` already has: the same content,
+ * or, for a deleted file, no file. This finds work that reached the base branch in another
+ * way, such as a squash merge of an earlier pull request.
+ */
+export async function filesOnRef(
+  root: string,
+  ref: string,
+  files: LandedCandidate[],
+): Promise<Set<string>> {
+  const landed = new Set<string>();
+  if (files.length === 0) return landed;
+  const paths = [
+    ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
+  ];
+  const onRef = new Map<string, string>();
+  for (let index = 0; index < paths.length; index += 500) {
+    const out = await tryGit(root, [
+      'ls-tree',
+      '-z',
+      ref,
+      '--',
+      ...paths.slice(index, index + 500),
+    ]);
+    for (const entry of (out ?? '').split('\0').filter(Boolean)) {
+      const [meta, path] = entry.split('\t');
+      const hash = meta?.split(' ')[2];
+      if (path && hash) onRef.set(path, hash);
+    }
+  }
+  const present = files.filter(
+    (file) => file.status !== 'deleted' && existsSync(join(root, file.path)),
+  );
+  const hashes = present.length
+    ? (
+        await gitWithInput(
+          root,
+          ['hash-object', '--stdin-paths'],
+          present.map((file) => file.path).join('\n') + '\n',
+        )
+      )
+        .trim()
+        .split('\n')
+    : [];
+  const working = new Map(present.map((file, index) => [file.path, hashes[index]]));
+  for (const file of files) {
+    if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
+    const same =
+      file.status === 'deleted'
+        ? !onRef.has(file.path)
+        : working.get(file.path) === onRef.get(file.path);
+    if (same && (file.status === 'deleted' || onRef.has(file.path))) landed.add(file.path);
+  }
+  return landed;
+}
+
+function gitWithInput(cwd: string, args: string[], input: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'git',
+      args,
+      { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+    child.stdin?.end(input);
+  });
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {
