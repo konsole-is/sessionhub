@@ -170,6 +170,14 @@ export function CodeView({
 
   return (
     <table className={styles.code}>
+      {/* A fixed table takes its column widths from the first row, which can be a gap row
+          that spans every column. The columns set them instead. */}
+      <colgroup>
+        <col className={styles.number} />
+        <col className={styles.number} />
+        <col className={styles.marker} />
+        <col />
+      </colgroup>
       <tbody>
         {rows.map((row) => {
           if (row.kind === 'gap') {
