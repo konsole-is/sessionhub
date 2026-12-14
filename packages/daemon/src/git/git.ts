@@ -21,6 +21,15 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   }
 }
 
+/** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
+async function gitEntries(cwd: string, args: string[]): Promise<string[] | null> {
+  try {
+    return (await git(cwd, args)).split('\0').filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 /** The top folder of the git repository that holds `dir`, or null outside a repository. */
 export function repoRoot(dir: string): Promise<string | null> {
   return tryGit(dir, ['rev-parse', '--show-toplevel']);
@@ -75,10 +84,13 @@ export function diffText(root: string, commit: string): Promise<string> {
   return git(root, [
     '-c',
     'core.quotePath=false',
+    '-c',
+    'diff.suppressBlankEmpty=false',
     'diff',
     '--no-color',
     '--no-ext-diff',
     '--no-textconv',
+    '--submodule=short',
     '--src-prefix=a/',
     '--dst-prefix=b/',
     '--find-renames',
@@ -139,7 +151,7 @@ export interface LandedCandidate {
 /**
  * The changed files whose state in the working tree `ref` already has: the same content,
  * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request.
+ * way, such as a squash merge of an earlier pull request. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
@@ -153,17 +165,19 @@ export async function filesOnRef(
   ];
   const onRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
-    const out = await tryGit(root, [
+    const entries = await gitEntries(root, [
+      '--literal-pathspecs',
       'ls-tree',
       '-z',
       ref,
       '--',
       ...paths.slice(index, index + 500),
     ]);
-    for (const entry of (out ?? '').split('\0').filter(Boolean)) {
-      const [meta, path] = entry.split('\t');
-      const hash = meta?.split(' ')[2];
-      if (path && hash) onRef.set(path, hash);
+    if (entries === null) return landed;
+    for (const entry of entries) {
+      const tab = entry.indexOf('\t');
+      const hash = entry.slice(0, tab).split(' ')[2];
+      if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
     }
   }
   const working = new Map<string, string>();
@@ -183,12 +197,11 @@ export async function filesOnRef(
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
-  const hashes = regular.length
-    ? (await gitWithInput(root, ['hash-object', '--stdin-paths'], regular.join('\n') + '\n'))
-        .trim()
-        .split('\n')
-    : [];
-  regular.forEach((path, index) => working.set(path, hashes[index]!));
+  for (let index = 0; index < regular.length; index += 500) {
+    const chunk = regular.slice(index, index + 500);
+    const hashes = (await git(root, ['hash-object', '--', ...chunk])).trim().split('\n');
+    chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+  }
   for (const file of files) {
     if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
     const same =
@@ -221,14 +234,14 @@ function gitWithInput(cwd: string, args: string[], input: string): Promise<strin
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {
-  const out = await tryGit(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  return out ? out.split('\0').filter(Boolean) : [];
+  return (await gitEntries(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? [];
 }
 
 /** Every file that git tracks or would add, relative to the root. */
 export async function repoFiles(root: string): Promise<string[]> {
-  const out = await tryGit(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
-  return out ? out.split('\0').filter(Boolean) : [];
+  return (
+    (await gitEntries(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])) ?? []
+  );
 }
 
 /** Paths that `.gitattributes` marks as generated. */

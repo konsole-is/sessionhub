@@ -81,6 +81,39 @@ describe('parseDiff', () => {
     expect(files[3]).toMatchObject({ binary: true, hunks: [] });
   });
 
+  it('reads an empty line in a hunk as an empty context line, also at the end of the input', () => {
+    const text = [
+      'diff --git a/a.txt b/a.txt',
+      '--- a/a.txt',
+      '+++ b/a.txt',
+      '@@ -1,3 +1,3 @@',
+      '-one',
+      '+two',
+      '',
+      ' three',
+      'diff --git a/b.txt b/b.txt',
+      '--- a/b.txt',
+      '+++ b/b.txt',
+      '@@ -1,2 +1,2 @@',
+      '-x',
+      '+y',
+      '',
+    ].join('\n');
+    const [a, b] = parseDiff(text);
+    expect(a!.hunks[0]!.lines.map((line) => [line.kind, line.oldNo, line.newNo])).toEqual([
+      ['del', 1, null],
+      ['add', null, 1],
+      ['ctx', 2, 2],
+      ['ctx', 3, 3],
+    ]);
+    expect(b!.path).toBe('b.txt');
+    expect(b!.hunks[0]!.lines.map((line) => [line.kind, line.oldNo, line.newNo])).toEqual([
+      ['del', 1, null],
+      ['add', null, 1],
+      ['ctx', 2, 2],
+    ]);
+  });
+
   it('returns no files for an empty diff', () => {
     expect(parseDiff('')).toEqual([]);
   });
@@ -150,17 +183,45 @@ describe('parseDiff on real git output', () => {
   });
 
   it('ignores git settings of the user that change the diff output', async () => {
-    const { dir, git, diff } = repo({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+    const { dir, git, diff } = repo({
+      'a.txt': 'a\n',
+      'b.txt': 'b\n',
+      'c.txt': 'l1\n\nl3\nl4\n\nl6\n',
+    });
+    const sub = repo({ 'x.txt': '1\n' });
+    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, 'sub');
+    git('commit', '-q', '-m', 'sub');
+    const base = git('rev-parse', 'HEAD').trim();
     git('config', 'diff.mnemonicPrefix', 'true');
     git('config', 'diff.noprefix', 'true');
     git('config', 'diff.external', 'false');
     git('config', 'diff.upper.textconv', 'tr a-z A-Z');
+    git('config', 'diff.suppressBlankEmpty', 'true');
+    git('config', 'diff.submodule', 'log');
     writeFileSync(join(dir, '.git/info/attributes'), 'b.txt diff=upper\n');
     writeFileSync(join(dir, 'a.txt'), 'c\n');
     writeFileSync(join(dir, 'b.txt'), 'd\n');
-    const files = await diff();
-    expect(files.map((file) => file.path)).toEqual(['a.txt', 'b.txt']);
+    writeFileSync(join(dir, 'c.txt'), 'l1\n\nl3\nCHANGED\n\nl6\n');
+    writeFileSync(join(sub.dir, 'x.txt'), '2\n');
+    sub.git('commit', '-q', '-am', 'second commit message');
+    execFileSync('git', ['-C', join(dir, 'sub'), 'pull', '-q', sub.dir, 'HEAD']);
+    const files = parseDiff(await diffText(dir, base));
+    expect(files.map((file) => file.path)).toEqual(['a.txt', 'b.txt', 'c.txt', 'sub']);
     expect(files[1]!.hunks[0]!.lines.map((line) => line.text)).toEqual(['b', 'd']);
+    expect(
+      files[2]!.hunks[0]!.lines.map(
+        (line) => `${line.kind} ${line.oldNo}/${line.newNo} ${line.text}`,
+      ),
+    ).toEqual([
+      'ctx 1/1 l1',
+      'ctx 2/2 ',
+      'ctx 3/3 l3',
+      'del 4/null l4',
+      'add null/4 CHANGED',
+      'ctx 5/5 ',
+      'ctx 6/6 l6',
+    ]);
+    expect(files[3]!.hunks[0]!.lines.map((line) => line.kind)).toEqual(['del', 'add']);
   });
 });
 

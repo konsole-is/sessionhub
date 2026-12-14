@@ -55,6 +55,8 @@ export function parseDiff(text: string): DiffFile[] {
   let hunk: Hunk | null = null;
   let oldNo = 0;
   let newNo = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
 
   const finishFile = () => {
     if (file) files.push(file);
@@ -102,6 +104,8 @@ export function parseDiff(text: string): DiffFile[] {
       };
       oldNo = hunk.oldStart;
       newNo = hunk.newStart;
+      oldLeft = hunk.oldLines;
+      newLeft = hunk.newLines;
       current.hunks.push(hunk);
       continue;
     }
@@ -115,10 +119,15 @@ export function parseDiff(text: string): DiffFile[] {
     } else if (marker === '-') {
       entry = { kind: 'del', text: line.slice(1), oldNo: oldNo++, newNo: null };
       current.deletions++;
-    } else if (marker === ' ') {
+    } else if (marker === ' ' || line === '') {
       entry = { kind: 'ctx', text: line.slice(1), oldNo: oldNo++, newNo: newNo++ };
     }
-    if (entry) activeHunk.lines.push(entry);
+    if (!entry) continue;
+    activeHunk.lines.push(entry);
+    if (entry.oldNo !== null) oldLeft--;
+    if (entry.newNo !== null) newLeft--;
+    // A hunk ends by its line counts: git can print an empty context line as an empty line.
+    if (oldLeft <= 0 && newLeft <= 0) hunk = null;
   }
   finishFile();
   return files;

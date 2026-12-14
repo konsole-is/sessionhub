@@ -141,6 +141,35 @@ describe('filesOnRef', () => {
   });
 });
 
+describe('filesOnRef with unusual names', () => {
+  it('finds landed files whose names git would quote or that hold a newline, tab or glob', async () => {
+    const { dir, git } = repo();
+    const names = ['"quoted".txt', 'new\nline.txt', 'tab\there.txt', '*.txt', ' lead.txt'];
+    git('switch', '-q', '-c', 'feat/b');
+    for (const name of names) writeFileSync(join(dir, name), `${name}\n`);
+    git('add', '.');
+    git('commit', '-q', '-m', 'names');
+    git('switch', '-q', 'main');
+    for (const name of names.slice(0, 4)) writeFileSync(join(dir, name), `${name}\n`);
+    git('add', '.');
+    git('commit', '-q', '-m', 'same names on main');
+    git('switch', '-q', 'feat/b');
+    const landed = await filesOnRef(
+      dir,
+      'main',
+      names.map((path) => ({ path, status: 'added' })),
+    );
+    expect([...landed].sort()).toEqual(names.slice(0, 4).sort());
+  });
+
+  it('counts nothing as landed when git cannot read the ref', async () => {
+    const { dir } = repo();
+    expect([
+      ...(await filesOnRef(dir, 'no-such-ref', [{ path: 'gone.txt', status: 'deleted' }])),
+    ]).toEqual([]);
+  });
+});
+
 describe('generatedByAttributes', () => {
   it('reads the attributes of more paths than one command line holds', async () => {
     const { dir } = repo();
