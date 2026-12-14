@@ -158,9 +158,10 @@ const MAX_DIFF = 64 * 1024 * 1024;
 /**
  * The unified diff of the working tree against `commit`, with renames found. The options
  * keep the user's git settings (quoted paths, other prefixes, an external diff program,
- * text conversion) out of the output, so `parseDiff` can read it. The diff of a file
- * longer than `MAX_FILE_DIFF`, or past 64 MiB in all, keeps only its header lines, and
- * `tooLarge` holds its position among the files of the diff.
+ * text conversion) out of the output, so `parseDiff` can read it. When the hunks of a
+ * file's diff are longer than `MAX_FILE_DIFF` characters, or would make the text longer
+ * than 64 Mi characters in all, the text keeps only that file's header lines, and
+ * `tooLarge` holds the file's position among the files of the diff.
  */
 export async function diffText(
   root: string,

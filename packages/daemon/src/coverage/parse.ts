@@ -65,7 +65,7 @@ export function parseLcov(text: string, root: string): Coverage {
   return collector.result();
 }
 
-/** The quoted attributes of a tag, in one pass over the text between its name and `>`. */
+/** The quoted attributes of a tag, from the text between its name and `>`. */
 function attributes(text: string): Map<string, string> {
   const found = new Map<string, string>();
   const name = /[\w:.-]+/y;
@@ -92,10 +92,7 @@ function attributes(text: string): Map<string, string> {
   return found;
 }
 
-/**
- * Each tag `<name ...>` in `text` from `from` to `to`, with the index after its `>`.
- * Each step moves forward, so a report of unclosed tags takes linear time.
- */
+/** Each tag `<name ...>` in `text` from `from` to `to`, with the index after its `>`. */
 function* tags(
   text: string,
   name: string,
