@@ -37,5 +37,6 @@
   },
   "description": "One window for every AI coding agent session.",
   "author": "konsole-is",
-  "homepage": "https://github.com/konsole-is/sessionhub"
+  "homepage": "https://github.com/konsole-is/sessionhub",
+  "desktopName": "sessionhub-app.desktop"
 }
