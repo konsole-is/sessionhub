@@ -4,12 +4,12 @@ import type { z } from 'zod';
 import type { McpCaller } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
-import { pullRequestBase, workspaceDiff } from '../changes/changes-service.ts';
+import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -23,7 +23,7 @@ export interface McpToolsOptions {
   notifier: Notifier;
 }
 
-const MAX_COVERAGE_BYTES = 64 * 1024 * 1024;
+const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
 
 function readModulePath(root: string): string | null {
   const start = readRegularFile(join(root, 'go.mod'), 64 * 1024, { followSymlinks: true });
@@ -34,7 +34,7 @@ function readModulePath(root: string): string | null {
 async function readCoverage(root: string, path: string) {
   const start = await readRegularFileAsync(path, MAX_COVERAGE_BYTES, { followSymlinks: true });
   if (!start) throw new RpcError(`${path} is not a file that sessionhub can read`, 'invalid');
-  if (start.truncated) throw new RpcError(`${path} is larger than 64 MiB`, 'invalid');
+  if (start.truncated) throw new RpcError(`${path} is larger than 16 MiB`, 'invalid');
   const text = start.bytes.toString('utf8');
   return parseCoverage(
     text,
@@ -138,7 +138,7 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
     this.store.setStatus(session.id, args.summary, args.phases ?? [], args.diagram ?? null);
-    this.notifier.changed('overview', session.id);
+    overviewChanged(this.notifier, this.store, session.id);
     return 'Status recorded.';
   }
 
@@ -160,7 +160,7 @@ export class McpTools {
         })),
       })),
     );
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     const files = args.changes.reduce((count, change) => count + change.files.length, 0);
     return `Recorded ${args.changes.length} changes covering ${files} files.`;
   }
@@ -183,7 +183,7 @@ export class McpTools {
     let result = `Linked ${testPath} to ${codePath}.`;
     if (coveragePath) {
       const { coverage } = await readCoverage(root, coveragePath);
-      const { files } = await workspaceDiff(
+      const { files } = await this.changes.workspaceDiff(
         root,
         await pullRequestBase(this.store, session.id, root),
       );
@@ -202,7 +202,7 @@ export class McpTools {
         ? ' The coverage report shows that the tests run the changed code.'
         : ' The coverage report shows that the tests do not run the changed lines of this file.';
     }
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return result;
   }
 
@@ -222,7 +222,7 @@ export class McpTools {
       }
     }
     this.store.addCoverage(session.id, { root, path, format, fileTimes, lines: coverage });
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return `Read a ${format} report with ${Object.keys(coverage).length} files.`;
   }
 
@@ -231,9 +231,14 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.add_artifact>,
   ): string {
     if (!args.url && !args.path) throw new RpcError('give a url or a path', 'invalid');
-    const { created } = this.store.addArtifact(session.id, args);
+    if (args.url && !/^https?:\/\//i.test(args.url))
+      throw new RpcError('give an http or https link as the url', 'invalid');
+    const { created } = this.store.addArtifact(session.id, {
+      ...args,
+      ...(args.path ? { path: resolve(session.cwd, args.path) } : {}),
+    });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
-    this.notifier.changed('overview', session.id);
+    overviewChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
   }
 
@@ -272,7 +277,7 @@ export class McpTools {
         `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
       );
     }
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return `Recorded ${path}.`;
   }
 }

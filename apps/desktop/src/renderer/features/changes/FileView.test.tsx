@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { change, changeFile, fileContent, workspace } from '../../test/changes.ts';
+import { change, changeFile, diffFile, fileContent, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileView } from './FileView.tsx';
 
@@ -92,6 +92,23 @@ describe('FileView', () => {
     await user.type(screen.getByRole('textbox', { name: /on line 12/ }), 'Why twelve?');
     rerender(view(false, 'diff'));
     expect(screen.getByRole('textbox', { name: /on line 12/ })).toHaveValue('Why twelve?');
+  });
+
+  it('says that a change is too large to show instead of showing an empty diff', async () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      <FileView
+        workspace={workspace({ diff: [diffFile({ tooLarge: true, hunks: [] })] })}
+        change={change()}
+        file={changeFile()}
+        threads={[]}
+        mode="diff"
+        onModeChange={vi.fn()}
+        focusedThread={null}
+        onOpenTest={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('This change is too large to show.')).toBeInTheDocument();
   });
 
   it('opens no gap for a selection across hunks', async () => {

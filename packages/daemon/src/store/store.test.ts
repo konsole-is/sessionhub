@@ -19,6 +19,18 @@ describe('Store', () => {
     });
   });
 
+  it('leaves attentionKind out until an update sets one, and clears it with attention', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.updateSession('a', { attention: 'Wants to run ls' });
+    expect(store.getSession('a')!.attentionKind).toBeUndefined();
+    store.updateSession('a', { attention: 'Checks failed', attentionKind: 'review' });
+    expect(store.getSession('a')!.attentionKind).toBe('review');
+    store.updateSession('a', { attention: null });
+    store.updateSession('a', { attention: 'Wants to run ls' });
+    expect(store.getSession('a')!.attentionKind).toBeUndefined();
+  });
+
   it('keeps the previous diagram when a status report has none', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));

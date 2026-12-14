@@ -53,13 +53,18 @@ export class ThreadService {
    * GitHub thread the reply goes to a copy of the thread in the session with the id
    * viewerId or in one of its descendant sessions, and the result is that copy. Without
    * viewerId, the session of the thread is the viewer. The thread must be in the session
-   * with the id viewerId or in one of its descendants.
+   * with the id viewerId or in one of its descendants. A resolved GitHub thread is first
+   * reopened on GitHub, and when GitHub refuses, nothing reaches the session.
    */
   async reply(threadId: number, body: string, viewerId?: string): Promise<Thread> {
     await this.sessions.refreshAgents();
-    return this.store.transaction(() =>
-      this.addAndSend(this.replyTarget(threadId, viewerId), body),
-    );
+    const target = this.replyTarget(threadId, viewerId);
+    const thread = this.get(target);
+    this.checkReply(thread, body);
+    // The next poll copies the resolved mark from GitHub, which would close it here again.
+    if (thread.github && this.copiesOf(thread).some((copy) => copy.resolved))
+      await this.github.setResolved(target, false);
+    return this.store.transaction(() => this.addAndSend(target, body));
   }
 
   private replyTarget(threadId: number, viewerArg: unknown): number {
@@ -84,6 +89,21 @@ export class ThreadService {
     return target.id;
   }
 
+  /** Throws when `body` is empty where it must not be, or when the session is outside. */
+  private checkReply(thread: Thread, body: string): void {
+    const firstToAgent = !thread.messages.some((message) => message.author === 'you');
+    const reviewer =
+      thread.github && thread.messages.some((message) => message.author === 'github');
+    if (!body.trim() && !(reviewer && firstToAgent))
+      throw new RpcError('the message is empty', 'invalid');
+    if (this.sessions.get(thread.sessionId).outside) {
+      throw new RpcError(
+        'this session runs in a terminal outside sessionhub, so a comment cannot reach it',
+        'invalid',
+      );
+    }
+  }
+
   /**
    * Call it inside a transaction: it types the message last and throws when the
    * message cannot reach the agent, so the rollback leaves no message that the agent
@@ -95,15 +115,7 @@ export class ThreadService {
     const reviewer = thread.github
       ? thread.messages.find((message) => message.author === 'github')
       : undefined;
-    if (!body.trim() && !(reviewer && firstToAgent))
-      throw new RpcError('the message is empty', 'invalid');
-    const session = this.sessions.get(thread.sessionId);
-    if (session.outside) {
-      throw new RpcError(
-        'this session runs in a terminal outside sessionhub, so a comment cannot reach it',
-        'invalid',
-      );
-    }
+    this.checkReply(thread, body);
     const text = formatComment(
       thread,
       body,

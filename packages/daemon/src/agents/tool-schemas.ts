@@ -80,8 +80,11 @@ export const toolSchemas = {
   add_artifact: z.object({
     kind: z.enum(['pr', 'issue', 'claude', 'file', 'other']),
     title: z.string(),
-    url: z.string().optional(),
-    path: z.string().optional(),
+    url: z.string().optional().describe('An http or https link to the artifact.'),
+    path: z
+      .string()
+      .optional()
+      .describe('A file of the artifact, absolute or relative to the folder of this session.'),
   }),
   reply_to_comment: z.object({
     comment_id: z.number().int().positive(),

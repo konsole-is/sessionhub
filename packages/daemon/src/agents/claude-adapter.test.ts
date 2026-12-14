@@ -3,11 +3,13 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
@@ -613,6 +615,45 @@ describe('ClaudeAdapter', () => {
     expect(store.artifactsOf(['hosted'])).toMatchObject([
       { kind: 'file', title: 'plan.md', savedCopy: true },
     ]);
+  });
+
+  it('keeps saved copies in a private folder, readable by the owner only', () => {
+    const store = memoryStore();
+    const savedCopiesDir = join(mkdtempSync(join(tmpdir(), 'state-')), 'saved');
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir,
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
+    const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
+    writeFileSync(file, '# Plan');
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: file } },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    const copy = store.artifactsOf(['hosted'])[0]!.path!;
+    expect(statSync(savedCopiesDir).mode & 0o777).toBe(0o700);
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+  });
+
+  it('takes no copy of a file that leaves the temporary folder through ..', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
+    const readme = fileURLToPath(new URL('../../../../README.md', import.meta.url));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: `/tmp/..${readme}` } },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    expect(store.artifactsOf(['hosted'])).toEqual([]);
   });
 
   it('marks a session ended on SessionEnd', () => {

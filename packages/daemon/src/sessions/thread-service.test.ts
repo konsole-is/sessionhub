@@ -88,11 +88,15 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
     config,
   });
   const mutations: Array<Record<string, string>> = [];
+  const queries: string[] = [];
+  const gitHub = { refuse: false };
   const github = new GithubService({
     store,
     notifier,
     config,
-    graphql: async (_query, variables = {}) => {
+    graphql: async (query, variables = {}) => {
+      if (gitHub.refuse) throw new Error('GitHub refused');
+      queries.push(query);
       mutations.push(variables);
       return {};
     },
@@ -138,6 +142,8 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
     view,
     authorsIn,
     mutations,
+    queries,
+    github: gitHub,
   };
 }
 
@@ -272,6 +278,38 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     await threads.reply(copyOf['A']!, 'Look again', 'A');
     for (const id of ['A', 'B']) expect(store.getThread(copyOf[id]!)!.resolved).toBe(false);
     expect((await view('A')).map((thread) => thread.resolved)).toEqual([false]);
+  });
+
+  it('reopens a resolved thread on GitHub too, so the next poll keeps it open', async () => {
+    const { store, threads, copyOf, reopen, queries, mutations } = setup([{ id: 'A' }], ['A']);
+    store.updateThread(copyOf['A']!, { resolved: true });
+    reopen('A');
+    await threads.reply(copyOf['A']!, 'Look again', 'A');
+    expect(queries.map((query) => query.match(/(\w+)\(input/)?.[1])).toEqual([
+      'unresolveReviewThread',
+    ]);
+    expect(mutations).toEqual([{ thread: 'T1' }]);
+  });
+
+  it('sends nothing when GitHub refuses to reopen the thread', async () => {
+    const { store, threads, copyOf, reopen, authorsIn, host, github } = setup([{ id: 'A' }], ['A']);
+    store.updateThread(copyOf['A']!, { resolved: true });
+    reopen('A');
+    github.refuse = true;
+    await expect(threads.reply(copyOf['A']!, 'Look again', 'A')).rejects.toThrow('GitHub refused');
+    expect(authorsIn('A')).toEqual(['github']);
+    expect(host.written).toEqual([]);
+    expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
+  });
+
+  it('refuses an empty reply before it reopens the thread on GitHub', async () => {
+    const { store, threads, copyOf, reopen, queries } = setup([{ id: 'A' }], ['A']);
+    store.addMessage({ threadId: copyOf['A']!, author: 'you', authorName: 'You', body: 'Why?' });
+    store.updateThread(copyOf['A']!, { resolved: true });
+    reopen('A');
+    await expect(threads.reply(copyOf['A']!, ' ', 'A')).rejects.toThrow('the message is empty');
+    expect(queries).toEqual([]);
+    expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
   });
 });
 

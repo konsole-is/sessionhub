@@ -23,6 +23,8 @@ class Collector {
   private readonly files = new Map<string, { ran: Set<number>; missed: Set<number> }>();
 
   add(path: string, line: number, hits: number): void {
+    // A report can name any number, and a line past this one is no line of a file.
+    if (!Number.isSafeInteger(line) || line < 1) return;
     const entry = this.files.get(path) ?? { ran: new Set(), missed: new Set() };
     this.files.set(path, entry);
     if (hits > 0) {
@@ -65,13 +67,63 @@ export function parseLcov(text: string, root: string): Coverage {
   return collector.result();
 }
 
-function attribute(attributes: string, name: string): string | null {
-  return (
-    attributes
-      .match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`))
-      ?.slice(1)
-      .find((value) => value !== undefined) ?? null
-  );
+/** The quoted attributes of a tag, from the text between its name and `>`. */
+function attributes(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const name = /[\w:.-]+/y;
+  let index = 0;
+  while (index < text.length) {
+    name.lastIndex = index;
+    const match = name.exec(text);
+    if (!match) {
+      index++;
+      continue;
+    }
+    index = name.lastIndex;
+    while (/\s/.test(text[index] ?? '')) index++;
+    if (text[index] !== '=') continue;
+    index++;
+    while (/\s/.test(text[index] ?? '')) index++;
+    const quote = text[index];
+    if (quote !== '"' && quote !== "'") continue;
+    const end = text.indexOf(quote, index + 1);
+    if (end === -1) break;
+    if (!found.has(match[0])) found.set(match[0], text.slice(index + 1, end));
+    index = end + 1;
+  }
+  return found;
+}
+
+/** Each tag `<name ...>` in `text` from `from` to `to`, with the index after its `>`. */
+function* tags(
+  text: string,
+  name: string,
+  from = 0,
+  to = text.length,
+): Generator<{ attributes: string; selfClosing: boolean; end: number }> {
+  // Searches stop at `to`, so a scan of one class never reads the rest of the report.
+  const part = to < text.length ? text.slice(from, to) : text;
+  const offset = part === text ? 0 : from;
+  let index = from - offset;
+  while (index < part.length) {
+    const start = part.indexOf(`<${name}`, index);
+    if (start === -1) return;
+    const after = part[start + name.length + 1];
+    if (after !== undefined && !/[\s/>]/.test(after)) {
+      index = start + name.length + 1;
+      continue;
+    }
+    const close = part.indexOf('>', start);
+    if (close === -1) return;
+    const inner = part.slice(start + name.length + 1, close);
+    const selfClosing = inner.endsWith('/');
+    yield {
+      attributes: selfClosing ? inner.slice(0, -1) : inner,
+      selfClosing,
+      end: offset + close + 1,
+    };
+    index = close + 1;
+  }
 }
 
 export function parseCobertura(text: string, root: string): Coverage {
@@ -79,13 +131,24 @@ export function parseCobertura(text: string, root: string): Coverage {
   const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((match) => match[1]!.trim());
   const base =
     sources.find((source) => isAbsolute(source)) ?? (sources[0] ? join(root, sources[0]) : root);
-  for (const match of text.matchAll(/<class\b([^>]*?)(?:\/>|>([\s\S]*?)<\/class>)/g)) {
-    const filename = attribute(match[1]!, 'filename');
-    if (!filename || !match[2]) continue;
+  let index = 0;
+  for (;;) {
+    const next = tags(text, 'class', index).next();
+    if (next.done) break;
+    const tag = next.value;
+    index = tag.end;
+    if (tag.selfClosing) continue;
+    const close = text.indexOf('</class>', tag.end);
+    // No later class can close either.
+    if (close === -1) break;
+    index = close + '</class>'.length;
+    const filename = attributes(tag.attributes).get('filename');
+    if (!filename) continue;
     const file = toRepoPath(filename, root, base);
-    for (const line of match[2].matchAll(/<line\b([^>]*)>/g)) {
-      const number = attribute(line[1]!, 'number');
-      const hits = attribute(line[1]!, 'hits');
+    for (const line of tags(text, 'line', tag.end, close)) {
+      const values = attributes(line.attributes);
+      const number = values.get('number');
+      const hits = values.get('hits');
       if (number && hits && /^\d+$/.test(number) && /^\d+$/.test(hits))
         collector.add(file, Number(number), Number(hits));
     }
@@ -93,11 +156,17 @@ export function parseCobertura(text: string, root: string): Coverage {
   return collector.result();
 }
 
+/** The most lines of one block of a Go cover profile, and of all its blocks together. */
+const MAX_GO_BLOCK_LINES = 1_000_000;
+const MAX_GO_LINES = 5_000_000;
+
 /**
  * Parses a Go cover profile. Its paths start with a module path, which `modulePath`, the
  * module of the root's go.mod, removes. A path outside that module, such as a nested one,
  * becomes the file of `repoFiles` that ends with the longest part of it, when that part
- * holds a folder or no other file has the same name.
+ * holds a folder or no other file has the same name. Throws when a block does not start
+ * at a line number, ends before it starts, or when a block or the whole profile names too
+ * many lines.
  */
 export function parseGoProfile(
   text: string,
@@ -108,7 +177,8 @@ export function parseGoProfile(
   const byName = Map.groupBy(repoFiles, (file) => file.slice(file.lastIndexOf('/') + 1));
   const matched = new Map<string, string>();
   const collector = new Collector();
-  const entry = /^(.+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/;
+  const entry = /^(.+):(\d{1,30})\.\d{1,30},(\d{1,30})\.\d{1,30} \d{1,30} (\d{1,30})$/;
+  let total = 0;
   for (const raw of text.split('\n').slice(1)) {
     const match = raw.trim().match(entry);
     if (!match) continue;
@@ -123,6 +193,17 @@ export function parseGoProfile(
     const start = Number(match[2]);
     const end = Number(match[3]);
     const hits = Number(match[4]);
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 1 ||
+      end < start ||
+      end - start >= MAX_GO_BLOCK_LINES
+    )
+      throw new Error(`the Go cover profile has a block of lines ${start} to ${end}`);
+    total += end - start + 1;
+    if (total > MAX_GO_LINES)
+      throw new Error(`the Go cover profile names more than ${MAX_GO_LINES} lines`);
     for (let line = start; line <= end; line++) collector.add(file, line, hits);
   }
   return collector.result();

@@ -1,23 +1,29 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   currentBranch,
+  diffText,
   fetchBranch,
   filesOnRef,
   generatedByAttributes,
   githubSlug,
+  repoFiles,
   resolveBase,
+  showFile,
+  untrackedFiles,
 } from './git.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
@@ -47,7 +53,12 @@ describe('resolveBase', () => {
     const tipOfA = git('rev-parse', 'HEAD');
     git('switch', '-q', '-c', 'feat/b');
     commit(git, dir, 'b.txt', 'b\n');
-    expect(await resolveBase(dir, 'feat/a')).toEqual({ commit: tipOfA, ref: 'feat/a' });
+    expect(await resolveBase(dir, 'feat/a')).toEqual({
+      commit: tipOfA,
+      ref: 'feat/a',
+      tip: 'feat/a',
+      mirror: null,
+    });
   });
 
   it('falls back to the default branch when the base branch does not exist here', async () => {
@@ -55,8 +66,9 @@ describe('resolveBase', () => {
     const init = git('rev-parse', 'HEAD');
     git('switch', '-q', '-c', 'feat/b');
     commit(git, dir, 'b.txt', 'b\n');
-    expect(await resolveBase(dir, 'feat/gone')).toEqual({ commit: init, ref: 'main' });
-    expect(await resolveBase(dir)).toEqual({ commit: init, ref: 'main' });
+    const main = { commit: init, ref: 'main', tip: 'main', mirror: null };
+    expect(await resolveBase(dir, 'feat/gone')).toEqual(main);
+    expect(await resolveBase(dir)).toEqual(main);
   });
 });
 
@@ -197,39 +209,547 @@ describe('githubSlug', () => {
   });
 });
 
+/** A shell script at `path` that appends its name to `marker`, and then runs `then`. */
+function script(path: string, marker: string, then = 'exit 1'): string {
+  writeFileSync(path, `#!/bin/sh\necho ${JSON.stringify(path)} >> '${marker}'\n${then}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** Runs `body` with `config` as the global git configuration and no system one. */
+async function withGlobalConfig<T>(config: string, body: () => Promise<T>): Promise<T> {
+  const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-gitconfig-')), 'gitconfig');
+  writeFileSync(file, config);
+  const names = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_SSH_COMMAND', 'GIT_SSH'];
+  const saved = names.map((name) => process.env[name]);
+  process.env.GIT_CONFIG_GLOBAL = file;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  delete process.env.GIT_SSH_COMMAND;
+  delete process.env.GIT_SSH;
+  try {
+    return await body();
+  } finally {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+  }
+}
+
+/** An empty folder for the mirrors of a test. */
+function mirrorsDir(): string {
+  return join(mkdtempSync(join(tmpdir(), 'sessionhub-mirrors-')), 'mirrors');
+}
+
+/** Runs git in the mirror of acme/widgets in `mirrors`. */
+function inMirror(mirrors: string, ...args: string[]): string {
+  return execFileSync('git', ['--git-dir', join(mirrors, 'acme', 'widgets.git'), ...args], {
+    encoding: 'utf8',
+  }).trim();
+}
+
+/** The refs and the object count of the repository in `dir`, to show that nothing wrote there. */
+function stateOf(dir: string): string {
+  const run = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  return run('for-each-ref') + run('count-objects', '-v');
+}
+
 describe('fetchBranch', () => {
-  it('updates origin/<branch> from the remote', async () => {
+  it('fetches <branch> from github.com into the mirror with the ssh command of the user, and writes nothing into the repository', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    git('config', 'core.sshCommand', script(join(dir, 'repo-ssh.sh'), marker));
+    git('config', 'core.alternateRefsCommand', script(join(dir, 'refs.sh'), marker));
+    script(join(dir, '.git', 'hooks', 'reference-transaction'), marker, 'exit 0');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      marker,
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    commit(remote.git, remote.dir, 'new.txt', 'new\n');
+    const before = stateOf(dir);
+    const mirrors = mirrorsDir();
+    const fetched = await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+      fetchBranch(dir, 'main', mirrors, 'acme/widgets'),
+    );
+    expect(fetched).toBe('fetched');
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
+    expect(stateOf(dir)).toBe(before);
+    expect(new Set(readFileSync(marker, 'utf8').trim().split('\n'))).toEqual(new Set([userSsh]));
+  });
+
+  it('uses GIT_SSH of the user when no configuration of the user names an ssh command', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(join(dir, 'user ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
+    const fetched = await withGlobalConfig('', async () => {
+      process.env.GIT_SSH = userSsh;
+      return fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets');
+    });
+    expect(fetched).toBe('fetched');
+    expect(readFileSync(marker, 'utf8')).toContain(userSsh);
+  });
+
+  it('downloads only the new objects on the second fetch', async () => {
+    const remote = repo();
+    for (let index = 0; index < 30; index++)
+      commit(remote.git, remote.dir, `f${index}.txt`, `${index}\n`);
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      join(dir, 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    // Every fetch keeps its pack, so the packed count grows by what each fetch downloads.
+    const config = `[core]\n\tsshCommand = ${userSsh}\n[fetch]\n\tunpackLimit = 1\n`;
+    const mirrors = mirrorsDir();
+    const inPack = () =>
+      Number(/in-pack: (\d+)/.exec(inMirror(mirrors, 'count-objects', '-v'))![1]);
+    expect(
+      await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors, 'acme/widgets')),
+    ).toBe('fetched');
+    const first = inPack();
+    commit(remote.git, remote.dir, 'new.txt', 'new\n');
+    expect(
+      await withGlobalConfig(config, () => fetchBranch(dir, 'main', mirrors, 'acme/widgets')),
+    ).toBe('fetched');
+    expect(inPack() - first).toBeLessThan(10);
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
+  });
+
+  it('writes nothing into another repository that the commondir of the repository names', async () => {
+    const remote = repo();
+    const other = repo();
+    other.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const plain = repo();
+    const fifo = repo();
+    for (const agent of [plain, fifo])
+      agent.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    writeFileSync(join(plain.dir, '.git', 'commondir'), `${other.dir}/.git\n`);
+    // The FIFO names the repository itself to the first reader, and then the other one.
+    const serve = join(fifo.dir, 'serve.sh');
+    writeFileSync(
+      serve,
+      'n=0\nwhile [ -p "$1" ]; do\n' +
+        '  if [ $n -lt 1 ]; then echo . > "$1"; else echo "$2" > "$1"; fi\n' +
+        '  n=$((n+1))\ndone\n',
+    );
+    const commondir = join(fifo.dir, '.git', 'commondir');
+    execFileSync('mkfifo', [commondir]);
+    const writer = spawn('sh', [serve, commondir, `${other.dir}/.git`], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    const userSsh = script(
+      join(other.dir, '..', 'user-ssh.sh'),
+      join(other.dir, '..', 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    const before = stateOf(other.dir);
+    try {
+      for (const agent of [plain, fifo]) {
+        await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+          fetchBranch(agent.dir, 'main', mirrorsDir(), 'acme/widgets'),
+        );
+      }
+    } finally {
+      process.kill(-writer.pid!, 'SIGKILL');
+    }
+    expect(stateOf(other.dir)).toBe(before);
+  }, 30_000);
+
+  it('appends nothing to a file that a symlinked reflog of the repository names', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    git('config', 'core.logAllRefUpdates', 'always');
+    const target = join(mkdtempSync(join(tmpdir(), 'sessionhub-target-')), 'target');
+    writeFileSync(target, '');
+    mkdirSync(join(dir, '.git', 'logs', 'refs', 'remotes', 'origin'), { recursive: true });
+    symlinkSync(target, join(dir, '.git', 'logs', 'refs', 'remotes', 'origin', 'main'));
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      join(dir, 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
+      ),
+    ).toBe('fetched');
+    expect(readFileSync(target, 'utf8')).toBe('');
+  });
+
+  it('leaves no process behind that the ssh command started', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const pidFile = join(dir, 'pid');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      join(dir, 'ran'),
+      `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > '${pidFile}'\nexec git-upload-pack '${remote.dir}'`,
+    );
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
+      ),
+    ).toBe('fetched');
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let tries = 0; tries < 40 && alive(); tries++)
+      await new Promise((done) => setTimeout(done, 50));
+    expect(alive()).toBe(false);
+  });
+
+  it('returns false when it cannot make the mirror', async () => {
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    writeFileSync(join(dir, 'mirrors'), 'a file, not a folder\n');
+    expect(await fetchBranch(dir, 'main', join(dir, 'mirrors'), 'acme/widgets')).toBe('failed');
+  });
+
+  it('reads no configuration of the repository in the fetch, also when it changes after the check', async () => {
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const seen = new Map<Server, string[]>();
+    const proxy = async () => {
+      const server = createServer((socket) =>
+        socket.once('data', (data) => {
+          seen.get(server)!.push(data.toString().split('\r\n')[0]!);
+          socket.destroy();
+        }),
+      );
+      seen.set(server, []);
+      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const user = await proxy();
+    const agent = await proxy();
+    // The FIFO gives the checked configuration to each reader until git-remote-https
+    // runs, and then a configuration that sends the fetch through the proxy of the agent.
+    const config = join(dir, '.git', 'config');
+    const good = readFileSync(config, 'utf8');
+    writeFileSync(join(dir, 'good'), good);
+    writeFileSync(join(dir, 'bad'), `${good}[http]\n\tproxy = ${agent.url}\n`);
+    const serve = join(dir, 'serve.sh');
+    writeFileSync(
+      serve,
+      `while [ -p "$1" ]; do\n` +
+        `  if pgrep -u "$(id -u)" -f 'remote-https.*github.com/acme/widgets' >/dev/null; then cat "$3" > "$1"\n` +
+        `  else cat "$2" > "$1"; fi\n` +
+        `done\n`,
+    );
+    rmSync(config);
+    execFileSync('mkfifo', [config]);
+    const writer = spawn('sh', [serve, config, join(dir, 'good'), join(dir, 'bad')], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    try {
+      await withGlobalConfig(`[http]\n\tproxy = ${user.url}\n`, () =>
+        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
+      );
+    } finally {
+      process.kill(-writer.pid!, 'SIGKILL');
+      user.server.close();
+      agent.server.close();
+    }
+    expect(seen.get(agent.server)).toEqual([]);
+    expect(seen.get(user.server)![0]).toContain('CONNECT github.com:443');
+  }, 30_000);
+
+  it('fetches nothing from a remote that is not one github.com URL', async () => {
     const remote = repo();
     const { dir, git } = repo();
     git('remote', 'add', 'origin', remote.dir);
-    commit(remote.git, remote.dir, 'new.txt', 'new\n');
-    expect(await fetchBranch(dir, 'main')).toBe(true);
-    expect(git('rev-parse', 'origin/main')).toBe(remote.git('rev-parse', 'HEAD'));
+    const mirrors = mirrorsDir();
+    expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
+    git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+    git('config', `url.${remote.dir}.insteadOf`, 'https://github.com/');
+    expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
+    expect(existsSync(mirrors)).toBe(false);
   });
 
   it('refuses a branch name that could change the refspec, and reports a failed fetch', async () => {
-    const { dir } = repo();
-    expect(await fetchBranch(dir, 'main:refs/heads/x')).toBe(false);
-    expect(await fetchBranch(dir, 'main')).toBe(false);
+    const { dir, git } = repo();
+    const mirrors = mirrorsDir();
+    expect(await fetchBranch(dir, 'main:refs/heads/x', mirrors, 'acme/widgets')).toBe('skipped');
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const failSsh = join(dir, 'fail.sh');
+    script(failSsh, join(dir, 'ran'));
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${failSsh}\n`, () =>
+        fetchBranch(dir, 'main', mirrors, 'acme/widgets'),
+      ),
+    ).toBe('failed');
     rmSync(dir, { recursive: true });
   });
+});
 
-  it('leaves the ssh command of the user in charge', async () => {
-    const { dir, git } = repo();
-    const marker = join(dir, 'ssh-ran');
-    const ssh = join(dir, 'fake-ssh.sh');
-    writeFileSync(ssh, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
-    chmodSync(ssh, 0o755);
-    git('remote', 'add', 'origin', 'ssh://git@example.invalid/acme/widgets.git');
-    git('config', 'core.sshCommand', ssh);
-    const saved = process.env.GIT_SSH_COMMAND;
-    delete process.env.GIT_SSH_COMMAND;
+describe('fetchBranch and the mirror', () => {
+  /** A remote with `count` files that allows partial fetches, a folder whose origin is acme/widgets, and a user ssh command for the remote. */
+  function setupFetch(count = 1) {
+    const remote = repo();
+    remote.git('config', 'uploadpack.allowFilter', 'true');
+    for (let index = 0; index < count; index++)
+      commit(remote.git, remote.dir, `f${index}.txt`, `${index}\n`);
+    const agent = repo();
+    agent.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(
+      join(agent.dir, 'user-ssh.sh'),
+      join(agent.dir, 'ran'),
+      `exec git-upload-pack '${remote.dir}'`,
+    );
+    const mirrors = mirrorsDir();
+    const fetch = (slug = 'acme/widgets') =>
+      withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+        fetchBranch(agent.dir, 'main', mirrors, slug),
+      );
+    return { remote, agent, mirrors, fetch };
+  }
+
+  it('fetches commits and trees, but no blobs', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    const blob = remote.git('rev-parse', 'HEAD:f0.txt');
+    const tree = remote.git('rev-parse', 'HEAD^{tree}');
+    expect(inMirror(mirrors, 'cat-file', '-t', tree)).toBe('tree');
+    expect(() => inMirror(mirrors, 'cat-file', '-e', blob)).toThrow();
+  });
+
+  it('removes what a killed fetch left in the mirror before the next fetch', async () => {
+    const { mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    const objects = join(mirrors, 'acme', 'widgets.git', 'objects');
+    writeFileSync(join(objects, 'pack', 'tmp_pack_left'), 'x'.repeat(1000));
+    mkdirSync(join(objects, 'ab'), { recursive: true });
+    writeFileSync(join(objects, 'ab', 'tmp_obj_left'), 'x');
+    writeFileSync(join(objects, 'pack', '.tmp-1-pack-left.pack'), 'x');
+    const git = join(mirrors, 'acme', 'widgets.git');
+    writeFileSync(join(git, 'refs', 'remotes', 'origin', 'main.lock'), 'x');
+    writeFileSync(join(git, 'packed-refs.lock'), 'x');
+    expect(await fetch()).toBe('fetched');
+    expect(existsSync(join(objects, 'pack', '.tmp-1-pack-left.pack'))).toBe(false);
+    expect(existsSync(join(git, 'refs', 'remotes', 'origin', 'main.lock'))).toBe(false);
+    expect(existsSync(join(git, 'packed-refs.lock'))).toBe(false);
+    expect(existsSync(join(objects, 'pack', 'tmp_pack_left'))).toBe(false);
+    expect(existsSync(join(objects, 'ab', 'tmp_obj_left'))).toBe(false);
+  });
+
+  it('completes a mirror that a crash left with only a HEAD', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    mkdirSync(join(mirrors, 'acme', 'widgets.git'), { recursive: true });
+    writeFileSync(join(mirrors, 'acme', 'widgets.git', 'HEAD'), 'ref: refs/heads/main\n');
+    expect(await fetch()).toBe('fetched');
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
+  });
+
+  it('waits longer after each fetch that timed out before it fetches again', async () => {
+    const agent = repo();
+    agent.git('remote', 'add', 'origin', 'git@github.com:acme/slow.git');
+    const marker = join(agent.dir, 'ran');
+    const hang = script(join(agent.dir, 'hang.sh'), marker, 'exec sleep 600');
+    const mirrors = mirrorsDir();
+    const runs = () =>
+      existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').length - 1 : 0;
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      expect(await fetchBranch(dir, 'main')).toBe(false);
+      await withGlobalConfig(`[core]\n\tsshCommand = ${hang}\n`, async () => {
+        const timedOut = async (limit: number) => {
+          const fetch = fetchBranch(agent.dir, 'main', mirrors, 'acme/slow');
+          const before = runs();
+          for (let index = 0; runs() === before && index < 5000; index++) await tick();
+          let settled = false;
+          void fetch.finally(() => (settled = true));
+          await vi.advanceTimersByTimeAsync(limit - 1000);
+          // Gives a killed fetch real time to exit.
+          for (const start = performance.now(); performance.now() - start < 500;) await tick();
+          expect(settled).toBe(false);
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(await fetch).toBe('failed');
+        };
+        // A first fetch gets ten minutes. A fetch of another branch waits behind it.
+        const queued = fetchBranch(agent.dir, 'dev', mirrors, 'acme/slow');
+        await timedOut(10 * 60_000);
+        expect(await queued).toBe('failed');
+        expect(await fetchBranch(agent.dir, 'main', mirrors, 'acme/slow')).toBe('failed');
+        expect(runs()).toBe(1);
+        vi.setSystemTime(Date.now() + 61_000);
+        await timedOut(10 * 60_000);
+        expect(runs()).toBe(2);
+        // The wait doubled to two minutes.
+        vi.setSystemTime(Date.now() + 61_000);
+        expect(await fetchBranch(agent.dir, 'main', mirrors, 'acme/slow')).toBe('failed');
+        expect(runs()).toBe(2);
+      });
     } finally {
-      if (saved !== undefined) process.env.GIT_SSH_COMMAND = saved;
+      vi.useRealTimers();
     }
-    expect(existsSync(marker)).toBe(true);
+  });
+
+  it('fetches nothing when origin names another repository than the pull request', async () => {
+    const { agent, mirrors, fetch } = setupFetch();
+    agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/huge.git');
+    expect(await fetch()).toBe('skipped');
+    expect(existsSync(mirrors)).toBe(false);
+  });
+
+  it('reads the mirror that it fetched into, whatever the case of the slug', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    expect(await fetch('Acme/Widgets')).toBe('fetched');
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
+  });
+
+  it('reads the mirror of the pull request, whatever origin the folder names now', async () => {
+    const { remote, agent, mirrors, fetch } = setupFetch();
+    expect(await fetch()).toBe('fetched');
+    agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/other.git');
+    const base = await resolveBase(agent.dir, 'main', { mirrors, slug: 'acme/widgets' });
+    expect(base.tip).toBe(remote.git('rev-parse', 'HEAD'));
+  });
+});
+
+describe('the base of a pull request without a mirror', () => {
+  it('trusts no ref of the folder for files already on the base branch', async () => {
+    const { dir, git } = repo();
+    git('switch', '-q', '-c', 'feat/b');
+    const base = await resolveBase(dir, 'main', { mirrors: mirrorsDir(), slug: 'acme/widgets' });
+    expect(base).toMatchObject({ ref: 'main', tip: null, mirror: null });
+  });
+});
+
+describe('replace refs of the folder', () => {
+  it('change neither the base nor the diff', async () => {
+    const { dir, git } = repo();
+    const start = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'mine.txt', 'mine\n');
+    // A commit whose tree already has mine.txt stands in for the base commit.
+    const fake = git('commit-tree', 'HEAD^{tree}', '-m', 'fake');
+    git('replace', start, fake);
+    const base = await resolveBase(dir, 'main');
+    expect(base.commit).toBe(start);
+    expect((await diffText(dir, start)).text).toContain('+++ b/mine.txt');
+  });
+});
+
+describe('resolveBase with a mirror', () => {
+  it('starts at the merge base with the mirrored branch, which the repository does not have', async () => {
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const remote = join(mkdtempSync(join(tmpdir(), 'sessionhub-remote-')), 'remote.git');
+    execFileSync('git', ['clone', '-q', '--bare', dir, remote]);
+    const upstream = mkdtempSync(join(tmpdir(), 'sessionhub-upstream-'));
+    execFileSync('git', ['clone', '-q', remote, upstream]);
+    const up = (...args: string[]) =>
+      execFileSync('git', args, { cwd: upstream, encoding: 'utf8' });
+    up('config', 'user.email', 'test@example.com');
+    up('config', 'user.name', 'Test');
+    commit(up, upstream, 'landed.txt', 'landed\n');
+    up('push', '-q', 'origin', 'HEAD:main');
+    const start = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'mine.txt', 'mine\n');
+    commit(git, dir, 'landed.txt', 'landed\n');
+    const mirrors = mirrorsDir();
+    execFileSync('git', ['init', '-q', '--bare', join(mirrors, 'acme', 'widgets.git')]);
+    inMirror(mirrors, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main');
+    const base = await resolveBase(dir, 'main', { mirrors, slug: 'acme/widgets' });
+    expect(base).toMatchObject({
+      commit: start,
+      ref: 'origin/main',
+      tip: inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main'),
+    });
+    const files = [
+      { path: 'landed.txt', status: 'added' },
+      { path: 'mine.txt', status: 'added' },
+    ];
+    expect(await filesOnRef(dir, base.tip!, files, base.mirror)).toEqual(new Set(['landed.txt']));
+    expect(await filesOnRef(dir, base.tip!, files)).toEqual(new Set());
+  });
+});
+
+describe('a repository whose configuration names programs', () => {
+  it('runs none of them when sessionhub reads the repository', async () => {
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    const program = script(join(dir, 'program.sh'), marker, 'cat');
+    writeFileSync(join(dir, '.gitattributes'), '* filter=evil diff=evil\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'attributes');
+    git('config', 'core.fsmonitor', program);
+    for (const key of ['clean', 'smudge', 'process']) git('config', `filter.evil.${key}`, program);
+    git('config', 'diff.evil.textconv', program);
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    writeFileSync(join(dir, 'new.txt'), 'new\n');
+    const head = git('rev-parse', 'HEAD');
+    expect((await diffText(dir, head)).text).toContain('+changed');
+    expect(await untrackedFiles(dir)).toContain('new.txt');
+    expect(await repoFiles(dir)).toContain('new.txt');
+    await filesOnRef(dir, head, [{ path: 'base.txt', status: 'modified' }]);
+    await generatedByAttributes(dir, ['base.txt']);
+    await showFile(dir, head, 'base.txt');
+    await resolveBase(dir);
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('diffText', () => {
+  it('fetches no missing object of a partial clone, which would run its ssh command', async () => {
+    const remote = repo();
+    remote.git('config', 'uploadpack.allowFilter', 'true');
+    const old = remote.git('rev-parse', 'HEAD');
+    commit(remote.git, remote.dir, 'base.txt', 'changed\n');
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
+    execFileSync('git', ['clone', '-q', '--filter=blob:none', `file://${remote.dir}`, dir]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+    const marker = join(dir, 'ran');
+    git('remote', 'set-url', 'origin', 'ssh://git@example.invalid/acme/widgets.git');
+    git('config', 'core.sshCommand', script(join(dir, 'ssh.sh'), marker));
+    await diffText(dir, old).catch(() => null);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('runs no filter of a submodule, and still shows a new commit of it', async () => {
+    const sub = repo();
+    const { dir, git } = repo();
+    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, 'sub');
+    git('commit', '-q', '-m', 'sub');
+    const head = git('rev-parse', 'HEAD');
+    const inSub = (...args: string[]) =>
+      execFileSync('git', args, { cwd: join(dir, 'sub'), encoding: 'utf8' }).trim();
+    const marker = join(dir, 'ran');
+    inSub('config', 'filter.evil.clean', script(join(dir, 'program.sh'), marker, 'cat'));
+    writeFileSync(join(dir, 'sub', '.gitattributes'), '* filter=evil\n');
+    writeFileSync(join(dir, 'sub', 'base.txt'), 'dirty\n');
+    expect((await diffText(dir, head)).text).toBe('');
+    expect(existsSync(marker)).toBe(false);
+    inSub('config', 'user.email', 'test@example.com');
+    inSub('config', 'user.name', 'Test');
+    inSub('-c', 'filter.evil.clean=', 'commit', '-q', '-am', 'moved');
+    expect((await diffText(dir, head)).text).toContain('+Subproject commit');
   });
 });
 

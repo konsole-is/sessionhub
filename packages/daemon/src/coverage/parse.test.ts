@@ -33,6 +33,43 @@ describe('coverage parsers', () => {
     expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [], missed: [1] } });
   });
 
+  it('reads a few MB of unclosed tags, or of classes with no lines, quickly', () => {
+    const reports = [
+      `<coverage>${'<class filename="a.py">'.repeat(120_000)}`,
+      `<coverage><class filename="a.py">${'<line number="1" '.repeat(150_000)}</class>`,
+      `<coverage><class ${'filename="'.repeat(300_000)}></class>`,
+      `<coverage>${'<class filename="a.py"><line number="1" hits="1"/>'.repeat(60_000)}`,
+      `<coverage>${'<class filename="a.py"><methods/></class>'.repeat(40_000)}<line number="1" hits="1"/>`,
+    ];
+    const started = performance.now();
+    for (const report of reports) parseCobertura(report, '/repo');
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  it('refuses a Go cover profile whose blocks name too many lines', () => {
+    const huge = Array.from({ length: 8 }, (_, i) => `f${i}.go:1.1,16000000.1 1 0`).join('\n');
+    expect(() => parseGoProfile(`mode: set\n${huge}\n`, null)).toThrow('block of lines 1 to');
+    expect(() => parseGoProfile('mode: set\na.go:9.1,2.1 1 1\n', null)).toThrow(
+      'block of lines 9 to 2',
+    );
+    const many = Array.from({ length: 6 }, (_, i) => `f${i}.go:1.1,999999.1 1 0`).join('\n');
+    expect(() => parseGoProfile(`mode: set\n${many}\n`, null)).toThrow('more than 5000000 lines');
+  });
+
+  it('refuses a Go block past the largest safe integer, and skips a number of 400 digits', () => {
+    const at = (n: string) => `mode: set\nexample.com/m/a.go:${n}.1,${n}.2 1 1\n`;
+    expect(() => parseGoProfile(at('9007199254740992'), 'example.com/m')).toThrow('block of lines');
+    expect(() => parseGoProfile(at('0'), 'example.com/m')).toThrow('block of lines');
+    expect(parseGoProfile(at('9'.repeat(400)), 'example.com/m')).toEqual({});
+  });
+
+  it('skips a line number that is no safe positive integer in LCOV and Cobertura', () => {
+    const lcov = `SF:/r/a.ts\nDA:9007199254740993,1\nDA:0,1\nDA:${'9'.repeat(400)},1\nDA:3,1\nend_of_record\n`;
+    expect(parseLcov(lcov, '/r')).toEqual({ 'a.ts': { ran: [3], missed: [] } });
+    const cobertura = `<coverage><class filename="a.ts"><lines><line number="${'9'.repeat(400)}" hits="1"/><line number="4" hits="0"/></lines></class></coverage>`;
+    expect(parseCobertura(cobertura, '/r')).toEqual({ 'a.ts': { ran: [], missed: [4] } });
+  });
+
   it('reads Cobertura attributes in any order and quote style', () => {
     const report = `<coverage><sources><source>/repo</source></sources><classes>
       <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>

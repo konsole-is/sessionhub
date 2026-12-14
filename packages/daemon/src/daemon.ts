@@ -9,10 +9,11 @@ import { McpTools } from './agents/mcp-tools.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+import { fetchBranch } from './git/git.ts';
 import { GithubService, type GraphqlRunner } from './github/github-service.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
-import { Notifier } from './notifier.ts';
+import { changesChanged, Notifier } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
@@ -86,10 +87,13 @@ export class Daemon {
       config,
       env: this.env,
     });
+    // The base branches that the poll fetches, one bare repository per GitHub repository.
+    const mirrors = join(this.paths.stateDir, 'mirrors');
     this.github = new GithubService({
       store: this.store,
       notifier: this.notifier,
       config,
+      fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({
@@ -98,7 +102,7 @@ export class Daemon {
       github: this.github,
       notifier: this.notifier,
     });
-    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id));
+    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id), mirrors);
     this.mcp = new McpTools({
       store: this.store,
       sessions: this.sessions,
@@ -270,7 +274,7 @@ export class Daemon {
       ),
       'files.setReviewed': ({ sessionId, root, path, reviewed }) => {
         this.store.setReviewed(sessionId, root, path, reviewed);
-        this.notifier.changed('changes', sessionId);
+        changesChanged(this.notifier, this.store, sessionId);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),

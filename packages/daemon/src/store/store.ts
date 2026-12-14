@@ -84,8 +84,11 @@ function toSession(row: Row): SessionRecord {
     configDir: str(row.config_dir),
     transcriptPath: str(row.transcript_path),
     attention: str(row.attention),
+    // Undefined, not null, when nothing set a kind: the renderer then guesses it from the text.
     attentionKind:
-      row.attention === null ? null : (str(row.attention_kind) as SessionRecord['attentionKind']),
+      row.attention === null
+        ? null
+        : ((str(row.attention_kind) ?? undefined) as SessionRecord['attentionKind']),
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -26,7 +26,7 @@ function setup() {
     changes: new ChangesService(store, () => false),
     notifier,
   });
-  return { store, tools };
+  return { store, tools, notifier };
 }
 
 describe('McpTools.resolveCaller', () => {
@@ -80,6 +80,25 @@ describe('McpTools.call', () => {
     expect(await tools.call(caller, 'add_artifact', args)).toBe('Artifact added.');
     expect(await tools.call(caller, 'add_artifact', args)).toBe('The artifact was already listed.');
     expect(store.artifactsOf(['a'])).toHaveLength(1);
+  });
+
+  it('stores the path of an artifact relative to the folder of the session', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: '/work/widgets-api' }));
+    await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
+    expect(store.artifactsOf(['a']).map((artifact) => artifact.path)).toEqual([
+      '/work/widgets-api/docs/plan.md',
+    ]);
+  });
+
+  it('refuses an artifact link that is not http or https', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'widgets-api.example'])
+      await expect(
+        tools.call(caller, 'add_artifact', { kind: 'other', title: 'X', url }),
+      ).rejects.toThrow('give an http or https link');
+    expect(store.artifactsOf(['a'])).toEqual([]);
   });
 
   it('records the agent reply on a comment and resolves it when asked', async () => {
@@ -159,6 +178,16 @@ describe('McpTools.call', () => {
     expect(store.getSession('a')!.workspaces).toEqual([]);
   });
 
+  it('refuses a coverage report larger than 16 MiB', async () => {
+    const { store, tools } = setup();
+    const root = mkdtempSync(join(tmpdir(), 'sessionhub-cov-'));
+    writeFileSync(join(root, 'lcov.info'), 'SF:a.ts\n' + 'DA:1,1\n'.repeat(2_500_000));
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await expect(
+      tools.call(caller, 'report_coverage', { root, path: 'lcov.info' }),
+    ).rejects.toThrow('lcov.info is larger than 16 MiB');
+  });
+
   it('refuses a coverage report that is a FIFO, without blocking', async () => {
     const { store, tools } = setup();
     const root = mkdtempSync(join(tmpdir(), 'sessionhub-cov-'));
@@ -167,6 +196,41 @@ describe('McpTools.call', () => {
     await expect(
       tools.call(caller, 'report_coverage', { root, path: 'lcov.info' }),
     ).rejects.toThrow(/not a file that sessionhub can read/);
+  });
+});
+
+describe('McpTools notices', () => {
+  it('tells the views of the sessions above the caller of what each tool changed', async () => {
+    const { store, tools, notifier } = setup();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-notice-')));
+    execFileSync('git', ['init', '-q', root]);
+    mkdirSync(join(root, 'other'));
+    writeFileSync(join(root, 'lcov.info'), 'SF:a.ts\nDA:1,1\nend_of_record\n');
+    store.insertSession(sessionRecord({ id: 'p', cwd: root }));
+    store.insertSession(sessionRecord({ id: 'a', cwd: root, parentId: 'p' }));
+    const caller = { sessionEnv: 'a', parentPid: 0 };
+    const changed = vi.spyOn(notifier, 'changed');
+    const calls: Array<[string, Record<string, unknown>, string]> = [
+      ['report_status', { summary: 'Working' }, 'overview'],
+      ['add_artifact', { kind: 'other', title: 'Doc', url: 'https://example.com/doc' }, 'overview'],
+      [
+        'explain_changes',
+        { root, changes: [{ title: 'T', summary: 'S', files: [{ path: 'a.ts' }] }] },
+        'changes',
+      ],
+      [
+        'link_tests',
+        { root, code_path: 'a.ts', test_path: 'a.test.ts', tests: [{ line: 1, text: 'runs' }] },
+        'changes',
+      ],
+      ['report_coverage', { root, path: 'lcov.info' }, 'changes'],
+      ['declare_workspace', { path: 'other' }, 'changes'],
+    ];
+    for (const [tool, args, topic] of calls) {
+      changed.mockClear();
+      await tools.call(caller, tool, args);
+      expect([tool, changed.mock.calls]).toEqual([tool, expect.arrayContaining([[topic, 'p']])]);
+    }
   });
 });
 

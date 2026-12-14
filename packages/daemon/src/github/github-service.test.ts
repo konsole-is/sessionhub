@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -72,7 +72,7 @@ function setup(
       }),
     fetchBase: async (root, branch) => {
       fetches.push([root, branch]);
-      return true;
+      return 'fetched';
     },
   });
   return { dir, store, github, queries, notifier, fetches };
@@ -424,6 +424,7 @@ describe('GithubService.poll', () => {
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
     store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
+    await github.baseFetches();
     expect(fetches).toEqual([[dir, 'main']]);
   });
 
@@ -440,6 +441,134 @@ describe('GithubService.poll', () => {
     await github.poll(true);
     await new Promise((resolve) => setImmediate(resolve));
     expect(seen).toEqual(expect.arrayContaining(['s', 'c', 'g']));
+  });
+
+  it('tells the overview above a tracking session of a pull request change', async () => {
+    const { dir, store, github, notifier } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    const changed = vi.spyOn(notifier, 'changed');
+    await github.poll(true);
+    expect(changed).toHaveBeenCalledWith('overview', 's');
+  });
+
+  it('tells the Changes view again once the base branch is fetched', async () => {
+    const { store, github, notifier, fetches } = setup(oneThread);
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    const fetchedBefore: number[] = [];
+    const changed = notifier.changed.bind(notifier);
+    notifier.changed = (topic, sessionId) => {
+      if (topic === 'changes' && sessionId === 's') fetchedBefore.push(fetches.length);
+      changed(topic, sessionId);
+    };
+    await github.poll(true);
+    await github.baseFetches();
+    expect(fetchedBefore.at(-1)).toBe(1);
+  });
+
+  it('tries the next folder of a repository only when a folder cannot fetch', async () => {
+    for (const [first, calls] of [
+      ['failed', 1],
+      ['skipped', 2],
+    ] as const) {
+      const store = memoryStore();
+      for (const id of ['s1', 's2']) {
+        store.insertSession(sessionRecord({ id, cwd: widgetsRepo() }));
+        store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
+      }
+      const tried: string[] = [];
+      const github = new GithubService({
+        store,
+        notifier: quietNotifier(),
+        config: () => ({
+          ...defaultConfig(),
+          github: { ...defaultConfig().github, enabled: true },
+        }),
+        graphql: async () => ({ pr0: { pullRequest: pullRequest() } }),
+        fetchBase: async (root, _branch, slug) => {
+          tried.push(slug);
+          return tried.length === 1 ? first : 'fetched';
+        },
+      });
+      await github.poll(true);
+      await github.baseFetches();
+      expect(tried).toEqual(Array(calls).fill('acme/widgets'));
+    }
+  });
+
+  it('fetches the base branches of other repositories while one fetch hangs', async () => {
+    const store = memoryStore();
+    for (let index = 1; index <= 4; index++) {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-github-')));
+      execFileSync('git', ['init', '-q', dir]);
+      execFileSync('git', [
+        '-C',
+        dir,
+        'remote',
+        'add',
+        'origin',
+        `git@github.com:acme/w${index}.git`,
+      ]);
+      store.insertSession(sessionRecord({ id: `s${index}`, cwd: dir }));
+      store.addArtifact(`s${index}`, {
+        kind: 'pr',
+        title: 'B',
+        url: `https://github.com/acme/w${index}/pull/1`,
+      });
+    }
+    const started: string[] = [];
+    let release = () => {};
+    const hung = new Promise<void>((done) => (release = done));
+    const github = new GithubService({
+      store,
+      notifier: quietNotifier(),
+      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
+      graphql: async () =>
+        Object.fromEntries(
+          [0, 1, 2, 3].map((index) => [`pr${index}`, { pullRequest: pullRequest() }]),
+        ),
+      fetchBase: async (root) => {
+        started.push(root);
+        if (started.length === 1) await hung;
+        return 'fetched';
+      },
+    });
+    await github.poll(true);
+    await vi.waitFor(() => expect(started).toHaveLength(4));
+    // A second poll updates the pull requests at once, and starts no second fetch of a
+    // base branch whose fetch still runs.
+    const polled = Date.now();
+    await github.poll(true);
+    expect(Date.now() - polled).toBeLessThan(5000);
+    expect(store.trackedPullRequests()[0]!.pr!.fetchedAt).toBeGreaterThanOrEqual(polled);
+    await vi.waitFor(() => expect(started).toHaveLength(7));
+    release();
+    await github.baseFetches();
+    expect(started.filter((root) => root === started[0])).toHaveLength(1);
+  });
+
+  it('asks for a look at a review without changing the state of an ended or stopped session', async () => {
+    let decision: string | null = null;
+    const { dir, store, github } = setup(() => ({
+      pr0: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+      pr1: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+      pr2: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+    }));
+    store.insertSession(sessionRecord({ id: 'e', cwd: dir, state: 'ended' }));
+    store.insertSession(sessionRecord({ id: 'r', cwd: dir, state: 'idle', needsReopen: true }));
+    const urls = { s: PR_URL, e: `${PR_URL.slice(0, -1)}3`, r: `${PR_URL.slice(0, -1)}4` };
+    for (const [id, url] of Object.entries(urls))
+      store.addArtifact(id, { kind: 'pr', title: 'B', url });
+    await github.poll(true);
+    decision = 'CHANGES_REQUESTED';
+    await github.poll(true);
+    const look = (id: string) => {
+      const { state, attention, attentionKind } = store.getSession(id)!;
+      return { state, attention: attention !== null, attentionKind };
+    };
+    expect(look('s')).toEqual({ state: 'needs_you', attention: true, attentionKind: 'review' });
+    expect(look('e')).toEqual({ state: 'ended', attention: true, attentionKind: 'review' });
+    expect(look('r')).toEqual({ state: 'idle', attention: true, attentionKind: 'review' });
   });
 
   it('tells the Changes view of new threads after it stores them', async () => {
@@ -715,7 +844,7 @@ describe('GithubService.postReply', () => {
       notifier: quietNotifier(),
       config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
       graphql: ghGraphql,
-      fetchBase: async () => true,
+      fetchBase: async () => 'fetched',
     });
     await withFakeGh(refusal, 1, () =>
       expect(failing.postReply(messageId)).rejects.toThrow(

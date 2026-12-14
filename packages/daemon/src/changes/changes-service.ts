@@ -34,7 +34,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
 const MAX_UNTRACKED_BYTES = 1_000_000;
-const MAX_READ_BYTES = 16_000_000;
+const MAX_READ_BYTES = 8 * 1024 * 1024;
 
 interface RootRef {
   root: string;
@@ -80,6 +80,12 @@ function mtime(path: string): number | null {
   }
 }
 
+/** The branch that a pull request merges into, and its GitHub repository, such as "acme/widgets". */
+export interface PullRequestBase {
+  branch: string;
+  slug: string;
+}
+
 /**
  * The branch that the session's pull request for this folder merges into: the pull request
  * of the session whose branch is the branch of the folder, an open one before a merged one.
@@ -89,7 +95,7 @@ export async function pullRequestBase(
   store: Store,
   sessionId: string,
   root: string,
-): Promise<string | null> {
+): Promise<PullRequestBase | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
   const slug = githubSlug(await remoteUrl(root));
@@ -107,19 +113,31 @@ export async function pullRequestBase(
       );
     })
     .sort((a, b) => rank(a.pr!.state) - rank(b.pr!.state) || b.id - a.id);
-  return matches[0]?.pr?.baseRefName ?? null;
+  const base = matches[0]?.pr?.baseRefName;
+  return base && slug ? { branch: base, slug } : null;
 }
 
 /**
  * The files that changed in a folder, against the base of the session's work: the branch
- * that its pull request merges into (`branch`), or the default branch.
+ * that its pull request `pr` merges into, or the default branch. `mirrors` holds the
+ * fetched base branches.
  */
 export async function workspaceDiff(
   root: string,
-  branch: string | null = null,
+  pr: PullRequestBase | null = null,
+  mirrors: string | null = null,
 ): Promise<{ base: Base; files: DiffFile[] }> {
-  const base = await resolveBase(root, branch);
-  const files = base.commit ? parseDiff(await diffText(root, base.commit)) : [];
+  const base = await resolveBase(
+    root,
+    pr?.branch ?? null,
+    pr && mirrors ? { mirrors, slug: pr.slug } : null,
+  );
+  const files: DiffFile[] = [];
+  if (base.commit) {
+    const { text, tooLarge } = await diffText(root, base.commit);
+    files.push(...parseDiff(text));
+    for (const index of tooLarge) files[index]!.tooLarge = true;
+  }
   for (const path of await untrackedFiles(root)) {
     const content = untrackedContent(join(root, path));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));
@@ -162,11 +180,24 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
 export class ChangesService {
   private readonly store: Store;
   private readonly running: AgentRunning;
+  private readonly mirrors: string | null;
 
-  /** `running` tells which sessions can take a reply to a review thread now. */
-  constructor(store: Store, running: AgentRunning) {
+  /**
+   * `running` tells which sessions can take a reply to a review thread now. `mirrors`
+   * holds the base branches that fetchBranch fetched.
+   */
+  constructor(store: Store, running: AgentRunning, mirrors: string | null = null) {
     this.store = store;
     this.running = running;
+    this.mirrors = mirrors;
+  }
+
+  /** workspaceDiff with the mirrors of this service. */
+  workspaceDiff(
+    root: string,
+    pr: PullRequestBase | null,
+  ): Promise<{ base: Base; files: DiffFile[] }> {
+    return workspaceDiff(root, pr, this.mirrors);
   }
 
   async roots(session: SessionRecord): Promise<RootRef[]> {
@@ -267,12 +298,12 @@ export class ChangesService {
         coverageStale: false,
       };
     }
-    const { base, files } = await workspaceDiff(
+    const { base, files } = await this.workspaceDiff(
       ref.root,
       await pullRequestBase(this.store, ref.sessionId, ref.root),
     );
-    const landed = base.ref
-      ? await filesOnRef(ref.root, base.ref, files).catch(() => new Set<string>())
+    const landed = base.tip
+      ? await filesOnRef(ref.root, base.tip, files, base.mirror).catch(() => new Set<string>())
       : new Set<string>();
     const generated = await generatedByAttributes(
       ref.root,
