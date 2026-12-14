@@ -45,9 +45,10 @@ jobs:
       - run: scripts/smoke-test-package.sh "${{ matrix.launcher }}"
       - name: Smoke-test the x64 app under Rosetta 2
         if: matrix.x64_launcher
-        # Rosetta translates the app on its first runs, so a hook takes longer.
+        # Each launcher run of the x64 app takes 3 to 5 s under Rosetta on the runner,
+        # most of it Electron's start, so the hook gets more time than on arm64.
         env:
-          HOOK_LIMIT_MS: 3000
+          HOOK_LIMIT_MS: 10000
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           scripts/smoke-test-package.sh "${{ matrix.x64_launcher }}"
