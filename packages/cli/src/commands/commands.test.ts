@@ -386,8 +386,8 @@ describe('sessionhub uninstall, with nothing or with no claude', () => {
   });
 
   it('exits 0 and prints the command that removes the MCP server when claude is not found', () => {
-    const env = { ...isolatedEnv(), PATH: '/nonexistent' };
-    const dir = join(env.HOME, 'claude-config');
+    const env: Record<string, string> = { ...isolatedEnv(), PATH: '/nonexistent' };
+    const dir = join(env.HOME!, 'claude-config');
     mkdirSync(dir);
     writeFileSync(
       join(dir, '.claude.json'),
