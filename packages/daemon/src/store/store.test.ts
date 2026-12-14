@@ -90,4 +90,31 @@ describe('Store', () => {
     store.deleteSession('a');
     expect(store.activityOf(['a'])).toEqual([]);
   });
+
+  it('never deletes another written message that holds the same GitHub id', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      github: { prUrl: 'https://github.com/acme/app/pull/1', threadId: 'T1', outdated: false },
+    });
+    const first = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    store.markPosted(first, 'C2');
+    const second = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    expect(() => store.markPosted(second, 'C2')).toThrow();
+    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
+  });
+
+  it('lists every descendant of a session, nearest first, and every ancestor', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'b', parentId: 'a' }));
+    store.insertSession(sessionRecord({ id: 'c', parentId: 'b' }));
+    expect(store.descendantsOf('a').map((session) => session.id)).toEqual(['b', 'c']);
+    expect(store.ancestorsOf('c')).toEqual(['b', 'a']);
+  });
 });

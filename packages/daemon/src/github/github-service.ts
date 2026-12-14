@@ -112,6 +112,12 @@ export class GithubService {
     try {
       const now = Date.now();
       const tracked = this.store.trackedPullRequests();
+      const ids = new Set(tracked.map((entry) => entry.id));
+      for (const id of this.missingAt.keys()) if (!ids.has(id)) this.missingAt.delete(id);
+      for (const id of this.uncertain.keys()) {
+        if (!this.store.getMessage(id) || this.store.getMessage(id)!.postedToGithub)
+          this.uncertain.delete(id);
+      }
       const due = tracked.filter((entry) => {
         if (sessionId && entry.sessionId !== sessionId) return false;
         if (parsePullRequestUrl(entry.url) === null) return false;
@@ -165,15 +171,14 @@ export class GithubService {
             const snapshot = toSnapshot(node, now);
             for (const entry of entries) {
               this.missingAt.delete(entry.id);
-              await this.apply(entry, refs[index]!, snapshot);
+              this.apply(entry, refs[index]!, snapshot);
             }
-            const holders = await this.syncThreads(
+            await this.mirror(
               tracked.filter((entry) => keyOf(entry) === key).map((entry) => entry.sessionId),
               refs[index]!,
               url,
               snapshot,
             );
-            for (const id of holders) this.notifier.changed('changes', id);
           } catch (error) {
             process.stderr.write(`github update of ${url} failed: ${(error as Error).message}\n`);
           }
@@ -186,32 +191,7 @@ export class GithubService {
     }
   }
 
-  /** The topmost ancestor of a session, or the session itself when it has no parent. */
-  private familyOf(sessionId: string): string {
-    let top = sessionId;
-    for (let depth = 0; depth < 50; depth++) {
-      const parentId = this.store.getSession(top)?.parentId ?? null;
-      if (parentId === null) break;
-      top = parentId;
-    }
-    return top;
-  }
-
-  /** True when `ancestorId` is the parent of `sessionId`, or a parent of a parent. */
-  private isAncestor(ancestorId: string, sessionId: string): boolean {
-    let current = this.store.getSession(sessionId)?.parentId ?? null;
-    for (let depth = 0; current !== null && depth < 50; depth++) {
-      if (current === ancestorId) return true;
-      current = this.store.getSession(current)?.parentId ?? null;
-    }
-    return false;
-  }
-
-  private async apply(
-    tracked: Tracked,
-    ref: PullRequestRef,
-    snapshot: PullRequestSnapshot,
-  ): Promise<void> {
+  private apply(tracked: Tracked, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
     const name = `${ref.repo} #${ref.number}`;
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
@@ -223,12 +203,6 @@ export class GithubService {
       }
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
-    const root = await this.rootFor(tracked.sessionId, `${ref.owner}/${ref.repo}`.toLowerCase());
-    if (root) {
-      // The Changes view diffs against the base branch, so keep it current: a merge of
-      // an earlier pull request then leaves this view without a manual fetch.
-      if (snapshot.status.baseRefName) await this.fetchBase(root, snapshot.status.baseRefName);
-    }
     this.notifier.changed('overview', tracked.sessionId);
     this.notifier.changed('changes', tracked.sessionId);
     this.notifier.changed('sessions');
@@ -246,92 +220,67 @@ export class GithubService {
   }
 
   /**
-   * Mirrors the review threads of a pull request into the sessions that track it, and
-   * returns the sessions that hold them.
+   * Mirrors the review threads of a pull request into each session that tracks it and has
+   * a folder of its repository, and fetches the base branch once per such folder.
    */
-  private async syncThreads(
+  private async mirror(
     sessionIds: string[],
     ref: PullRequestRef,
     prUrl: string,
     snapshot: PullRequestSnapshot,
-  ): Promise<Set<string>> {
-    const holders = new Set<string>();
+  ): Promise<void> {
     const slug = `${ref.owner}/${ref.repo}`.toLowerCase();
-    const families = Map.groupBy(new Set(sessionIds), (id) => this.familyOf(id));
-    for (const members of families.values()) {
-      const ranked = members
-        .map((id) => {
-          const session = this.store.getSession(id);
-          return {
-            id,
-            // A session's Changes view also shows the threads of its child sessions, so a
-            // thread in a child shows in both views.
-            hasDescendant: members.some((other) => this.isAncestor(id, other)) ? 1 : 0,
-            ended: session?.state === 'ended' ? 1 : 0,
-            createdAt: session?.createdAt ?? 0,
-          };
-        })
-        .sort(
-          (a, b) =>
-            a.hasDescendant - b.hasDescendant || a.ended - b.ended || b.createdAt - a.createdAt,
-        );
-      let owner: { id: string; root: string } | null = null;
-      for (const { id } of ranked) {
-        const root = await this.rootFor(id, slug);
-        if (root) {
-          owner = { id, root };
-          break;
-        }
+    const roots = new Set<string>();
+    for (const sessionId of new Set(sessionIds)) {
+      const root = await this.rootFor(sessionId, slug);
+      if (!root) continue;
+      roots.add(root);
+      this.syncThreads(sessionId, root, prUrl, snapshot);
+      for (const id of [sessionId, ...this.store.ancestorsOf(sessionId)])
+        this.notifier.changed('changes', id);
+    }
+    if (!snapshot.status.baseRefName) return;
+    // The Changes view diffs against the base branch, so keep it current: a merge of
+    // an earlier pull request then leaves this view without a manual fetch.
+    for (const root of roots) await this.fetchBase(root, snapshot.status.baseRefName);
+  }
+
+  private syncThreads(
+    sessionId: string,
+    root: string,
+    prUrl: string,
+    snapshot: PullRequestSnapshot,
+  ): void {
+    for (const thread of snapshot.threads) {
+      const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
+      let threadId = this.store.findGithubThread(sessionId, thread.id);
+      const toLine = thread.line;
+      const fromLine = thread.startLine ?? thread.line;
+      if (threadId === null) {
+        threadId = this.store.createThread({
+          sessionId,
+          root,
+          path: thread.path,
+          fromLine,
+          toLine,
+          github,
+          resolved: thread.resolved,
+        });
+      } else {
+        this.store.updateThread(threadId, { resolved: thread.resolved, github, fromLine, toLine });
       }
-      for (const thread of snapshot.threads) {
-        const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
-        const toLine = thread.line;
-        const fromLine = thread.startLine ?? thread.line;
-        let found: { id: number; sessionId: string } | null = null;
-        for (const sessionId of members) {
-          const id = this.store.findGithubThread(sessionId, thread.id);
-          if (id !== null) {
-            found = { id, sessionId };
-            break;
-          }
-        }
-        if (found === null) {
-          if (!owner) continue;
-          found = {
-            sessionId: owner.id,
-            id: this.store.createThread({
-              sessionId: owner.id,
-              root: owner.root,
-              path: thread.path,
-              fromLine,
-              toLine,
-              github,
-              resolved: thread.resolved,
-            }),
-          };
-        } else {
-          this.store.updateThread(found.id, {
-            resolved: thread.resolved,
-            github,
-            fromLine,
-            toLine,
-          });
-        }
-        holders.add(found.sessionId);
-        for (const comment of thread.comments) {
-          this.store.addMessage({
-            threadId: found.id,
-            author: 'github',
-            authorName: comment.author,
-            body: comment.body,
-            at: comment.createdAt,
-            posted: true,
-            githubId: comment.id,
-          });
-        }
+      for (const comment of thread.comments) {
+        this.store.addMessage({
+          threadId,
+          author: 'github',
+          authorName: comment.author,
+          body: comment.body,
+          at: comment.createdAt,
+          posted: true,
+          githubId: comment.id,
+        });
       }
     }
-    return holders;
   }
 
   /**
@@ -377,7 +326,7 @@ export class GithubService {
 
   /**
    * The id of the newest comment in a GitHub review thread with exactly this text, by the
-   * gh user, made at `since` or later.
+   * gh user, made at `since` or later, that no other posted message here holds.
    */
   private async findReply(threadId: string, body: string, since: number): Promise<string | null> {
     const data = (await this.graphql(
@@ -396,8 +345,10 @@ export class GithubService {
         };
       } | null;
     };
+    const held = this.store.postedGithubIds(threadId);
     const match = data.node?.comments.nodes.findLast(
       (comment) =>
+        !held.has(comment.id) &&
         comment.body === body &&
         comment.author?.login === data.viewer.login &&
         Date.parse(comment.createdAt) >= since - CLOCK_SKEW,

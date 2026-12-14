@@ -7,6 +7,7 @@ import type {
   DiffFile,
   FileRole,
   TestLink,
+  Thread,
   Workspace,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
@@ -157,6 +158,27 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
  * Builds the changes view of a session: the diff of each folder it works in, grouped
  * into the changes the agent explained, with roles, tests, coverage and review marks.
  */
+/** When a thread or one of its messages last changed. */
+function updatedAt(thread: Thread): number {
+  return Math.max(thread.createdAt, ...thread.messages.map((message) => message.at));
+}
+
+/**
+ * Keeps one copy of each GitHub review thread, because each session that tracks the pull
+ * request holds its own: the copy that changed last, or on a tie the first one.
+ */
+function mergeGithubCopies(threads: Thread[]): Thread[] {
+  const newest = new Map<string, Thread>();
+  for (const thread of threads) {
+    if (!thread.github) continue;
+    const kept = newest.get(thread.github.threadId);
+    if (!kept || updatedAt(thread) > updatedAt(kept)) newest.set(thread.github.threadId, thread);
+  }
+  return threads.filter(
+    (thread) => !thread.github || newest.get(thread.github.threadId) === thread,
+  );
+}
+
 export class ChangesService {
   private readonly store: Store;
 
@@ -167,7 +189,7 @@ export class ChangesService {
   async roots(session: SessionRecord): Promise<RootRef[]> {
     const refs: RootRef[] = [];
     const seen = new Set<string>();
-    const sessions = [session, ...this.store.childrenOf(session.id)];
+    const sessions = [session, ...this.store.descendantsOf(session.id)];
     for (const owner of sessions) {
       for (const dir of [owner.cwd, ...owner.workspaces]) {
         if (!existsSync(dir)) continue;
@@ -205,10 +227,10 @@ export class ChangesService {
   async view(session: SessionRecord): Promise<ChangesView> {
     const workspaces: Workspace[] = [];
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
-    const threads = [session, ...this.store.childrenOf(session.id)].flatMap((owner) =>
+    const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
       this.store.threadsOf(owner.id),
     );
-    return { sessionId: session.id, workspaces, threads };
+    return { sessionId: session.id, workspaces, threads: mergeGithubCopies(all) };
   }
 
   /**

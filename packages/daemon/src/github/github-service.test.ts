@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { ChangesService } from '../changes/changes-service.ts';
 import { ghGraphql, GithubService } from './github-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
@@ -55,6 +56,7 @@ function setup(
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 's', cwd: dir }));
   const queries: string[] = [];
+  const fetches: Array<[string, string]> = [];
   const notifier = quietNotifier();
   const github = new GithubService({
     store,
@@ -66,9 +68,12 @@ function setup(
         queries.push(query);
         return answer(query, variables);
       }),
-    fetchBase: async () => true,
+    fetchBase: async (root, branch) => {
+      fetches.push([root, branch]);
+      return true;
+    },
   });
-  return { dir, store, github, queries, notifier };
+  return { dir, store, github, queries, notifier, fetches };
 }
 
 /** A folder whose origin is acme/widgets. */
@@ -92,6 +97,12 @@ async function withFakeGh<T>(answer: unknown, status: number, body: () => Promis
   } finally {
     process.env.PATH = path;
   }
+}
+
+/** The message texts of each thread that the Changes view of a session shows. */
+async function threadBodies(store: ReturnType<typeof memoryStore>, sessionId: string) {
+  const view = await new ChangesService(store).view(store.getSession(sessionId)!);
+  return view.threads.map((thread) => thread.messages.map((message) => message.body));
 }
 
 const oneThread = () => ({
@@ -273,45 +284,79 @@ describe('GithubService.poll', () => {
     expect(messagesOf(store).sort()).toEqual(['Later reply', 'Second thread', 'Why?']);
   });
 
-  it('keeps threads where they are when a descendant starts to track the pull request', async () => {
-    const { dir, store, github } = setup(() => ({
-      pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
-    }));
-    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+  it('shows the threads of a grandchild that tracks the pull request in every view above it', async () => {
+    const { dir, store, github } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
+    store.addArtifact('g', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
-    store.insertSession(sessionRecord({ id: 'child', cwd: dir, parentId: 's' }));
-    store.insertSession(sessionRecord({ id: 'grandchild', cwd: dir, parentId: 'child' }));
-    store.addArtifact('grandchild', { kind: 'pr', title: 'B', url: PR_URL });
-    await github.poll(true);
-    expect(messagesOf(store, 's')).toEqual(['Why?']);
-    expect(messagesOf(store, 'grandchild')).toEqual([]);
+    for (const id of ['s', 'c', 'g']) expect(await threadBodies(store, id)).toEqual([['Why?']]);
   });
 
-  it('mirrors new threads only into the deepest session that tracks the pull request', async () => {
-    const { dir, store, github } = setup(() => ({
-      pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
-    }));
-    store.insertSession(sessionRecord({ id: 'child', cwd: dir, parentId: 's' }));
-    store.insertSession(sessionRecord({ id: 'grandchild', cwd: dir, parentId: 'child' }));
+  it('shows one copy of a thread that a parent and its grandchild both track', async () => {
+    const { dir, store, github, queries } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
-    store.addArtifact('grandchild', { kind: 'pr', title: 'B', url: PR_URL });
-    await github.poll(true);
-    expect(messagesOf(store, 's')).toEqual([]);
-    expect(messagesOf(store, 'grandchild')).toEqual(['Why?']);
-  });
-
-  it('mirrors the threads of a pull request that a parent and its child track only into the child', async () => {
-    const { dir, store, github, queries } = setup(() => ({
-      pr0: { pullRequest: pullRequest([{ id: 'T1', comments: [{ id: 'C1', body: 'Why?' }] }]) },
-    }));
-    store.insertSession(sessionRecord({ id: 'child', cwd: dir, parentId: 's' }));
-    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
-    store.addArtifact('child', { kind: 'pr', title: 'B', url: PR_URL });
+    store.addArtifact('g', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
     expect(queries).toHaveLength(1);
-    expect(messagesOf(store, 's')).toEqual([]);
-    expect(messagesOf(store, 'child')).toEqual(['Why?']);
+    expect(await threadBodies(store, 's')).toEqual([['Why?']]);
     expect(store.trackedPullRequests().map((entry) => entry.pr?.state)).toEqual(['open', 'open']);
+  });
+
+  it('brings copies that an older version stored in a parent and a child up to date', async () => {
+    const { dir, store, github } = setup(() => ({
+      pr0: {
+        pullRequest: pullRequest([
+          {
+            id: 'T1',
+            comments: [
+              { id: 'C1', body: 'Why?' },
+              { id: 'C2', body: 'New' },
+            ],
+          },
+        ]),
+      },
+    }));
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    for (const id of ['s', 'c']) {
+      store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
+      store.createThread({
+        sessionId: id,
+        root: dir,
+        path: 'a.go',
+        fromLine: 3,
+        toLine: 3,
+        github: { prUrl: PR_URL, threadId: 'T1', outdated: false },
+      });
+    }
+    await github.poll(true);
+    expect(await threadBodies(store, 's')).toEqual([['Why?', 'New']]);
+  });
+
+  it('fetches the base branch once per folder', async () => {
+    const { dir, store, github, fetches } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    expect(fetches).toEqual([[dir, 'main']]);
+  });
+
+  it('tells the views above a tracking session of its threads', async () => {
+    const { dir, store, github, notifier } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
+    store.addArtifact('g', { kind: 'pr', title: 'B', url: PR_URL });
+    const seen: string[] = [];
+    notifier.on('changed', (event) => {
+      if (event.topic === 'changes' && store.threadsOf('g').length > 0)
+        seen.push(event.sessionId ?? '');
+    });
+    await github.poll(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(seen).toEqual(expect.arrayContaining(['s', 'c', 'g']));
   });
 
   it('tells the Changes view of new threads after it stores them', async () => {
@@ -508,6 +553,44 @@ describe('GithubService.postReply', () => {
     expect(mutations).toBe(2);
     expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
     expect(messagesOf(store)).toEqual(['Why?', 'Because.', 'Because.']);
+  });
+
+  it('does not take the comment of an earlier identical reply after a failed post', async () => {
+    const comments: Array<Comment & { createdAt: string; author: { login: string } }> = [];
+    let failNext = false;
+    let mutations = 0;
+    const { store, github } = setup((query, variables) => {
+      if (query.startsWith('mutation')) {
+        mutations++;
+        if (failNext) {
+          failNext = false;
+          throw new Error('network down');
+        }
+        const id = `C${comments.length + 2}`;
+        comments.push({
+          id,
+          body: variables.body!,
+          createdAt: new Date().toISOString(),
+          author: { login: 'me' },
+        });
+        return { addPullRequestReviewThreadReply: { comment: { id } } };
+      }
+      if (query.includes('comments(last: 100)'))
+        return { viewer: { login: 'me' }, node: { comments: { nodes: comments } } };
+      return oneThread();
+    });
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const threadId = store.threadsOf('s')[0]!.id;
+    const first = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    await github.postReply(first);
+    const second = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Done' });
+    failNext = true;
+    await expect(github.postReply(second)).rejects.toThrow(/network down/);
+    await github.postReply(second);
+    expect(mutations).toBe(3);
+    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(second)).toMatchObject({ postedToGithub: true });
   });
 
   it("gives GitHub's message when it refuses the reply", async () => {
