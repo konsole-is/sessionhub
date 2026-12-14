@@ -11,6 +11,7 @@ import { ago, clock } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
+import { Markdown } from './Markdown.tsx';
 import styles from './Overview.module.css';
 
 interface OverviewProps {
@@ -186,10 +187,10 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
             Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
           </h2>
           {status ? (
-            <p className={styles.summary}>{status.summary}</p>
+            <Markdown className={styles.summary} text={status.summary} />
           ) : lastMessage ? (
             <>
-              <p className={styles.summary}>{lastMessage}</p>
+              <Markdown className={styles.summary} text={lastMessage} />
               <p className={styles.muted}>
                 The last message of the session. It has not reported a summary yet.
               </p>

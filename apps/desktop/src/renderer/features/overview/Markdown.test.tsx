@@ -1,0 +1,53 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { installBridge } from '../../test/bridge.ts';
+import { Markdown } from './Markdown.tsx';
+
+describe('Markdown', () => {
+  it('shows headings, lists and tables', () => {
+    render(
+      <Markdown
+        text={[
+          '## Done',
+          '',
+          '- Terminals keep a margin',
+          '- Diffs have narrow numbers',
+          '',
+          '1. Merge',
+          '2. Restart',
+          '',
+          '| Step | State |',
+          '| --- | --- |',
+          '| Frames | next |',
+        ].join('\n')}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Done' })).toBeInTheDocument();
+    expect(screen.getAllByRole('list')).toHaveLength(2);
+    expect(screen.getByText('Terminals keep a margin').tagName).toBe('LI');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Frames' })).toBeInTheDocument();
+  });
+
+  it('opens a link in the browser', async () => {
+    installBridge({});
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    render(<Markdown text="See [the pull request](https://github.com/test/widgets-api/pull/7)." />);
+    await userEvent.setup().click(screen.getByRole('link', { name: 'the pull request' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/test/widgets-api/pull/7');
+  });
+
+  it('loads no image and runs no HTML from the text', () => {
+    const { container } = render(
+      <Markdown
+        text={
+          '![tracker](https://example.com/pixel.png)\n\n<img src="https://example.com/x.png"><b>bold</b>'
+        }
+      />,
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+    expect(container).toHaveTextContent('tracker');
+  });
+});
