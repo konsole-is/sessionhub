@@ -113,4 +113,13 @@ describe('appShortcut and text input', () => {
     expect(isTextField(textarea)).toBe(false);
     expect(isTextField(document.createElement('button'))).toBe(false);
   });
+
+  it('counts only the inputs that take text as text fields', () => {
+    const input = (type: string) => Object.assign(document.createElement('input'), { type });
+    expect(isTextField(input('text'))).toBe(true);
+    expect(isTextField(input('search'))).toBe(true);
+    expect(isTextField(input('checkbox'))).toBe(false);
+    expect(isTextField(input('radio'))).toBe(false);
+    expect(isTextField(input('button'))).toBe(false);
+  });
 });

@@ -50,15 +50,14 @@ export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppA
   return null;
 }
 
+const textInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+
 /** Whether a key event target is a field that the owner types text into, other than a terminal. */
 export function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.classList.contains('xterm-helper-textarea')) return false;
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target.isContentEditable === true
-  );
+  if (target instanceof HTMLInputElement) return textInputTypes.has(target.type);
+  return target instanceof HTMLTextAreaElement || target.isContentEditable === true;
 }
 
 /** The next session in the list, wrapping at the ends. */
