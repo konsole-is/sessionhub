@@ -107,25 +107,33 @@ const STALE_BREAKER_MS = 5_000;
 
 /**
  * Creates the start lock and returns its path, or null when another starter holds it.
- * A lock whose process is gone, or that is older than STALE_LOCK_MS, is removed, but only
- * by the starter that holds the breaker file. Without it, a starter that judged an old
- * lock stale could remove the fresh lock of another starter.
+ *
+ * A lock whose process is gone, or that is older than STALE_LOCK_MS, is stale. Only the
+ * starter that holds the breaker file removes a stale lock, and only when the file is
+ * still the one that it judged stale: the same inode, and still stale. When the lock is
+ * gone, the starter tries to create it instead. A starter that stalls for longer than
+ * STALE_BREAKER_MS while it holds the breaker can lose it to another starter, and then
+ * two starters can hold the lock and start two daemons.
  */
 export function takeStartLock(paths: Paths): string | null {
   const file = join(dirname(paths.log), 'daemon-start.lock');
   mkdirSync(dirname(file), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (createExclusive(file)) return file;
-    if (!isStale(file, STALE_LOCK_MS, true)) return null;
+    const stale = staleInode(file, STALE_LOCK_MS, true);
+    if (stale === 'gone') continue;
+    if (stale === null) return null;
     const breaker = `${file}.break`;
     if (!createExclusive(breaker)) {
-      if (isStale(breaker, STALE_BREAKER_MS, false)) rmSync(breaker, { force: true });
+      const staleBreaker = staleInode(breaker, STALE_BREAKER_MS, false);
+      if (typeof staleBreaker === 'number') removeIfInode(breaker, staleBreaker);
       return null;
     }
+    const ours = inodeOf(breaker);
     try {
-      if (isStale(file, STALE_LOCK_MS, true)) rmSync(file, { force: true });
+      if (staleInode(file, STALE_LOCK_MS, true) === stale) removeIfInode(file, stale);
     } finally {
-      rmSync(breaker, { force: true });
+      if (ours !== null) removeIfInode(breaker, ours);
     }
   }
   return null;
@@ -158,18 +166,40 @@ function createExclusive(file: string): boolean {
 }
 
 /**
- * Whether `file` is older than `maxAgeMs` or gone, or, with `checkPid`, names a process
- * that is gone.
+ * The inode of `file` when it is older than `maxAgeMs`, or, with `checkPid`, names a
+ * process that is gone. Null when it is not stale, and 'gone' when it does not exist.
  */
-function isStale(file: string, maxAgeMs: number, checkPid: boolean): boolean {
+function staleInode(file: string, maxAgeMs: number, checkPid: boolean): number | null | 'gone' {
+  let stats;
   try {
-    if (Date.now() - statSync(file).mtimeMs > maxAgeMs) return true;
-    if (checkPid) process.kill(Number(readFileSync(file, 'utf8')), 0);
-    return false;
-  } catch (error) {
-    // EPERM: the process lives, under another user.
-    return (error as NodeJS.ErrnoException).code !== 'EPERM';
+    stats = statSync(file);
+  } catch {
+    return 'gone';
   }
+  if (Date.now() - stats.mtimeMs > maxAgeMs) return stats.ino;
+  if (!checkPid) return null;
+  try {
+    process.kill(Number(readFileSync(file, 'utf8')), 0);
+    return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // EPERM: the process lives, under another user. ENOENT: the file went away.
+    if (code === 'EPERM') return null;
+    return code === 'ENOENT' ? 'gone' : stats.ino;
+  }
+}
+
+function inodeOf(file: string): number | null {
+  try {
+    return statSync(file).ino;
+  } catch {
+    return null;
+  }
+}
+
+/** Removes `file` if it is still the file with inode `ino`. */
+function removeIfInode(file: string, ino: number): void {
+  if (inodeOf(file) === ino) rmSync(file, { force: true });
 }
 
 /**
