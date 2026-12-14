@@ -10,13 +10,13 @@ import type { Artifact, Overview, Session } from '@sessionhub/protocol';
 
 const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {
   const bridge = installBridge({
-    ...handlers,
     'sessions.list': () => sessions,
     'terminals.list': () => [],
     'launcher.search': () => [],
     'terminals.openShell': () => {
       throw new Error('No shell is configured');
     },
+    ...handlers,
   });
   renderWithQueries(<App />);
   return bridge;
@@ -34,9 +34,17 @@ describe('App shortcuts', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     openShell();
     expect(shellCalls(request)).toHaveLength(1);
-    expect(
-      await screen.findByText(/The shell did not open: No shell is configured/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Shell: No shell is configured/)).toBeInTheDocument();
+  });
+
+  it('opens one shell when the shortcut comes while the Shell button runs', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      'terminals.openShell': () => new Promise(() => {}),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await userEvent.setup().click(screen.getByRole('button', { name: /Shell/ }));
+    openShell();
+    expect(shellCalls(request)).toHaveLength(1);
   });
 
   it('opens no shell in an ended session', async () => {
@@ -59,9 +67,9 @@ describe('App shortcuts', () => {
     setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
     await screen.findByRole('heading', { name: 'Add retries' });
     openShell();
-    await screen.findByText(/The shell did not open/);
+    await screen.findByText(/Shell: No shell is configured/);
     await userEvent.setup().click(screen.getByRole('button', { name: /Fix login/ }));
-    expect(screen.queryByText(/The shell did not open/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Shell: No shell is configured/)).not.toBeInTheDocument();
   });
 });
 

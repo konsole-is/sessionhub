@@ -12,17 +12,6 @@
   font-size: var(--text-sm);
 }
 
-.actionError {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--space-2) 0 var(--space-4);
-  border-bottom: 1px solid var(--border);
-  background: var(--danger-tint);
-  color: var(--danger);
-  font-size: var(--text-sm);
-}
-
 .body {
   display: flex;
   flex: 1;

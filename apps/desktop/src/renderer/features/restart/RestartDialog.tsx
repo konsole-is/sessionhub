@@ -26,7 +26,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
   const reopen = useAction();
   if (!status) return null;
   return (
-    <Dialog label="Restart" onClose={onClose} width={520}>
+    <Dialog label="Restart" onClose={onClose} busy={reopen.busy} width={520}>
       <div className={styles.body}>
         {status.needsReopen.length > 0 ? (
           <>

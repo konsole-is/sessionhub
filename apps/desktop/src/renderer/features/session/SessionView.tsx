@@ -4,7 +4,7 @@ import { ChangesView } from '../changes/ChangesView.tsx';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { TerminalView } from '../terminal/TerminalView.tsx';
-import { SessionHeader } from './SessionHeader.tsx';
+import { SessionHeader, type ShellControl } from './SessionHeader.tsx';
 import { shortcutLabels } from '../../platform.ts';
 import styles from './Session.module.css';
 
@@ -26,6 +26,7 @@ interface SessionViewProps {
   onShowSession: (sessionId: string) => void;
   onOpenThreads: (prUrl: string) => void;
   connectionEpoch: number;
+  shell: ShellControl;
 }
 
 /** One session: its header, and its terminal, overview and changes as tabs. */
@@ -39,6 +40,7 @@ export function SessionView({
   onShowSession,
   onOpenThreads,
   connectionEpoch,
+  shell,
 }: SessionViewProps) {
   const prefix = useId();
   const tabId = (id: Tab) => `${prefix}-tab-${id}`;
@@ -76,7 +78,7 @@ export function SessionView({
 
   return (
     <main className={styles.view}>
-      <SessionHeader session={session} childCount={childCount} />
+      <SessionHeader session={session} childCount={childCount} shell={shell} />
       <div className={styles.tabs} aria-label="Session views" role="tablist">
         {tabs.map((item) => (
           <button

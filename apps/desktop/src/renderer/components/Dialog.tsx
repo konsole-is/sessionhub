@@ -9,6 +9,8 @@ interface DialogProps {
   width?: number;
   /** Puts the dialog near the top, for a launcher. */
   top?: boolean;
+  /** True while the dialog's request runs: Escape, the Close button and a click outside then do nothing, so its result stays visible. */
+  busy?: boolean;
   children: ReactNode;
 }
 
@@ -19,11 +21,21 @@ const focusable =
  * A modal dialog with a Close button. The Close button and a click outside call onClose.
  * Tab and Shift+Tab stay inside it while it is open.
  */
-export function Dialog({ label, onClose, width = 560, top = false, children }: DialogProps) {
+export function Dialog({
+  label,
+  onClose,
+  width = 560,
+  top = false,
+  busy = false,
+  children,
+}: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
+  const tryClose = () => {
+    if (!busy) onClose();
+  };
+  const close = useRef(tryClose);
   useEffect(() => {
-    close.current = onClose;
+    close.current = tryClose;
   });
 
   useEffect(() => {
@@ -69,7 +81,7 @@ export function Dialog({ label, onClose, width = 560, top = false, children }: D
   }, []);
 
   return (
-    <div className={`${styles.backdrop} ${top ? styles.top : ''}`} onMouseDown={onClose}>
+    <div className={`${styles.backdrop} ${top ? styles.top : ''}`} onMouseDown={tryClose}>
       <div
         ref={ref}
         role="dialog"
@@ -81,7 +93,13 @@ export function Dialog({ label, onClose, width = 560, top = false, children }: D
         onMouseDown={(event) => event.stopPropagation()}
       >
         {children}
-        <IconButton label="Close" data-dialog-close className={styles.close} onClick={onClose}>
+        <IconButton
+          label="Close"
+          data-dialog-close
+          aria-disabled={busy}
+          className={styles.close}
+          onClick={tryClose}
+        >
           <Icon name="close" size={14} />
         </IconButton>
       </div>

@@ -89,4 +89,17 @@ describe('Dialog', () => {
     unmount();
     expect(opener).toHaveFocus();
   });
+
+  it('ignores Escape, the Close button and a click outside while busy', async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog label="Archive" onClose={onClose} busy>
+        <p>text</p>
+      </Dialog>,
+    );
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

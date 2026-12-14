@@ -4,10 +4,8 @@ import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
 import { useAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
-import { IconButton } from './components/Button.tsx';
-import { Icon } from './components/Icon.tsx';
 import { Kbd } from './components/Kbd.tsx';
-import { isLive } from './components/StateDot.tsx';
+import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -38,6 +36,14 @@ export function App() {
   const runShell = shell.run;
   // The session of the last shell request, so its error does not follow the owner to another session.
   const [shellSession, setShellSession] = useState<string | null>(null);
+  const openShell = useCallback(
+    (sessionId: string) => {
+      setShellSession(sessionId);
+      setTab('terminal');
+      void runShell(() => request('terminals.openShell', { sessionId }));
+    },
+    [runShell],
+  );
 
   const selected =
     sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
@@ -76,10 +82,7 @@ export function App() {
       if (action.kind === 'launcher') setLauncherOpen(true);
       else if (action.kind === 'tab') setTab(action.tab);
       else if (action.kind === 'shell' && selected && !selected.outside && isLive(selected)) {
-        const sessionId = selected.id;
-        setShellSession(sessionId);
-        setTab('terminal');
-        void runShell(() => request('terminals.openShell', { sessionId }));
+        openShell(selected.id);
       } else if (action.kind === 'session') {
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, action.step);
         if (next) select(next);
@@ -88,7 +91,7 @@ export function App() {
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected, runShell]);
+  }, [grouped, selected, openShell]);
 
   return (
     <div className={styles.app}>
@@ -97,14 +100,6 @@ export function App() {
           {connection.state === 'connecting'
             ? 'Starting the sessionhub daemon'
             : 'The daemon stopped. Reconnecting'}
-        </div>
-      )}
-      {shell.error && shellSession === selected?.id && (
-        <div className={styles.actionError} role="alert">
-          The shell did not open: {shell.error}
-          <IconButton label="Dismiss" onClick={shell.dismiss}>
-            <Icon name="close" size={12} />
-          </IconButton>
         </div>
       )}
       <div className={styles.body}>
@@ -130,6 +125,11 @@ export function App() {
               setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
             }}
             connectionEpoch={connection.epoch}
+            shell={{
+              busy: shell.busy,
+              error: shellSession === selected.id ? shell.error : null,
+              open: () => openShell(selected.id),
+            }}
           />
         ) : (
           <div className={styles.empty}>

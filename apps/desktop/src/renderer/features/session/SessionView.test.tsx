@@ -15,6 +15,7 @@ const view = (tab: Tab, onTab = vi.fn()) => (
     onTab={onTab}
     focus={null}
     onFocusHandled={vi.fn()}
+    shell={{ busy: false, error: null, open: vi.fn() }}
     onShowSession={vi.fn()}
     onOpenThreads={vi.fn()}
     connectionEpoch={1}
