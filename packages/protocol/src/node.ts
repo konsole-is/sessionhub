@@ -3,11 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 
-/**
- * Folders and files of sessionhub, following the XDG base directory rules.
- * `SESSIONHUB_RUNTIME_DIR`, `SESSIONHUB_STATE_DIR` and `SESSIONHUB_CONFIG_DIR` name the
- * folders themselves: no `sessionhub` folder is added below them.
- */
+/** Folders and files of sessionhub, following the XDG base directory rules. */
 export interface Paths {
   runtimeDir: string;
   socket: string;
@@ -20,6 +16,10 @@ export interface Paths {
   savedCopies: string;
 }
 
+/**
+ * `SESSIONHUB_RUNTIME_DIR`, `SESSIONHUB_STATE_DIR` and `SESSIONHUB_CONFIG_DIR` name the
+ * folders themselves: no `sessionhub` folder is added below them.
+ */
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
   const home = env.HOME ?? homedir();
   const runtimeDir =

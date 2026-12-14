@@ -1,8 +1,8 @@
 name: Release
 
 # Pushing a tag such as v0.2.0 packages the app for Linux and macOS and publishes
-# a GitHub release with the packages and their SHA256SUMS. The tag must match
-# apps/desktop/package.json and packages/protocol/src/version.ts.
+# a GitHub release with the packages. The tag must match apps/desktop/package.json
+# and packages/protocol/src/version.ts.
 # A manual run packages and tests the app without a release.
 on:
   push:

@@ -58,7 +58,7 @@ export interface DaemonConnectionOptions {
 
 /**
  * One connection to the daemon for all windows. It reconnects, and starts the daemon
- * when it does not answer, at most once in each `restartIntervalMs`.
+ * when it does not answer.
  */
 export class DaemonConnection extends EventEmitter<{
   state: [ConnectionState];

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Smoke test of a packaged app: runs its bundled CLI with the Node.js inside Electron,
-# starts the daemon, opens a session whose agent runs in a real terminal, runs a hook,
-# and stops the daemon. Every path holds a space, and one run goes through a symlink.
+# starts the daemon, opens a session in a real terminal, and stops the daemon.
 # Usage: scripts/smoke-test-package.sh <path of the launcher in the package>
 set -eu
 launcher=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
+# The work folder name holds a space, so that each path below it does.
 work="$base/smoke test"
 export SESSIONHUB_RUNTIME_DIR="$work/run" SESSIONHUB_STATE_DIR="$work/state" SESSIONHUB_CONFIG_DIR="$work/config"
 mkdir -p "$work/config" "$work/repo" "$work/bin"

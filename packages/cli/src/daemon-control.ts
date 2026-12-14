@@ -70,8 +70,8 @@ export async function ensureDaemon(
 }
 
 /**
- * Connects to a daemon that is starting, and waits until it listens. Rejects after
- * `timeoutMs`, or as soon as the process in `start` fails.
+ * Connects to a daemon that is starting, and waits until it listens. Rejects when it
+ * cannot connect within `timeoutMs`, or when the process in `start` has failed.
  */
 export async function waitForDaemon(
   paths: Paths = resolvePaths(),
