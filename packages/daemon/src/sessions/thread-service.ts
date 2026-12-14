@@ -48,9 +48,9 @@ export class ThreadService {
 
   /**
    * Adds the owner's message and types it into the session. On a GitHub thread the
-   * first message also carries the reviewer's comment, so the agent sees it. A GitHub
-   * thread has a copy in each session that tracks the pull request, so the reply goes to
-   * the copy that `replyCopy` picks now among the sessions in the viewer's Changes view.
+   * first message also carries the reviewer's comment, so the agent sees it. On a
+   * GitHub thread the reply goes to a copy of the thread in the session with the id
+   * viewerId or in one of its descendant sessions, and the result is that copy.
    */
   reply(threadId: number, body: string, viewerId: string): Thread {
     return this.store.transaction(() =>
