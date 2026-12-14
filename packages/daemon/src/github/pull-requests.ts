@@ -21,8 +21,26 @@ export function parsePullRequestUrl(url: string): PullRequestRef | null {
   return { owner: match[1]!, repo: match[2]!, number };
 }
 
-/** Runs a GraphQL request and resolves with its `data`. */
+/**
+ * Runs a GraphQL request and resolves with its `data`. Rejects with a `GraphqlError` when
+ * GitHub answers with errors.
+ */
 export type GraphqlRunner = (query: string, variables?: Record<string, string>) => Promise<unknown>;
+
+/** GitHub's error messages, and the `data` that came with them, which can be partial. */
+export class GraphqlError extends Error {
+  readonly data: unknown;
+
+  constructor(message: string, data: unknown) {
+    super(message);
+    this.data = data;
+  }
+}
+
+/** The same key for every link to one pull request, such as `.../pull/5` and `.../pull/5/files`. */
+export function pullRequestKey(ref: PullRequestRef): string {
+  return `${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
+}
 
 export interface ReviewComment {
   id: string;

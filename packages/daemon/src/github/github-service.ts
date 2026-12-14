@@ -8,7 +8,9 @@ import {
   buildQuery,
   describeChanges,
   fetchRemainingPages,
+  GraphqlError,
   parsePullRequestUrl,
+  pullRequestKey,
   toSnapshot,
   type GraphqlRunner,
   type PullRequestRef,
@@ -40,9 +42,15 @@ export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
   } catch (error) {
     throw failure ?? error;
   }
+  if (parsed.errors?.length) {
+    throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
+  }
   if (parsed.data) return parsed.data;
-  throw new Error(parsed.errors?.map((error) => error.message).join('; ') || 'gh returned no data');
+  throw failure ?? new Error('gh returned no data');
 };
+
+/** GitHub may date a comment by a clock that is ahead of or behind this machine's. */
+const CLOCK_SKEW = 60_000;
 
 const MINUTE = 60_000;
 
@@ -73,8 +81,11 @@ export class GithubService {
   private readonly missingAt = new Map<number, number>();
   /** Messages whose post to GitHub has not returned yet. */
   private readonly posting = new Set<number>();
-  /** Messages whose post failed, which GitHub may still have taken, as after a timeout. */
-  private readonly uncertain = new Set<number>();
+  /**
+   * Messages whose post failed, which GitHub may still have taken, as after a timeout, with
+   * the time the first post started.
+   */
+  private readonly uncertain = new Map<number, number>();
 
   constructor(options: GithubServiceOptions) {
     this.store = options.store;
@@ -121,21 +132,30 @@ export class GithubService {
             : this.config().github.idleIntervalMinutes;
         return now - entry.pr.fetchedAt >= minutes * MINUTE;
       });
-      const byUrl = Map.groupBy(due, (entry) => entry.url);
-      const urls = [...byUrl.keys()];
-      for (let start = 0; start < urls.length; start += BATCH) {
-        const batch = urls.slice(start, start + BATCH);
-        const refs = batch.map((url) => parsePullRequestUrl(url)!);
+      const keyOf = (entry: Tracked) => {
+        const ref = parsePullRequestUrl(entry.url);
+        return ref ? pullRequestKey(ref) : null;
+      };
+      const byKey = Map.groupBy(due, (entry) => keyOf(entry)!);
+      const keys = [...byKey.keys()];
+      for (let start = 0; start < keys.length; start += BATCH) {
+        const batch = keys.slice(start, start + BATCH);
+        const refs = batch.map((key) => parsePullRequestUrl(byKey.get(key)![0]!.url)!);
         let data: QueryResult;
         try {
           data = (await this.graphql(buildQuery(refs))) as QueryResult;
         } catch (error) {
-          process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
-          continue;
+          if (error instanceof GraphqlError && error.data) {
+            data = error.data as QueryResult;
+          } else {
+            process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
+            continue;
+          }
         }
-        for (const [index, url] of batch.entries()) {
+        for (const [index, key] of batch.entries()) {
           const node = data[`pr${index}`]?.pullRequest ?? null;
-          const entries = byUrl.get(url)!;
+          const entries = byKey.get(key)!;
+          const url = entries[0]!.url;
           if (!node) {
             for (const entry of entries) this.missingAt.set(entry.id, now);
             continue;
@@ -147,12 +167,13 @@ export class GithubService {
               this.missingAt.delete(entry.id);
               await this.apply(entry, refs[index]!, snapshot);
             }
-            await this.syncThreads(
-              tracked.filter((entry) => entry.url === url).map((entry) => entry.sessionId),
+            const holders = await this.syncThreads(
+              tracked.filter((entry) => keyOf(entry) === key).map((entry) => entry.sessionId),
               refs[index]!,
               url,
               snapshot,
             );
+            for (const id of holders) this.notifier.changed('changes', id);
           } catch (error) {
             process.stderr.write(`github update of ${url} failed: ${(error as Error).message}\n`);
           }
@@ -163,6 +184,17 @@ export class GithubService {
     } finally {
       this.running = false;
     }
+  }
+
+  /** The topmost ancestor of a session, or the session itself when it has no parent. */
+  private familyOf(sessionId: string): string {
+    let top = sessionId;
+    for (let depth = 0; depth < 50; depth++) {
+      const parentId = this.store.getSession(top)?.parentId ?? null;
+      if (parentId === null) break;
+      top = parentId;
+    }
+    return top;
   }
 
   /** True when `ancestorId` is the parent of `sessionId`, or a parent of a parent. */
@@ -214,63 +246,100 @@ export class GithubService {
   }
 
   /**
-   * Mirrors the review threads of a pull request into one session each. A thread stays in
-   * the session that already has it. A new thread goes to a session that tracks the pull
-   * request and has no descendant that tracks it too, because a session's view also shows
-   * the threads of its descendants.
+   * Mirrors the review threads of a pull request into one session of each family (a
+   * session with its descendants) that tracks it, and returns the sessions that hold them.
+   * A thread stays in the session that already has it. A new thread goes to a session with
+   * a folder of the repository, first one that has no descendant that tracks the pull
+   * request too, because a session's view also shows the threads of its descendants.
    */
   private async syncThreads(
     sessionIds: string[],
     ref: PullRequestRef,
     prUrl: string,
     snapshot: PullRequestSnapshot,
-  ): Promise<void> {
-    const owner =
-      sessionIds.find((id) => !sessionIds.some((other) => this.isAncestor(id, other))) ??
-      sessionIds[0];
-    if (!owner) return;
-    const root = await this.rootFor(owner, `${ref.owner}/${ref.repo}`.toLowerCase());
-    for (const thread of snapshot.threads) {
-      const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
-      const toLine = thread.line;
-      const fromLine = thread.startLine ?? thread.line;
-      let threadId: number | null = null;
-      for (const id of sessionIds) {
-        threadId = this.store.findGithubThread(id, thread.id);
-        if (threadId !== null) break;
+  ): Promise<Set<string>> {
+    const holders = new Set<string>();
+    const slug = `${ref.owner}/${ref.repo}`.toLowerCase();
+    const families = Map.groupBy(new Set(sessionIds), (id) => this.familyOf(id));
+    for (const members of families.values()) {
+      const ranked = members
+        .map((id) => {
+          const session = this.store.getSession(id);
+          return {
+            id,
+            hasDescendant: members.some((other) => this.isAncestor(id, other)) ? 1 : 0,
+            ended: session?.state === 'ended' ? 1 : 0,
+            createdAt: session?.createdAt ?? 0,
+          };
+        })
+        .sort(
+          (a, b) =>
+            a.hasDescendant - b.hasDescendant || a.ended - b.ended || b.createdAt - a.createdAt,
+        );
+      let owner: { id: string; root: string } | null = null;
+      for (const { id } of ranked) {
+        const root = await this.rootFor(id, slug);
+        if (root) {
+          owner = { id, root };
+          break;
+        }
       }
-      if (threadId === null) {
-        if (!root) continue;
-        threadId = this.store.createThread({
-          sessionId: owner,
-          root,
-          path: thread.path,
-          fromLine,
-          toLine,
-          github,
-          resolved: thread.resolved,
-        });
-      } else {
-        this.store.updateThread(threadId, { resolved: thread.resolved, github, fromLine, toLine });
-      }
-      for (const comment of thread.comments) {
-        this.store.addMessage({
-          threadId,
-          author: 'github',
-          authorName: comment.author,
-          body: comment.body,
-          at: comment.createdAt,
-          posted: true,
-          githubId: comment.id,
-        });
+      for (const thread of snapshot.threads) {
+        const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
+        const toLine = thread.line;
+        const fromLine = thread.startLine ?? thread.line;
+        let found: { id: number; sessionId: string } | null = null;
+        for (const sessionId of members) {
+          const id = this.store.findGithubThread(sessionId, thread.id);
+          if (id !== null) {
+            found = { id, sessionId };
+            break;
+          }
+        }
+        if (found === null) {
+          if (!owner) continue;
+          found = {
+            sessionId: owner.id,
+            id: this.store.createThread({
+              sessionId: owner.id,
+              root: owner.root,
+              path: thread.path,
+              fromLine,
+              toLine,
+              github,
+              resolved: thread.resolved,
+            }),
+          };
+        } else {
+          this.store.updateThread(found.id, {
+            resolved: thread.resolved,
+            github,
+            fromLine,
+            toLine,
+          });
+        }
+        holders.add(found.sessionId);
+        for (const comment of thread.comments) {
+          this.store.addMessage({
+            threadId: found.id,
+            author: 'github',
+            authorName: comment.author,
+            body: comment.body,
+            at: comment.createdAt,
+            posted: true,
+            githubId: comment.id,
+          });
+        }
       }
     }
+    return holders;
   }
 
   /**
    * Posts a sessionhub message as a reply in its GitHub review thread, once. Throws while
    * an earlier post of the same message has not returned. After a failed post, a retry
-   * does not post again when one of the thread's last 100 comments has the same text.
+   * does not post again when one of the thread's last 100 comments has the same text and
+   * comes from the gh user after the first post started.
    */
   async postReply(messageId: number): Promise<void> {
     const message = this.store.getMessage(messageId);
@@ -281,10 +350,12 @@ export class GithubService {
     if (this.posting.has(messageId))
       throw new RpcError('this message is being posted to GitHub already', 'invalid');
     this.posting.add(messageId);
+    const firstStart = this.uncertain.get(messageId);
     try {
-      const earlier = this.uncertain.has(messageId)
-        ? await this.findReply(thread.github.threadId, message.body)
-        : null;
+      const earlier =
+        firstStart === undefined
+          ? null
+          : await this.findReply(thread.github.threadId, message.body, firstStart);
       if (earlier) {
         this.store.markPosted(messageId, earlier);
       } else {
@@ -296,7 +367,7 @@ export class GithubService {
       }
       this.uncertain.delete(messageId);
     } catch (error) {
-      this.uncertain.add(messageId);
+      this.uncertain.set(messageId, firstStart ?? Date.now());
       throw error;
     } finally {
       this.posting.delete(messageId);
@@ -304,13 +375,34 @@ export class GithubService {
     this.notifier.changed('changes', thread.sessionId);
   }
 
-  /** The id of the newest comment in a GitHub review thread with exactly this text. */
-  private async findReply(threadId: string, body: string): Promise<string | null> {
+  /**
+   * The id of the newest comment in a GitHub review thread with exactly this text, by the
+   * gh user, made at `since` or later.
+   */
+  private async findReply(threadId: string, body: string, since: number): Promise<string | null> {
     const data = (await this.graphql(
-      `query($thread: ID!) { node(id: $thread) { ... on PullRequestReviewThread { comments(last: 100) { nodes { id body } } } } }`,
+      `query($thread: ID!) { viewer { login } node(id: $thread) { ... on PullRequestReviewThread { comments(last: 100) { nodes { id body createdAt author { login } } } } } }`,
       { thread: threadId },
-    )) as { node: { comments: { nodes: Array<{ id: string; body: string }> } } | null };
-    return data.node?.comments.nodes.findLast((comment) => comment.body === body)?.id ?? null;
+    )) as {
+      viewer: { login: string };
+      node: {
+        comments: {
+          nodes: Array<{
+            id: string;
+            body: string;
+            createdAt: string;
+            author: { login: string } | null;
+          }>;
+        };
+      } | null;
+    };
+    const match = data.node?.comments.nodes.findLast(
+      (comment) =>
+        comment.body === body &&
+        comment.author?.login === data.viewer.login &&
+        Date.parse(comment.createdAt) >= since - CLOCK_SKEW,
+    );
+    return match?.id ?? null;
   }
 
   async setResolved(threadId: number, resolved: boolean): Promise<void> {
