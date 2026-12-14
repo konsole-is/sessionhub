@@ -14,6 +14,7 @@ export interface Session {
   transcriptPath: string | null;
   /** What the session waits for, such as a permission prompt. */
   attention: string | null;
+  attentionKind?: 'permission' | 'review' | null;
   /** True after a reboot, until the owner reopens the session. */
   needsReopen: boolean;
   hooksSeen: boolean;

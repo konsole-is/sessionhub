@@ -74,3 +74,36 @@ describe('navigationOrder', () => {
     expect(navigationOrder(grouped)).toEqual(['p', 'c', 'q']);
   });
 });
+
+describe('descendants', () => {
+  it('lists every live descendant under its top live ancestor, in tree order', () => {
+    const grouped = groupSessions([
+      session('top'),
+      session('b', { parentId: 'top', createdAt: 2 }),
+      session('a', { parentId: 'top', createdAt: 1 }),
+      session('a1', { parentId: 'a', createdAt: 3, state: 'needs_you' }),
+      session('a1x', { parentId: 'a1', createdAt: 4 }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['top']);
+    expect(grouped.active[0]!.children.map((child) => child.id)).toEqual(['a', 'a1', 'a1x', 'b']);
+    expect(navigationOrder(grouped)).toEqual(['top', 'a', 'a1', 'a1x', 'b']);
+  });
+
+  it('keeps a live grandchild under a live top when the child between them ended', () => {
+    const grouped = groupSessions([
+      session('top'),
+      session('child', { parentId: 'top', state: 'ended' }),
+      session('grandchild', { parentId: 'child' }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['top']);
+    expect(grouped.active[0]!.children.map((child) => child.id)).toEqual(['grandchild']);
+  });
+
+  it('stands a live session alone when no ancestor is live', () => {
+    const grouped = groupSessions([
+      session('top', { state: 'ended' }),
+      session('child', { parentId: 'top' }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
+  });
+});

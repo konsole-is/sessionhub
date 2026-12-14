@@ -52,4 +52,16 @@ describe('TerminalHost', () => {
     expect(events).toEqual(['data shell-1 new output', 'exit shell-1']);
     expect(host.isAlive('shell-1')).toBe(false);
   });
+
+  it('gives each output its start position, and the buffer its end position', () => {
+    const host = new TerminalHost();
+    const starts: number[] = [];
+    host.on('data', (_id, _data, start) => starts.push(start));
+    host.spawn({ id: 'shell-2', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const pty = ptys.at(-1)!;
+    pty.output('ab');
+    pty.output('cde');
+    expect(starts).toEqual([0, 2]);
+    expect(host.snapshot('shell-2')).toEqual({ buffer: 'abcde', end: 5 });
+  });
 });

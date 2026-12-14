@@ -94,7 +94,10 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-const sessionColumns: Record<keyof Omit<SessionRecord, 'id'>, string> = {
+// attentionKind has no column yet: the daemon core change adds it.
+type StoredSession = Omit<SessionRecord, 'id' | 'attentionKind'>;
+
+const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',
   cwd: 'cwd',
   agent: 'agent',
@@ -183,7 +186,7 @@ export class Store {
       .run(...values);
   }
 
-  updateSession(id: string, patch: Partial<Omit<SessionRecord, 'id'>>): void {
+  updateSession(id: string, patch: Partial<StoredSession>): void {
     const entries = Object.entries({ ...patch, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
       [keyof typeof sessionColumns, unknown]
     >;

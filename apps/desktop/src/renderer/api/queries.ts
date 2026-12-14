@@ -9,7 +9,6 @@ export const keys = {
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
   allFiles: ['file'] as const,
-  filesOf: (sessionId: string) => ['file', sessionId] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
   config: ['config'] as const,

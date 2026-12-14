@@ -33,7 +33,11 @@ function reportedAt(at: number, now: number): string {
 function Attention({ session }: { session: Session }) {
   const action = useAction();
   if (session.state !== 'needs_you' || !session.attention) return null;
-  const isPermission = /^Wants to /.test(session.attention);
+  // An older daemon sends no attentionKind, and its permission prompts start with "Wants to ".
+  const isPermission =
+    session.attentionKind === undefined
+      ? /^Wants to /.test(session.attention)
+      : session.attentionKind === 'permission';
   const answer = (allow: boolean) =>
     void action.run(async () => {
       if (!(await request('sessions.answer', { sessionId: session.id, allow })))

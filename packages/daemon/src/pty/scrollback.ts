@@ -5,6 +5,8 @@
 export class Scrollback {
   private chunks: string[] = [];
   private size = 0;
+  /** The length of all the output so far, also the part that the limit dropped. */
+  end = 0;
   private readonly limit: number;
 
   constructor(limit = 2_000_000) {
@@ -12,6 +14,7 @@ export class Scrollback {
   }
 
   append(data: string): void {
+    this.end += data.length;
     this.chunks.push(data);
     this.size += data.length;
     if (this.size <= this.limit) return;
