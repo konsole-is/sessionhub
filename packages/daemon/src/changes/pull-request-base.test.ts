@@ -166,6 +166,7 @@ describe('GithubService', () => {
       },
     });
     await github.poll(true);
+    await github.baseFetches();
     expect(fetched).toEqual([[dir, 'main', 'acme/widgets']]);
     expect(store.trackedPullRequests()[0]!.pr).toMatchObject({
       state: 'merged',

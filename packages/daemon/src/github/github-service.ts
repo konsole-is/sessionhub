@@ -87,6 +87,12 @@ export class GithubService {
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  /** The base fetches that wait for a free slot. */
+  private readonly fetchQueue: Array<[string, BaseFetch]> = [];
+  /** The keys of the base fetches that wait or run, so that a poll adds no second one. */
+  private readonly fetchKeys = new Set<string>();
+  /** The base fetches that run now. */
+  private readonly fetching = new Set<Promise<void>>();
   /** When GitHub last returned no pull request for an artifact, by artifact id. */
   private readonly missingAt = new Map<number, number>();
   /** Messages whose post to GitHub has not returned yet. */
@@ -119,6 +125,7 @@ export class GithubService {
   async poll(force: boolean, sessionId?: string): Promise<void> {
     if (!this.config().github.enabled || this.running) return;
     this.running = true;
+    const fetches = new Map<string, BaseFetch>();
     try {
       const now = Date.now();
       const tracked = this.store.trackedPullRequests();
@@ -153,7 +160,6 @@ export class GithubService {
       };
       const byKey = Map.groupBy(due, (entry) => keyOf(entry)!);
       const keys = [...byKey.keys()];
-      const fetches = new Map<string, BaseFetch>();
       for (let start = 0; start < keys.length; start += BATCH) {
         const batch = keys.slice(start, start + BATCH);
         const refs = batch.map((key) => parsePullRequestUrl(byKey.get(key)![0]!.url)!);
@@ -195,14 +201,19 @@ export class GithubService {
           }
         }
       }
-      // The Changes view diffs against the base branch, so keep it current: a merge of
-      // an earlier pull request then shows up without a manual fetch.
-      await this.fetchBases(fetches);
     } catch (error) {
       process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
     } finally {
       this.running = false;
     }
+    // The Changes view diffs against the base branch, so keep it current: a merge of an
+    // earlier pull request then shows up without a manual fetch.
+    this.fetchBases(fetches);
+  }
+
+  /** Resolves once no base fetch waits or runs. */
+  async baseFetches(): Promise<void> {
+    while (this.fetching.size > 0) await Promise.all(this.fetching);
   }
 
   private apply(tracked: Tracked, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
@@ -279,23 +290,37 @@ export class GithubService {
    * slow repository does not hold up the others. One folder that fetches is enough, since
    * all folders of a repository share its mirror.
    */
-  private async fetchBases(fetches: Map<string, BaseFetch>): Promise<void> {
-    const queue = [...fetches.values()];
-    const worker = async () => {
-      for (let fetch = queue.shift(); fetch; fetch = queue.shift()) {
-        // Only a folder that cannot fetch moves on to the next one: a timeout or a network
-        // error would fail the same way in each folder of the repository.
-        let result: FetchResult = 'skipped';
-        for (const root of fetch.roots) {
-          result = await this.fetchBase(root, fetch.branch, fetch.slug);
-          if (result !== 'skipped') break;
-        }
-        if (result !== 'fetched') continue;
-        for (const sessionId of fetch.sessionIds)
-          changesChanged(this.notifier, this.store, sessionId);
-      }
-    };
-    await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
+  private fetchBases(fetches: Map<string, BaseFetch>): void {
+    for (const [key, fetch] of fetches) {
+      if (this.fetchKeys.has(key)) continue;
+      this.fetchKeys.add(key);
+      this.fetchQueue.push([key, fetch]);
+    }
+    while (this.fetching.size < FETCH_CONCURRENCY && this.fetchQueue.length > 0) {
+      const [key, fetch] = this.fetchQueue.shift()!;
+      const job = this.runBaseFetch(fetch)
+        .catch((error: Error) => {
+          process.stderr.write(`fetch of ${fetch.slug} ${fetch.branch} failed: ${error.message}\n`);
+        })
+        .finally(() => {
+          this.fetching.delete(job);
+          this.fetchKeys.delete(key);
+          this.fetchBases(new Map());
+        });
+      this.fetching.add(job);
+    }
+  }
+
+  private async runBaseFetch(fetch: BaseFetch): Promise<void> {
+    // Only a folder that cannot fetch moves on to the next one: a timeout or a network
+    // error would fail the same way in each folder of the repository.
+    let result: FetchResult = 'skipped';
+    for (const root of fetch.roots) {
+      result = await this.fetchBase(root, fetch.branch, fetch.slug);
+      if (result !== 'skipped') break;
+    }
+    if (result !== 'fetched') return;
+    for (const sessionId of fetch.sessionIds) changesChanged(this.notifier, this.store, sessionId);
   }
 
   private syncThreads(

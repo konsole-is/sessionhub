@@ -420,7 +420,7 @@ const GITHUB_FETCH_URL =
 function mirrorFor(mirrors: string, slug: string): string | null {
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(slug);
   if (!match || [match[1], match[2]].some((part) => part === '.' || part === '..')) return null;
-  return join(mirrors, match[1]!, `${match[2]}.git`);
+  return join(mirrors, match[1]!.toLowerCase(), `${match[2]!.toLowerCase()}.git`);
 }
 
 /** An environment for git in the mirror `mirror`, with no path of another repository. */
@@ -504,8 +504,8 @@ export async function fetchBranch(
   }
 }
 
-/** Removes the files that a killed fetch leaves in the objects folder of `mirror`. */
-function removeTemporaryObjects(mirror: string): void {
+/** Removes the temporary files and the locks that a killed fetch or gc leaves in `mirror`. */
+function removeLeftovers(mirror: string): void {
   const objects = join(mirror, 'objects');
   const remove = (dir: string, prefix: string) => {
     let names: string[];
@@ -518,6 +518,22 @@ function removeTemporaryObjects(mirror: string): void {
       if (name.startsWith(prefix)) rmSync(join(dir, name), { recursive: true, force: true });
   };
   remove(join(objects, 'pack'), 'tmp_');
+  remove(join(objects, 'pack'), '.tmp-');
+  rmSync(join(mirror, 'packed-refs.lock'), { force: true });
+  const locks = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) locks(path);
+      else if (entry.name.endsWith('.lock')) rmSync(path, { force: true });
+    }
+  };
+  locks(join(mirror, 'refs'));
   let folders: string[] = [];
   try {
     folders = readdirSync(objects).filter((name) => /^[0-9a-f]{2}$/.test(name));
@@ -533,13 +549,15 @@ async function fetchIntoMirror(
   url: string,
   branch: string,
 ): Promise<FetchResult> {
+  // A fetch that waited behind one that timed out does not run either.
+  if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
   try {
     makePrivateDir(mirrors);
     mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
     // A second init only completes what a first one left undone.
     await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
     // Only this daemon writes here, and fetches into one mirror wait in turn.
-    removeTemporaryObjects(mirror);
+    removeLeftovers(mirror);
     const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
     const config = async (key: string, value: string) =>
       git(mirror, ['config', key, value], undefined, env);

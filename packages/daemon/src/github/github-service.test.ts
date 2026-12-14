@@ -424,6 +424,7 @@ describe('GithubService.poll', () => {
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
     store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
+    await github.baseFetches();
     expect(fetches).toEqual([[dir, 'main']]);
   });
 
@@ -461,6 +462,7 @@ describe('GithubService.poll', () => {
       changed(topic, sessionId);
     };
     await github.poll(true);
+    await github.baseFetches();
     expect(fetchedBefore.at(-1)).toBe(1);
   });
 
@@ -489,6 +491,7 @@ describe('GithubService.poll', () => {
         },
       });
       await github.poll(true);
+      await github.baseFetches();
       expect(tried).toEqual(Array(calls).fill('acme/widgets'));
     }
   });
@@ -530,10 +533,18 @@ describe('GithubService.poll', () => {
         return 'fetched';
       },
     });
-    const poll = github.poll(true);
+    await github.poll(true);
     await vi.waitFor(() => expect(started).toHaveLength(4));
+    // A second poll updates the pull requests at once, and starts no second fetch of a
+    // base branch whose fetch still runs.
+    const polled = Date.now();
+    await github.poll(true);
+    expect(Date.now() - polled).toBeLessThan(5000);
+    expect(store.trackedPullRequests()[0]!.pr!.fetchedAt).toBeGreaterThanOrEqual(polled);
+    await vi.waitFor(() => expect(started).toHaveLength(7));
     release();
-    await poll;
+    await github.baseFetches();
+    expect(started.filter((root) => root === started[0])).toHaveLength(1);
   });
 
   it('asks for a look at a review without changing the state of an ended or stopped session', async () => {

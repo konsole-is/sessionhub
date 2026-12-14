@@ -541,7 +541,14 @@ describe('fetchBranch and the mirror', () => {
     writeFileSync(join(objects, 'pack', 'tmp_pack_left'), 'x'.repeat(1000));
     mkdirSync(join(objects, 'ab'), { recursive: true });
     writeFileSync(join(objects, 'ab', 'tmp_obj_left'), 'x');
+    writeFileSync(join(objects, 'pack', '.tmp-1-pack-left.pack'), 'x');
+    const git = join(mirrors, 'acme', 'widgets.git');
+    writeFileSync(join(git, 'refs', 'remotes', 'origin', 'main.lock'), 'x');
+    writeFileSync(join(git, 'packed-refs.lock'), 'x');
     expect(await fetch()).toBe('fetched');
+    expect(existsSync(join(objects, 'pack', '.tmp-1-pack-left.pack'))).toBe(false);
+    expect(existsSync(join(git, 'refs', 'remotes', 'origin', 'main.lock'))).toBe(false);
+    expect(existsSync(join(git, 'packed-refs.lock'))).toBe(false);
     expect(existsSync(join(objects, 'pack', 'tmp_pack_left'))).toBe(false);
     expect(existsSync(join(objects, 'ab', 'tmp_obj_left'))).toBe(false);
   });
@@ -581,8 +588,10 @@ describe('fetchBranch and the mirror', () => {
           await vi.advanceTimersByTimeAsync(1000);
           expect(await fetch).toBe('failed');
         };
-        // A first fetch gets ten minutes.
+        // A first fetch gets ten minutes. A fetch of another branch waits behind it.
+        const queued = fetchBranch(agent.dir, 'dev', mirrors, 'acme/slow');
         await timedOut(10 * 60_000);
+        expect(await queued).toBe('failed');
         expect(await fetchBranch(agent.dir, 'main', mirrors, 'acme/slow')).toBe('failed');
         expect(runs()).toBe(1);
         vi.setSystemTime(Date.now() + 61_000);
@@ -603,6 +612,14 @@ describe('fetchBranch and the mirror', () => {
     agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/huge.git');
     expect(await fetch()).toBe('skipped');
     expect(existsSync(mirrors)).toBe(false);
+  });
+
+  it('reads the mirror that it fetched into, whatever the case of the slug', async () => {
+    const { remote, mirrors, fetch } = setupFetch();
+    expect(await fetch('Acme/Widgets')).toBe('fetched');
+    expect(inMirror(mirrors, 'rev-parse', 'refs/remotes/origin/main')).toBe(
+      remote.git('rev-parse', 'HEAD'),
+    );
   });
 
   it('reads the mirror of the pull request, whatever origin the folder names now', async () => {
