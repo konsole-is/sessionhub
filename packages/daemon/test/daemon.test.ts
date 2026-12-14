@@ -155,20 +155,24 @@ describe('daemon over its socket', () => {
     });
 
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
-    let output = attached.buffer;
-    let position = attached.end;
+    // The client listens before it attaches, as the app does. The first output can come
+    // before the attach reply is handled, and a listener added after it would miss that output.
+    const events: { data: string; start?: number }[] = [];
     client.on('terminal.data', ({ terminalId, data, start }) => {
-      if (terminalId !== terminal!.id) return;
-      // Each output starts where the buffer and the outputs before it end.
-      expect(start).toBe(position);
-      position = start! + data.length;
-      output += data;
+      if (terminalId === terminal!.id) events.push({ data, start });
     });
-    await waitFor(() => output.includes('fake agent ready'));
+    const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
+    const output = () => attached.buffer + events.map(({ data }) => data).join('');
+    await waitFor(() => output().includes('fake agent ready'));
 
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'hello\r' });
-    await waitFor(() => output.includes('got: hello'));
+    await waitFor(() => output().includes('got: hello'));
+    // Each output starts where the buffer and the outputs before it end.
+    let position = attached.end;
+    for (const { data, start } of events) {
+      expect(start).toBe(position);
+      position = start! + data.length;
+    }
   });
 
   it('types a comment into the agent with a reference it can answer', async () => {

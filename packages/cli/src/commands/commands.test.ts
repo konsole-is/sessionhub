@@ -23,10 +23,14 @@ function isolatedEnv(): Record<string, string> {
   return { PATH: process.env.PATH ?? '', HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') };
 }
 
-/** A socket server at the daemon's socket that answers each request with `null`, an error, or never. */
+/**
+ * A socket server at the daemon's socket that answers each request with `null`, an error, or
+ * never. It calls `onAnswer` after it writes each answer.
+ */
 async function fakeDaemon(
   env: Record<string, string>,
   answer: 'result' | 'never' | { error: string },
+  onAnswer: () => void = () => {},
 ): Promise<Server> {
   const socket = resolvePaths(env).socket;
   mkdirSync(join(socket, '..'), { recursive: true });
@@ -43,7 +47,10 @@ async function fakeDaemon(
           typeof answer === 'object'
             ? { error: { message: 'failed', code: answer.error } }
             : { result: null };
-        if (answer !== 'never') connection.write(JSON.stringify({ id, ...reply }) + '\n');
+        if (answer !== 'never') {
+          connection.write(JSON.stringify({ id, ...reply }) + '\n');
+          onAnswer();
+        }
       }
     });
   });
@@ -56,21 +63,26 @@ function runHook(env: Record<string, string>, input: string) {
   const started = Date.now();
   const child = spawn(process.execPath, [bin, 'hook', 'claude', 'Stop'], { env });
   child.stdin.end(input);
-  return new Promise<{ status: number | null; ms: number }>((resolve) =>
-    child.on('exit', (status) => resolve({ status, ms: Date.now() - started })),
+  return new Promise<{ status: number | null; ms: number; exitedAt: number }>((resolve) =>
+    child.on('exit', (status) => {
+      const exitedAt = Date.now();
+      resolve({ status, ms: exitedAt - started, exitedAt });
+    }),
   );
 }
 
 describe('sessionhub hook', () => {
   it('ends soon after the daemon answers', async () => {
     const env = isolatedEnv();
-    const server = await fakeDaemon(env, 'result');
+    let answeredAt = 0;
+    const server = await fakeDaemon(env, 'result', () => (answeredAt = Date.now()));
     try {
-      // Wake up the CLI's module cache, so that the time below is the hook's own.
-      await runHook(env, '{}');
-      const { status, ms } = await runHook(env, JSON.stringify({ session_id: 'abc' }));
+      const { status, exitedAt } = await runHook(env, JSON.stringify({ session_id: 'abc' }));
       expect(status).toBe(0);
-      expect(ms).toBeLessThan(1000);
+      expect(answeredAt).toBeGreaterThan(0);
+      // Counted from the answer, so the start of the runtime on a slow machine does not
+      // count. A hook that waited for its request timeout (1.5 s) would take longer.
+      expect(exitedAt - answeredAt).toBeLessThan(1000);
     } finally {
       server.close();
     }

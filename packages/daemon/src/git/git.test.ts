@@ -266,10 +266,14 @@ function mirrorsDir(): string {
   return join(mkdtempSync(join(tmpdir(), 'sessionhub-mirrors-')), 'mirrors');
 }
 
-/** Runs git in the mirror of acme/widgets in `mirrors`. */
+/**
+ * Runs git in the mirror of acme/widgets in `mirrors`. Git fetches no missing object, so a
+ * check for an object sees only what the mirror holds.
+ */
 function inMirror(mirrors: string, ...args: string[]): string {
   return execFileSync('git', ['--git-dir', join(mirrors, 'acme', 'widgets.git'), ...args], {
     encoding: 'utf8',
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
   }).trim();
 }
 
@@ -279,7 +283,10 @@ function stateOf(dir: string): string {
   return run('for-each-ref') + run('count-objects', '-v');
 }
 
-describe('fetchBranch', () => {
+// Each test runs many git processes and real fetches, which take longer than 5 s on a busy
+// machine. A test that ran out of time would go on in the background and change the global
+// git configuration of the tests after it.
+describe('fetchBranch', { timeout: 30_000 }, () => {
   it('fetches <branch> from github.com into the mirror with the ssh command of the user, and writes nothing into the repository', async () => {
     const remote = repo();
     const { dir, git } = repo();
@@ -364,7 +371,9 @@ describe('fetchBranch', () => {
     const serve = join(fifo.dir, 'serve.sh');
     writeFileSync(
       serve,
-      'n=0\nwhile [ -p "$1" ]; do\n' +
+      // A reader can close the FIFO before the write, and SIGPIPE would end the shell.
+      "trap '' PIPE\n" +
+        'n=0\nwhile [ -p "$1" ]; do\n' +
         '  if [ $n -lt 1 ]; then echo . > "$1"; else echo "$2" > "$1"; fi\n' +
         '  n=$((n+1))\ndone\n',
     );
@@ -528,7 +537,7 @@ describe('fetchBranch', () => {
   });
 });
 
-describe('fetchBranch and the mirror', () => {
+describe('fetchBranch and the mirror', { timeout: 30_000 }, () => {
   /** A remote with `count` files that allows partial fetches, a folder whose origin is acme/widgets, and a user ssh command for the remote. */
   function setupFetch(count = 1) {
     const remote = repo();
@@ -603,7 +612,10 @@ describe('fetchBranch and the mirror', () => {
         const timedOut = async (limit: number) => {
           const fetch = fetchBranch(agent.dir, 'main', mirrors, 'acme/slow');
           const before = runs();
-          for (let index = 0; runs() === before && index < 5000; index++) await tick();
+          // The git calls before the fetch have fake timers too, so the clock moves only
+          // when the ssh command of the fetch runs.
+          for (const start = performance.now(); runs() === before; await tick())
+            if (performance.now() - start > 20_000) throw new Error('the fetch did not start');
           let settled = false;
           void fetch.finally(() => (settled = true));
           await vi.advanceTimersByTimeAsync(limit - 1000);
@@ -650,6 +662,11 @@ describe('fetchBranch and the mirror', () => {
   it('reads the mirror of the pull request, whatever origin the folder names now', async () => {
     const { remote, agent, mirrors, fetch } = setupFetch();
     expect(await fetch()).toBe('fetched');
+    // The branch of the folder starts at the tip of main, as the branch of a pull request does.
+    // Without it, the folder and the remote share a commit only when both were made in the
+    // same second.
+    agent.git('fetch', '-q', remote.dir, 'main');
+    agent.git('switch', '-q', '-c', 'feat/b', 'FETCH_HEAD');
     agent.git('remote', 'set-url', 'origin', 'git@github.com:acme/other.git');
     const base = await resolveBase(agent.dir, 'main', { mirrors, slug: 'acme/widgets' });
     expect(base.tip).toBe(remote.git('rev-parse', 'HEAD'));
