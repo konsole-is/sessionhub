@@ -155,10 +155,6 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
   return { testPath: link.testPath, notes: link.notes, check, checkedAt: link.checkedAt };
 }
 
-/**
- * Builds the changes view of a session: the diff of each folder it works in, grouped
- * into the changes the agent explained, with roles, tests, coverage and review marks.
- */
 /** When a thread or one of its messages last changed. */
 function updatedAt(thread: Thread): number {
   return Math.max(thread.createdAt, ...thread.messages.map((message) => message.at));
@@ -180,6 +176,10 @@ function mergeGithubCopies(threads: Thread[]): Thread[] {
   );
 }
 
+/**
+ * Builds the changes view of a session: the diff of each folder it works in, grouped
+ * into the changes the agent explained, with roles, tests, coverage and review marks.
+ */
 export class ChangesService {
   private readonly store: Store;
 
@@ -403,12 +403,12 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
   );
 }
 
-/** True when the path names a file, a folder or a symlink, also a symlink to nothing. */
 /** True when `path` is below the folder `root`. */
 function isInside(root: string, path: string): boolean {
   return path.startsWith(root.endsWith('/') ? root : root + '/');
 }
 
+/** True when the path names a file, a folder or a symlink, also a symlink to nothing. */
 function entryExists(path: string): boolean {
   try {
     lstatSync(path);
