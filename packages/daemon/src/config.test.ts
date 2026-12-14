@@ -1,5 +1,20 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { expandHome, fillTemplate } from './config.ts';
+import { defaultConfig } from '@sessionhub/protocol';
+import { expandHome, fillTemplate, saveConfig } from './config.ts';
 
 describe('fillTemplate', () => {
   it('fills placeholders and splits the command into words', () => {
@@ -17,8 +32,14 @@ describe('fillTemplate', () => {
     ]);
   });
 
+  it('keeps a word that is only partly quoted as one word without its quotes', () => {
+    expect(
+      fillTemplate('kitty --directory="{dir}" --title \'my tab\'', { dir: '/my repo' }),
+    ).toEqual(['kitty', '--directory=/my repo', '--title', 'my tab']);
+  });
+
   it('leaves unknown placeholders as they are', () => {
-    expect(fillTemplate('edit {nope}', {})).toEqual(['edit', '{nope}']);
+    expect(fillTemplate('edit {nope} {toString}', {})).toEqual(['edit', '{nope}', '{toString}']);
   });
 });
 
@@ -27,5 +48,43 @@ describe('expandHome', () => {
     expect(expandHome('~/a', '/home/me')).toBe('/home/me/a');
     expect(expandHome('~', '/home/me')).toBe('/home/me');
     expect(expandHome('/x/~/a', '/home/me')).toBe('/x/~/a');
+  });
+});
+
+describe('saveConfig', () => {
+  it('writes through a symlinked configuration file and keeps the link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const real = join(dir, 'dotfiles-config.json');
+    const link = join(dir, 'config.json');
+    writeFileSync(real, '{}\n');
+    symlinkSync(real, link);
+    saveConfig(link, { ...defaultConfig(), editor: 'zed {file}' });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, 'utf8'))).toMatchObject({ editor: 'zed {file}' });
+  });
+
+  it('leaves no temporary file when the rename fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const file = join(dir, 'config.json');
+    mkdirSync(file);
+    expect(() => saveConfig(file, defaultConfig())).toThrow();
+    expect(readdirSync(dir)).toEqual(['config.json']);
+  });
+
+  it('keeps the mode of the file', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    writeFileSync(file, '{}\n');
+    chmodSync(file, 0o600);
+    saveConfig(file, defaultConfig());
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('creates the file that a dangling symlink points to and keeps the link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const link = join(dir, 'config.json');
+    symlinkSync(join('dotfiles', 'config.json'), link);
+    saveConfig(link, defaultConfig());
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(dir, 'dotfiles', 'config.json'))).toBe(true);
   });
 });

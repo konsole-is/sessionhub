@@ -124,23 +124,23 @@ The configuration file is `~/.config/sessionhub/config.json`. Every key is optio
 }
 ```
 
-| Key                          | Default                                           | Meaning                                                                                                                 |
-| ---------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `roots`                      | `["~/Documents"]`                                 | Folders that the launcher searches for git repositories                                                                 |
-| `scanDepth`                  | `3`                                               | How many folder levels below a root the launcher searches                                                               |
-| `pinned`                     | `[]`                                              | Folders that the launcher always lists, git repositories or not                                                         |
-| `agents`                     | `claude`, `codex`, `gemini`                       | Per agent: `command` starts it, `resume` resumes a session (`{id}` is the session id)                                   |
-| `defaultAgent`               | `"claude"`                                        | The agent that Enter starts in the launcher                                                                             |
-| `editor`                     | `"code -g {file}:{line}"`                         | The command for "Open in editor". `{file}` is the full path, `{line}` the line number.                                  |
-| `externalTerminal`           | `"x-terminal-emulator --working-directory={dir}"` | The command for "External terminal". `{dir}` is the session folder. The default on macOS is `"open -a Terminal {dir}"`. |
-| `claudeConfigDirs`           | `["~/.claude"]`                                   | Claude configuration folders that the install notice checks. Folders that running sessions report are checked too.      |
-| `github.enabled`             | `true`                                            | Read pull request status with `gh`                                                                                      |
-| `github.liveIntervalMinutes` | `2`                                               | How often a pull request of a running session is read                                                                   |
-| `github.idleIntervalMinutes` | `15`                                              | How often other open pull requests are read                                                                             |
-| `terminal.fontSize`          | `13`                                              | Terminal font size                                                                                                      |
-| `terminal.rightClick`        | `"paste"`                                         | Right-click with a selection always copies. Without a selection, `"paste"` pastes and `"menu"` does nothing.            |
-| `terminal.scrollback`        | `10000`                                           | Lines that each terminal keeps                                                                                          |
-| `floatingPanelX11`           | `true`                                            | Linux only. On Wayland, run the app under XWayland so that the floating panel can stay on top                           |
+| Key                          | Default                                           | Meaning                                                                                                                      |
+| ---------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `roots`                      | `["~/Documents"]`                                 | Folders that the launcher searches for git repositories                                                                      |
+| `scanDepth`                  | `3`                                               | How many folder levels below a root the launcher searches                                                                    |
+| `pinned`                     | `[]`                                              | Folders that the launcher always lists, git repositories or not                                                              |
+| `agents`                     | `claude`, `codex`, `gemini`                       | Per agent: `command` starts it, `resume` resumes a session (`{id}` is the session id, which sessionhub quotes for the shell) |
+| `defaultAgent`               | `"claude"`                                        | The agent that Enter starts in the launcher                                                                                  |
+| `editor`                     | `"code -g {file}:{line}"`                         | The command for "Open in editor". `{file}` is the full path, `{line}` the line number.                                       |
+| `externalTerminal`           | `"x-terminal-emulator --working-directory={dir}"` | The command for "External terminal". `{dir}` is the session folder. The default on macOS is `"open -a Terminal {dir}"`.      |
+| `claudeConfigDirs`           | `["~/.claude"]`                                   | Claude configuration folders that the install notice checks. Folders that running sessions report are checked too.           |
+| `github.enabled`             | `true`                                            | Read pull request status with `gh`                                                                                           |
+| `github.liveIntervalMinutes` | `2`                                               | How often a pull request of a running session is read                                                                        |
+| `github.idleIntervalMinutes` | `15`                                              | How often other open pull requests are read                                                                                  |
+| `terminal.fontSize`          | `13`                                              | Terminal font size                                                                                                           |
+| `terminal.rightClick`        | `"paste"`                                         | Right-click with a selection always copies. Without a selection, `"paste"` pastes and `"menu"` does nothing.                 |
+| `terminal.scrollback`        | `10000`                                           | Lines that each terminal keeps                                                                                               |
+| `floatingPanelX11`           | `true`                                            | Linux only. On Wayland, run the app under XWayland so that the floating panel can stay on top                                |
 
 ## Command line
 
@@ -155,12 +155,15 @@ sessionhub daemon start|stop|status|run
 
 ## Where sessionhub keeps its data
 
-| Path                                      | Content                                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.config/sessionhub/config.json`        | Configuration                                                                                                                          |
-| `~/.local/state/sessionhub/sessionhub.db` | Sessions, comments and reports (SQLite)                                                                                                |
-| `~/.local/state/sessionhub/daemon.log`    | Daemon log                                                                                                                             |
-| `$XDG_RUNTIME_DIR/sessionhub/daemon.sock` | The socket of the daemon. Only your user can open it. Without `XDG_RUNTIME_DIR`, as on macOS, it is `~/.cache/sessionhub/daemon.sock`. |
+| Path                                            | Content                                                                                                                                |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/sessionhub/config.json`              | Configuration                                                                                                                          |
+| `~/.local/state/sessionhub/sessionhub.db`       | Sessions, comments and reports (SQLite)                                                                                                |
+| `~/.local/state/sessionhub/spool.jsonl`         | Hook events that arrived while the daemon did not run. The daemon reads them when it starts.                                           |
+| `~/.local/state/sessionhub/spool.jsonl.dropped` | One line for each hook event that the hook dropped because the spool was full. The daemon logs the count when it starts.               |
+| `~/.local/state/sessionhub/spool.jsonl.bad`     | The spool of a daemon that stopped while it read the spool, handled events included. The daemon does not read it again.                |
+| `~/.local/state/sessionhub/daemon.log`          | Daemon log                                                                                                                             |
+| `$XDG_RUNTIME_DIR/sessionhub/daemon.sock`       | The socket of the daemon. Only your user can open it. Without `XDG_RUNTIME_DIR`, as on macOS, it is `~/.cache/sessionhub/daemon.sock`. |
 
 ## More
 

@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import { unwatchFile, watchFile } from 'node:fs';
 import type { Config, Overview } from '@sessionhub/protocol';
 import type { Paths } from '@sessionhub/protocol/node';
+import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
@@ -15,6 +15,7 @@ import { Notifier } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
+import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { drainSpool } from './spool.ts';
@@ -45,24 +46,31 @@ export class Daemon {
   readonly launcher: Launcher;
   private readonly server: SocketServer;
   private readonly paths: Paths;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: string;
   private readonly pollGithub: boolean;
   private config: Config;
   private stopping: Promise<void> | null = null;
+  private markStopped: () => void = () => {};
+  /** Resolves once the daemon has stopped, also when a client asked it to stop. */
+  readonly stopped = new Promise<void>((resolve) => (this.markStopped = resolve));
+  private readonly onConfigFileChange = () => this.reloadConfig();
 
   constructor(options: DaemonOptions) {
     this.paths = options.paths;
+    this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? 'sessionhub';
     this.pollGithub = options.pollGithub ?? true;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
+    closeOwnFolders(this.paths, this.env);
     this.store = new Store(openDatabase(this.paths.database));
     this.sessions = new SessionService({
       store: this.store,
       host: this.host,
       notifier: this.notifier,
       config,
-      ...(options.env ? { env: options.env } : {}),
+      env: this.env,
     });
     this.github = new GithubService({
       store: this.store,
@@ -106,11 +114,13 @@ export class Daemon {
   }
 
   async start(): Promise<void> {
-    this.sessions.recoverAfterStart();
+    // listen() fails when another daemon serves the socket. That daemon owns the
+    // database, so nothing may write to it before this point.
     await this.server.listen(this.paths.socket);
-    for (const event of drainSpool(this.paths.spool)) this.handleHook(event);
+    this.sessions.recoverAfterStart();
+    drainSpool(this.paths.spool, (event) => this.handleHook(event));
     if (this.pollGithub) this.github.start();
-    watchFile(this.paths.config, { interval: 1000 }, () => this.reloadConfig());
+    watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }
 
   /** Reads the configuration file again. A file that does not parse leaves the current configuration. */
@@ -126,11 +136,15 @@ export class Daemon {
 
   stop(): Promise<void> {
     this.stopping ??= (async () => {
-      unwatchFile(this.paths.config);
-      this.github.stop();
-      this.host.killAll();
-      await this.server.close();
-      this.store.db.close();
+      try {
+        unwatchFile(this.paths.config, this.onConfigFileChange);
+        this.github.stop();
+        this.host.killAll();
+        await this.server.close();
+        this.store.db.close();
+      } finally {
+        this.markStopped();
+      }
     })();
     return this.stopping;
   }
@@ -173,7 +187,7 @@ export class Daemon {
       dir: root,
     });
     if (!command) throw new RpcError('the editor command is empty', 'invalid');
-    spawn(command, args, { cwd: root, detached: true, stdio: 'ignore' }).unref();
+    await spawnDetached(command, args, root, this.env);
   }
 
   private handlers(): Handlers {
@@ -182,8 +196,8 @@ export class Daemon {
       'sessions.list': () => this.sessions.list(),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
-      'sessions.archive': ({ sessionId }) => (this.sessions.archive(sessionId), null),
-      'sessions.stop': ({ sessionId }) => (this.sessions.stop(sessionId), null),
+      'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
@@ -204,7 +218,10 @@ export class Daemon {
         this.host.resize(terminalId, cols, rows),
         null
       ),
-      'terminals.openExternal': ({ sessionId }) => (this.sessions.openExternal(sessionId), null),
+      'terminals.openExternal': async ({ sessionId }) => (
+        await this.sessions.openExternal(sessionId),
+        null
+      ),
       'overview.get': ({ sessionId }) => this.overview(sessionId),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
       'files.read': async ({ sessionId, root, path }) => ({
@@ -242,7 +259,7 @@ export class Daemon {
         text: await this.mcp.call(caller, tool, args),
       }),
       'daemon.stop': () => {
-        setImmediate(() => void this.stop().then(() => process.exit(0)));
+        setImmediate(() => void this.stop());
         return null;
       },
     };

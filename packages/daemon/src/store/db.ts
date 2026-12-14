@@ -1,6 +1,7 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { makePrivateDir } from '../private-dir.ts';
 
 /**
  * Each entry moves the schema one version forward. Never edit an entry that has
@@ -141,16 +142,31 @@ const migrations: string[] = [
 
 export type Database = DatabaseSync;
 
+/**
+ * Opens the database and brings its schema up to date. Throws when a newer version
+ * of sessionhub wrote the database.
+ */
 export function openDatabase(file: string): Database {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  if (file !== ':memory:') makePrivateDir(dirname(file));
   const db = new DatabaseSync(file);
+  // SQLite gives new -wal and -shm files the mode of the database file. The loop below
+  // covers such files that an older version left with a wider mode.
+  if (file !== ':memory:') chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
   migrate(db);
+  for (const extra of [`${file}-wal`, `${file}-shm`])
+    if (existsSync(extra)) chmodSync(extra, 0o600);
   return db;
 }
 
 function migrate(db: Database): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  if (row.user_version > migrations.length) {
+    db.close();
+    throw new Error(
+      `the database has schema version ${row.user_version}, but this sessionhub knows only up to ${migrations.length}. A newer sessionhub wrote it: update sessionhub.`,
+    );
+  }
   for (let version = row.user_version; version < migrations.length; version++) {
     db.exec('BEGIN');
     try {
