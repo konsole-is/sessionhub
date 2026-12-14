@@ -29,7 +29,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
   private checkedHelper = false;
 
+  /** Kills a process that still runs with the same id, and keeps only the new one. */
   spawn(options: SpawnOptions): void {
+    const previous = this.running.get(options.id);
+    if (previous) {
+      this.running.delete(options.id);
+      try {
+        previous.process.kill('SIGKILL');
+      } catch {
+        // The process already ended.
+      }
+    }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
     const child = pty.spawn(options.shell, options.args, {
