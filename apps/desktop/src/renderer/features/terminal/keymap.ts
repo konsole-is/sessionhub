@@ -37,8 +37,10 @@ function latinKey(input: KeyInput): string {
 /**
  * Decides what a key press does in a terminal pane. Shift+Enter adds a new line.
  * On Linux, Ctrl+C copies when text is selected and interrupts otherwise, Ctrl+V pastes,
- * and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste, also on a layout without Latin letters. On macOS, every Ctrl key goes
- * to the terminal, and Command+C and Command+V copy and paste through the app's Edit menu.
+ * and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste. This also holds on a layout
+ * without Latin letters when the input gives the physical key in code. On macOS, every
+ * Ctrl key goes to the terminal, and Command+C and Command+V copy and paste through the
+ * app's Edit menu.
  */
 export function terminalKeyAction(
   input: KeyInput,
