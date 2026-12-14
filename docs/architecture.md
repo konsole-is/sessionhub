@@ -33,6 +33,7 @@ The daemon (`packages/daemon`) is a Node.js process, separate from the app. From
 - A poller that reads linked pull requests through `gh`, with GraphQL queries of up to 20 pull requests each. It reads the pull requests of running sessions more often than the others.
 
 Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes three notifications: `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
+Each `terminal.data` carries `start`, the position of its output in all the output of the terminal. `terminals.attach` returns `end`, the position where its buffer ends. Both count UTF-16 code units, so a client can drop output that the buffer already holds.
 
 When the daemon starts, it marks sessions that ran before as "needs reopen", because their processes did not survive. The owner reopens them with the agent's resume command.
 

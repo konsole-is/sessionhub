@@ -77,7 +77,7 @@ export interface Methods {
   'terminals.close': { params: { terminalId: string }; result: null };
   /**
    * `end` is the position of the end of `buffer` in all the output of the terminal, counted in
-   * characters. An older daemon leaves it out.
+   * UTF-16 code units. An older daemon leaves it out.
    */
   'terminals.attach': { params: { terminalId: string }; result: { buffer: string; end?: number } };
   'terminals.detach': { params: { terminalId: string }; result: null };
@@ -125,7 +125,7 @@ export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
-  /** `start` is the position of `data` in all the output of the terminal, as for terminals.attach. */
+  /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
   'terminal.data': { terminalId: string; data: string; start?: number };
   'terminal.exit': { terminalId: string; code: number | null };
 }
