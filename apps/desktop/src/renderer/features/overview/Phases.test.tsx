@@ -68,6 +68,30 @@ describe('Phases', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('After the frames.')).toBeInTheDocument();
   });
+  it('opens a phase that starts to run in a later report', () => {
+    const later: Phase = { ...frames, state: 'next' };
+    const { rerender } = render(<Phases phases={[tests, later]} />);
+    expect(screen.queryByText('Main window')).not.toBeInTheDocument();
+    rerender(<Phases phases={[tests, frames]} />);
+    expect(screen.getByText('Main window')).toBeInTheDocument();
+  });
+
+  it('keeps the choice of the owner when a phase is added above', async () => {
+    const { rerender } = render(<Phases phases={[tests]} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Fix the flaky tests/ }));
+    rerender(<Phases phases={[{ title: 'Install', state: 'done' }, tests]} />);
+    expect(screen.getByText('Hook timing')).toBeInTheDocument();
+  });
+
+  it('points the toggle at the steps only while they show', async () => {
+    render(<Phases phases={[tests]} />);
+    const toggle = screen.getByRole('button', { name: /Fix the flaky tests/ });
+    expect(toggle).not.toHaveAttribute('aria-controls');
+    await userEvent.setup().click(toggle);
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toHaveTextContent(
+      'Hook timing',
+    );
+  });
 });
 
 describe('itemCount', () => {

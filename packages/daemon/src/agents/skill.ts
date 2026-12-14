@@ -20,9 +20,9 @@ person who did not watch you work and who reads many sessions in one sitting.
 ## read_status and report_status
 
 Call report_status when a turn ends with progress, and when you stop to wait for the
-owner. It replaces the whole report. So call read_status first: it returns the summary
-and phases that the owner sees now, in the shape that report_status takes. Change that
-report. Do not write it again from memory.
+owner. It replaces the summary and the phases. So call read_status first: it returns
+the summary, phases and diagram that the owner sees now, in the shape that report_status
+takes, and the time of that report. Change that report. Do not write it again from memory.
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it
   later. In three to six plain sentences, say what the session set out to do, what it
@@ -39,7 +39,8 @@ report. Do not write it again from memory.
   phase grows, and move steps into a new phase when a group of them becomes its own
   piece of work. Keep a step title to a few words.
 - \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a
-  request that crosses three components. A diagram goes stale, so draw few.
+  request that crosses three components. A diagram goes stale, so draw few. Leave it out
+  to keep the current one, and send an empty string to remove it.
 
 ## explain_changes
 

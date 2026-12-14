@@ -5,6 +5,9 @@ import { z } from 'zod';
  * forwards each call; the daemon validates the arguments again and runs the tool.
  */
 const phaseState = z.enum(['done', 'doing', 'waiting', 'next']);
+/** A title of a phase or a step, and a note: short text, so that a report stays readable. */
+const title = z.string().min(1).max(200);
+const note = z.string().max(1000).optional();
 
 export const toolSchemas = {
   read_status: z.object({}),
@@ -12,22 +15,24 @@ export const toolSchemas = {
     summary: z
       .string()
       .min(1)
+      .max(8000)
       .describe(
         'A short recap of the whole session in three to six plain sentences: what it set out to do, what it did and what is left, as outcomes, and what waits for the owner. Not pull request numbers or file names.',
       ),
     phases: z
       .array(
         z.object({
-          title: z.string(),
+          title,
           state: phaseState,
-          note: z.string().optional(),
+          note,
           items: z
-            .array(z.object({ title: z.string(), state: phaseState, note: z.string().optional() }))
+            .array(z.object({ title, state: phaseState, note }))
             .max(50)
             .optional()
             .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
         }),
       )
+      .max(30)
       .optional()
       .describe(
         'Optional phases of the work, in order. Call read_status first and change the phases it returns.',
@@ -35,7 +40,9 @@ export const toolSchemas = {
     diagram: z
       .string()
       .optional()
-      .describe('Optional Mermaid source. Draw one only when a flow is hard to see in the code.'),
+      .describe(
+        'Optional Mermaid source. Draw one only when a flow is hard to see in the code. Leave it out to keep the current diagram; an empty string removes it.',
+      ),
   }),
   explain_changes: z.object({
     root: z
@@ -120,7 +127,7 @@ export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
   read_status:
-    'Read the summary and phases that the sessionhub overview shows now, to change them with report_status.',
+    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report; report_status ignores it.',
   report_status:
     'Report what the session did and what comes next, for the sessionhub overview. It replaces the summary and phases, so call read_status first.',
   explain_changes:

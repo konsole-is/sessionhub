@@ -9,21 +9,45 @@ const phaseLabel: Record<Phase['state'], string> = {
   next: 'Next',
 };
 
-/** The phases of a status report. A phase with steps opens while it runs or waits for the owner. */
+/**
+ * The phases of a status report. A phase with steps is open while it runs or waits for
+ * the owner, until the owner opens or closes it. That choice stays with the title of the
+ * phase across reports, also when phases are added or removed above it.
+ */
 export function Phases({ phases }: { phases: Phase[] }) {
+  const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
+  const seen = new Map<string, number>();
   return (
     <ol className={styles.phases}>
-      {phases.map((phase, index) => (
-        // The title keeps a phase open or closed from one report to the next.
-        <PhaseRow key={`${phase.title}-${index}`} phase={phase} />
-      ))}
+      {phases.map((phase) => {
+        // Two phases with one title stay apart by how many came before.
+        const count = seen.get(phase.title) ?? 0;
+        seen.set(phase.title, count + 1);
+        const key = `${count}:${phase.title}`;
+        const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
+        return (
+          <PhaseRow
+            key={key}
+            phase={phase}
+            open={open}
+            onToggle={() => setChosen(new Map(chosen).set(key, !open))}
+          />
+        );
+      })}
     </ol>
   );
 }
 
-function PhaseRow({ phase }: { phase: Phase }) {
+function PhaseRow({
+  phase,
+  open,
+  onToggle,
+}: {
+  phase: Phase;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const items = phase.items ?? [];
-  const [open, setOpen] = useState(phase.state === 'doing' || phase.state === 'waiting');
   const listId = useId();
   const title = (
     <>
@@ -41,8 +65,8 @@ function PhaseRow({ phase }: { phase: Phase }) {
             type="button"
             className={styles.phaseToggle}
             aria-expanded={open}
-            aria-controls={listId}
-            onClick={() => setOpen(!open)}
+            aria-controls={open ? listId : undefined}
+            onClick={onToggle}
           >
             <span className={styles.phaseTitle}>{title}</span>{' '}
             <span className={styles.muted}>· {itemCount(items)}</span>
@@ -53,7 +77,7 @@ function PhaseRow({ phase }: { phase: Phase }) {
           <ol id={listId} className={styles.phaseItems}>
             {items.map((item, index) => (
               <li
-                key={`${item.title}-${index}`}
+                key={`${index}:${item.title}`}
                 className={styles.phaseItem}
                 data-state={item.state}
               >

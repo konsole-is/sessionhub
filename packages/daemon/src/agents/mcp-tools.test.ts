@@ -343,7 +343,8 @@ describe('McpTools read_status', () => {
       phases,
       diagram: 'graph TD; a-->b',
     });
-    const { reportedAt: _, ...read } = JSON.parse(await tools.call(caller, 'read_status', {}));
+    // The agent sends back what it read, the time of the report included.
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
     read.phases[0].items[1].state = 'done';
     await tools.call(caller, 'report_status', read);
     expect(store.getStatus('a')).toMatchObject({
@@ -365,6 +366,6 @@ describe('McpTools read_status', () => {
         summary: 'S',
         phases: [{ title: 'P', state: 'doing', items }],
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/50/);
   });
 });
