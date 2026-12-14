@@ -119,7 +119,7 @@
   color: var(--danger);
 }
 
-.post:disabled {
+.post[aria-disabled='true'] {
   color: var(--text-faint);
   cursor: default;
 }

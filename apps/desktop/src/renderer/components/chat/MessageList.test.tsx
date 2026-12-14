@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@sessionhub/protocol';
@@ -47,20 +47,32 @@ describe('MessageList', () => {
     expect(screen.queryByRole('button', { name: 'Post to GitHub' })).not.toBeInTheDocument();
   });
 
-  it('posts a message once, also on a second click before the first post settles', async () => {
+  it('posts a message once, also on a second click before React renders', async () => {
     let settle = () => {};
     const onPost = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
     render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
-    const user = userEvent.setup();
     const button = screen.getByRole('button', { name: 'Post to GitHub' });
-    await user.click(button);
-    await user.click(button);
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
     expect(onPost).toHaveBeenCalledTimes(1);
-    expect(button).toBeDisabled();
     await act(async () => settle());
     // The message stays posted until the data update hides the button.
-    expect(button).toBeDisabled();
+    fireEvent.click(button);
     expect(onPost).toHaveBeenCalledTimes(1);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the focus on the button while it posts', async () => {
+    const onPost = vi.fn(() => new Promise<void>(() => {}));
+    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    const button = screen.getByRole('button', { name: 'Post to GitHub' });
+    await userEvent.setup().click(button);
+    expect(button).toHaveFocus();
+    // A disabled button would lose the focus in a browser. jsdom keeps it, so check the attribute.
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
   });
 
   it('shows why a post failed and lets the owner try again', async () => {

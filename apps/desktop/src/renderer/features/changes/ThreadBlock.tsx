@@ -46,7 +46,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
         <Button
           size="sm"
           variant="ghost"
-          disabled={resolve.busy}
+          aria-disabled={resolve.busy}
           onClick={() =>
             void resolve.run(() =>
               request('threads.resolve', { threadId: thread.id, resolved: !thread.resolved }),

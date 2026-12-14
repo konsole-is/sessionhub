@@ -16,7 +16,7 @@ function ShellHeader({ terminalId }: { terminalId: string }) {
       <ErrorText error={close.error} />
       <IconButton
         label="Close shell"
-        disabled={close.busy}
+        aria-disabled={close.busy}
         onClick={() => void close.run(() => request('terminals.close', { terminalId }))}
       >
         <Icon name="close" size={14} />
@@ -58,7 +58,7 @@ export function TerminalView({
         </p>
         <Button
           variant="primary"
-          disabled={action.busy}
+          aria-disabled={action.busy}
           onClick={() =>
             void action.run(() => request('sessions.takeOver', { sessionId: session.id }))
           }
@@ -88,7 +88,7 @@ export function TerminalView({
             </p>
             <Button
               variant="primary"
-              disabled={action.busy}
+              aria-disabled={action.busy}
               onClick={() =>
                 void action.run(() => request('sessions.reopen', { sessionId: session.id }))
               }

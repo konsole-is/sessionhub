@@ -20,8 +20,10 @@ function PostButton({ onPost }: { onPost: () => Promise<unknown> }) {
       <button
         type="button"
         className={styles.post}
-        disabled={action.busy || posted}
-        onClick={() => void action.run(onPost).then((ok) => ok && setPosted(true))}
+        aria-disabled={action.busy || posted}
+        onClick={() => {
+          if (!posted) void action.run(onPost).then((ok) => ok && setPosted(true));
+        }}
       >
         Post to GitHub
       </button>

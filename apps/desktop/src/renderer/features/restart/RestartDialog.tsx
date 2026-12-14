@@ -35,7 +35,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
             <List sessions={status.needsReopen} />
             <Button
               variant="primary"
-              disabled={reopen.busy}
+              aria-disabled={reopen.busy}
               onClick={() =>
                 void reopen
                   .run(() => request('sessions.reopenAll', {}))

@@ -14,6 +14,7 @@ export function InstallNotice() {
   if (missing.length === 0) return null;
 
   const install = async (configDir: string) => {
+    if (busy !== null) return;
     setBusy(configDir);
     setError(null);
     try {
@@ -36,7 +37,7 @@ export function InstallNotice() {
           <Button
             size="sm"
             variant="primary"
-            disabled={busy !== null}
+            aria-disabled={busy !== null}
             onClick={() => void install(status.configDir)}
           >
             {busy === status.configDir ? 'Installing' : 'Install'}
