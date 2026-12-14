@@ -1,12 +1,20 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
-import { appendToSpool, drainSpool } from './spool.ts';
+import { appendToSpool, drainSpool, SPOOL_LIMIT_BYTES } from './spool.ts';
 
-const event = (at: number): HookEventParams => ({
-  agent: 'claude',
+const event = (at: number, agent = 'claude'): HookEventParams => ({
+  agent,
   event: 'Stop',
   payload: { session_id: 'a' },
   sessionEnv: null,
@@ -15,13 +23,64 @@ const event = (at: number): HookEventParams => ({
   at,
 });
 
+const spoolFile = () =>
+  join(mkdtempSync(join(tmpdir(), 'sessionhub-spool-')), 'state', 'spool.jsonl');
+
+const drain = (file: string, handle: (event: HookEventParams) => void = () => {}) => {
+  const seen: number[] = [];
+  drainSpool(file, (item) => {
+    seen.push(item.at);
+    handle(item);
+  });
+  return seen;
+};
+
 describe('spool', () => {
-  it('returns spooled events oldest first and empties the spool', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-spool-')), 'state', 'spool.jsonl');
+  it('passes spooled events oldest first and empties the spool', () => {
+    const file = spoolFile();
     appendToSpool(file, event(2));
     appendToSpool(file, event(1));
-    expect(drainSpool(file).map((item) => item.at)).toEqual([1, 2]);
+    expect(drain(file)).toEqual([1, 2]);
     expect(existsSync(file)).toBe(false);
-    expect(drainSpool(file)).toEqual([]);
+    expect(drain(file)).toEqual([]);
+  });
+
+  it('skips lines that are not events and events that the handler throws on', () => {
+    const file = spoolFile();
+    appendToSpool(file, event(1, 'codex'));
+    writeFileSync(file, '7\nnull\n{"agent":"claude"}\n{"cut short\n', { flag: 'a' });
+    appendToSpool(file, event(3));
+    const seen = drain(file, (item) => {
+      if (item.agent !== 'claude') throw new Error('no adapter');
+    });
+    expect(seen).toEqual([1, 3]);
+    expect(existsSync(`${file}.reading`)).toBe(false);
+  });
+
+  it('reads the events that a stopped drain left behind', () => {
+    const file = spoolFile();
+    appendToSpool(file, event(1));
+    writeFileSync(`${file}.reading`, JSON.stringify(event(0)) + '\n');
+    expect(drain(file)).toEqual([0, 1]);
+    expect(existsSync(`${file}.reading`)).toBe(false);
+  });
+
+  it('keeps the spool private to the owner', () => {
+    const file = spoolFile();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o755 });
+    chmodSync(dirname(file), 0o755);
+    appendToSpool(file, event(1));
+    expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('drops new events once the spool reaches its size limit', () => {
+    const file = spoolFile();
+    appendToSpool(file, event(1));
+    writeFileSync(file, ' '.repeat(SPOOL_LIMIT_BYTES - 10), { flag: 'a' });
+    const size = statSync(file).size;
+    appendToSpool(file, event(2));
+    expect(statSync(file).size).toBe(size);
+    expect(readFileSync(file, 'utf8')).not.toContain('"at":2');
   });
 });
