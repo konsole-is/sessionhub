@@ -19,6 +19,16 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
+  foreground(id: string): string | null {
+    return this.alive.has(id) ? 'claude' : null;
+  }
+
+  kill(id: string): void {
+    if (this.alive.has(id)) this.exit(id);
+  }
+
+  async waitForExit(): Promise<void> {}
+
   write(id: string, data: string): void {
     this.written.push([id, data]);
   }

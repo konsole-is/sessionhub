@@ -96,6 +96,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.get(id)?.scrollback.tail(lines) ?? '';
   }
 
+  /** The name of the foreground process of the terminal, or null when it is not running. */
+  foreground(id: string): string | null {
+    return this.running.get(id)?.process.process ?? null;
+  }
+
   pid(id: string): number | null {
     return this.running.get(id)?.process.pid ?? null;
   }
