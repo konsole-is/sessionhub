@@ -77,7 +77,7 @@ describe('sessionhub hook', () => {
     expect(existsSync(resolvePaths(env).spool)).toBe(false);
   });
 
-  it('ends within a few seconds and spools nothing when the daemon accepts but never answers', async () => {
+  it('ends within a few seconds and spools the event when the daemon accepts but never answers', async () => {
     const env = isolatedEnv();
     const server = await fakeDaemon(env, 'never');
     try {
@@ -87,7 +87,7 @@ describe('sessionhub hook', () => {
     } finally {
       server.close();
     }
-    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+    expect(readFileSync(resolvePaths(env).spool, 'utf8')).toContain('"event":"Stop"');
   });
 
   it('spools nothing when the daemon refuses the event, and spools an internal error', async () => {

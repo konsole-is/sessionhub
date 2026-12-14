@@ -41,14 +41,13 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
   }
 }
 
-const NOT_SPOOLED = new Set(['timeout', 'invalid', 'unknown_method']);
+/** Errors of an event that the daemon refused. It would refuse a spooled copy again. */
+const NOT_SPOOLED = new Set(['invalid', 'unknown_method']);
 
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing and always exits 0. When the daemon cannot be reached,
- * or the event could not be sent, the event goes to the spool. An event that the daemon
- * refused ('invalid', 'unknown_method') is not spooled, since the daemon would refuse it
- * again. An 'internal' error can pass, so that event is spooled.
+ * agent, so this prints nothing and always exits 0. When the request fails, the event
+ * goes to the spool, unless the daemon refused it.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
@@ -75,11 +74,8 @@ export async function hookCommand(agent: string, event: string): Promise<number>
       client.destroy();
     }
   } catch (error) {
-    // A daemon that is too slow to answer ('timeout') has the whole event in its socket
-    // already and handles it later; a spooled copy would make it handle the event twice.
-    // If that daemon dies before it handles the event, the event is lost. After 'closed'
-    // the daemon can have handled the event already, and the spooled copy repeats it;
-    // losing the event would be worse.
+    // After 'timeout' or 'closed' the daemon can have the event already, so the spooled
+    // copy can repeat it; losing the event would be worse.
     if (error instanceof RpcError && NOT_SPOOLED.has(error.code)) return 0;
     try {
       appendToSpool(paths.spool, params);
