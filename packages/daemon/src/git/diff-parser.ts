@@ -2,17 +2,53 @@ import type { DiffFile, DiffLine, FileStatus, Hunk } from '@sessionhub/protocol'
 
 const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
-function unquote(path: string): string {
-  if (!path.startsWith('"')) return path;
-  return JSON.parse(path) as string;
+const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/**
+ * A path as git prints it in a diff header: plain, or in double quotes with C escapes.
+ * An octal escape is one byte of the UTF-8 name.
+ */
+export function unquotePath(path: string): string {
+  if (!path.startsWith('"') || !path.endsWith('"') || path.length < 2) return path;
+  const bytes: number[] = [];
+  const body = path.slice(1, -1);
+  for (let index = 0; index < body.length; index++) {
+    const char = body[index]!;
+    if (char !== '\\') {
+      bytes.push(...Buffer.from(char, 'utf8'));
+      continue;
+    }
+    const next = body[++index] ?? '';
+    const octal = body.slice(index, index + 3);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(parseInt(octal, 8));
+      index += 2;
+    } else {
+      bytes.push(escapes[next] ?? next.charCodeAt(0));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
 }
 
-function stripPrefix(path: string): string {
-  const clean = unquote(path);
-  return clean.replace(/^[ab]\//, '');
+/** A name from a `---` or `+++` line: git ends it with a tab when it holds a space. */
+function headerName(name: string): string {
+  return unquotePath(name.replace(/\t$/, '')).replace(/^[ab]\//, '');
 }
 
-/** Parses the output of `git diff` (unified format, with rename detection) into files and hunks. */
+/**
+ * The path in `diff --git a/<path> b/<path>`. Both names are the same unless git found a
+ * rename or a copy, which its own lines name, so the plain form splits in the middle.
+ */
+function gitHeaderPath(rest: string): string {
+  const quoted = rest.match(/^"((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"$/);
+  if (quoted) return unquotePath(`"${quoted[2]}"`).replace(/^b\//, '');
+  const half = (rest.length - 1) / 2;
+  if (Number.isInteger(half) && rest[half] === ' ' && rest.slice(2, half) === rest.slice(half + 3))
+    return rest.slice(half + 3);
+  return rest.replace(/^.* b\//, '');
+}
+
+/** Parses the output of `diffText` into files and hunks. */
 export function parseDiff(text: string): DiffFile[] {
   const files: DiffFile[] = [];
   let file: DiffFile | null = null;
@@ -29,10 +65,8 @@ export function parseDiff(text: string): DiffFile[] {
   for (const line of text.split('\n')) {
     if (line.startsWith('diff --git ')) {
       finishFile();
-      const match = line.match(/^diff --git (?:"(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/);
-      const path = match ? stripPrefix(match[1]!) : line.split(' ').at(-1)!.replace(/^b\//, '');
       file = {
-        path,
+        path: gitHeaderPath(line.slice('diff --git '.length)),
         oldPath: null,
         status: 'modified',
         binary: false,
@@ -49,12 +83,12 @@ export function parseDiff(text: string): DiffFile[] {
       else if (line.startsWith('deleted file mode')) current.status = 'deleted';
       else if (line.startsWith('rename from ')) {
         current.status = 'renamed';
-        current.oldPath = unquote(line.slice('rename from '.length));
+        current.oldPath = unquotePath(line.slice('rename from '.length));
       } else if (line.startsWith('rename to '))
-        current.path = unquote(line.slice('rename to '.length));
+        current.path = unquotePath(line.slice('rename to '.length));
       else if (line.startsWith('Binary files ')) current.binary = true;
       else if (line.startsWith('+++ ') && line !== '+++ /dev/null')
-        current.path = stripPrefix(line.slice(4));
+        current.path = headerName(line.slice(4));
     }
     const header = line.match(hunkHeader);
     if (header) {
