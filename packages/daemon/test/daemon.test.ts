@@ -249,6 +249,31 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('offers the listed folders, and reported folders that hold a Claude configuration', async () => {
+    const listed = join(home, 'listed');
+    await setConfig({ claudeConfigDirs: [listed] });
+    const withSettings = join(home, 'with-settings');
+    const withState = join(home, 'with-state');
+    const empty = join(home, 'empty');
+    for (const dir of [withSettings, withState, empty]) mkdirSync(dir);
+    writeFileSync(join(withSettings, 'settings.json'), '{}');
+    writeFileSync(join(withState, '.claude.json'), '{}');
+    const reported = [withSettings, withState, empty, join(home, 'gone'), 'relative'];
+    for (const [i, configDir] of reported.entries()) {
+      await client.request('hooks.event', {
+        agent: 'claude',
+        event: 'SessionStart',
+        payload: { session_id: `s${i}`, cwd: repo },
+        sessionEnv: null,
+        configDir,
+        ancestors: [],
+        at: Date.now(),
+      });
+    }
+    const offered = (await client.request('install.status', {})).map((status) => status.configDir);
+    expect(offered.sort()).toEqual([listed, withSettings, withState].sort());
+  });
+
   it('registers a session started outside sessionhub from its hooks', async () => {
     await client.request('hooks.event', {
       agent: 'claude',
