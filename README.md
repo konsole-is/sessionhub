@@ -51,16 +51,17 @@ ln -s /Applications/sessionhub.app/Contents/Resources/bin/sessionhub ~/.local/bi
 
 ### Run from source
 
-Clone the repository, install the dependencies, and start the app:
+Clone the repository and start the app:
 
 ```sh
 git clone https://github.com/konsole-is/sessionhub.git
 cd sessionhub
-make deps
 make start
 ```
 
-The first start downloads the Electron binary. `make link-cli` puts the `sessionhub` command of the checkout in `~/.local/bin`. If you change from a checkout to a release or back, click Install again: the hooks must run the `sessionhub` command of the app that you use.
+`make start` installs the dependencies when they are missing or older than the lockfile, then builds and runs the app. `make dev` runs it with hot reload. The first start downloads the Electron binary.
+
+On Ubuntu 24.04 and later, Electron can use its sandbox only with an AppArmor profile, and `make start` stops with a hint until one exists. Run `make dev-sandbox` once. It asks for sudo and installs `/etc/apparmor.d/sessionhub-dev`, which covers the Electron of every checkout under your home folder, also after a reinstall. The installed package brings its own profile. `make link-cli` puts the `sessionhub` command of the checkout in `~/.local/bin`. If you change from a checkout to a release or back, click Install again: the hooks must run the `sessionhub` command of the app that you use.
 
 ## Connect Claude Code
 

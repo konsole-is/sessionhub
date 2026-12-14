@@ -20,7 +20,8 @@ The Makefile is the one entry point, and CI runs the same targets. Run `make` to
 make deps        # install the dependencies from the lockfile
 make check       # lint, typecheck, test and build, as CI does
 make shellcheck  # check the launcher and the scripts with ShellCheck (CI runs it on Linux)
-make dev         # run the desktop app with hot reload
+make dev         # run the desktop app with hot reload (installs the dependencies if needed)
+make dev-sandbox # once, on Ubuntu 24.04 and later: let Electron use its sandbox (asks for sudo)
 make dist        # package the app for this system into apps/desktop/dist
 ```
 
