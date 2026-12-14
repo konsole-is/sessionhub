@@ -82,6 +82,25 @@ describe('McpTools.call', () => {
     expect(store.artifactsOf(['a'])).toHaveLength(1);
   });
 
+  it('stores the path of an artifact relative to the folder of the session', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: '/work/widgets-api' }));
+    await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
+    expect(store.artifactsOf(['a']).map((artifact) => artifact.path)).toEqual([
+      '/work/widgets-api/docs/plan.md',
+    ]);
+  });
+
+  it('refuses an artifact link that is not http or https', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'widgets-api.example'])
+      await expect(
+        tools.call(caller, 'add_artifact', { kind: 'other', title: 'X', url }),
+      ).rejects.toThrow('give an http or https link');
+    expect(store.artifactsOf(['a'])).toEqual([]);
+  });
+
   it('records the agent reply on a comment and resolves it when asked', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

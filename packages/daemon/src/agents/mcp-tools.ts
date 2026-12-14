@@ -231,7 +231,12 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.add_artifact>,
   ): string {
     if (!args.url && !args.path) throw new RpcError('give a url or a path', 'invalid');
-    const { created } = this.store.addArtifact(session.id, args);
+    if (args.url && !/^https?:\/\//i.test(args.url))
+      throw new RpcError('give an http or https link as the url', 'invalid');
+    const { created } = this.store.addArtifact(session.id, {
+      ...args,
+      ...(args.path ? { path: resolve(session.cwd, args.path) } : {}),
+    });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
     overviewChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
