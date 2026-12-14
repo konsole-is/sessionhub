@@ -10,7 +10,7 @@ export const toolSchemas = {
       .string()
       .min(1)
       .describe(
-        'Two to four plain sentences: what is done, what is next, what waits for the owner.',
+        'A short recap of the whole session in three to six plain sentences: what it set out to do, what it did and what is left, as outcomes, and what waits for the owner. Not pull request numbers or file names.',
       ),
     phases: z
       .array(
@@ -123,7 +123,7 @@ export const toolDescriptions: Record<ToolName, string> = {
 
 export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
-  '- When a turn ends with progress, call report_status with a short summary.',
+  '- When a turn ends with progress, call report_status with a short recap of the whole session: what it did and what is left.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, call link_tests with one plain line per test.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
