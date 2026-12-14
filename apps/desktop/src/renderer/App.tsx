@@ -37,11 +37,12 @@ export function App() {
   // The session of the last shell request, so its error does not follow the owner to another session.
   const [shellSession, setShellSession] = useState<string | null>(null);
   const openShell = useCallback(
-    (sessionId: string) => {
-      setShellSession(sessionId);
-      setTab('terminal');
-      void runShell(() => request('terminals.openShell', { sessionId }));
-    },
+    (sessionId: string) =>
+      void runShell(() => {
+        setShellSession(sessionId);
+        setTab('terminal');
+        return request('terminals.openShell', { sessionId });
+      }),
     [runShell],
   );
 
@@ -126,7 +127,7 @@ export function App() {
             }}
             connectionEpoch={connection.epoch}
             shell={{
-              busy: shell.busy,
+              busy: shell.busy && shellSession === selected.id,
               error: shellSession === selected.id ? shell.error : null,
               open: () => openShell(selected.id),
             }}

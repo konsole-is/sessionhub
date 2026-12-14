@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
-import { changesView, thread } from './test/changes.ts';
+import { changesView, fileContent, thread } from './test/changes.ts';
 import { session } from './test/fixtures.ts';
 import { renderWithQueries } from './test/render.tsx';
 import type { Artifact, Overview, Session } from '@sessionhub/protocol';
@@ -130,5 +130,38 @@ describe('App thread focus', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(document.getElementById('thread-9')).toBeInTheDocument();
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('keeps a hanging shell request and its error with the session that started it', async () => {
+    let fail = (_: Error) => {};
+    setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'terminals.openShell': () => new Promise((_, reject) => (fail = reject)),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    openShell();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Fix login/ }));
+    await screen.findByRole('heading', { name: 'Fix login' });
+    const button = screen.getByRole('button', { name: /^Shell/ });
+    expect(button).toHaveAttribute('aria-disabled', 'false');
+    await user.click(button);
+    await act(async () => fail(new Error('The first shell failed')));
+    expect(screen.queryByText(/The first shell failed/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Add retries/ }));
+    expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();
+  });
+
+  it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {
+    setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('textbox', { name: /on line 5/ }));
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 });
