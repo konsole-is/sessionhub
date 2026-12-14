@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
@@ -440,6 +440,28 @@ describe('GithubService.poll', () => {
     await github.poll(true);
     await new Promise((resolve) => setImmediate(resolve));
     expect(seen).toEqual(expect.arrayContaining(['s', 'c', 'g']));
+  });
+
+  it('tells the overview above a tracking session of a pull request change', async () => {
+    const { dir, store, github, notifier } = setup(oneThread);
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    const changed = vi.spyOn(notifier, 'changed');
+    await github.poll(true);
+    expect(changed).toHaveBeenCalledWith('overview', 's');
+  });
+
+  it('tells the Changes view again once the base branch is fetched', async () => {
+    const { store, github, notifier, fetches } = setup(oneThread);
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    const fetchedBefore: number[] = [];
+    const changed = notifier.changed.bind(notifier);
+    notifier.changed = (topic, sessionId) => {
+      if (topic === 'changes' && sessionId === 's') fetchedBefore.push(fetches.length);
+      changed(topic, sessionId);
+    };
+    await github.poll(true);
+    expect(fetchedBefore.at(-1)).toBe(1);
   });
 
   it('tells the Changes view of new threads after it stores them', async () => {

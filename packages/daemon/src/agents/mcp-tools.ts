@@ -9,7 +9,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
-import type { Notifier } from '../notifier.ts';
+import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -138,7 +138,7 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
     this.store.setStatus(session.id, args.summary, args.phases ?? [], args.diagram ?? null);
-    this.notifier.changed('overview', session.id);
+    overviewChanged(this.notifier, this.store, session.id);
     return 'Status recorded.';
   }
 
@@ -160,7 +160,7 @@ export class McpTools {
         })),
       })),
     );
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     const files = args.changes.reduce((count, change) => count + change.files.length, 0);
     return `Recorded ${args.changes.length} changes covering ${files} files.`;
   }
@@ -202,7 +202,7 @@ export class McpTools {
         ? ' The coverage report shows that the tests run the changed code.'
         : ' The coverage report shows that the tests do not run the changed lines of this file.';
     }
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return result;
   }
 
@@ -222,7 +222,7 @@ export class McpTools {
       }
     }
     this.store.addCoverage(session.id, { root, path, format, fileTimes, lines: coverage });
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return `Read a ${format} report with ${Object.keys(coverage).length} files.`;
   }
 
@@ -233,7 +233,7 @@ export class McpTools {
     if (!args.url && !args.path) throw new RpcError('give a url or a path', 'invalid');
     const { created } = this.store.addArtifact(session.id, args);
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
-    this.notifier.changed('overview', session.id);
+    overviewChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
   }
 
@@ -272,7 +272,7 @@ export class McpTools {
         `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
       );
     }
-    this.notifier.changed('changes', session.id);
+    changesChanged(this.notifier, this.store, session.id);
     return `Recorded ${path}.`;
   }
 }

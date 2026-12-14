@@ -2,7 +2,7 @@ import type { Config } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fetchBranch, githubSlug, remoteUrl, repoRoot } from '../git/git.ts';
 import { run } from '../git/run.ts';
-import { changesChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import {
   buildQuery,
@@ -202,8 +202,8 @@ export class GithubService {
       }
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
-    this.notifier.changed('overview', tracked.sessionId);
-    this.notifier.changed('changes', tracked.sessionId);
+    overviewChanged(this.notifier, this.store, tracked.sessionId);
+    changesChanged(this.notifier, this.store, tracked.sessionId);
     this.notifier.changed('sessions');
   }
 
@@ -230,10 +230,12 @@ export class GithubService {
   ): Promise<void> {
     const slug = `${ref.owner}/${ref.repo}`.toLowerCase();
     const roots = new Set<string>();
+    const tracking: string[] = [];
     for (const sessionId of new Set(sessionIds)) {
       const root = await this.rootFor(sessionId, slug);
       if (!root) continue;
       roots.add(root);
+      tracking.push(sessionId);
       this.syncThreads(sessionId, root, prUrl, snapshot);
       changesChanged(this.notifier, this.store, sessionId);
     }
@@ -241,6 +243,7 @@ export class GithubService {
     // The Changes view diffs against the base branch, so keep it current: a merge of
     // an earlier pull request then leaves this view without a manual fetch.
     for (const root of roots) await this.fetchBase(root, snapshot.status.baseRefName);
+    for (const sessionId of tracking) changesChanged(this.notifier, this.store, sessionId);
   }
 
   private syncThreads(

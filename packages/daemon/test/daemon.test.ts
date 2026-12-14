@@ -15,7 +15,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
@@ -453,6 +453,19 @@ describe('daemon over its socket', () => {
       parentId: parent.id,
     });
     expect(child.cwd).toBe(join(repo, 'web'));
+  });
+
+  it('tells the Changes view of the parent when a file of a child is marked reviewed', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+    const changed = vi.spyOn(daemon.notifier, 'changed');
+    await client.request('files.setReviewed', {
+      sessionId: child.id,
+      root: repo,
+      path: 'a.txt',
+      reviewed: true,
+    });
+    expect(changed).toHaveBeenCalledWith('changes', parent.id);
   });
 
   it('archives every descendant and shows their artifacts in the overview', async () => {

@@ -12,7 +12,7 @@ import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { GithubService, type GraphqlRunner } from './github/github-service.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
-import { Notifier } from './notifier.ts';
+import { changesChanged, Notifier } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
@@ -270,7 +270,7 @@ export class Daemon {
       ),
       'files.setReviewed': ({ sessionId, root, path, reviewed }) => {
         this.store.setReviewed(sessionId, root, path, reviewed);
-        this.notifier.changed('changes', sessionId);
+        changesChanged(this.notifier, this.store, sessionId);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
