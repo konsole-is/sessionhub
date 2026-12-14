@@ -21,6 +21,8 @@ export interface HookEventParams {
   configDir: string | null;
   /** Process ids from the hook's parent up to init. */
   ancestors: number[];
+  /** The process name of each of `ancestors`, empty when it could not be read. */
+  ancestorNames?: string[];
   at: number;
 }
 

@@ -10,5 +10,6 @@ export const hookEventSchema: z.ZodType<HookEventParams> = z.object({
   sessionEnv: z.string().nullable(),
   configDir: z.string().nullable(),
   ancestors: z.array(z.number().int()),
+  ancestorNames: z.array(z.string().max(256)).optional(),
   at: z.number(),
 });

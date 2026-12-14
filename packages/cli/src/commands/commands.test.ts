@@ -88,7 +88,11 @@ describe('sessionhub hook', () => {
       server.close();
     }
     const [line] = readFileSync(resolvePaths(env).spool, 'utf8').trim().split('\n');
-    expect(JSON.parse(line!)).toMatchObject({ event: 'Stop', id: expect.any(String) });
+    expect(JSON.parse(line!)).toMatchObject({
+      event: 'Stop',
+      id: expect.any(String),
+      ancestorNames: expect.any(Array),
+    });
   });
 
   it('spools nothing when the daemon refuses the event, and spools an internal error', async () => {

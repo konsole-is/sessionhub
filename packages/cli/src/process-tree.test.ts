@@ -1,30 +1,48 @@
+import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { ancestors, parentOf, parentsFromPs } from './process-tree.ts';
+import { ancestry, processFromProc, processesFromPs } from './process-tree.ts';
 
-describe('ancestors', () => {
-  it('lists ancestors nearest first, without init', () => {
-    const chain = ancestors(process.pid);
-    expect(chain.slice(0, 2)).toEqual([process.pid, process.ppid]);
-    expect(chain).not.toContain(1);
+/** Runs `fn` with the pid of a `sleep` child of this process. */
+async function withSleep(fn: (pid: number) => void): Promise<void> {
+  const child = spawn('sleep', ['30']);
+  try {
+    await new Promise((resolve) => child.once('spawn', resolve));
+    fn(child.pid!);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}
+
+describe('ancestry', () => {
+  it('lists ancestors nearest first, without init, with their names', async () => {
+    await withSleep((pid) => {
+      const { pids, names } = ancestry(pid);
+      expect(pids.slice(0, 2)).toEqual([pid, process.pid]);
+      expect(pids).not.toContain(1);
+      expect(names).toHaveLength(pids.length);
+      expect(names[0]).toBe('sleep');
+    });
   });
 
   it('stops at the limit', () => {
-    expect(ancestors(process.pid, 1)).toEqual([process.pid]);
+    expect(ancestry(process.pid, 1).pids).toEqual([process.pid]);
   });
 });
 
-describe('parentsFromPs', () => {
-  it('maps this process to its parent', () => {
-    expect(parentsFromPs().get(process.pid)).toBe(process.ppid);
+describe('processesFromPs', () => {
+  it('maps a process to its parent and its name', async () => {
+    await withSleep((pid) => {
+      expect(processesFromPs().get(pid)).toEqual({ parent: process.pid, name: 'sleep' });
+    });
   });
 });
 
-describe.runIf(process.platform === 'linux')('parentOf', () => {
+describe.runIf(process.platform === 'linux')('processFromProc', () => {
   it('reads the parent of a process', () => {
-    expect(parentOf(process.pid)).toBe(process.ppid);
+    expect(processFromProc(process.pid)?.parent).toBe(process.ppid);
   });
 
   it('returns null for a process that does not exist', () => {
-    expect(parentOf(2 ** 22 + 1)).toBeNull();
+    expect(processFromProc(2 ** 22 + 1)).toBeNull();
   });
 });

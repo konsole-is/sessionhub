@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { RpcError, type HookEventParams } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { appendToSpool } from '@sessionhub/daemon/spool';
-import { ancestors } from '../process-tree.ts';
+import { ancestry } from '../process-tree.ts';
 
 /**
  * The most bytes of stdin that a hook reads. A larger payload is dropped. The daemon reads
@@ -54,6 +54,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
   const paths = resolvePaths();
   const payload = await readPayload();
   if (!payload) return 0;
+  const chain = ancestry();
   const params: HookEventParams = {
     id: randomUUID(),
     agent,
@@ -61,7 +62,8 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     payload,
     sessionEnv: process.env.SESSIONHUB_SESSION ?? null,
     configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
-    ancestors: ancestors(),
+    ancestors: chain.pids,
+    ancestorNames: chain.names,
     at: Date.now(),
   };
   try {
