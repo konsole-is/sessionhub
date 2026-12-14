@@ -114,6 +114,8 @@ export class McpTools {
     const session = this.resolveCaller(caller);
     const args = parsed.data as never;
     switch (name) {
+      case 'read_status':
+        return this.readStatus(session);
       case 'report_status':
         return this.reportStatus(session, args);
       case 'explain_changes':
@@ -131,6 +133,22 @@ export class McpTools {
       case 'declare_workspace':
         return this.declareWorkspace(session, args);
     }
+  }
+
+  /** The current report as JSON, in the shape that report_status takes. */
+  private readStatus(session: SessionRecord): string {
+    const status = this.store.getStatus(session.id);
+    if (!status) return 'No status yet. report_status writes the first one.';
+    return JSON.stringify(
+      {
+        summary: status.summary,
+        phases: status.phases,
+        ...(status.diagram === null ? {} : { diagram: status.diagram }),
+        reportedAt: new Date(status.at).toISOString(),
+      },
+      null,
+      2,
+    );
   }
 
   private reportStatus(

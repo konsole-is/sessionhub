@@ -47,10 +47,19 @@ export interface Terminal {
 
 export type PhaseState = 'done' | 'doing' | 'waiting' | 'next';
 
+/** One step of a phase. */
+export interface PhaseItem {
+  title: string;
+  state: PhaseState;
+  note?: string | undefined;
+}
+
 export interface Phase {
   title: string;
   state: PhaseState;
   note?: string | undefined;
+  /** The steps of the phase, in order. Missing from reports without steps. */
+  items?: PhaseItem[] | undefined;
 }
 
 export interface StatusReport {

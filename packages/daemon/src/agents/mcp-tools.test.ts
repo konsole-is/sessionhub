@@ -304,3 +304,68 @@ describe('McpTools root of a change', () => {
     ]);
   });
 });
+
+describe('McpTools read_status', () => {
+  const caller = { sessionEnv: 'a', parentPid: 0 };
+  const phases = [
+    {
+      title: 'Fix the flaky tests',
+      state: 'doing',
+      items: [
+        { title: 'Hook timing', state: 'done' },
+        { title: 'Git fetch timeouts', state: 'doing', note: 'Needs 30 s on CI.' },
+      ],
+    },
+    { title: 'Window frames', state: 'next' },
+  ];
+
+  it('says that there is no status before the first report', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(await tools.call(caller, 'read_status', {})).toMatch(/^No status yet/);
+  });
+
+  it('returns the summary and the phases with their steps, as report_status took them', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await tools.call(caller, 'report_status', { summary: 'Fixing tests.', phases });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read).toMatchObject({ summary: 'Fixing tests.', phases });
+    expect(read).not.toHaveProperty('diagram');
+    expect(Date.parse(read.reportedAt)).not.toBeNaN();
+  });
+
+  it('takes back what it returned, so an agent can change the report it read', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await tools.call(caller, 'report_status', {
+      summary: 'One',
+      phases,
+      diagram: 'graph TD; a-->b',
+    });
+    // The agent sends back what it read, the time of the report included.
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    read.phases[0].items[1].state = 'done';
+    await tools.call(caller, 'report_status', read);
+    expect(store.getStatus('a')).toMatchObject({
+      summary: 'One',
+      diagram: 'graph TD; a-->b',
+      phases: [
+        { items: [{ state: 'done' }, { state: 'done', note: 'Needs 30 s on CI.' }] },
+        { title: 'Window frames' },
+      ],
+    });
+  });
+
+  it('refuses a phase with more than 50 steps', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const items = Array.from({ length: 51 }, (_, i) => ({ title: `Step ${i}`, state: 'next' }));
+    await expect(
+      tools.call(caller, 'report_status', {
+        summary: 'S',
+        phases: [{ title: 'P', state: 'doing', items }],
+      }),
+    ).rejects.toThrow(/50/);
+  });
+});

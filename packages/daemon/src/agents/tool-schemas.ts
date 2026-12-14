@@ -4,28 +4,45 @@ import { z } from 'zod';
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
  * forwards each call; the daemon validates the arguments again and runs the tool.
  */
+const phaseState = z.enum(['done', 'doing', 'waiting', 'next']);
+/** A title of a phase or a step, and a note: short text, so that a report stays readable. */
+const title = z.string().min(1).max(200);
+const note = z.string().max(1000).optional();
+
 export const toolSchemas = {
+  read_status: z.object({}),
   report_status: z.object({
     summary: z
       .string()
       .min(1)
+      .max(8000)
       .describe(
         'A short recap of the whole session in three to six plain sentences: what it set out to do, what it did and what is left, as outcomes, and what waits for the owner. Not pull request numbers or file names.',
       ),
     phases: z
       .array(
         z.object({
-          title: z.string(),
-          state: z.enum(['done', 'doing', 'waiting', 'next']),
-          note: z.string().optional(),
+          title,
+          state: phaseState,
+          note,
+          items: z
+            .array(z.object({ title, state: phaseState, note }))
+            .max(50)
+            .optional()
+            .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
         }),
       )
+      .max(30)
       .optional()
-      .describe('Optional phases of the work, in order.'),
+      .describe(
+        'Optional phases of the work, in order. Call read_status first and change the phases it returns.',
+      ),
     diagram: z
       .string()
       .optional()
-      .describe('Optional Mermaid source. Draw one only when a flow is hard to see in the code.'),
+      .describe(
+        'Optional Mermaid source. Draw one only when a flow is hard to see in the code. Leave it out to keep the current diagram; an empty string removes it.',
+      ),
   }),
   explain_changes: z.object({
     root: z
@@ -109,7 +126,10 @@ export const toolSchemas = {
 export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
-  report_status: 'Report what the session did and what comes next, for the sessionhub overview.',
+  read_status:
+    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report; report_status ignores it.',
+  report_status:
+    'Report what the session did and what comes next, for the sessionhub overview. It replaces the summary and phases, so call read_status first.',
   explain_changes:
     'Group the changed files into changes a person can review, with a summary and notes.',
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
@@ -123,7 +143,7 @@ export const toolDescriptions: Record<ToolName, string> = {
 
 export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
-  '- When a turn ends with progress, call report_status with a short recap of the whole session: what it did and what is left.',
+  '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, call link_tests with one plain line per test.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Activity, Artifact, Phase, Session } from '@sessionhub/protocol';
+import type { Activity, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useOverview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -12,6 +12,7 @@ import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
+import { Phases } from './Phases.tsx';
 import styles from './Overview.module.css';
 
 interface OverviewProps {
@@ -19,13 +20,6 @@ interface OverviewProps {
   onShowSession: (sessionId: string) => void;
   onOpenThreads: (prUrl: string) => void;
 }
-
-const phaseLabel: Record<Phase['state'], string> = {
-  done: 'Done',
-  doing: 'Doing',
-  waiting: 'Waits for you',
-  next: 'Next',
-};
 
 function reportedAt(at: number, now: number): string {
   const age = ago(at, now);
@@ -60,24 +54,6 @@ function Attention({ session }: { session: Session }) {
       )}
       <ErrorText error={action.error} />
     </section>
-  );
-}
-
-function Phases({ phases }: { phases: Phase[] }) {
-  return (
-    <ol className={styles.phases}>
-      {phases.map((phase, index) => (
-        <li key={`${index}-${phase.title}`} className={styles.phase} data-state={phase.state}>
-          <span className={styles.phaseMark} aria-hidden="true" />
-          <div>
-            <div className={styles.phaseTitle}>
-              {phase.title} <span className={styles.muted}>· {phaseLabel[phase.state]}</span>
-            </div>
-            {phase.note && <div className={styles.muted}>{phase.note}</div>}
-          </div>
-        </li>
-      ))}
-    </ol>
   );
 }
 
