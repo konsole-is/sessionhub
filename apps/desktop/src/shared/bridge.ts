@@ -24,6 +24,11 @@ export interface Bridge {
   onConnection(listener: (state: ConnectionState) => void): () => void;
   /** A daemon version that differs from the app version can lack methods that the app calls. */
   daemonInfo(): Promise<DaemonInfo>;
+  /**
+   * Restarts the daemon, which stops every session. When that cuts work off, the app asks
+   * the owner first. Resolves whether the daemon restarts.
+   */
+  restartDaemon(): Promise<boolean>;
   clipboard: {
     readText(): Promise<string>;
     writeText(text: string): Promise<void>;
@@ -46,6 +51,7 @@ export const channels = {
   connection: 'sessionhub:connection',
   connectionState: 'sessionhub:connection-state',
   daemonInfo: 'sessionhub:daemon-info',
+  restartDaemon: 'sessionhub:restart-daemon',
   clipboardRead: 'sessionhub:clipboard-read',
   clipboardWrite: 'sessionhub:clipboard-write',
   clipboardOnlyImage: 'sessionhub:clipboard-only-image',

@@ -38,6 +38,7 @@ const bridge: Bridge = {
     return subscribe(channels.connection, listener);
   },
   daemonInfo: () => ipcRenderer.invoke(channels.daemonInfo),
+  restartDaemon: () => ipcRenderer.invoke(channels.restartDaemon),
   clipboard: {
     readText: () => ipcRenderer.invoke(channels.clipboardRead),
     writeText: (text) => ipcRenderer.invoke(channels.clipboardWrite, text),

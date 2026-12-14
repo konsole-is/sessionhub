@@ -4,6 +4,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   screen,
   session,
@@ -19,6 +20,7 @@ import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
+import { restartDaemon } from './restart-daemon.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
@@ -173,6 +175,29 @@ function registerIpc(connection: DaemonConnection): void {
   });
   handle(channels.connectionState, () => connection.state);
   handle(channels.daemonInfo, () => connection.daemonInfo);
+  handle(channels.restartDaemon, (event) =>
+    restartDaemon(
+      {
+        restartStatus: () => connection.request('restart.status', {}, event.sender.id),
+        restartDaemon: () => connection.restartDaemon(),
+      },
+      async (reason) => {
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const options = {
+          type: 'warning' as const,
+          buttons: ['Cancel', 'Restart anyway'],
+          defaultId: 0,
+          cancelId: 0,
+          message: 'Restart the daemon anyway?',
+          detail: `${reason} A restart now cuts them off.`,
+        };
+        const { response } = window
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+        return response === 1;
+      },
+    ),
+  );
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(

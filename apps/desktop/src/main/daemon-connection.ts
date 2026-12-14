@@ -136,6 +136,18 @@ export class DaemonConnection extends EventEmitter<{
       void this.client?.request('terminals.detach', { terminalId }).catch(() => {});
   }
 
+  /**
+   * Stops the daemon, and with it every session. The connection then starts a new daemon
+   * at once, which marks the sessions that ran for a reopen.
+   */
+  async restartDaemon(): Promise<void> {
+    const client = this.client;
+    if (!client) throw new RpcError('sessionhub is not connected to its daemon', 'disconnected');
+    this.lastStart = -Infinity;
+    // The daemon can end before its answer arrives.
+    await client.request('daemon.stop', {}).catch(() => {});
+  }
+
   close(): void {
     this.closed = true;
     if (this.retry) clearTimeout(this.retry);

@@ -139,6 +139,7 @@ export function Sidebar({
           type="button"
           className={styles.restart}
           data-safe={restart.safe}
+          title="Whether a restart of the daemon or the computer cuts work off"
           onClick={onOpenRestart}
         >
           <Icon name="restart" />
