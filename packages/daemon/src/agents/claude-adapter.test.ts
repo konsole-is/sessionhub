@@ -304,6 +304,64 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ attentionKind: 'permission' });
   });
 
+  it('shows a question of the agent as waiting for the owner, without Allow and Deny', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const input = { questions: [{ question: 'Which branch do the fixes go on?' }] };
+    adapter.handle(hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_input: input }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Asks: Which branch do the fixes go on?',
+    });
+    expect(store.getSession('hosted')!.attentionKind ?? null).toBeNull();
+    adapter.handle(hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 't1' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', attention: null });
+  });
+
+  it('shows a permission prompt for a question as the question', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const input = { questions: [{ question: 'Remove the old worktrees?' }] };
+    adapter.handle(
+      hook('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: input }, env),
+    );
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Asks: Remove the old worktrees?',
+    });
+    expect(store.getSession('hosted')!.attentionKind ?? null).toBeNull();
+  });
+
+  it('shows any other notification of the agent as waiting for the owner', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(
+      hook(
+        'Notification',
+        { notification_type: 'elicitation_dialog', message: 'Choose a setup for auto mode' },
+        env,
+      ),
+    );
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Choose a setup for auto mode',
+    });
+    expect(store.getSession('hosted')!.attentionKind ?? null).toBeNull();
+  });
+
+  it('ignores a notification that a login worked', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(
+      hook('Notification', { notification_type: 'auth_success', message: 'Signed in' }, env),
+    );
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', attention: null });
+  });
+
   it('applies hooks of a hosted session to that session, found by its environment', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
