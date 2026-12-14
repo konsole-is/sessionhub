@@ -1,3 +1,4 @@
+import { chmodSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { makePrivateDir } from '../private-dir.ts';
@@ -148,8 +149,12 @@ export type Database = DatabaseSync;
 export function openDatabase(file: string): Database {
   if (file !== ':memory:') makePrivateDir(dirname(file));
   const db = new DatabaseSync(file);
+  // SQLite gives the -wal and -shm files the mode of the database file.
+  if (file !== ':memory:') chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
   migrate(db);
+  for (const extra of [`${file}-wal`, `${file}-shm`])
+    if (existsSync(extra)) chmodSync(extra, 0o600);
   return db;
 }
 

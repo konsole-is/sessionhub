@@ -579,7 +579,6 @@ export class Store {
       .run(...columns.map(([, value]) => value), id);
   }
 
-  /** Returns the id of the new message, or null when the thread already has the GitHub comment. */
   addMessage(input: {
     threadId: number;
     author: MessageAuthor;
@@ -589,8 +588,8 @@ export class Store {
     posted?: boolean;
     fromTranscript?: boolean;
     githubId?: string | null;
-  }): number | null {
-    const result = this.db
+  }): void {
+    this.db
       .prepare(
         `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, github_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
@@ -605,7 +604,6 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.githubId ?? null,
       );
-    return result.changes > 0 ? Number(result.lastInsertRowid) : null;
   }
 
   markPosted(messageId: number, githubId: string): void {

@@ -2,9 +2,6 @@ import { resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from './daemon.ts';
 import { isSocketAlive } from './server/socket-server.ts';
 
-// The database, the spool and the socket hold session data: only the owner may read them.
-process.umask(0o077);
-
 // One failed request must not end every session of the owner.
 process.on('uncaughtException', (error) => {
   process.stderr.write(`sessionhubd: uncaught exception: ${error.stack ?? String(error)}\n`);

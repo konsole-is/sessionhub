@@ -83,27 +83,6 @@ describe('Store', () => {
     expect(store.threadsAwaitingAgent('a').map((thread) => thread.id)).toEqual([waiting]);
   });
 
-  it('returns null for a GitHub comment that the thread already has', () => {
-    const store = memoryStore();
-    store.insertSession(sessionRecord({ id: 'a' }));
-    const threadId = store.createThread({
-      sessionId: 'a',
-      root: '/r',
-      path: 'a.go',
-      fromLine: 1,
-      toLine: 1,
-    });
-    const comment = {
-      threadId,
-      author: 'github' as const,
-      authorName: 'octocat',
-      body: 'Why?',
-      githubId: 'c1',
-    };
-    expect(store.addMessage(comment)).toEqual(expect.any(Number));
-    expect(store.addMessage(comment)).toBeNull();
-  });
-
   it('finds a terminal by its id', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -160,10 +139,32 @@ describe('openDatabase', () => {
   });
 
   it('keeps the folder of the database private to the owner', () => {
-    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'state');
+    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'sessionhub');
     mkdirSync(dir, { mode: 0o755 });
     chmodSync(dir, 0o755);
     openDatabase(join(dir, 'db.sqlite')).close();
     expect(statSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  it('leaves a state folder of another name as the owner made it', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'my-state');
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    openDatabase(join(dir, 'db.sqlite')).close();
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+  });
+
+  it('makes the database files readable by the owner only, whatever the umask', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const previous = process.umask(0o022);
+    try {
+      const store = new Store(openDatabase(file));
+      store.insertSession(sessionRecord({ id: 'a' }));
+      for (const path of [file, `${file}-wal`, `${file}-shm`])
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+      store.db.close();
+    } finally {
+      process.umask(previous);
+    }
   });
 });
