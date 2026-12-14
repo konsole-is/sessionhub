@@ -49,6 +49,23 @@ describe('coverage parsers', () => {
     });
   });
 
+  it('does not place a Go path on a root file whose name other files share', () => {
+    const report = 'mode: set\ngithub.com/x/y/util.go:1.1,1.5 1 1\n';
+    expect(parseGoProfile(report, null, ['util.go', 'internal/util.go'])).toEqual({
+      'github.com/x/y/util.go': { ran: [1], missed: [] },
+    });
+  });
+
+  it('places the paths of a large Go profile in a large repository quickly', () => {
+    const repo = Array.from({ length: 200_000 }, (_, i) => `pkg${i % 2000}/sub/file${i}.go`);
+    const lines = ['mode: set'];
+    for (let i = 0; i < 5000; i++)
+      lines.push(`example.com/nested/pkg${i}/sub/f${i}.go:1.1,5.2 1 1`);
+    const start = performance.now();
+    parseGoProfile(lines.join('\n'), 'example.com/root', repo);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('reads a Go profile and strips the module path', () => {
     const report =
       'mode: set\nexample.com/app/internal/restore.go:10.2,12.3 2 1\nexample.com/app/internal/restore.go:14.2,14.9 1 0\n';

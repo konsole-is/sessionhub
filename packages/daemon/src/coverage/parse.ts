@@ -96,7 +96,8 @@ export function parseCobertura(text: string, root: string): Coverage {
 /**
  * Parses a Go cover profile. Its paths start with a module path, which `modulePath`, the
  * module of the root's go.mod, removes. A path of another module, such as a nested one,
- * becomes the one file of `repoFiles` that ends with the longest part of it.
+ * becomes the file of `repoFiles` that ends with the longest part of it, when that part
+ * holds a folder or no other file has the same name.
  */
 export function parseGoProfile(
   text: string,
@@ -104,6 +105,7 @@ export function parseGoProfile(
   repoFiles: string[] = [],
 ): Coverage {
   const known = new Set(repoFiles);
+  const byName = Map.groupBy(repoFiles, (file) => file.slice(file.lastIndexOf('/') + 1));
   const matched = new Map<string, string>();
   const collector = new Collector();
   const entry = /^(.+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/;
@@ -114,7 +116,7 @@ export function parseGoProfile(
     if (modulePath && file.startsWith(modulePath + '/')) file = file.slice(modulePath.length + 1);
     if (known.size > 0 && !known.has(file)) {
       const path = match[1]!;
-      if (!matched.has(path)) matched.set(path, matchBySuffix(path, repoFiles) ?? file);
+      if (!matched.has(path)) matched.set(path, matchBySuffix(path, byName) ?? file);
       file = matched.get(path)!;
     }
     const start = Number(match[2]);
@@ -125,13 +127,14 @@ export function parseGoProfile(
   return collector.result();
 }
 
-/** The longest path of `files` that `path` ends with, at a folder boundary. */
-function matchBySuffix(path: string, files: string[]): string | null {
+function matchBySuffix(path: string, byName: Map<string, string[]>): string | null {
+  const sameName = byName.get(path.slice(path.lastIndexOf('/') + 1)) ?? [];
   let best: string | null = null;
-  for (const file of files) {
+  for (const file of sameName) {
     if ((path === file || path.endsWith('/' + file)) && file.length > (best?.length ?? 0))
       best = file;
   }
+  if (best && !best.includes('/') && sameName.length > 1) return null;
   return best;
 }
 
