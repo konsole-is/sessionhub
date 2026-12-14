@@ -10,6 +10,8 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  /* Without it, a shell keeps the height of its terminal and pushes the next one out of view. */
+  min-height: 0;
   background: var(--bg);
 }
 
@@ -46,7 +48,13 @@
 .pane {
   flex: 1;
   min-height: 0;
-  padding: var(--space-2) 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
+}
+
+/* The fit addon sizes the terminal to the element that holds it, padding included, so
+   the padding stays on the pane around it. */
+.host {
+  height: 100%;
 }
 
 .notice {
