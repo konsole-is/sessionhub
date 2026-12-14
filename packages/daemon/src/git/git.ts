@@ -225,10 +225,10 @@ export interface Base {
 
 /**
  * The commit the session's work starts from: the merge base of HEAD with `branch`, the
- * branch that its pull request merges into. The tip of `branch` comes from the mirror of
- * the repository in `mirrors` when a fetch put it there, or else from the refs of the
- * repository. Without either, the merge base with the default branch. On the base branch
- * itself, that is HEAD, so the diff shows the uncommitted work.
+ * branch that its pull request merges into. The tip of `branch` comes first from the mirror
+ * of the repository in `mirrors`, or else from the refs of the repository. Without either,
+ * the merge base with the default branch. On the base branch itself, that is HEAD, so the
+ * diff shows the uncommitted work.
  */
 export async function resolveBase(
   root: string,
