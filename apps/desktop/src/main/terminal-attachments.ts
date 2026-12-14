@@ -44,16 +44,34 @@ export class TerminalAttachments {
 
 /** The events of a webContents that end the page whose panes attached terminals. */
 export interface PageEvents {
-  on(event: 'did-navigate', listener: () => void): unknown;
+  on(event: 'did-navigate' | 'render-process-gone', listener: () => void): unknown;
+  on(
+    event: 'did-fail-load',
+    listener: (
+      event: unknown,
+      errorCode: number,
+      description: string,
+      url: string,
+      isMainFrame: boolean,
+    ) => void,
+  ): unknown;
   once(event: 'destroyed', listener: () => void): unknown;
 }
 
+/** The error code of a navigation that was cancelled, such as by will-navigate. */
+const ERR_ABORTED = -3;
+
 /**
  * Calls `forget` when the page of `contents` ends: on a committed main-frame navigation,
- * a reload included, and when `contents` is destroyed. A navigation that will-navigate
- * cancels, such as a file dropped on a pane, keeps the page and does not call it.
+ * a reload included, on a failed main-frame load, when the renderer process is gone, and
+ * when `contents` is destroyed. A navigation that will-navigate cancels, such as a file
+ * dropped on a pane, keeps the page and does not call it.
  */
 export function onPageEnd(contents: PageEvents, forget: () => void): void {
   contents.on('did-navigate', forget);
+  contents.on('render-process-gone', forget);
+  contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== ERR_ABORTED) forget();
+  });
   contents.once('destroyed', forget);
 }

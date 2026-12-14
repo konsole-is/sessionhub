@@ -66,6 +66,21 @@ describe('onPageEnd', () => {
     expect(ended()).toBe(1);
   });
 
+  it('ends the page when the renderer process is gone', () => {
+    const { contents, ended } = page();
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    expect(ended()).toBe(1);
+  });
+
+  it('ends the page on a failed main-frame load, but not on a cancelled one or a subframe', () => {
+    const { contents, ended } = page();
+    contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'file:///drop.txt', true);
+    contents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://x.test/', false);
+    expect(ended()).toBe(0);
+    contents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'file:///gone.html', true);
+    expect(ended()).toBe(1);
+  });
+
   it('ends the page when the contents is destroyed', () => {
     const { contents, ended } = page();
     contents.emit('destroyed');
