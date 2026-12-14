@@ -7,12 +7,12 @@ import type {
   DiffFile,
   FileRole,
   TestLink,
-  Thread,
   Workspace,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile, fileMoves } from '../git/classify.ts';
+import { mergeGithubCopies } from './thread-copies.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
@@ -155,27 +155,6 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
   return { testPath: link.testPath, notes: link.notes, check, checkedAt: link.checkedAt };
 }
 
-/** When a thread or one of its messages last changed. */
-function updatedAt(thread: Thread): number {
-  return Math.max(thread.createdAt, ...thread.messages.map((message) => message.at));
-}
-
-/**
- * Keeps one copy of each GitHub review thread, because each session that tracks the pull
- * request holds its own: the copy that changed last, or on a tie the first one.
- */
-function mergeGithubCopies(threads: Thread[]): Thread[] {
-  const newest = new Map<string, Thread>();
-  for (const thread of threads) {
-    if (!thread.github) continue;
-    const kept = newest.get(thread.github.threadId);
-    if (!kept || updatedAt(thread) > updatedAt(kept)) newest.set(thread.github.threadId, thread);
-  }
-  return threads.filter(
-    (thread) => !thread.github || newest.get(thread.github.threadId) === thread,
-  );
-}
-
 /**
  * Builds the changes view of a session: the diff of each folder it works in, grouped
  * into the changes the agent explained, with roles, tests, coverage and review marks.
@@ -231,7 +210,11 @@ export class ChangesService {
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
       this.store.threadsOf(owner.id),
     );
-    return { sessionId: session.id, workspaces, threads: mergeGithubCopies(all) };
+    return {
+      sessionId: session.id,
+      workspaces,
+      threads: mergeGithubCopies(this.store, all, session.id),
+    };
   }
 
   /**

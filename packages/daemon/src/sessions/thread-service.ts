@@ -65,7 +65,12 @@ export class ThreadService {
       reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
     );
     if (!this.sessions.sendToAgent(thread.sessionId, text)) {
-      throw new RpcError('the session has no running terminal; reopen it first', 'invalid');
+      throw new RpcError(
+        thread.github
+          ? 'no running session tracks this pull request; reopen one to answer here'
+          : 'the session has no running terminal; reopen it first',
+        'invalid',
+      );
     }
     this.store.addMessage({
       threadId,
@@ -74,7 +79,7 @@ export class ThreadService {
       body: body.trim() || 'Look at this review comment.',
     });
     if (thread.resolved) this.store.updateThread(threadId, { resolved: false });
-    this.notifier.changed('changes', thread.sessionId);
+    this.changed(thread.sessionId);
     return this.get(threadId);
   }
 
@@ -87,7 +92,7 @@ export class ThreadService {
     const name = session.agent === 'claude' ? 'Claude' : session.agent;
     this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
     if (resolve && !thread.github) this.store.updateThread(threadId, { resolved: true });
-    this.notifier.changed('changes', sessionId);
+    this.changed(sessionId);
     return this.get(threadId);
   }
 
@@ -95,7 +100,7 @@ export class ThreadService {
     const thread = this.get(threadId);
     if (thread.github) await this.github.setResolved(threadId, resolved);
     this.store.updateThread(threadId, { resolved });
-    this.notifier.changed('changes', thread.sessionId);
+    this.changed(thread.sessionId);
     return this.get(threadId);
   }
 
@@ -103,6 +108,12 @@ export class ThreadService {
     await this.github.postReply(messageId);
     const message = this.store.getMessage(messageId)!;
     return this.get(message.threadId);
+  }
+
+  /** Tells the Changes view of the session and of each session above it, which shows its threads. */
+  private changed(sessionId: string): void {
+    for (const id of [sessionId, ...this.store.ancestorsOf(sessionId)])
+      this.notifier.changed('changes', id);
   }
 
   private get(threadId: number): Thread {

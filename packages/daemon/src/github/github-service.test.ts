@@ -13,6 +13,7 @@ const PR_URL = 'https://github.com/acme/widgets/pull/2';
 interface Comment {
   id: string;
   body: string;
+  createdAt?: string;
 }
 
 function pullRequest(threads: Array<{ id: string; comments: Comment[] }> = []) {
@@ -35,9 +36,9 @@ function pullRequest(threads: Array<{ id: string; comments: Comment[] }> = []) {
         startLine: null,
         comments: {
           nodes: thread.comments.map((comment) => ({
-            ...comment,
             createdAt: '2026-12-13T10:00:00Z',
             author: { login: 'octocat' },
+            ...comment,
           })),
         },
       })),
@@ -99,10 +100,16 @@ async function withFakeGh<T>(answer: unknown, status: number, body: () => Promis
   }
 }
 
+/** The threads that the Changes view of a session shows. */
+async function viewThreads(store: ReturnType<typeof memoryStore>, sessionId: string) {
+  return (await new ChangesService(store).view(store.getSession(sessionId)!)).threads;
+}
+
 /** The message texts of each thread that the Changes view of a session shows. */
 async function threadBodies(store: ReturnType<typeof memoryStore>, sessionId: string) {
-  const view = await new ChangesService(store).view(store.getSession(sessionId)!);
-  return view.threads.map((thread) => thread.messages.map((message) => message.body));
+  return (await viewThreads(store, sessionId)).map((thread) =>
+    thread.messages.map((message) => message.body),
+  );
 }
 
 const oneThread = () => ({
@@ -333,6 +340,79 @@ describe('GithubService.poll', () => {
     }
     await github.poll(true);
     expect(await threadBodies(store, 's')).toEqual([['Why?', 'New']]);
+  });
+
+  it('keeps local talk in view and the reply in one session as GitHub and sessions add to a thread', async () => {
+    let comments: Comment[] = [{ id: 'C1', body: 'Why?' }];
+    const { dir, store, github } = setup(() => ({
+      pr0: { pullRequest: pullRequest([{ id: 'T1', comments }]) },
+    }));
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const first = (await viewThreads(store, 's'))[0]!;
+    store.addMessage({ threadId: first.id, author: 'you', authorName: 'You', body: 'Fix it' });
+    store.addMessage({ threadId: first.id, author: 'agent', authorName: 'Claude', body: 'Fixed' });
+    const later = new Date(Date.now() + 60_000).toISOString();
+    comments = [...comments, { id: 'C2', body: 'Thanks', createdAt: later }];
+    store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
+    store.addArtifact('g', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const [thread, ...others] = await viewThreads(store, 's');
+    expect(others).toEqual([]);
+    expect(thread!.messages.map((message) => message.body)).toEqual([
+      'Why?',
+      'Fix it',
+      'Fixed',
+      'Thanks',
+    ]);
+    expect([thread!.id, thread!.sessionId]).toEqual([first.id, 's']);
+  });
+
+  it('sends a reply from the view of an ended session to the running session whose agent took part', async () => {
+    const { dir, store, github } = setup(oneThread);
+    store.updateSession('s', { state: 'ended' });
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
+    for (const id of ['s', 'c', 'g'])
+      store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('c');
+    const copy = store.threadsOf('g')[0]!;
+    store.addMessage({ threadId: copy.id, author: 'agent', authorName: 'Claude', body: 'Done' });
+    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('g');
+    store.updateSession('c', { state: 'ended' });
+    store.updateSession('g', { state: 'ended' });
+    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('s');
+  });
+
+  it('shows a posted reply once, as written here, in a view with another copy', async () => {
+    let comments: Comment[] = [{ id: 'C1', body: 'Why?' }];
+    const { dir, store, github } = setup((query) =>
+      query.startsWith('mutation')
+        ? { addPullRequestReviewThreadReply: { comment: { id: 'C2' } } }
+        : { pr0: { pullRequest: pullRequest([{ id: 'T1', comments }]) } },
+    );
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    const threadId = store.threadsOf('s')[0]!.id;
+    const reply = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Because.',
+    });
+    await github.postReply(reply);
+    comments = [...comments, { id: 'C2', body: 'Because.' }];
+    await github.poll(true);
+    const messages = (await viewThreads(store, 's'))[0]!.messages;
+    expect(messages.map((message) => [message.author, message.body])).toEqual([
+      ['github', 'Why?'],
+      ['you', 'Because.'],
+    ]);
   });
 
   it('fetches the base branch once per folder', async () => {
@@ -591,6 +671,27 @@ describe('GithubService.postReply', () => {
     expect(mutations).toBe(3);
     expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
     expect(store.getMessage(second)).toMatchObject({ postedToGithub: true });
+  });
+
+  it('tells the view of the parent when a reply in a child is posted', async () => {
+    const { dir, store, github, notifier } = setup((query) =>
+      query.startsWith('mutation')
+        ? { addPullRequestReviewThreadReply: { comment: { id: 'C2' } } }
+        : oneThread(),
+    );
+    store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
+    store.addArtifact('c', { kind: 'pr', title: 'B', url: PR_URL });
+    await github.poll(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const threadId = store.threadsOf('c')[0]!.id;
+    const reply = store.addMessage({ threadId, author: 'you', authorName: 'You', body: 'Ok' });
+    const seen: string[] = [];
+    notifier.on('changed', (event) => {
+      if (event.topic === 'changes') seen.push(event.sessionId ?? '');
+    });
+    await github.postReply(reply);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(seen.sort()).toEqual(['c', 's']);
   });
 
   it("gives GitHub's message when it refuses the reply", async () => {

@@ -653,6 +653,17 @@ export class Store {
     return new Set(rows.map((row) => row.github_id as string));
   }
 
+  /** The GitHub comment id of each message in these threads that has one, by message id. */
+  githubIdsOf(threadIds: number[]): Map<number, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, github_id FROM messages
+         WHERE github_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(threadIds)) as Row[];
+    return new Map(rows.map((row) => [row.id as number, row.github_id as string]));
+  }
+
   getMessage(messageId: number): Message | null {
     const row = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId) as
       Row | undefined;

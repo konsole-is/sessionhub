@@ -115,8 +115,7 @@ export class GithubService {
       const ids = new Set(tracked.map((entry) => entry.id));
       for (const id of this.missingAt.keys()) if (!ids.has(id)) this.missingAt.delete(id);
       for (const id of this.uncertain.keys()) {
-        if (!this.store.getMessage(id) || this.store.getMessage(id)!.postedToGithub)
-          this.uncertain.delete(id);
+        if (this.store.getMessage(id)?.postedToGithub !== false) this.uncertain.delete(id);
       }
       const due = tracked.filter((entry) => {
         if (sessionId && entry.sessionId !== sessionId) return false;
@@ -321,7 +320,8 @@ export class GithubService {
     } finally {
       this.posting.delete(messageId);
     }
-    this.notifier.changed('changes', thread.sessionId);
+    for (const id of [thread.sessionId, ...this.store.ancestorsOf(thread.sessionId)])
+      this.notifier.changed('changes', id);
   }
 
   /**
