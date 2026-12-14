@@ -55,9 +55,12 @@ function testOwner(
 export function ChangesView({
   sessionId,
   focus,
+  onFocusHandled,
 }: {
   sessionId: string;
   focus: ThreadFocus | null;
+  /** Called once the view has moved to `focus`, so the owner can drop the request. */
+  onFocusHandled?: () => void;
 }) {
   const { data: view, error } = useChanges(sessionId);
   const [selected, setSelected] = useState<FileRef | null>(null);
@@ -65,8 +68,9 @@ export function ChangesView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | null>(null);
 
-  // Only a new request moves the view. Later data updates keep the owner's place.
+  // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
   if (view && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
     const thread = findFocusedThread(view.threads, focus);
@@ -79,16 +83,27 @@ export function ChangesView({
       );
       setTestPath(owner ? thread.path : null);
       setFocusedThread(thread.id);
+      setScrollTarget({ threadId: thread.id });
     }
   }
 
   useEffect(() => {
-    if (focusedThread === null) return;
-    const frame = requestAnimationFrame(() =>
-      document.getElementById(`thread-${focusedThread}`)?.scrollIntoView({ block: 'center' }),
-    );
+    if (handledFocus !== null) onFocusHandled?.();
+  }, [handledFocus, onFocusHandled]);
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+    // The thread appears only after its file loads, which can take a few frames.
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      const element = document.getElementById(`thread-${scrollTarget.threadId}`);
+      if (element) element.scrollIntoView({ block: 'center' });
+      else if (++tries < 120) frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [focusedThread, selected, testPath, view]);
+  }, [scrollTarget]);
 
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!view) return null;
@@ -108,6 +123,7 @@ export function ChangesView({
     const link = located.file.tests.find((test) => test.testPath === testPath);
     main = (
       <TestFileView
+        key={`${located.workspace.root}/${testPath}`}
         workspace={located.workspace}
         testPath={testPath}
         notes={link?.notes ?? []}

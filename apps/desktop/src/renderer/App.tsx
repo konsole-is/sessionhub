@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
@@ -26,7 +26,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>('terminal');
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [focus, setFocus] = useState<ThreadFocus | null>(null);
+  // Kept with its session, so a request that a session did not use does not reach another one.
+  const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
+  const clearFocus = useCallback(() => setFocus(null), []);
 
   const selected =
     sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
@@ -87,11 +89,12 @@ export function App() {
             childCount={childCount}
             tab={tab}
             onTab={setTab}
-            focus={focus}
+            focus={focus?.sessionId === selected.id ? focus.focus : null}
+            onFocusHandled={clearFocus}
             onShowSession={select}
             onOpenThreads={(prUrl) => {
               setTab('changes');
-              setFocus({ prUrl, nonce: Date.now() });
+              setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
             }}
             connectionEpoch={connection.epoch}
           />
