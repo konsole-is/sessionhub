@@ -6,13 +6,13 @@ import { change, changeFile, fileContent, workspace } from '../../test/changes.t
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileView } from './FileView.tsx';
 
-const view = (reviewed = false) => (
+const view = (reviewed = false, mode: 'diff' | 'file' = 'diff') => (
   <FileView
     workspace={workspace()}
     change={change()}
     file={changeFile({ reviewed })}
     threads={[]}
-    mode="diff"
+    mode={mode}
     onModeChange={vi.fn()}
     focusedThread={null}
     onOpenTest={vi.fn()}
@@ -82,5 +82,15 @@ describe('FileView', () => {
     const box = screen.getByRole('checkbox', { name: 'Reviewed' });
     await userEvent.setup().click(box);
     expect(box).toHaveFocus();
+  });
+
+  it('keeps a draft on a line that the diff folds when the view goes back to the diff', async () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    const { rerender } = renderWithQueries(view(false, 'file'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 12' }));
+    await user.type(screen.getByRole('textbox', { name: /on line 12/ }), 'Why twelve?');
+    rerender(view(false, 'diff'));
+    expect(screen.getByRole('textbox', { name: /on line 12/ })).toHaveValue('Why twelve?');
   });
 });

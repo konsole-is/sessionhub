@@ -43,6 +43,9 @@ interface CommentableCodeProps {
   onExpandGap?: (from: number, to: number) => void;
   /** Switches to the whole file, for comments on lines that the diff hides. */
   onShowWholeFile?: () => void;
+  /** The selected lines, when the parent keeps them. Without it, the selection is kept here. */
+  selection?: LineRange | null;
+  onSelectionChange?: (range: LineRange | null) => void;
 }
 
 /** Code that the owner can comment on: whole-file comments on top, line comments under their lines. */
@@ -58,8 +61,12 @@ function CommentableCode({
   uncovered,
   onExpandGap,
   onShowWholeFile,
+  selection: parentSelection,
+  onSelectionChange,
 }: CommentableCodeProps) {
-  const [selection, setSelection] = useState<LineRange | null>(null);
+  const [ownSelection, setOwnSelection] = useState<LineRange | null>(null);
+  const selection = parentSelection !== undefined ? parentSelection : ownSelection;
+  const setSelection = onSelectionChange ?? setOwnSelection;
   const [commentOnFile, setCommentOnFile] = useState(false);
   const openInEditor = useAction();
   const tokens = useTokens(content, path);
@@ -197,11 +204,13 @@ export function FileView({
     visible,
   );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Kept here, so that the diff shows the selected lines and their draft after a switch from the whole file.
+  const [selection, setSelection] = useState<LineRange | null>(null);
   const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
   const rows = useMemo(() => {
     if (mode === 'file' && lines) return fileRows(lines);
-    return diffRows(diff?.hunks ?? [], lines, expanded);
-  }, [mode, lines, diff, expanded]);
+    return diffRows(diff?.hunks ?? [], lines, expanded, selection);
+  }, [mode, lines, diff, expanded, selection]);
   const role = roleLabel[file.role];
   const review = useAction();
   // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
@@ -280,6 +289,8 @@ export function FileView({
           content={content}
           threads={threads}
           focusedThread={focusedThread}
+          selection={selection}
+          onSelectionChange={setSelection}
           uncovered={file.uncovered}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
           {...(deleted ? {} : { onShowWholeFile: () => onModeChange('file') })}

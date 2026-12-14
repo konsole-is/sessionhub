@@ -118,6 +118,14 @@ describe('diffRows', () => {
     expect(oldOf(5)).toMatchObject({ oldNo: 7 });
   });
 
+  it('shows the lines of a gap that holds a kept line', () => {
+    const rows = diffRows(hunks, file, new Set(), { from: 8, to: 8 });
+    expect(
+      rows.filter((row) => row.kind === 'gap').map((row) => row.kind === 'gap' && row.from),
+    ).toEqual([1, 12]);
+    expect(rows.some((row) => row.kind === 'line' && row.newNo === 8)).toBe(true);
+  });
+
   it('shows no gap between hunks that touch', () => {
     const touching = [hunk(1, 1, [['add', 'a']]), hunk(2, 1, [['add', 'b']])];
     expect(diffRows(touching, null).every((row) => row.kind === 'line')).toBe(true);

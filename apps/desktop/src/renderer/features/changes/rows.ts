@@ -22,20 +22,22 @@ export type Row = LineRow | GapRow;
 /**
  * The rows of a diff: the lines of each hunk, with a gap row for the unchanged
  * lines between hunks. With the length of the new file, it also adds a gap before
- * the first hunk and after the last one. Gaps whose key is in `expanded` show
- * their lines, read from `fileLines`.
+ * the first hunk and after the last one. Gaps whose key is in `expanded`, and gaps
+ * that hold a line of `keep`, show their lines, read from `fileLines`.
  */
 export function diffRows(
   hunks: Hunk[],
   fileLines: string[] | null,
   expanded: ReadonlySet<string> = new Set(),
+  keep: { from: number; to: number } | null = null,
 ): Row[] {
   const rows: Row[] = [];
   let nextNew = 1;
   let offset = 0;
   const gap = (from: number, to: number, context: string) => {
     if (to < from) return;
-    if (fileLines && expanded.has(gapKey(from, to))) {
+    const holdsKept = keep !== null && keep.from <= to && keep.to >= from;
+    if (fileLines && (expanded.has(gapKey(from, to)) || holdsKept)) {
       for (let line = from; line <= to; line++) {
         rows.push({
           kind: 'line',
