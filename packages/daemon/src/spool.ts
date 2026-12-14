@@ -1,4 +1,12 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { makePrivateDir } from './private-dir.ts';
@@ -14,7 +22,11 @@ export function appendToSpool(file: string, event: HookEventParams): void {
   makePrivateDir(dirname(file));
   const line = JSON.stringify(event) + '\n';
   const size = existsSync(file) ? statSync(file).size : 0;
-  if (size + Buffer.byteLength(line) > SPOOL_LIMIT_BYTES) return;
+  if (size + Buffer.byteLength(line) > SPOOL_LIMIT_BYTES) {
+    const counter = `${file}.dropped`;
+    writeFileSync(counter, String(readCount(counter) + 1), { mode: 0o600 });
+    return;
+  }
   appendFileSync(file, line, { mode: 0o600 });
 }
 
@@ -25,8 +37,17 @@ export function appendToSpool(file: string, event: HookEventParams): void {
  */
 export function drainSpool(file: string, handle: (event: HookEventParams) => void): void {
   const taken = `${file}.reading`;
-  // A daemon that stopped during its drain left this file behind.
-  if (existsSync(taken)) replay(taken, handle);
+  const dropped = readCount(`${file}.dropped`);
+  if (dropped > 0) {
+    process.stderr.write(`the full spool dropped ${dropped} hook events\n`);
+    rmSync(`${file}.dropped`, { force: true });
+  }
+  // A daemon that stopped during its drain left this file behind. One of its events
+  // can be the cause, so it is set aside and not read again.
+  if (existsSync(taken)) {
+    renameSync(taken, `${file}.bad`);
+    process.stderr.write(`set aside the events of an interrupted drain in ${file}.bad\n`);
+  }
   if (!existsSync(file)) return;
   renameSync(file, taken);
   replay(taken, handle);
@@ -61,4 +82,10 @@ function isHookEvent(value: unknown): value is HookEventParams {
     typeof event.event === 'string' &&
     typeof event.at === 'number'
   );
+}
+
+function readCount(file: string): number {
+  if (!existsSync(file)) return 0;
+  const count = Number.parseInt(readFileSync(file, 'utf8'), 10);
+  return Number.isFinite(count) ? count : 0;
 }

@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { appendToSpool, drainSpool, SPOOL_LIMIT_BYTES } from './spool.ts';
 
@@ -24,7 +24,7 @@ const event = (at: number, agent = 'claude'): HookEventParams => ({
 });
 
 const spoolFile = () =>
-  join(mkdtempSync(join(tmpdir(), 'sessionhub-spool-')), 'state', 'spool.jsonl');
+  join(mkdtempSync(join(tmpdir(), 'sessionhub-spool-')), 'sessionhub', 'spool.jsonl');
 
 const drain = (file: string, handle: (event: HookEventParams) => void = () => {}) => {
   const seen: number[] = [];
@@ -57,12 +57,13 @@ describe('spool', () => {
     expect(existsSync(`${file}.reading`)).toBe(false);
   });
 
-  it('reads the events that a stopped drain left behind', () => {
+  it('sets aside the events of an interrupted drain instead of reading them again', () => {
     const file = spoolFile();
     appendToSpool(file, event(1));
     writeFileSync(`${file}.reading`, JSON.stringify(event(0)) + '\n');
-    expect(drain(file)).toEqual([0, 1]);
+    expect(drain(file)).toEqual([1]);
     expect(existsSync(`${file}.reading`)).toBe(false);
+    expect(readFileSync(`${file}.bad`, 'utf8')).toContain('"at":0');
   });
 
   it('keeps the spool private to the owner', () => {
@@ -82,5 +83,21 @@ describe('spool', () => {
     appendToSpool(file, event(2));
     expect(statSync(file).size).toBe(size);
     expect(readFileSync(file, 'utf8')).not.toContain('"at":2');
+  });
+
+  it('logs how many events the full spool dropped at the next drain', () => {
+    const file = spoolFile();
+    appendToSpool(file, event(1));
+    writeFileSync(file, ' '.repeat(SPOOL_LIMIT_BYTES), { flag: 'a' });
+    appendToSpool(file, event(2));
+    appendToSpool(file, event(3));
+    const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      drain(file);
+      expect(log).toHaveBeenCalledWith('the full spool dropped 2 hook events\n');
+    } finally {
+      log.mockRestore();
+    }
+    expect(existsSync(`${file}.dropped`)).toBe(false);
   });
 });
