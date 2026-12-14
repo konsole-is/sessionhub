@@ -14,6 +14,10 @@ export interface Session {
   transcriptPath: string | null;
   /** What the session waits for, such as a permission prompt. */
   attention: string | null;
+  /**
+   * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
+   * a GitHub event. Null whenever `attention` is null. An older daemon leaves it out.
+   */
   attentionKind?: 'permission' | 'review' | null;
   /** True after a reboot, until the owner reopens the session. */
   needsReopen: boolean;
