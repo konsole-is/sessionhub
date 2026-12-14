@@ -31,24 +31,30 @@ describe('daemonEnv', () => {
     const env = daemonEnv({
       PATH: '/usr/bin',
       HOME: '/home/test',
-      CLAUDECODE: '1',
-      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_CODE_EXECPATH: '/opt/claude',
       CLAUDE_PROJECT_DIR: '/home/test/widgets-api',
-      CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       SESSIONHUB_SESSION: 'session-1',
       ELECTRON_RUN_AS_NODE: '1',
-      SESSIONHUB_STATE_DIR: '/tmp/state',
-      CLAUDE_CODE_USE_BEDROCK: '1',
-      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
-    });
-    expect(env).toEqual({
       CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       CLAUDE_CODE_USE_BEDROCK: '1',
-      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
+    });
+    expect(env).toEqual({
       PATH: '/usr/bin',
       HOME: '/home/test',
-      SESSIONHUB_STATE_DIR: '/tmp/state',
+      CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
+      CLAUDE_CODE_USE_BEDROCK: '1',
     });
+  });
+
+  it('drops CLAUDE_CONFIG_DIR too when the starting process runs inside Claude Code', () => {
+    const env = daemonEnv({
+      PATH: '/usr/bin',
+      CLAUDECODE: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000' });
   });
 });
 

@@ -76,9 +76,14 @@ function isCliCommand(value: unknown): value is CliCommand {
  * The environment for a daemon that this process starts: a copy of `env` without the
  * variables that tie a process to one agent session or to Electron. The daemon outlives
  * the process that starts it, and passes its environment to every terminal.
+ * CLAUDE_CONFIG_DIR stays, unless the starting process runs inside a Claude Code
+ * session (CLAUDECODE is set): there it is the choice of that one session, and other
+ * sessions must not inherit it. Started from the app or a plain terminal, it is the
+ * owner's own setting.
  */
 export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const copy = { ...env };
+  if (env.CLAUDECODE) delete copy.CLAUDE_CONFIG_DIR;
   for (const name of SESSION_VARIABLES) delete copy[name];
   return copy;
 }
@@ -86,7 +91,7 @@ export function daemonEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 /**
  * Variables that Claude Code sets for the programs that it starts, and that sessionhub
  * sets for one session or for the launcher. Owner settings such as
- * CLAUDE_CODE_USE_BEDROCK and CLAUDE_CONFIG_DIR are not in the list.
+ * CLAUDE_CODE_USE_BEDROCK are not in the list.
  */
 const SESSION_VARIABLES = [
   'CLAUDECODE',
