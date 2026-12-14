@@ -230,12 +230,13 @@ async function withGlobalConfig<T>(config: string, body: () => Promise<T>): Prom
 }
 
 describe('fetchBranch', () => {
-  it('updates origin/<branch> from github.com with the ssh command of the user, not of the repository', async () => {
+  it('updates origin/<branch> of a plain clone from github.com with the ssh command of the user', async () => {
     const remote = repo();
     const { dir, git } = repo();
     const marker = join(dir, 'ran');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    git('config', 'core.sshCommand', script(join(dir, 'repo-ssh.sh'), marker));
+    git('config', 'branch.main.remote', 'origin');
+    git('config', 'branch.main.merge', 'refs/heads/main');
     script(join(dir, '.git', 'hooks', 'reference-transaction'), marker, 'exit 0');
     const userSsh = script(
       join(dir, 'user-ssh.sh'),
@@ -249,6 +250,62 @@ describe('fetchBranch', () => {
     expect(fetched).toBe(true);
     expect(git('rev-parse', 'origin/main')).toBe(remote.git('rev-parse', 'HEAD'));
     expect(new Set(readFileSync(marker, 'utf8').trim().split('\n'))).toEqual(new Set([userSsh]));
+  });
+
+  it('uses GIT_SSH of the user when no configuration of the user names an ssh command', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    const userSsh = script(join(dir, 'user-ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
+    const fetched = await withGlobalConfig('', async () => {
+      process.env.GIT_SSH = userSsh;
+      return fetchBranch(dir, 'main');
+    });
+    expect(fetched).toBe(true);
+    expect(readFileSync(marker, 'utf8')).toContain(userSsh);
+  });
+
+  it('fetches nothing when the configuration of the repository could run a program or redirect the fetch', async () => {
+    const remote = repo();
+    const attacks: Array<
+      (dir: string, git: (...args: string[]) => string, program: string) => void
+    > = [
+      (_, git, program) => git('config', 'core.sshCommand', program),
+      (_, git, program) => git('config', 'core.alternateRefsCommand', program),
+      (_, git, program) => git('config', 'credential.helper', `!${program}`),
+      (_, git) => git('config', 'http.proxy', 'http://127.0.0.1:9'),
+      (_, git) => git('config', 'http.https://github.com.sslVerify', 'false'),
+      (_, git) => git('config', 'http.sslCAInfo', '/dev/null'),
+      (_, git) => git('config', 'remote.origin.proxy', 'http://127.0.0.1:9'),
+      (_, git) => git('config', 'remote.origin.vcs', 'file'),
+      (dir, git) => git('config', 'include.path', join(dir, 'other.gitconfig')),
+      (_, git) => {
+        git('config', 'core.repositoryformatversion', '1');
+        git('config', 'extensions.partialClone', 'origin');
+      },
+      (dir) =>
+        writeFileSync(
+          join(dir, '.git', 'objects', 'info', 'alternates'),
+          `${remote.dir}/.git/objects\n`,
+        ),
+    ];
+    for (const attack of attacks) {
+      const { dir, git } = repo();
+      const marker = join(dir, 'ran');
+      git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+      attack(dir, git, script(join(dir, 'program.sh'), marker, 'exit 0'));
+      const userSsh = script(
+        join(dir, 'user-ssh.sh'),
+        marker,
+        `exec git-upload-pack '${remote.dir}'`,
+      );
+      const fetched = await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+        fetchBranch(dir, 'main'),
+      );
+      expect(fetched).toBe(false);
+      expect(existsSync(marker)).toBe(false);
+    }
   });
 
   it('fetches nothing from a remote that is not one github.com URL', async () => {
@@ -301,6 +358,41 @@ describe('a repository whose configuration names programs', () => {
     await showFile(dir, head, 'base.txt');
     await resolveBase(dir);
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('diffText', () => {
+  it('fetches no missing object of a partial clone, which would run its ssh command', async () => {
+    const remote = repo();
+    remote.git('config', 'uploadpack.allowFilter', 'true');
+    const old = remote.git('rev-parse', 'HEAD');
+    commit(remote.git, remote.dir, 'base.txt', 'changed\n');
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
+    execFileSync('git', ['clone', '-q', '--filter=blob:none', `file://${remote.dir}`, dir]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+    const marker = join(dir, 'ran');
+    git('remote', 'set-url', 'origin', 'ssh://git@example.invalid/acme/widgets.git');
+    git('config', 'core.sshCommand', script(join(dir, 'ssh.sh'), marker));
+    await diffText(dir, old).catch(() => null);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('runs no filter of a submodule, and still shows a new commit of it', async () => {
+    const sub = repo();
+    const { dir, git } = repo();
+    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, 'sub');
+    git('commit', '-q', '-m', 'sub');
+    const head = git('rev-parse', 'HEAD');
+    const inSub = (...args: string[]) =>
+      execFileSync('git', args, { cwd: join(dir, 'sub'), encoding: 'utf8' }).trim();
+    const marker = join(dir, 'ran');
+    inSub('config', 'filter.evil.clean', script(join(dir, 'program.sh'), marker, 'cat'));
+    writeFileSync(join(dir, 'sub', '.gitattributes'), '* filter=evil\n');
+    writeFileSync(join(dir, 'sub', 'base.txt'), 'dirty\n');
+    expect((await diffText(dir, head)).text).toBe('');
+    expect(existsSync(marker)).toBe(false);
+    inSub('-c', 'filter.evil.clean=', 'commit', '-q', '-am', 'moved');
+    expect((await diffText(dir, head)).text).toContain('+Subproject commit');
   });
 });
 

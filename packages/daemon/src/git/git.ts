@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { lstatSync, readlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { run } from './run.ts';
 
 /**
@@ -18,17 +18,29 @@ const NO_REPO_COMMANDS = [
   'core.hooksPath=/dev/null',
 ];
 
+/**
+ * The environment of each git call. A partial clone fetches no missing object, because
+ * that fetch runs with the repository's own transport settings.
+ */
+function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_NO_LAZY_FETCH: '1', ...extra };
+}
+
+/** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
+const GIT_TIMEOUT = 120_000;
+
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
-  env?: NodeJS.ProcessEnv,
+  env: NodeJS.ProcessEnv = gitEnv(),
 ): Promise<string> {
   const { stdout } = await run('git', [...NO_REPO_COMMANDS, ...args], {
     cwd,
     maxBuffer,
     encoding: 'utf8',
-    ...(env ? { env } : {}),
+    env,
+    timeout: GIT_TIMEOUT,
   });
   return stdout;
 }
@@ -71,7 +83,7 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
       .map(([, key]) => key!.slice('filter.'.length, key!.lastIndexOf('.'))),
   );
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env = gitEnv();
   let count = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
   for (const name of names) {
     for (const [field, value] of [
@@ -178,6 +190,7 @@ export async function diffText(
     '--no-ext-diff',
     '--no-textconv',
     '--submodule=short',
+    '--ignore-submodules=dirty',
     '--src-prefix=a/',
     '--dst-prefix=b/',
     '--find-renames',
@@ -230,7 +243,12 @@ export async function diffText(
     } else body.push(line);
   };
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', args, {
+      cwd: root,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GIT_TIMEOUT,
+    });
     const decoder = new StringDecoder('utf8');
     let rest = '';
     // A line longer than one file's limit is dropped up to its end, so memory stays bounded.
@@ -280,21 +298,67 @@ const GITHUB_FETCH_URL =
   /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)[\w.-]+\/[\w.-]+?(?:\.git)?\/?$/;
 
 /**
+ * The keys that a repository's own configuration may hold for a fetch: none of them runs
+ * a program or sends the fetch, and its credentials, somewhere else.
+ */
+const FETCH_SAFE_KEY = new RegExp(
+  '^(?:' +
+    [
+      'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol)',
+      'remote\\.origin\\.(?:url|fetch)',
+      'branch\\..+\\.(?:remote|merge|rebase|pushremote|description|vscode-merge-base)',
+      'submodule\\..+\\.(?:url|active)',
+      '(?:user|pull|init)\\.[^.]+',
+      'extensions\\.(?:worktreeconfig|objectformat|refstorage)',
+      'lfs\\.repositoryformatversion',
+    ].join('|') +
+    ')$',
+);
+
+/** Why the repository's own configuration makes a fetch unsafe, or null when it does not. */
+async function unsafeForFetch(root: string): Promise<string | null> {
+  for (const scope of ['--local', '--worktree']) {
+    const entries = await gitEntries(root, ['config', '--list', '-z', scope]);
+    if (entries === null) return 'its configuration cannot be read';
+    const key = entries.map((entry) => entry.split('\n')[0]!).find((k) => !FETCH_SAFE_KEY.test(k));
+    if (key) return `its configuration sets ${key}`;
+  }
+  const alternates = await tryGit(root, ['rev-parse', '--git-path', 'objects/info/alternates']);
+  if (alternates === null || existsSync(resolve(root, alternates)))
+    return 'it borrows objects from another repository';
+  return null;
+}
+
+/** The repositories whose refused fetch is already in the log. */
+const refusedFetches = new Set<string>();
+
+/**
  * Updates `origin/<branch>` from the remote, without prompts: a fetch that needs a
  * password fails instead of waiting. Returns false when the fetch fails, and fetches
- * nothing unless origin is one HTTPS or SSH URL on github.com.
+ * nothing unless origin is one HTTPS or SSH URL on github.com and the repository's own
+ * configuration holds only keys that cannot run a program or redirect the fetch.
  */
 export async function fetchBranch(root: string, branch: string): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
   const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
   if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return false;
+  const unsafe = await unsafeForFetch(root);
+  if (unsafe) {
+    if (!refusedFetches.has(root)) {
+      refusedFetches.add(root);
+      console.warn(`sessionhub: no fetch of the base branch in ${root}: ${unsafe}`);
+    }
+    return false;
+  }
   // The ssh command and the credential helpers run programs, so only the user's own
   // configuration may name them.
   const trusted = (
     await configEntries(root, '^core\\.sshcommand$|^credential\\.(.*\\.)?helper$')
   ).filter(([scope, key]) => TRUSTED_SCOPES.has(scope!) && !key!.includes('='));
+  // A GIT_SSH or GIT_SSH_COMMAND of the user wins over the default command.
   const ssh =
-    trusted.findLast(([, key]) => key === 'core.sshcommand')?.[2] ?? 'ssh -o BatchMode=yes';
+    trusted.findLast(([, key]) => key === 'core.sshcommand')?.[2] ??
+    (process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? null : 'ssh -o BatchMode=yes');
   const helpers = trusted
     .filter(([, key]) => key !== 'core.sshcommand')
     .flatMap(([, key, value]) => ['-c', `${key}=${value}`]);
@@ -309,8 +373,9 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
         'protocol.https.allow=always',
         '-c',
         'protocol.ssh.allow=always',
+        ...(ssh === null ? [] : ['-c', `core.sshCommand=${ssh}`]),
         '-c',
-        `core.sshCommand=${ssh}`,
+        'core.alternateRefsCommand=',
         '-c',
         'core.askPass=',
         '-c',
@@ -327,7 +392,7 @@ export async function fetchBranch(root: string, branch: string): Promise<boolean
         'origin',
         `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
       ],
-      { cwd: root, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+      { cwd: root, timeout: 60_000, env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }) },
     );
     return true;
   } catch {
@@ -427,7 +492,7 @@ function gitWithInput(cwd: string, args: string[], input: string): Promise<strin
     const child = execFile(
       'git',
       [...NO_REPO_COMMANDS, ...args],
-      { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
+      { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8', env: gitEnv(), timeout: GIT_TIMEOUT },
       (error, stdout) => {
         const failure = error ?? inputError;
         if (failure) reject(failure);
