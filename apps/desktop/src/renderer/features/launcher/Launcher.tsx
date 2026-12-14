@@ -62,7 +62,7 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
         placeholder="Type a repo name or a path"
         role="combobox"
         aria-label="Repo name or path"
-        aria-expanded="true"
+        aria-expanded={entries.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={entries[active] ? optionId(active) : undefined}
@@ -93,9 +93,7 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
       {entries.length === 0 && <p className={styles.none}>No folder matches.</p>}
       <footer className={styles.footer} aria-live="polite">
         {starting.error ? (
-          <span className={styles.error} role="alert">
-            {starting.error}
-          </span>
+          <span className={styles.error}>{starting.error}</span>
         ) : starting.busy ? (
           <span>
             Starting <strong>{agent ?? 'the agent'}</strong>

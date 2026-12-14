@@ -102,5 +102,6 @@ describe('Launcher', () => {
     show(client());
     const none = await screen.findByText('No folder matches.');
     expect(screen.getByRole('listbox')).not.toContainElement(none);
+    expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
   });
 });
