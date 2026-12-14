@@ -275,6 +275,8 @@ export function FileView({
       <ErrorText error={review.error} />
       {diff?.binary ? (
         <p className={styles.muted}>A binary file changed.</p>
+      ) : diff?.tooLarge && mode === 'diff' ? (
+        <p className={styles.muted}>This change is too large to show.</p>
       ) : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}

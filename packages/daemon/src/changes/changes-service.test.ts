@@ -41,6 +41,26 @@ describe('workspaceDiff', () => {
     ]);
   });
 
+  it('shows a change larger than 8 MiB as too large, and the other changes in full', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'big.txt'), 'old\n');
+    writeFileSync(join(dir, 'line.txt'), 'old\n');
+    writeFileSync(join(dir, 'z.txt'), 'old\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'big');
+    writeFileSync(join(dir, 'big.txt'), 'new line of text\n'.repeat(600_000));
+    writeFileSync(join(dir, 'line.txt'), 'y'.repeat(9 * 1024 * 1024));
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    writeFileSync(join(dir, 'z.txt'), 'new\n');
+    const { files } = await workspaceDiff(dir);
+    expect(files.map((file) => [file.path, file.tooLarge ?? false, file.hunks.length])).toEqual([
+      ['base.txt', false, 1],
+      ['big.txt', true, 0],
+      ['line.txt', true, 0],
+      ['z.txt', false, 1],
+    ]);
+  });
+
   it('skips an untracked FIFO, which git cannot add', async () => {
     const { dir } = repo();
     execFileSync('mkfifo', [join(dir, 'pipe')]);
@@ -177,6 +197,15 @@ describe('ChangesService.readFile', () => {
     await expect(changes.readFile(session, dir, 'pipe')).rejects.toMatchObject({
       code: 'not_found',
     });
+  });
+
+  it('refuses a file larger than 8 MiB as too large to show', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'big.txt'), 'x'.repeat(9 * 1024 * 1024));
+    const { changes, session } = service(dir);
+    await expect(changes.readFile(session, dir, 'big.txt')).rejects.toThrow(
+      'big.txt is too large to show',
+    );
   });
 
   it('reads a symlink that points to a file in the folder', async () => {

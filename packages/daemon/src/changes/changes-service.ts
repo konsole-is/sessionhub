@@ -34,7 +34,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
 const MAX_UNTRACKED_BYTES = 1_000_000;
-const MAX_READ_BYTES = 16_000_000;
+const MAX_READ_BYTES = 8 * 1024 * 1024;
 
 interface RootRef {
   root: string;
@@ -119,7 +119,12 @@ export async function workspaceDiff(
   branch: string | null = null,
 ): Promise<{ base: Base; files: DiffFile[] }> {
   const base = await resolveBase(root, branch);
-  const files = base.commit ? parseDiff(await diffText(root, base.commit)) : [];
+  const files: DiffFile[] = [];
+  if (base.commit) {
+    const { text, tooLarge } = await diffText(root, base.commit);
+    files.push(...parseDiff(text));
+    for (const index of tooLarge) files[index]!.tooLarge = true;
+  }
   for (const path of await untrackedFiles(root)) {
     const content = untrackedContent(join(root, path));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));

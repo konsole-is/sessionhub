@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
 import { lstatSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -150,33 +151,119 @@ export async function resolveBase(root: string, branch: string | null = null): P
   return { commit: await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']), ref: null };
 }
 
+/** The most text of one file's diff that the Changes view shows. */
+export const MAX_FILE_DIFF = 8 * 1024 * 1024;
+const MAX_DIFF = 64 * 1024 * 1024;
+
 /**
  * The unified diff of the working tree against `commit`, with renames found. The options
  * keep the user's git settings (quoted paths, other prefixes, an external diff program,
- * text conversion) out of the output, so `parseDiff` can read it.
+ * text conversion) out of the output, so `parseDiff` can read it. The diff of a file
+ * longer than `MAX_FILE_DIFF`, or past 64 MiB in all, keeps only its header lines, and
+ * `tooLarge` holds its position among the files of the diff.
  */
-export async function diffText(root: string, commit: string): Promise<string> {
-  return git(
-    root,
-    [
-      '-c',
-      'core.quotePath=false',
-      '-c',
-      'diff.suppressBlankEmpty=false',
-      'diff',
-      '--no-color',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--submodule=short',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      '--find-renames',
-      '-U3',
-      commit,
-    ],
-    64 * 1024 * 1024,
-    await withoutRepoFilters(root),
-  );
+export async function diffText(
+  root: string,
+  commit: string,
+): Promise<{ text: string; tooLarge: number[] }> {
+  const args = [
+    ...NO_REPO_COMMANDS,
+    '-c',
+    'core.quotePath=false',
+    '-c',
+    'diff.suppressBlankEmpty=false',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--submodule=short',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--find-renames',
+    '-U3',
+    commit,
+  ];
+  const env = await withoutRepoFilters(root);
+  const parts: string[] = [];
+  const tooLarge: number[] = [];
+  let total = 0;
+  let index = -1;
+  let header = '';
+  let body: string[] = [];
+  let bodyLength = 0;
+  let inBody = false;
+  let over = false;
+  const finishFile = () => {
+    if (index < 0) return;
+    if (over || total + header.length + bodyLength > MAX_DIFF) {
+      parts.push(header);
+      tooLarge.push(index);
+      total += header.length;
+    } else {
+      parts.push(header, ...body);
+      total += header.length + bodyLength;
+    }
+  };
+  const addLine = (line: string) => {
+    if (line.startsWith('diff --git ')) {
+      finishFile();
+      index++;
+      header = line;
+      body = [];
+      bodyLength = 0;
+      inBody = false;
+      over = false;
+      return;
+    }
+    if (index < 0) return;
+    if (!inBody && line.startsWith('@@')) inBody = true;
+    if (!inBody) {
+      header += line;
+      return;
+    }
+    if (over) return;
+    bodyLength += line.length;
+    if (bodyLength > MAX_FILE_DIFF) {
+      over = true;
+      body = [];
+    } else body.push(line);
+  };
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const decoder = new StringDecoder('utf8');
+    let rest = '';
+    // A line longer than one file's limit is dropped up to its end, so memory stays bounded.
+    let skipping = false;
+    let stderr = '';
+    const take = (chunk: string) => {
+      rest += chunk;
+      let start = 0;
+      let newline;
+      while ((newline = rest.indexOf('\n', start)) !== -1) {
+        if (skipping) skipping = false;
+        else addLine(rest.slice(start, newline + 1));
+        start = newline + 1;
+      }
+      rest = rest.slice(start);
+      if (rest.length > MAX_FILE_DIFF) {
+        addLine(rest);
+        rest = '';
+        skipping = true;
+      }
+    };
+    child.stdout.on('data', (chunk: Buffer) => take(decoder.write(chunk)));
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < 64 * 1024) stderr += chunk.toString('utf8');
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      take(decoder.end());
+      if (rest && !skipping) addLine(rest);
+      finishFile();
+      if (code === 0) resolve({ text: parts.join(''), tooLarge });
+      else reject(new Error(`git diff failed: ${stderr.trim()}`));
+    });
+  });
 }
 
 /** The branch that HEAD is on, or null for a detached HEAD. */

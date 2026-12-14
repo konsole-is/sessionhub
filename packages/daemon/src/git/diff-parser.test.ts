@@ -133,7 +133,7 @@ function repo(files: Record<string, string | Buffer>) {
   git('add', '.');
   git('commit', '-q', '-m', 'init');
   const base = git('rev-parse', 'HEAD').trim();
-  return { dir, git, diff: async () => parseDiff(await diffText(dir, base)) };
+  return { dir, git, diff: async () => parseDiff((await diffText(dir, base)).text) };
 }
 
 describe('parseDiff on real git output', () => {
@@ -205,7 +205,7 @@ describe('parseDiff on real git output', () => {
     writeFileSync(join(sub.dir, 'x.txt'), '2\n');
     sub.git('commit', '-q', '-am', 'second commit message');
     execFileSync('git', ['-C', join(dir, 'sub'), 'pull', '-q', sub.dir, 'HEAD']);
-    const files = parseDiff(await diffText(dir, base));
+    const files = parseDiff((await diffText(dir, base)).text);
     expect(files.map((file) => file.path)).toEqual(['a.txt', 'b.txt', 'c.txt', 'sub']);
     expect(files[1]!.hunks[0]!.lines.map((line) => line.text)).toEqual(['b', 'd']);
     expect(

@@ -293,7 +293,7 @@ describe('a repository whose configuration names programs', () => {
     writeFileSync(join(dir, 'base.txt'), 'changed\n');
     writeFileSync(join(dir, 'new.txt'), 'new\n');
     const head = git('rev-parse', 'HEAD');
-    expect(await diffText(dir, head)).toContain('+changed');
+    expect((await diffText(dir, head)).text).toContain('+changed');
     expect(await untrackedFiles(dir)).toContain('new.txt');
     expect(await repoFiles(dir)).toContain('new.txt');
     await filesOnRef(dir, head, [{ path: 'base.txt', status: 'modified' }]);
