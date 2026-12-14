@@ -163,10 +163,10 @@ async function run(argv: string[]): Promise<number> {
       // The daemon runs in another folder, so a relative path is resolved here.
       const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
       const configDir = given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
-      // The install runs `claude mcp remove` and `claude mcp add`, each with a 30 s limit.
+      // The install runs up to three `claude mcp` commands, each with a 30 s limit.
       const status = await withDaemon(
         (client) => client.request('install.run', { configDir }),
-        90_000,
+        120_000,
       );
       process.stdout.write(
         `Installed into ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}.\n`,

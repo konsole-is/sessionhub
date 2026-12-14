@@ -113,11 +113,17 @@ export class DaemonConnection extends EventEmitter<{
       const { terminalId } = params as ParamsOf<'terminals.detach'>;
       if (!this.attachments.detach(terminalId, windowId)) return null as ResultOf<M>;
     }
-    const result = await this.client.request(method, params);
-    if (method === 'terminals.attach') {
-      this.attachments.attach((params as ParamsOf<'terminals.attach'>).terminalId, windowId);
+    if (method !== 'terminals.attach') return this.client.request(method, params);
+    // Counted before it is sent, so that a detach of another pane in the meantime
+    // does not detach the terminal under this one.
+    const { terminalId } = params as ParamsOf<'terminals.attach'>;
+    this.attachments.attach(terminalId, windowId);
+    try {
+      return await this.client.request(method, params);
+    } catch (error) {
+      this.attachments.detach(terminalId, windowId);
+      throw error;
     }
-    return result;
   }
 
   /** Detaches the terminals that only the closed window `windowId` held. */

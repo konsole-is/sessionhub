@@ -22,7 +22,7 @@ export function cliCommand(): CliCommand {
   return { command: process.execPath, args: [bin] };
 }
 
-/** A daemon that `spawnDaemon` started. `failure` is set when its process could not start or ended. */
+/** A daemon that `spawnDaemon` started. `failure` is set when its command could not run. */
 export interface DaemonStart {
   failure: string | null;
 }
@@ -42,9 +42,6 @@ export function spawnDaemon(paths: Paths = resolvePaths()): DaemonStart {
     });
     child.on('error', (error) => {
       start.failure = `could not run ${cli.command}: ${error.message}`;
-    });
-    child.on('exit', (code, signal) => {
-      start.failure ??= `the daemon ended with ${signal ?? `exit code ${code}`}`;
     });
     child.unref();
   } finally {

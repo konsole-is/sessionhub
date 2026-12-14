@@ -24,6 +24,9 @@ if (await isSocketAlive(paths.socket)) {
 let daemon: Daemon;
 try {
   const cliCommand = cliCommandFromEnv();
+  // Every terminal of the daemon inherits its environment.
+  delete process.env.SESSIONHUB_CLI_COMMAND;
+  delete process.env.SESSIONHUB_CLI;
   daemon = new Daemon({ paths, ...(cliCommand ? { cliCommand } : {}) });
 } catch (error) {
   process.stderr.write(`sessionhubd could not start: ${(error as Error).message}\n`);

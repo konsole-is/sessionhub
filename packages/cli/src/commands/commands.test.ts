@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolvePaths } from '@sessionhub/protocol/node';
@@ -199,6 +199,54 @@ describe('sessionhub daemon', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('could not run /nonexistent/sessionhub');
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('keeps waiting when the started process ends but another daemon comes up', () => {
+    const env = isolatedEnv();
+    // A CLI command that ends at once and leaves a daemon starting in the background,
+    // as when a second start loses the race to a first one.
+    const script = join(env.HOME!, 'sessionhub');
+    writeFileSync(
+      script,
+      `#!/bin/sh\n(sleep 1; exec "${process.execPath}" "${bin}" "$@") &\nexit 3\n`,
+      { mode: 0o755 },
+    );
+    const cliEnv = { ...env, SESSIONHUB_CLI: script };
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], {
+        env: cliEnv,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+    try {
+      expect(cli('daemon', 'start')).toMatchObject({ status: 0, stdout: 'Started the daemon.\n' });
+    } finally {
+      cli('daemon', 'stop');
+    }
+  });
+
+  it('keeps the CLI command variables out of the terminals of the daemon', async () => {
+    const env = isolatedEnv();
+    const dump = join(env.HOME!, 'env.txt');
+    mkdirSync(join(env.HOME!, '.config', 'sessionhub'), { recursive: true });
+    writeFileSync(
+      join(env.HOME!, '.config', 'sessionhub', 'config.json'),
+      JSON.stringify({
+        agents: { dump: { command: `env > '${dump}'`, resume: null } },
+        github: { enabled: false },
+      }),
+    );
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    try {
+      expect(cli('open', env.HOME!, '--agent', 'dump').status).toBe(0);
+      await vi.waitFor(() => expect(readFileSync(dump, 'utf8')).toContain('HOME='), {
+        timeout: 10_000,
+      });
+    } finally {
+      cli('daemon', 'stop');
+    }
+    expect(readFileSync(dump, 'utf8')).not.toMatch(/^SESSIONHUB_CLI/m);
   });
 
   it('installs into a relative --config-dir below the folder where it runs', () => {

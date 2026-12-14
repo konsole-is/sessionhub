@@ -31,8 +31,15 @@ function starts(): string[] {
   return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
 }
 
-/** A daemon at the socket that answers hello with `version`, or accepts and never answers. */
-async function fakeDaemon(version: string | null, sockets: Socket[] = []): Promise<Server> {
+/**
+ * A daemon at the socket that answers hello with `version`, and every other request with
+ * null, or accepts and never answers. `methods` collects the methods of the requests.
+ */
+async function fakeDaemon(
+  version: string | null,
+  sockets: Socket[] = [],
+  methods: string[] = [],
+): Promise<Server> {
   const socket = resolvePaths().socket;
   mkdirSync(join(socket, '..'), { recursive: true });
   const created = createServer((connection) => {
@@ -40,8 +47,10 @@ async function fakeDaemon(version: string | null, sockets: Socket[] = []): Promi
     connection.setEncoding('utf8');
     connection.on('data', (chunk: string) => {
       for (const line of chunk.split('\n').filter(Boolean)) {
-        const { id } = JSON.parse(line) as { id: number };
-        if (version) connection.write(JSON.stringify({ id, result: { version, pid: 1 } }) + '\n');
+        const { id, method } = JSON.parse(line) as { id: number; method: string };
+        methods.push(method);
+        const result = method === 'hello' ? { version, pid: 1 } : { buffer: '' };
+        if (version) connection.write(JSON.stringify({ id, result }) + '\n');
       }
     });
   });
@@ -88,17 +97,19 @@ describe('DaemonConnection', () => {
     expect(connection.state).toBe('connecting');
   });
 
-  it('starts the daemon again after a daemon that answered stops', async () => {
-    const sockets: Socket[] = [];
-    server = await fakeDaemon('0.1.0', sockets);
+  it('starts the daemon again after the daemon that it started stops', async () => {
     connection = new DaemonConnection({ cli: fakeCli(), restartIntervalMs: 0 });
     connection.connect();
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+
+    const sockets: Socket[] = [];
+    server = await fakeDaemon('0.1.0', sockets);
     await vi.waitFor(() => expect(connection!.state).toBe('connected'));
-    expect(starts()).toEqual([]);
+    const before = starts().length;
 
     server.close();
     for (const socket of sockets) socket.destroy();
-    await vi.waitFor(() => expect(starts().length).toBeGreaterThan(0), { timeout: 3000 });
+    await vi.waitFor(() => expect(starts().length).toBeGreaterThan(before), { timeout: 3000 });
   });
 
   it('reports the version of the daemon that answered', async () => {
@@ -108,5 +119,23 @@ describe('DaemonConnection', () => {
     connection.connect();
     await vi.waitFor(() => expect(connection!.state).toBe('connected'));
     expect(connection.daemonInfo).toEqual({ app: expect.any(String), daemon: '0.0.9' });
+  });
+
+  it('does not detach a terminal for a pane whose attach is still on its way', async () => {
+    const methods: string[] = [];
+    server = await fakeDaemon('0.1.0', [], methods);
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+
+    await connection.request('terminals.attach', { terminalId: 't1' }, 1);
+    const secondAttach = connection.request('terminals.attach', { terminalId: 't1' }, 2);
+    await connection.request('terminals.detach', { terminalId: 't1' }, 1);
+    await secondAttach;
+
+    expect(methods.filter((method) => method.startsWith('terminals.'))).toEqual([
+      'terminals.attach',
+      'terminals.attach',
+    ]);
   });
 });
