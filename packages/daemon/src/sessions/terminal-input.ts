@@ -5,10 +5,16 @@ export const SOFT_NEWLINE = '\x1b\r';
 
 /**
  * Turns text into keystrokes for an agent's input box: each line break becomes a
- * soft new line, so only the final carriage return submits the message.
+ * soft new line, so only the final carriage return submits the message. Control
+ * characters other than line breaks and tabs are dropped, so text from GitHub
+ * cannot send keys such as Escape, Ctrl+C or Enter.
  */
 export function toSubmittedInput(text: string): string {
-  return text.replace(/\r?\n/g, SOFT_NEWLINE) + '\r';
+  const plain = text
+    .replace(/\r\n/g, '\n')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  return plain.replace(/\n/g, SOFT_NEWLINE) + '\r';
 }
 
 export function describeRange(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {

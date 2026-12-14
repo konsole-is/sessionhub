@@ -21,6 +21,10 @@ describe('toSubmittedInput', () => {
       `one${SOFT_NEWLINE}two${SOFT_NEWLINE}three\r`,
     );
   });
+
+  it('drops control characters, so the text cannot press keys such as Escape or Enter', () => {
+    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe('a[201~bcdef\tg\r');
+  });
 });
 
 describe('describeRange', () => {
