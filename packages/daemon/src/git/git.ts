@@ -429,9 +429,10 @@ export async function fetchBranch(
   }
   const ref = `refs/remotes/origin/${branch}`;
   const known = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  makePrivateDir(scratchDir);
-  const temp = mkdtempSync(join(scratchDir, 'fetch-'));
+  let temp: string | undefined;
   try {
+    makePrivateDir(scratchDir);
+    temp = mkdtempSync(join(scratchDir, 'fetch-'));
     // The repository's configuration can change between the check above and the fetch,
     // so the fetch runs in a repository of its own and only writes into its objects.
     await git(temp, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, temp]);
@@ -490,7 +491,7 @@ export async function fetchBranch(
   } catch {
     return false;
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    if (temp) rmSync(temp, { recursive: true, force: true });
   }
 }
 

@@ -359,6 +359,13 @@ describe('fetchBranch', () => {
     expect(alive()).toBe(false);
   });
 
+  it('returns false when it cannot make its temporary repository', async () => {
+    const { dir, git } = repo();
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    writeFileSync(join(dir, 'scratch'), 'a file, not a folder\n');
+    expect(await fetchBranch(dir, 'main', join(dir, 'scratch'))).toBe(false);
+  });
+
   it('fetches nothing when the objects folder of the repository is a symlink', async () => {
     const remote = repo();
     const { dir, git } = repo();
