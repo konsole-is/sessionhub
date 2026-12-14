@@ -23,7 +23,7 @@ export interface McpToolsOptions {
   notifier: Notifier;
 }
 
-const MAX_COVERAGE_BYTES = 64 * 1024 * 1024;
+const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
 
 function readModulePath(root: string): string | null {
   const start = readRegularFile(join(root, 'go.mod'), 64 * 1024, { followSymlinks: true });
@@ -34,7 +34,7 @@ function readModulePath(root: string): string | null {
 async function readCoverage(root: string, path: string) {
   const start = await readRegularFileAsync(path, MAX_COVERAGE_BYTES, { followSymlinks: true });
   if (!start) throw new RpcError(`${path} is not a file that sessionhub can read`, 'invalid');
-  if (start.truncated) throw new RpcError(`${path} is larger than 64 MiB`, 'invalid');
+  if (start.truncated) throw new RpcError(`${path} is larger than 16 MiB`, 'invalid');
   const text = start.bytes.toString('utf8');
   return parseCoverage(
     text,

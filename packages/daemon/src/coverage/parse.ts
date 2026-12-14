@@ -65,13 +65,59 @@ export function parseLcov(text: string, root: string): Coverage {
   return collector.result();
 }
 
-function attribute(attributes: string, name: string): string | null {
-  return (
-    attributes
-      .match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`))
-      ?.slice(1)
-      .find((value) => value !== undefined) ?? null
-  );
+/** The quoted attributes of a tag, in one pass over the text between its name and `>`. */
+function attributes(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const name = /[\w:.-]+/y;
+  let index = 0;
+  while (index < text.length) {
+    name.lastIndex = index;
+    const match = name.exec(text);
+    if (!match) {
+      index++;
+      continue;
+    }
+    index = name.lastIndex;
+    while (/\s/.test(text[index] ?? '')) index++;
+    if (text[index] !== '=') continue;
+    index++;
+    while (/\s/.test(text[index] ?? '')) index++;
+    const quote = text[index];
+    if (quote !== '"' && quote !== "'") continue;
+    const end = text.indexOf(quote, index + 1);
+    if (end === -1) break;
+    if (!found.has(match[0])) found.set(match[0], text.slice(index + 1, end));
+    index = end + 1;
+  }
+  return found;
+}
+
+/**
+ * Each tag `<name ...>` in `text` from `from` to `to`, with the index after its `>`.
+ * Each step moves forward, so a report of unclosed tags takes linear time.
+ */
+function* tags(
+  text: string,
+  name: string,
+  from = 0,
+  to = text.length,
+): Generator<{ attributes: string; selfClosing: boolean; end: number }> {
+  let index = from;
+  while (index < to) {
+    const start = text.indexOf(`<${name}`, index);
+    if (start === -1 || start >= to) return;
+    const after = text[start + name.length + 1];
+    if (after !== undefined && !/[\s/>]/.test(after)) {
+      index = start + name.length + 1;
+      continue;
+    }
+    const close = text.indexOf('>', start);
+    if (close === -1 || close >= to) return;
+    const inner = text.slice(start + name.length + 1, close);
+    const selfClosing = inner.endsWith('/');
+    yield { attributes: selfClosing ? inner.slice(0, -1) : inner, selfClosing, end: close + 1 };
+    index = close + 1;
+  }
 }
 
 export function parseCobertura(text: string, root: string): Coverage {
@@ -79,13 +125,24 @@ export function parseCobertura(text: string, root: string): Coverage {
   const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((match) => match[1]!.trim());
   const base =
     sources.find((source) => isAbsolute(source)) ?? (sources[0] ? join(root, sources[0]) : root);
-  for (const match of text.matchAll(/<class\b([^>]*?)(?:\/>|>([\s\S]*?)<\/class>)/g)) {
-    const filename = attribute(match[1]!, 'filename');
-    if (!filename || !match[2]) continue;
+  let index = 0;
+  for (;;) {
+    const next = tags(text, 'class', index).next();
+    if (next.done) break;
+    const tag = next.value;
+    index = tag.end;
+    if (tag.selfClosing) continue;
+    const close = text.indexOf('</class>', tag.end);
+    // No later class can close either.
+    if (close === -1) break;
+    index = close + '</class>'.length;
+    const filename = attributes(tag.attributes).get('filename');
+    if (!filename) continue;
     const file = toRepoPath(filename, root, base);
-    for (const line of match[2].matchAll(/<line\b([^>]*)>/g)) {
-      const number = attribute(line[1]!, 'number');
-      const hits = attribute(line[1]!, 'hits');
+    for (const line of tags(text, 'line', tag.end, close)) {
+      const values = attributes(line.attributes);
+      const number = values.get('number');
+      const hits = values.get('hits');
       if (number && hits && /^\d+$/.test(number) && /^\d+$/.test(hits))
         collector.add(file, Number(number), Number(hits));
     }

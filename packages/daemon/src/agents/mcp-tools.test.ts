@@ -159,6 +159,16 @@ describe('McpTools.call', () => {
     expect(store.getSession('a')!.workspaces).toEqual([]);
   });
 
+  it('refuses a coverage report larger than 16 MiB', async () => {
+    const { store, tools } = setup();
+    const root = mkdtempSync(join(tmpdir(), 'sessionhub-cov-'));
+    writeFileSync(join(root, 'lcov.info'), 'SF:a.ts\n' + 'DA:1,1\n'.repeat(2_500_000));
+    store.insertSession(sessionRecord({ id: 'a', cwd: root }));
+    await expect(
+      tools.call(caller, 'report_coverage', { root, path: 'lcov.info' }),
+    ).rejects.toThrow('lcov.info is larger than 16 MiB');
+  });
+
   it('refuses a coverage report that is a FIFO, without blocking', async () => {
     const { store, tools } = setup();
     const root = mkdtempSync(join(tmpdir(), 'sessionhub-cov-'));

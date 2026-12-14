@@ -33,6 +33,18 @@ describe('coverage parsers', () => {
     expect(parseCobertura(report, '/repo')).toEqual({ 'b.py': { ran: [], missed: [1] } });
   });
 
+  it('reads a Cobertura report of a few MB of unclosed tags quickly', () => {
+    const reports = [
+      `<coverage>${'<class filename="a.py">'.repeat(120_000)}`,
+      `<coverage><class filename="a.py">${'<line number="1" '.repeat(150_000)}</class>`,
+      `<coverage><class ${'filename="'.repeat(300_000)}></class>`,
+      `<coverage>${'<class filename="a.py"><line number="1" hits="1"/>'.repeat(60_000)}`,
+    ];
+    const started = performance.now();
+    for (const report of reports) parseCobertura(report, '/repo');
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
   it('reads Cobertura attributes in any order and quote style', () => {
     const report = `<coverage><sources><source>/repo</source></sources><classes>
       <class filename='b.py' name="b"><lines><line hits="3" branch="false" number="7"/>
