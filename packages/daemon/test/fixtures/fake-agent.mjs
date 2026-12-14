@@ -1,7 +1,10 @@
-// Stands in for an agent in tests: it announces itself and echoes each line it reads.
+// Stands in for an agent in tests: it announces itself with its arguments, echoes
+// each line it reads, and exits on the line "quit".
 import { createInterface } from 'node:readline';
 
 process.stdout.write('fake agent ready\n');
-createInterface({ input: process.stdin }).on('line', (line) =>
-  process.stdout.write(`got: ${line}\n`),
-);
+process.stdout.write(`args: ${JSON.stringify(process.argv.slice(2))}\n`);
+createInterface({ input: process.stdin }).on('line', (line) => {
+  if (line === 'quit') process.exit(0);
+  process.stdout.write(`got: ${line}\n`);
+});

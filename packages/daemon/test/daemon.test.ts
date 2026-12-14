@@ -1,11 +1,22 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { RpcClient } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import type { Config, RpcClient } from '@sessionhub/protocol';
+import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
@@ -35,15 +46,45 @@ function gitRepo(dir: string): void {
 describe('daemon over its socket', () => {
   let home: string;
   let repo: string;
+  let paths: Paths;
   let daemon: Daemon;
   let client: RpcClient;
+
+  // The variables that a Claude Code session and Electron leave behind when the
+  // daemon starts from inside them.
+  const daemonEnv = () => ({
+    PATH: process.env.PATH,
+    HOME: home,
+    SHELL: '/bin/sh',
+    CLAUDECODE: '1',
+    CLAUDE_CODE_ENTRYPOINT: 'cli',
+    ELECTRON_RUN_AS_NODE: '1',
+  });
+
+  const startDaemon = async () => {
+    daemon = new Daemon({ paths, env: daemonEnv(), pollGithub: false });
+    await daemon.start();
+    client = await connectToDaemon(paths.socket, 2000);
+  };
+
+  const restartDaemon = async (beforeStart: () => void = () => {}) => {
+    client.close();
+    await daemon.stop();
+    beforeStart();
+    await startDaemon();
+  };
+
+  const setConfig = async (patch: Partial<Config>) => {
+    const config = await client.request('config.get', {});
+    await client.request('config.set', { config: { ...config, ...patch } });
+  };
 
   beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'sessionhub-daemon-'));
     repo = join(home, 'repo');
     mkdirSync(repo);
     gitRepo(repo);
-    const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     mkdirSync(paths.configDir, { recursive: true });
     writeFileSync(
       paths.config,
@@ -53,13 +94,7 @@ describe('daemon over its socket', () => {
         github: { enabled: false },
       }),
     );
-    daemon = new Daemon({
-      paths,
-      env: { PATH: process.env.PATH, HOME: home, SHELL: '/bin/sh' },
-      pollGithub: false,
-    });
-    await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    await startDaemon();
   });
 
   afterEach(async () => {
@@ -217,7 +252,6 @@ describe('daemon over its socket', () => {
   });
 
   it('applies a change to the configuration file without a restart', async () => {
-    const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     writeFileSync(
       paths.config,
       JSON.stringify({ editor: 'zed {file}:{line}', github: { enabled: false } }),
@@ -227,7 +261,6 @@ describe('daemon over its socket', () => {
   });
 
   it('keeps the configuration when the file does not parse', async () => {
-    const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     writeFileSync(paths.config, '{ not json');
     daemon.reloadConfig();
     expect((await client.request('config.get', {})).defaultAgent).toBe('fake');
@@ -238,5 +271,229 @@ describe('daemon over its socket', () => {
       code: 'unknown_method',
     });
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+  });
+  it('survives frames that are not requests and only calls its own methods', async () => {
+    for (const frame of ['1', '"text"', 'null', '[]']) {
+      const socket = connect(paths.socket);
+      await new Promise((resolve) => socket.once('connect', resolve));
+      socket.write(frame + '\n');
+      await new Promise((resolve) => socket.once('close', resolve));
+    }
+    const socket = connect(paths.socket);
+    socket.setEncoding('utf8');
+    let answer = '';
+    socket.on('data', (chunk: string) => (answer += chunk));
+    socket.write(JSON.stringify({ id: 'x', method: 'hello', params: {} }) + '\n');
+    socket.write(JSON.stringify({ id: 7, method: 'toString', params: {} }) + '\n');
+    await waitFor(() => answer.includes('\n'));
+    socket.destroy();
+    expect(JSON.parse(answer)).toMatchObject({ id: 7, error: { code: 'unknown_method' } });
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+  });
+
+  it('answers with an error when the external terminal or the editor does not exist', async () => {
+    await setConfig({
+      externalTerminal: 'sessionhub-no-such-terminal {dir}',
+      editor: 'sessionhub-no-such-editor {file}',
+    });
+    const session = await client.request('sessions.create', { cwd: repo });
+    await expect(
+      client.request('terminals.openExternal', { sessionId: session.id }),
+    ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('not found') });
+    await expect(
+      client.request('files.openInEditor', {
+        sessionId: session.id,
+        root: repo,
+        path: 'restore.go',
+        line: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+  });
+
+  it('starts programs without the variables of a parent Claude Code session', async () => {
+    await setConfig({ externalTerminal: 'sh -c "env > {dir}/external.env"' });
+    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix it.' });
+    await client.request('terminals.openExternal', { sessionId: session.id });
+    const shell = await client.request('terminals.openShell', { sessionId: session.id });
+    await client.request('terminals.write', {
+      terminalId: shell.id,
+      data: `env > ${join(home, 'shell.env')}\r`,
+    });
+    const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+    await waitFor(() => read(join(repo, 'external.env')).includes('PATH='));
+    await waitFor(() => read(join(home, 'shell.env')).includes('SESSIONHUB_SESSION='));
+    for (const file of [join(repo, 'external.env'), join(home, 'shell.env')]) {
+      expect(read(file)).not.toMatch(/^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_RUN_AS_NODE)=/m);
+    }
+    expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
+  });
+
+  it('passes the prompt to the agent as one argument that the shell never reads', async () => {
+    const marker = join(home, 'marker');
+    const prompt = `please review\x15touch ${marker}\r\x03touch ${marker}\n'"$HOME`;
+    const session = await client.request('sessions.create', { cwd: repo, prompt });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    expect(daemon.host.buffer(terminal!.id)).toContain(`args: ${JSON.stringify([prompt])}`);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('rejects control characters in the title and the folder of a session', async () => {
+    await expect(
+      client.request('sessions.create', { cwd: repo, title: 'Restore\x1b[2J loop' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await expect(client.request('sessions.create', { cwd: `${repo}\r` })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
+    await expect(
+      client.request('sessions.rename', { sessionId: session.id, title: 'a\x07b' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('rejects an agent name that is not in the configuration, also a name of Object', async () => {
+    for (const agent of ['nope', 'toString', '__proto__']) {
+      await expect(client.request('sessions.create', { cwd: repo, agent })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    }
+  });
+
+  it('quotes the agent session id in the resume command', async () => {
+    await setConfig({
+      agents: {
+        fake: {
+          command: `${process.execPath} ${fakeAgent}`,
+          resume: `${process.execPath} ${fakeAgent} --resume {id} {id}`,
+        },
+      },
+    });
+    const marker = join(home, 'marker');
+    const id = `abc; touch ${marker} $&`;
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    daemon.store.updateSession(session.id, { agentSessionId: id });
+    await client.request('sessions.reopen', { sessionId: session.id });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    expect(daemon.host.buffer(terminal!.id)).toContain(
+      `args: ${JSON.stringify(['--resume', id, id])}`,
+    );
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('leaves no comment thread when the comment cannot reach the agent', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    await waitFor(() => !daemon.sessions.terminals(session.id).some((t) => t.alive));
+    await expect(
+      client.request('threads.create', {
+        sessionId: session.id,
+        root: repo,
+        path: 'restore.go',
+        fromLine: 3,
+        toLine: 4,
+        body: 'Return the error here.',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(daemon.store.threadsOf(session.id)).toEqual([]);
+  });
+
+  it('ends the session when its agent terminal exits', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    await client.request('terminals.write', { terminalId: terminal!.id, data: 'quit\r' });
+    await client.request('terminals.write', { terminalId: terminal!.id, data: 'exit\r' });
+    await waitFor(() => !daemon.host.isAlive(terminal!.id));
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended' });
+  });
+
+  it('marks live sessions for reopening after a restart and reopens them', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await restartDaemon();
+    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: true, state: 'idle' });
+
+    expect(await client.request('sessions.reopenAll', {})).toBe(1);
+    const terminals = await client.request('terminals.list', { sessionId: session.id });
+    const agent = terminals.find((terminal) => terminal.kind === 'agent')!;
+    expect(agent.alive).toBe(true);
+    await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
+    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
+  });
+
+  it('refuses a second start and leaves the sessions of the running daemon alone', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const second = new Daemon({ paths, env: daemonEnv(), pollGithub: false });
+    await expect(second.start()).rejects.toThrow(/another daemon/);
+    await second.stop();
+    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+  });
+
+  it('reads every good spooled event at start, past an event it cannot handle', async () => {
+    await restartDaemon(() => {
+      const event = (agent: string, at: number, sessionId: string) =>
+        JSON.stringify({
+          agent,
+          event: 'SessionStart',
+          payload: { session_id: sessionId, cwd: repo },
+          sessionEnv: null,
+          configDir: null,
+          ancestors: [],
+          at,
+        });
+      writeFileSync(
+        paths.spool,
+        [event('codex', 1, 'x'), '7', '{"cut short', event('claude', 2, 'abc')].join('\n') + '\n',
+      );
+    });
+    expect(await client.request('sessions.list', {})).toMatchObject([
+      { outside: true, agentSessionId: 'abc' },
+    ]);
+    expect(existsSync(paths.spool)).toBe(false);
+  });
+
+  it('keeps its folders private, also when they existed with wider permissions', async () => {
+    await restartDaemon(() => {
+      chmodSync(paths.runtimeDir, 0o755);
+      chmodSync(paths.stateDir, 0o755);
+    });
+    expect(statSync(paths.runtimeDir).mode & 0o777).toBe(0o700);
+    expect(statSync(paths.stateDir).mode & 0o777).toBe(0o700);
+  });
+
+  it('stops sending terminal output to a client that does not read it', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    const slow = connect(paths.socket);
+    await new Promise((resolve) => slow.once('connect', resolve));
+    slow.write(
+      JSON.stringify({ id: 1, method: 'terminals.attach', params: { terminalId: terminal!.id } }) +
+        '\n',
+    );
+    await waitFor(() => slow.readableLength > 0);
+    slow.pause();
+    const chunk = 'x'.repeat(1024 * 1024);
+    const total = 64;
+    for (let i = 0; i < total; i++) daemon.host.emit('data', terminal!.id, chunk);
+    daemon.host.emit('exit', terminal!.id, 0);
+    let received = 0;
+    let tail = '';
+    slow.setEncoding('utf8');
+    slow.on('data', (data: string) => {
+      received += data.length;
+      tail = (tail + data).slice(-1000);
+    });
+    slow.resume();
+    await waitFor(() => tail.includes('terminal.exit'));
+    slow.destroy();
+    expect(received).toBeLessThan((total / 2) * chunk.length);
+  });
+  it('stops when a client asks it to, and leaves the process to its owner', async () => {
+    await client.request('daemon.stop', {});
+    await daemon.stopped;
+    await expect(connectToDaemon(paths.socket, 500)).rejects.toThrow();
   });
 });

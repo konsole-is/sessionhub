@@ -1,15 +1,42 @@
 import { resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from './daemon.ts';
+import { isSocketAlive } from './server/socket-server.ts';
 
-const paths = resolvePaths();
-const daemon = new Daemon({
-  paths,
-  ...(process.env.SESSIONHUB_CLI ? { cliCommand: process.env.SESSIONHUB_CLI } : {}),
+// The database, the spool and the socket hold session data: only the owner may read them.
+process.umask(0o077);
+
+// One failed request must not end every session of the owner.
+process.on('uncaughtException', (error) => {
+  process.stderr.write(`sessionhubd: uncaught exception: ${error.stack ?? String(error)}\n`);
+});
+process.on('unhandledRejection', (reason) => {
+  const text = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+  process.stderr.write(`sessionhubd: unhandled rejection: ${text}\n`);
 });
 
-const shutdown = () => {
-  void daemon.stop().then(() => process.exit(0));
-};
+const paths = resolvePaths();
+
+// The running daemon owns the database: do not open it.
+if (await isSocketAlive(paths.socket)) {
+  process.stderr.write(
+    `sessionhubd could not start: another daemon already listens on ${paths.socket}\n`,
+  );
+  process.exit(1);
+}
+
+let daemon: Daemon;
+try {
+  daemon = new Daemon({
+    paths,
+    ...(process.env.SESSIONHUB_CLI ? { cliCommand: process.env.SESSIONHUB_CLI } : {}),
+  });
+} catch (error) {
+  process.stderr.write(`sessionhubd could not start: ${(error as Error).message}\n`);
+  process.exit(1);
+}
+
+void daemon.stopped.then(() => process.exit(0));
+const shutdown = () => void daemon.stop();
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 process.on('SIGHUP', shutdown);

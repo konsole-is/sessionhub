@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import type {
@@ -8,7 +8,10 @@ import type {
   ParamsOf,
   ResultOf,
 } from '@sessionhub/protocol';
-import { encodeFrame, FrameDecoder, isRequest, RpcError } from '@sessionhub/protocol';
+import { encodeFrame, FrameDecoder, RpcError } from '@sessionhub/protocol';
+import { makePrivateDir } from '../private-dir.ts';
+
+export const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
 
 export interface Connection {
   readonly id: number;
@@ -49,7 +52,7 @@ export class SocketServer {
   }
 
   async listen(path: string): Promise<void> {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    makePrivateDir(dirname(path));
     if (await isSocketAlive(path)) throw new Error(`another daemon already listens on ${path}`);
     rmSync(path, { force: true });
     await new Promise<void>((resolve, reject) => {
@@ -63,14 +66,21 @@ export class SocketServer {
     for (const connection of this.connections) connection.notify(name, params);
   }
 
-  /** Sends terminal output only to the clients that show that terminal. */
+  /**
+   * Sends terminal output only to the clients that show that terminal. A client that
+   * has MAX_PENDING_OUTPUT bytes waiting misses `terminal.data`, but not other notifications.
+   */
   sendToAttached<N extends NotificationName>(
     terminalId: string,
     name: N,
     params: Notifications[N],
   ): void {
     for (const connection of this.connections) {
-      if (connection.attached.has(terminalId)) connection.notify(name, params);
+      if (!connection.attached.has(terminalId)) continue;
+      // The client can attach again to get the buffer.
+      if (name === 'terminal.data' && connection.socket.writableLength >= MAX_PENDING_OUTPUT)
+        continue;
+      connection.notify(name, params);
     }
   }
 
@@ -92,16 +102,16 @@ export class SocketServer {
     };
     this.connections.add(connection);
     socket.on('data', (chunk: string) => {
-      let frames;
       try {
-        frames = decoder.push(chunk);
+        for (const frame of decoder.push(chunk) as unknown[]) {
+          if (typeof frame !== 'object' || frame === null || Array.isArray(frame))
+            throw new Error('not a frame');
+          const { id, method, params } = frame as Record<string, unknown>;
+          if (typeof id === 'number' && typeof method === 'string')
+            void this.dispatch(connection, socket, id, method, params);
+        }
       } catch {
         socket.destroy();
-        return;
-      }
-      for (const frame of frames) {
-        if (isRequest(frame))
-          void this.dispatch(connection, socket, frame.id, frame.method, frame.params);
       }
     });
     socket.on('close', () => this.connections.delete(connection));
@@ -115,7 +125,9 @@ export class SocketServer {
     method: string,
     params: unknown,
   ): Promise<void> {
-    const handler = this.handlers[method as MethodName] as Handler<MethodName> | undefined;
+    const handler = Object.hasOwn(this.handlers, method)
+      ? (this.handlers[method as MethodName] as Handler<MethodName>)
+      : undefined;
     try {
       if (!handler) throw new RpcError(`unknown method ${method}`, 'unknown_method');
       const result = await handler(params as never, connection);
