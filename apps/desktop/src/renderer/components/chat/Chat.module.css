@@ -104,7 +104,7 @@
   cursor: pointer;
 }
 
-.send:disabled {
+.send[aria-disabled='true'] {
   color: var(--text-faint);
   cursor: default;
 }

@@ -55,7 +55,7 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
   };
 
   return (
-    <Dialog label="Open a repo" onClose={onClose} top width={620}>
+    <Dialog label="Open a repo" onClose={onClose} busy={starting.busy} top width={620}>
       <input
         className={styles.input}
         value={query}

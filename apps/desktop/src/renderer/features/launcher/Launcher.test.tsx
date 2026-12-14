@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type LauncherEntry } from '@sessionhub/protocol';
@@ -103,5 +103,24 @@ describe('Launcher', () => {
     const none = await screen.findByText('No folder matches.');
     expect(screen.getByRole('listbox')).not.toContainElement(none);
     expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('stays open on Escape while a session starts, so a failure shows', async () => {
+    let fail = (_: Error) => {};
+    installBridge({
+      'launcher.search': () => entries,
+      'sessions.create': () => new Promise((_, reject) => (fail = reject)),
+    });
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={client()}>
+        <Launcher onClose={onClose} onStarted={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('widgets-api');
+    await userEvent.setup().keyboard('{Enter}{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => fail(new Error('The agent did not start')));
+    expect(screen.getByText('The agent did not start')).toBeInTheDocument();
   });
 });

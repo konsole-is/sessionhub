@@ -15,8 +15,8 @@ function PostButton({ message, onPost }: { message: Message; onPost: () => Promi
   const action = useAction();
   // The message as it was when its post succeeded. New data for it that is still unposted
   // enables the button again; data that is posted hides it.
-  const [postedVersion, setPostedVersion] = useState<Message | null>(null);
-  const posted = postedVersion === message;
+  const [postedVersion, setPostedVersion] = useState<Pick<Message, 'id' | 'body'> | null>(null);
+  const posted = postedVersion?.id === message.id && postedVersion.body === message.body;
   return (
     <>
       <button
@@ -24,7 +24,10 @@ function PostButton({ message, onPost }: { message: Message; onPost: () => Promi
         className={styles.post}
         aria-disabled={action.busy || posted}
         onClick={() => {
-          if (!posted) void action.run(onPost).then((ok) => ok && setPostedVersion(message));
+          if (!posted)
+            void action
+              .run(onPost)
+              .then((ok) => ok && setPostedVersion({ id: message.id, body: message.body }));
         }}
       >
         Post to GitHub

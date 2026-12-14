@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@sessionhub/protocol';
+import { useQuery } from '@tanstack/react-query';
+import { renderWithQueries } from '../../test/render.tsx';
 import { MessageList } from './MessageList.tsx';
 
 const message = (id: number, author: Message['author'], patch: Partial<Message> = {}): Message => ({
@@ -86,19 +88,28 @@ describe('MessageList', () => {
     expect(screen.getByRole('button', { name: 'Post to GitHub' })).toBeEnabled();
   });
 
-  it('offers the post again when new data shows the message is still not posted', async () => {
+  it('offers the post again only when the data of the message changes and it is still not posted', async () => {
     const onPost = vi.fn(async () => {});
+    // A parent that builds new message objects on each render, as a mapped list does.
+    function Thread() {
+      const { data = [] } = useQuery<Message[]>({
+        queryKey: ['messages'],
+        queryFn: () => [],
+        enabled: false,
+      });
+      return <MessageList messages={data.map((item) => ({ ...item }))} onPostToGithub={onPost} />;
+    }
     const first = message(1, 'agent');
-    const { rerender } = render(<MessageList messages={[first]} onPostToGithub={onPost} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Post to GitHub' }));
-    expect(screen.getByRole('button', { name: 'Post to GitHub' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
+    const { client, rerender } = renderWithQueries(<Thread />);
+    await act(async () => client.setQueryData(['messages'], [first]));
+    const post = () => screen.getByRole('button', { name: 'Post to GitHub' });
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Post to GitHub' }));
+    expect(post()).toHaveAttribute('aria-disabled', 'true');
+    rerender(<Thread />);
+    expect(post()).toHaveAttribute('aria-disabled', 'true');
+    await act(async () =>
+      client.setQueryData(['messages'], [{ ...first, body: 'message 1, edited' }]),
     );
-    rerender(<MessageList messages={[{ ...first }]} onPostToGithub={onPost} />);
-    expect(screen.getByRole('button', { name: 'Post to GitHub' })).toHaveAttribute(
-      'aria-disabled',
-      'false',
-    );
+    await waitFor(() => expect(post()).toHaveAttribute('aria-disabled', 'false'));
   });
 });
