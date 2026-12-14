@@ -202,12 +202,14 @@ describe('sessionhub mcp', () => {
         'declare_workspace',
         'explain_changes',
         'link_tests',
+        'read_status',
         'reply_to_comment',
         'report_coverage',
         'report_status',
         'spawn_session',
       ]);
       expect(client.getInstructions()).toContain('reply_to_comment');
+      expect(client.getInstructions()).toContain('call read_status, then report_status');
     } finally {
       await client.close();
     }

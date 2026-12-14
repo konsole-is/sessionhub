@@ -4,7 +4,10 @@ import { z } from 'zod';
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
  * forwards each call; the daemon validates the arguments again and runs the tool.
  */
+const phaseState = z.enum(['done', 'doing', 'waiting', 'next']);
+
 export const toolSchemas = {
+  read_status: z.object({}),
   report_status: z.object({
     summary: z
       .string()
@@ -16,12 +19,19 @@ export const toolSchemas = {
       .array(
         z.object({
           title: z.string(),
-          state: z.enum(['done', 'doing', 'waiting', 'next']),
+          state: phaseState,
           note: z.string().optional(),
+          items: z
+            .array(z.object({ title: z.string(), state: phaseState, note: z.string().optional() }))
+            .max(50)
+            .optional()
+            .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
         }),
       )
       .optional()
-      .describe('Optional phases of the work, in order.'),
+      .describe(
+        'Optional phases of the work, in order. Call read_status first and change the phases it returns.',
+      ),
     diagram: z
       .string()
       .optional()
@@ -109,7 +119,10 @@ export const toolSchemas = {
 export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
-  report_status: 'Report what the session did and what comes next, for the sessionhub overview.',
+  read_status:
+    'Read the summary and phases that the sessionhub overview shows now, to change them with report_status.',
+  report_status:
+    'Report what the session did and what comes next, for the sessionhub overview. It replaces the summary and phases, so call read_status first.',
   explain_changes:
     'Group the changed files into changes a person can review, with a summary and notes.',
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
@@ -123,7 +136,7 @@ export const toolDescriptions: Record<ToolName, string> = {
 
 export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
-  '- When a turn ends with progress, call report_status with a short recap of the whole session: what it did and what is left.',
+  '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, call link_tests with one plain line per test.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',

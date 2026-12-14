@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
 ---
 
 # Reporting to sessionhub
@@ -17,9 +17,12 @@ sessionhub is the window where the owner watches this session. The owner reads y
 reports in its Overview tab and reviews your changes in its Changes tab. Write for a
 person who did not watch you work and who reads many sessions in one sitting.
 
-## report_status
+## read_status and report_status
 
-Call it when a turn ends with progress, and when you stop to wait for the owner.
+Call report_status when a turn ends with progress, and when you stop to wait for the
+owner. It replaces the whole report. So call read_status first: it returns the summary
+and phases that the owner sees now, in the shape that report_status takes. Change that
+report. Do not write it again from memory.
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it
   later. In three to six plain sentences, say what the session set out to do, what it
@@ -27,9 +30,14 @@ Call it when a turn ends with progress, and when you stop to wait for the owner.
   what waits for the owner. Write it again from the start of the session each time,
   not about the last turn alone. Do not repeat what the overview shows elsewhere, such
   as pull request numbers or file names, and do not list every file or command.
-- \`phases\`: for work with more than two steps. Keep the same titles from one report
-  to the next, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
-  Use \`waiting\` only when the owner must act.
+- \`phases\`: for work with more than two steps. Keep the titles that read_status
+  returns, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
+  Use \`waiting\` only when the owner must act. Add a phase when new work starts that
+  does not fit an existing one.
+- \`items\` of a phase: its steps, each with a title, a state and an optional note.
+  The overview shows them collapsed under the phase. Add a step when the work of the
+  phase grows, and move steps into a new phase when a group of them becomes its own
+  piece of work. Keep a step title to a few words.
 - \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a
   request that crosses three components. A diagram goes stale, so draw few.
 
