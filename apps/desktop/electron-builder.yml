@@ -15,6 +15,12 @@ asar: false
 # node-pty uses Node-API, so the same binary loads in Node.js and in Electron.
 npmRebuild: false
 afterPack: build/after-pack.mjs
+# runAsNode stays on: the launcher in build/bin runs the CLI with ELECTRON_RUN_AS_NODE.
+electronFuses:
+  runAsNode: true
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
 extraResources:
   - from: build/bin
     to: bin

@@ -2,8 +2,19 @@
 # The sessionhub command line tool of a packaged app. It runs the bundled CLI with
 # the Node.js inside Electron, so the app needs no Node.js on the system. Claude's
 # hooks and MCP registration call this file by its full path.
-self=$(readlink -f "$0")
-resources=$(dirname "$(dirname "$self")")
+
+# Follow symlinks by hand: `readlink -f` needs macOS 12.3, and the app supports macOS 12.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+bin=$(cd -P "$(dirname "$self")" && pwd)
+self=$bin/$(basename "$self")
+resources=$(dirname "$bin")
 if [ -x "$resources/../MacOS/sessionhub" ]; then
   app="$resources/../MacOS/sessionhub"
 else
