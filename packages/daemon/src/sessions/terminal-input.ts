@@ -3,9 +3,12 @@ import type { Thread } from '@sessionhub/protocol';
 /** ESC followed by carriage return: a new line inside the agent's input box. */
 export const SOFT_NEWLINE = '\x1b\r';
 
-/** A control character other than a line feed or a tab, C1 characters and DEL included. */
+/** A control character, line feed, tab, C1 characters and DEL included. */
 // eslint-disable-next-line no-control-regex
-export const CONTROL_CHARACTER = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
+export const ANY_CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+
+/** A control character other than a line feed or a tab. */
+export const CONTROL_CHARACTER = new RegExp(`(?![\\n\\t])${ANY_CONTROL_CHARACTER.source}`);
 
 /**
  * Turns text into keystrokes for an agent's input box: each line break becomes a

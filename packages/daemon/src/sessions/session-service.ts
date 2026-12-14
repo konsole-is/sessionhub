@@ -14,7 +14,7 @@ import type { Notifier } from '../notifier.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
-import { toSubmittedInput } from './terminal-input.ts';
+import { ANY_CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -30,15 +30,12 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-// eslint-disable-next-line no-control-regex
-const LINE_CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
-
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 const PROMPT_LIMIT_BYTES = 100 * 1024;
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
-  if (LINE_CONTROL_CHARACTER.test(text))
+  if (ANY_CONTROL_CHARACTER.test(text))
     throw new RpcError(`the ${what} must not hold control characters`, 'invalid');
 }
 
