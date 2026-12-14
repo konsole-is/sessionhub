@@ -80,6 +80,44 @@ describe('diffRows', () => {
     ]);
   });
 
+  it('numbers the old lines after a hunk that only adds lines', () => {
+    // @@ -3,0 +4,2 @@ adds two lines after old line 3.
+    const added: Hunk = {
+      context: '',
+      oldStart: 3,
+      oldLines: 0,
+      newStart: 4,
+      newLines: 2,
+      lines: [
+        { kind: 'add', text: 'line 4', oldNo: null, newNo: 4 },
+        { kind: 'add', text: 'line 5', oldNo: null, newNo: 5 },
+      ],
+    };
+    const rows = diffRows([added], file.slice(0, 12), new Set([gapKey(6, 12)]));
+    expect(rows.find((row) => row.kind === 'line' && row.newNo === 6)).toMatchObject({
+      oldNo: 4,
+    });
+  });
+
+  it('numbers the old lines after a hunk that only deletes lines', () => {
+    // @@ -5,2 +4,0 @@ deletes old lines 5 and 6, after new line 4.
+    const deleted: Hunk = {
+      context: '',
+      oldStart: 5,
+      oldLines: 2,
+      newStart: 4,
+      newLines: 0,
+      lines: [
+        { kind: 'del', text: 'old 5', oldNo: 5, newNo: null },
+        { kind: 'del', text: 'old 6', oldNo: 6, newNo: null },
+      ],
+    };
+    const rows = diffRows([deleted], file.slice(0, 8), new Set([gapKey(1, 4), gapKey(5, 8)]));
+    const oldOf = (newNo: number) => rows.find((row) => row.kind === 'line' && row.newNo === newNo);
+    expect(oldOf(4)).toMatchObject({ oldNo: 4 });
+    expect(oldOf(5)).toMatchObject({ oldNo: 7 });
+  });
+
   it('shows no gap between hunks that touch', () => {
     const touching = [hunk(1, 1, [['add', 'a']]), hunk(2, 1, [['add', 'b']])];
     expect(diffRows(touching, null).every((row) => row.kind === 'line')).toBe(true);

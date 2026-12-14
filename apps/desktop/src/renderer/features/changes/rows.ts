@@ -50,6 +50,7 @@ export function diffRows(
     }
   };
   for (const hunk of hunks) {
+    // A side with no lines names the line before the hunk, not its first line.
     const start = hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart;
     if (fileLines || nextNew > 1) gap(nextNew, start - 1, hunk.context);
     for (const line of hunk.lines)
@@ -61,7 +62,8 @@ export function diffRows(
         text: line.text,
       });
     nextNew = start + hunk.newLines;
-    offset = hunk.newStart + hunk.newLines - (hunk.oldStart + hunk.oldLines);
+    const oldStart = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart;
+    offset = nextNew - (oldStart + hunk.oldLines);
   }
   if (fileLines && hunks.length > 0) gap(nextNew, fileLines.length, '');
   return rows;
