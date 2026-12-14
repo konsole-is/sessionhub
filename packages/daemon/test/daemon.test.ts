@@ -420,6 +420,17 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
   });
 
+  it('refuses to reopen an archived session, also between two archives', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const first = daemon.sessions.archive(session.id);
+    const second = daemon.sessions.archive(session.id);
+    await first;
+    const reopen = daemon.sessions.reopen(session.id);
+    await second;
+    await expect(reopen).rejects.toMatchObject({ code: 'invalid' });
+    expect(daemon.sessions.get(session.id).state).toBe('archived');
+  });
+
   it('stops a session after a reopen that was sent first', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     daemon.sessions.openShell(session.id);

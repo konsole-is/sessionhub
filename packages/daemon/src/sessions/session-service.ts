@@ -223,6 +223,7 @@ export class SessionService {
 
   private async reopenNow(sessionId: string): Promise<Session> {
     const session = this.get(sessionId);
+    if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     const resume =
