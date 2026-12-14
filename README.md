@@ -61,7 +61,9 @@ make start
 
 `make start` installs the dependencies when they are missing or older than the lockfile, then builds and runs the app. `make dev` runs it with hot reload. The first start downloads the Electron binary.
 
-On Ubuntu 24.04 and later, Electron can use its sandbox only with an AppArmor profile, and `make start` stops with a hint until one exists. Run `make dev-sandbox` once. It asks for sudo and installs `/etc/apparmor.d/sessionhub-dev`, which covers the Electron of every checkout under your home folder, also after a reinstall. The installed package brings its own profile. `make link-cli` puts the `sessionhub` command of the checkout in `~/.local/bin`. If you change from a checkout to a release or back, click Install again: the hooks must run the `sessionhub` command of the app that you use.
+On Ubuntu 24.04 and later, Electron can use its sandbox only with an AppArmor profile, and `make start` stops with a hint until one exists. Run `make dev-sandbox` once. It asks for sudo and installs `/etc/apparmor.d/sessionhub-dev`, which covers the Electron of every checkout under your home folder, also after a reinstall. The installed package brings its own profile.
+
+A source run has no launcher entry, so the dock shows a generic icon for it. Run `make dev-launcher` once to show the sessionhub icon. It needs no sudo: it writes `~/.local/share/applications/sessionhub-dev.desktop` and a copy of the icon. `make link-cli` puts the `sessionhub` command of the checkout in `~/.local/bin`. If you change from a checkout to a release or back, click Install again: the hooks must run the `sessionhub` command of the app that you use.
 
 ## Connect Claude Code
 

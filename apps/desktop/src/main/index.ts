@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 import {
   app,
@@ -17,13 +18,23 @@ import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
-import { readX11Setting } from './x11-setting.ts';
+import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 
-// On Wayland no window can keep itself above the others, so the app runs under
-// XWayland when the floating panel needs that.
-if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY && readX11Setting()) {
-  app.commandLine.appendSwitch('ozone-platform', 'x11');
+/** Starts the app again with X11_SWITCH and ends this process once that one ends. */
+function restartUnderX11(): void {
+  const args = [...process.argv.slice(1), X11_SWITCH];
+  if (app.isPackaged) {
+    app.relaunch({ args });
+    app.exit(0);
+    return;
+  }
+  // electron-vite stops when the Electron that it started exits, so this process waits
+  // for the restarted app and passes the signals of electron-vite on to it.
+  const child = spawn(process.execPath, args, { stdio: 'inherit' });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+    process.on(signal, () => child.kill(signal));
+  child.on('exit', (code, signal) => app.exit(code ?? (signal ? 1 : 0)));
 }
 
 /** A packaged app runs the CLI through its own launcher, which uses the Node.js inside Electron. */
@@ -111,7 +122,11 @@ function registerIpc(connection: DaemonConnection): void {
   });
 }
 
-if (!app.requestSingleInstanceLock()) {
+// On Wayland no window can keep itself above the others, so the app runs under
+// XWayland when the floating panel needs that.
+if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting())) {
+  restartUnderX11();
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   // The login shell can take seconds. The windows open meanwhile; only the start of
