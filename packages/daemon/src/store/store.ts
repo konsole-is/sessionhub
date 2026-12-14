@@ -672,6 +672,15 @@ export class Store {
     return new Set(rows.map((row) => row.github_id as string));
   }
 
+  /** Every copy of one GitHub review thread, in every session, oldest first. */
+  githubThreadCopies(githubThreadId: string): Thread[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM threads WHERE json_extract(github, '$.threadId') = ? ORDER BY id`)
+        .all(githubThreadId) as Row[]
+    ).map((row) => this.toThread(row));
+  }
+
   /** The GitHub comment id of each message in these threads that has one, by message id. */
   githubIdsOf(threadIds: number[]): Map<number, string> {
     const rows = this.db

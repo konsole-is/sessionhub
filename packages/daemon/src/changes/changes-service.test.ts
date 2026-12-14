@@ -22,7 +22,11 @@ function repo() {
 function service(cwd: string, workspaces: string[] = []) {
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 's', cwd, workspaces }));
-  return { changes: new ChangesService(store), session: store.getSession('s')!, store };
+  return {
+    changes: new ChangesService(store, () => false),
+    session: store.getSession('s')!,
+    store,
+  };
 }
 
 describe('workspaceDiff', () => {

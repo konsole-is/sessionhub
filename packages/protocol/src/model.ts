@@ -239,6 +239,12 @@ export interface Thread {
   github: GithubThreadRef | null;
   createdAt: number;
   messages: Message[];
+  /**
+   * Set on a GitHub review thread in a Changes view: true when a reply now would be the
+   * first one that the session it goes to gets. That reply carries the reviewer's comment
+   * and can be empty.
+   */
+  firstReply?: boolean;
 }
 
 export interface LauncherEntry {

@@ -89,7 +89,14 @@ export interface Methods {
     result: null;
   };
   'threads.create': { params: CreateThreadParams; result: Thread };
-  'threads.reply': { params: { threadId: number; body: string }; result: Thread };
+  /**
+   * `sessionId` is the session whose Changes view the reply comes from. On a GitHub review
+   * thread it picks which session's copy gets the reply.
+   */
+  'threads.reply': {
+    params: { threadId: number; body: string; sessionId: string };
+    result: Thread;
+  };
   'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
   'restart.status': { params: Record<string, never>; result: RestartStatus };

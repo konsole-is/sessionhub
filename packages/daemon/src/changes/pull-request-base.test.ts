@@ -38,7 +38,7 @@ function setup() {
     ...patch,
   });
   const view = async () =>
-    (await new ChangesService(store).view(store.getSession('s')!)).workspaces[0]!;
+    (await new ChangesService(store, () => false).view(store.getSession('s')!)).workspaces[0]!;
   return { dir, git, commit, store, pr, status, view };
 }
 

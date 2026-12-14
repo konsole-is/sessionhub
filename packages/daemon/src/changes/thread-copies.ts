@@ -1,25 +1,22 @@
 import type { Thread } from '@sessionhub/protocol';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { Store } from '../store/store.ts';
 
-/** True for a session that runs in sessionhub, so that a comment can reach its agent. */
-export function takesReplies(session: SessionRecord | null): boolean {
-  return (
-    session !== null &&
-    !session.outside &&
-    session.state !== 'ended' &&
-    session.state !== 'archived'
-  );
-}
+/** True when the agent of a session runs, so that a comment typed into it arrives. */
+export type AgentRunning = (sessionId: string) => boolean;
 
 /**
  * The copy of one GitHub review thread that a reply from the view of `viewerId` goes to:
- * the viewer's own copy when the viewer runs, else the copy whose agent wrote last when
- * its session runs, else the first copy of a running session. Null when no session with
- * a copy runs.
+ * the viewer's own copy when the viewer's agent runs, else the copy whose agent wrote
+ * last when that agent runs, else the first copy whose agent runs. Null when no agent
+ * with a copy runs.
  */
-export function replyCopy(store: Store, copies: Thread[], viewerId: string): Thread | null {
-  const running = copies.filter((copy) => takesReplies(store.getSession(copy.sessionId)));
-  const own = running.find((copy) => copy.sessionId === viewerId);
+export function replyCopy(
+  copies: Thread[],
+  viewerId: string,
+  running: AgentRunning,
+): Thread | null {
+  const live = copies.filter((copy) => running(copy.sessionId));
+  const own = live.find((copy) => copy.sessionId === viewerId);
   if (own) return own;
   const lastAgentAt = (copy: Thread) =>
     copy.messages.findLast((message) => message.author === 'agent')?.at ?? -1;
@@ -28,17 +25,23 @@ export function replyCopy(store: Store, copies: Thread[], viewerId: string): Thr
       lastAgentAt(copy) >= 0 && (!best || lastAgentAt(copy) > lastAgentAt(best)) ? copy : best,
     null,
   );
-  if (byAgent && running.includes(byAgent)) return byAgent;
-  return running[0] ?? null;
+  if (byAgent && live.includes(byAgent)) return byAgent;
+  return live[0] ?? null;
 }
 
 /**
  * Shows each GitHub review thread once, because each session that tracks the pull request
  * holds its own copy. The merged thread has the messages written here in every copy, and
- * each GitHub comment once, in time order. It takes the id and session of the copy that a
- * reply goes to, as `replyCopy` picks it, or of the viewer's own copy when none runs.
+ * each GitHub comment once, in time order. It keeps the id of the oldest copy, so its id
+ * does not change while sessions start and stop. `firstReply` tells whether a reply now
+ * would be the first that its copy gets, as `replyCopy` picks the copy.
  */
-export function mergeGithubCopies(store: Store, threads: Thread[], viewerId: string): Thread[] {
+export function mergeGithubCopies(
+  store: Store,
+  threads: Thread[],
+  viewerId: string,
+  running: AgentRunning,
+): Thread[] {
   const copiesOf = Map.groupBy(
     threads.filter((thread) => thread.github),
     (thread) => thread.github!.threadId,
@@ -46,10 +49,11 @@ export function mergeGithubCopies(store: Store, threads: Thread[], viewerId: str
   const githubIds = store.githubIdsOf([...copiesOf.values()].flat().map((thread) => thread.id));
   const merged = new Map<string, Thread>();
   for (const [key, copies] of copiesOf) {
+    const oldest = copies.reduce((a, b) => (b.id < a.id ? b : a));
     const target =
-      replyCopy(store, copies, viewerId) ??
+      replyCopy(copies, viewerId, running) ??
       copies.find((copy) => copy.sessionId === viewerId) ??
-      copies[0]!;
+      oldest;
     const all = copies.flatMap((copy) => copy.messages);
     const written = all.filter((message) => message.author !== 'github');
     // A posted message and the copy of it that a poll mirrored show once, as written here.
@@ -62,7 +66,8 @@ export function mergeGithubCopies(store: Store, threads: Thread[], viewerId: str
       return true;
     });
     const messages = [...written, ...mirrored].sort((a, b) => a.at - b.at || a.id - b.id);
-    merged.set(key, { ...target, messages });
+    const firstReply = !target.messages.some((message) => message.author === 'you');
+    merged.set(key, { ...oldest, messages, firstReply });
   }
   return threads.flatMap((thread) => {
     if (!thread.github) return [thread];

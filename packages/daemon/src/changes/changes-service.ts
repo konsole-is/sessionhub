@@ -12,7 +12,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
-import { mergeGithubCopies } from './thread-copies.ts';
+import { mergeGithubCopies, type AgentRunning } from './thread-copies.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
@@ -161,9 +161,12 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
  */
 export class ChangesService {
   private readonly store: Store;
+  private readonly running: AgentRunning;
 
-  constructor(store: Store) {
+  /** `running` tells which sessions can take a reply to a review thread now. */
+  constructor(store: Store, running: AgentRunning) {
     this.store = store;
+    this.running = running;
   }
 
   async roots(session: SessionRecord): Promise<RootRef[]> {
@@ -213,7 +216,7 @@ export class ChangesService {
     return {
       sessionId: session.id,
       workspaces,
-      threads: mergeGithubCopies(this.store, all, session.id),
+      threads: mergeGithubCopies(this.store, all, session.id, this.running),
     };
   }
 

@@ -14,7 +14,7 @@ import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
-import { fileKey, noThreads } from './threads.ts';
+import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
 
 interface Located {
@@ -202,17 +202,19 @@ export function ChangesView({
   }
 
   return (
-    <div className={styles.layout}>
-      <FileNav
-        workspaces={view.workspaces}
-        threads={view.threads}
-        selected={located ? { root: located.workspace.root, path: located.file.path } : null}
-        onSelect={select}
-      />
-      <div className={styles.main}>
-        <ErrorText error={error?.message ?? null} />
-        {main}
+    <ViewerContext value={sessionId}>
+      <div className={styles.layout}>
+        <FileNav
+          workspaces={view.workspaces}
+          threads={view.threads}
+          selected={located ? { root: located.workspace.root, path: located.file.path } : null}
+          onSelect={select}
+        />
+        <div className={styles.main}>
+          <ErrorText error={error?.message ?? null} />
+          {main}
+        </div>
       </div>
-    </div>
+    </ViewerContext>
   );
 }

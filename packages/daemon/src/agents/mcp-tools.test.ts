@@ -23,7 +23,7 @@ function setup() {
     store,
     sessions,
     threads,
-    changes: new ChangesService(store),
+    changes: new ChangesService(store, () => false),
     notifier,
   });
   return { store, tools };

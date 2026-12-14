@@ -1,10 +1,14 @@
 import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { GithubService } from '../github/github-service.ts';
-import type { Notifier } from '../notifier.ts';
+import { replyCopy } from '../changes/thread-copies.ts';
+import { changesChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
+
+const NO_TRACKING_SESSION =
+  'no running session tracks this pull request; reopen one to answer here';
 
 export interface ThreadServiceOptions {
   store: Store;
@@ -44,10 +48,29 @@ export class ThreadService {
 
   /**
    * Adds the owner's message and types it into the session. On a GitHub thread the
-   * first message also carries the reviewer's comment, so the agent sees it.
+   * first message also carries the reviewer's comment, so the agent sees it. A GitHub
+   * thread has a copy in each session that tracks the pull request, so the reply goes to
+   * the copy that `replyCopy` picks now among the sessions in the viewer's Changes view.
    */
-  reply(threadId: number, body: string): Thread {
-    return this.store.transaction(() => this.addAndSend(threadId, body));
+  reply(threadId: number, body: string, viewerId: string): Thread {
+    return this.store.transaction(() =>
+      this.addAndSend(this.replyTarget(threadId, viewerId), body),
+    );
+  }
+
+  private replyTarget(threadId: number, viewerId: string): number {
+    const thread = this.get(threadId);
+    if (!thread.github) return threadId;
+    const shown = new Set([
+      viewerId,
+      ...this.store.descendantsOf(viewerId).map((session) => session.id),
+    ]);
+    const copies = this.store
+      .githubThreadCopies(thread.github.threadId)
+      .filter((copy) => shown.has(copy.sessionId));
+    const target = replyCopy(copies, viewerId, (id) => this.sessions.agentRunning(id));
+    if (!target) throw new RpcError(NO_TRACKING_SESSION, 'invalid');
+    return target.id;
   }
 
   /**
@@ -85,7 +108,7 @@ export class ThreadService {
     if (!this.sessions.sendToAgent(thread.sessionId, text)) {
       throw new RpcError(
         thread.github
-          ? 'no running session tracks this pull request; reopen one to answer here'
+          ? NO_TRACKING_SESSION
           : 'the session has no running terminal; reopen it first',
         'invalid',
       );
@@ -107,11 +130,15 @@ export class ThreadService {
     return this.get(threadId);
   }
 
+  /** On a GitHub thread it resolves the thread on GitHub and marks every copy of it. */
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
     if (thread.github) await this.github.setResolved(threadId, resolved);
-    this.store.updateThread(threadId, { resolved });
-    this.changed(thread.sessionId);
+    const copies = thread.github ? this.store.githubThreadCopies(thread.github.threadId) : [thread];
+    this.store.transaction(() => {
+      for (const copy of copies) this.store.updateThread(copy.id, { resolved });
+    });
+    for (const copy of copies) this.changed(copy.sessionId);
     return this.get(threadId);
   }
 
@@ -121,10 +148,8 @@ export class ThreadService {
     return this.get(message.threadId);
   }
 
-  /** Tells the Changes view of the session and of each session above it, which shows its threads. */
   private changed(sessionId: string): void {
-    for (const id of [sessionId, ...this.store.ancestorsOf(sessionId)])
-      this.notifier.changed('changes', id);
+    changesChanged(this.notifier, this.store, sessionId);
   }
 
   private get(threadId: number): Thread {

@@ -309,6 +309,12 @@ export class SessionService {
     return this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
   }
 
+  /** True when the session's agent terminal is alive, so that typed text reaches the agent. */
+  agentRunning(sessionId: string): boolean {
+    const terminal = this.agentTerminal(sessionId);
+    return terminal !== null && this.host.isAlive(terminal.id);
+  }
+
   /** Types a message into the agent's input box. Returns false when the session has no live terminal. */
   sendToAgent(sessionId: string, text: string): boolean {
     const terminal = this.agentTerminal(sessionId);

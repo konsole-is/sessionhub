@@ -84,7 +84,7 @@ export class Daemon {
       github: this.github,
       notifier: this.notifier,
     });
-    this.changes = new ChangesService(this.store);
+    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id));
     this.mcp = new McpTools({
       store: this.store,
       sessions: this.sessions,
@@ -233,7 +233,8 @@ export class Daemon {
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
-      'threads.reply': ({ threadId, body }) => this.threads.reply(threadId, body),
+      'threads.reply': ({ threadId, body, sessionId }) =>
+        this.threads.reply(threadId, body, sessionId),
       'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
       'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
       'restart.status': () => this.sessions.restartStatus(),

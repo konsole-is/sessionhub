@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
+import { replyCopy } from '../changes/thread-copies.ts';
 import { ghGraphql, GithubService } from './github-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
@@ -102,7 +103,7 @@ async function withFakeGh<T>(answer: unknown, status: number, body: () => Promis
 
 /** The threads that the Changes view of a session shows. */
 async function viewThreads(store: ReturnType<typeof memoryStore>, sessionId: string) {
-  return (await new ChangesService(store).view(store.getSession(sessionId)!)).threads;
+  return (await new ChangesService(store, () => false).view(store.getSession(sessionId)!)).threads;
 }
 
 /** The message texts of each thread that the Changes view of a session shows. */
@@ -370,21 +371,23 @@ describe('GithubService.poll', () => {
     expect([thread!.id, thread!.sessionId]).toEqual([first.id, 's']);
   });
 
-  it('sends a reply from the view of an ended session to the running session whose agent took part', async () => {
+  it('picks for a reply from the view of a stopped session the running session whose agent took part', async () => {
     const { dir, store, github } = setup(oneThread);
-    store.updateSession('s', { state: 'ended' });
     store.insertSession(sessionRecord({ id: 'c', cwd: dir, parentId: 's' }));
     store.insertSession(sessionRecord({ id: 'g', cwd: dir, parentId: 'c' }));
     for (const id of ['s', 'c', 'g'])
       store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
     await github.poll(true);
-    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('c');
+    const copies = () => ['s', 'c', 'g'].flatMap((id) => store.threadsOf(id));
+    const target = (running: string[]) =>
+      replyCopy(copies(), 's', (id) => running.includes(id))?.sessionId ?? null;
+    expect(target(['c', 'g'])).toBe('c');
     const copy = store.threadsOf('g')[0]!;
     store.addMessage({ threadId: copy.id, author: 'agent', authorName: 'Claude', body: 'Done' });
-    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('g');
-    store.updateSession('c', { state: 'ended' });
-    store.updateSession('g', { state: 'ended' });
-    expect((await viewThreads(store, 's'))[0]!.sessionId).toBe('s');
+    expect(target(['c', 'g'])).toBe('g');
+    expect(target(['c'])).toBe('c');
+    expect(target(['s', 'c', 'g'])).toBe('s');
+    expect(target([])).toBe(null);
   });
 
   it('shows a posted reply once, as written here, in a view with another copy', async () => {
