@@ -21,6 +21,7 @@ import {
   generatedByAttributes,
   githubSlug,
   remoteUrl,
+  repoFiles,
   repoRoot,
   resolveBase,
   untrackedFiles,
@@ -295,7 +296,7 @@ export class ChangesService {
     const testPaths = new Set(links.map((link) => link.testPath));
     const linksByCode = Map.groupBy(links, (link) => link.codePath);
     const byPath = new Map(files.map((file) => [file.path, file]));
-    const moves = fileMoves(files);
+    const moves = fileMoves(files, await repoFiles(ref.root));
 
     const describe = (
       file: DiffFile,

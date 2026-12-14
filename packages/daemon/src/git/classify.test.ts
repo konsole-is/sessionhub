@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DiffFile } from '@sessionhub/protocol';
 import { classifyFile, fileMoves } from './classify.ts';
 
-const noMoves = fileMoves([]);
+const noMoves = fileMoves([], []);
 
 function file(path: string, patch: Partial<DiffFile> = {}): DiffFile {
   return {
@@ -61,18 +61,24 @@ describe('classifyFile', () => {
       ['del', "import { readConfig } from '../old/config.ts';"],
       ['add', "import { readConfig } from '../config/index.ts';"],
     ]);
-    const tsMoves = fileMoves([
-      file('config/index.ts', { status: 'renamed', oldPath: 'old/config.ts' }),
-    ]);
+    const tsMoves = fileMoves(
+      [file('config/index.ts', { status: 'renamed', oldPath: 'old/config.ts' })],
+      ['config/index.ts', 'src/a.ts'],
+    );
     expect(classifyFile(file('src/a.ts', ts), '', false, tsMoves).role).toBe('mechanical');
     const py = changed([
       ['del', 'from .old.render_utils import render'],
       ['add', 'from .views.render_utils import render'],
     ]);
-    const pyMoves = fileMoves([
-      file('app/old/render_utils.py', { status: 'deleted' }),
-      file('app/views/render_utils.py', { status: 'added' }),
-    ]);
+    const pyMoves = fileMoves(
+      [
+        file('app/views/render_utils.py', {
+          status: 'renamed',
+          oldPath: 'app/old/render_utils.py',
+        }),
+      ],
+      ['app/views/render_utils.py', 'app/main.py'],
+    );
     expect(classifyFile(file('app/main.py', py), '', false, pyMoves).role).toBe('mechanical');
   });
 
@@ -82,7 +88,34 @@ describe('classifyFile', () => {
       ['add', "import { a } from '../util.js';"],
     ]);
     const moved = file('src/b/a.ts', { status: 'renamed', oldPath: 'src/a.ts', ...patch });
-    expect(classifyFile(moved, '', false, noMoves).role).toBe('mechanical');
+    const moves = fileMoves([moved], ['src/util.ts', 'src/b/a.ts']);
+    expect(classifyFile(moved, '', false, moves).role).toBe('mechanical');
+  });
+
+  it('keeps a swap of imports when the diff deletes the old file and adds an unrelated one', () => {
+    const patch = changed([
+      ['del', "import { check } from './auth';"],
+      ['add', "import { check } from './allow-all';"],
+    ]);
+    const importer = file('src/app.ts', patch);
+    const moves = fileMoves(
+      [
+        importer,
+        file('src/auth.ts', { status: 'deleted' }),
+        file('src/allow-all.ts', { status: 'added' }),
+      ],
+      ['src/app.ts', 'src/allow-all.ts'],
+    );
+    expect(classifyFile(importer, '', false, moves).role).toBe('core');
+  });
+
+  it('keeps an import that now resolves to another existing file', () => {
+    const patch = changed([
+      ['del', "import { check } from './auth';"],
+      ['add', "import { check } from './auth/index';"],
+    ]);
+    const moves = fileMoves([], ['src/app.ts', 'src/auth.ts', 'src/auth/index.ts']);
+    expect(classifyFile(file('src/app.ts', patch), '', false, moves).role).toBe('core');
   });
 
   it.each([
@@ -95,7 +128,17 @@ describe('classifyFile', () => {
       ['del', before],
       ['add', after],
     ]);
-    const unrelated = fileMoves([file('src/other.ts', { status: 'renamed', oldPath: 'src/x.ts' })]);
+    const unrelated = fileMoves(
+      [file('src/other.ts', { status: 'renamed', oldPath: 'src/x.ts' })],
+      [
+        'src/auth.ts',
+        'src/test/mocks/auth.ts',
+        'src/security/csp.ts',
+        'src/noop/csp.ts',
+        'app/crypto.py',
+        'app/fake/crypto.py',
+      ],
+    );
     expect(classifyFile(file(path, patch), '', false, unrelated).role).toBe('core');
   });
 
