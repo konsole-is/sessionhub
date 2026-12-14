@@ -180,15 +180,19 @@ export class SessionService {
   }
 
   async archive(sessionId: string): Promise<void> {
-    this.archiving.add(sessionId);
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
+    for (const id of ids) this.archiving.add(id);
     try {
-      await this.inTurn(sessionId, async () => {
-        await this.stopNow(sessionId);
-        this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
-      });
-      await Promise.all(this.store.childrenOf(sessionId).map((child) => this.archive(child.id)));
+      await Promise.all(
+        ids.map((id) =>
+          this.inTurn(id, async () => {
+            await this.stopNow(id);
+            this.store.updateSession(id, { state: 'archived', needsReopen: false });
+          }),
+        ),
+      );
     } finally {
-      this.archiving.delete(sessionId);
+      for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
   }

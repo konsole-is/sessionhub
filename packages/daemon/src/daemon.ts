@@ -152,7 +152,7 @@ export class Daemon {
   overview(sessionId: string): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
-    const ids = [sessionId, ...children.map((child) => child.id)];
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
     const status = this.store.getStatus(sessionId);
     return {
       session: publicSession(session),
