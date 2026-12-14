@@ -103,6 +103,16 @@ function openPanel(): BrowserWindow {
     panel.on('close', save);
     panel.on('closed', () => (panelWindow = null));
     panelWindow.on('minimize', () => minimizeToPanel.panelMinimized());
+    // The panel's maximize button opens the app, as its own expand button does, rather
+    // than filling the screen with the panel.
+    panel.on('maximize', () => {
+      panel.unmaximize();
+      showMain();
+    });
+    panel.on('enter-full-screen', () => {
+      panel.setFullScreen(false);
+      showMain();
+    });
   }
   return panelWindow;
 }
