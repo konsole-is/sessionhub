@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,4 +41,43 @@ describe('SocketServer', () => {
     client.destroy();
     expect(frames.map((frame) => frame.id ?? frame.method)).toEqual([1, 'changed']);
   });
+
+  it('keeps a client that reads a little behind the output for longer than the limit', async () => {
+    server = new SocketServer({} as Handlers);
+    const path = join(mkdtempSync(join(tmpdir(), 'sessionhub-socket-')), 'daemon.sock');
+    await server.listen(path);
+    const client = connect(path);
+    client.pause();
+    await new Promise((resolve) => client.once('connect', resolve));
+    const { connections } = server as unknown as { connections: Set<{ socket: Socket }> };
+    await waitUntil(() => connections.size === 1);
+    const { socket } = [...connections][0]!;
+    const data = 'x'.repeat(1024);
+    const send = (bytes: number) => {
+      for (let sent = 0; sent < bytes; sent += data.length)
+        server!.broadcast('terminal.data', { terminalId: 't1', data });
+    };
+    // A queue that never empties: the client reads only what the daemon sent long ago.
+    while (socket.writableLength < 512 * 1024) send(64 * 1024);
+    let received = 0;
+    let closed = false;
+    await new Promise<void>((resolve) => {
+      client.on('close', () => {
+        closed = true;
+        resolve();
+      });
+      client.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        if (received > 2 * MAX_PENDING_OUTPUT) return resolve();
+        send(chunk.length);
+      });
+      client.resume();
+    });
+    expect(closed).toBe(false);
+    client.destroy();
+  });
 });
+
+async function waitUntil(check: () => boolean): Promise<void> {
+  while (!check()) await new Promise((resolve) => setTimeout(resolve, 10));
+}
