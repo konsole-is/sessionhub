@@ -7,11 +7,11 @@ import { VersionNotice } from './VersionNotice.tsx';
 
 function connectedTo(info: DaemonInfo) {
   installBridge();
-  window.sessionhub.onConnection = (listener) => {
+  window.sessionhub!.onConnection = (listener) => {
     listener('connected');
     return () => {};
   };
-  window.sessionhub.daemonInfo = async () => info;
+  window.sessionhub!.daemonInfo = async () => info;
 }
 
 describe('VersionNotice', () => {
