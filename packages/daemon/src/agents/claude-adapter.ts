@@ -93,17 +93,21 @@ function openedPullRequest(payload: Payload): string | null {
   if (create !== -1) {
     const stdout = (payload.tool_response as { stdout?: unknown } | undefined)?.stdout;
     const text = typeof stdout === 'string' ? stdout : flattenToText(payload.tool_response);
-    // gh pr create prints the link of the new pull request last, on a line of its own.
-    if (create === segments.length - 1) {
-      const urls = [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))];
-      return urls.at(-1)?.[0] ?? null;
-    }
-    return (
-      text
-        .split('\n')
-        .map((line) => line.trim())
-        .find((line) => BARE_PULL_REQUEST_URL.test(line)) ?? null
+    // gh pr create prints the link of the new pull request on a line of its own. The
+    // payload has no exit status, so a link that a command before it printed looks the
+    // same as the link of a pull request that it opened.
+    const bare =
+      create === 0
+        ? text
+            .split('\n')
+            .map((line) => line.trim())
+            .find((line) => BARE_PULL_REQUEST_URL.test(line))
+        : undefined;
+    if (bare) return bare;
+    const urls = new Set(
+      [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))].map((match) => match[0]),
     );
+    return urls.size === 1 ? [...urls][0]! : null;
   }
   if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
   return null;

@@ -284,6 +284,33 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it('tracks nothing when a command before gh pr create prints other pull request links', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const bash = (command: string, stdout: string) =>
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    // The first gh pr create failed and printed nothing. Without an exit status, the second
+    // one looks the same, so neither is tracked.
+    bash(
+      'gh pr list && gh pr create --fill',
+      '50\tFirst\thttps://github.com/acme/app/pull/50\n51\tSecond\thttps://github.com/acme/app/pull/51\n',
+    );
+    bash(
+      'gh pr list && gh pr create --fill',
+      '52\tThird\thttps://github.com/acme/app/pull/52\nhttps://github.com/acme/app/pull/53\n',
+    );
+    bash('cd app && gh pr create --fill', 'https://github.com/acme/app/pull/54\n');
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/54',
+    ]);
+  });
+
   it('ignores an event whose payload has unexpected types', () => {
     const { store, adapter } = setup();
     expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();
