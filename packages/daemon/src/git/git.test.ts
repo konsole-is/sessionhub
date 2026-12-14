@@ -391,6 +391,8 @@ describe('diffText', () => {
     writeFileSync(join(dir, 'sub', 'base.txt'), 'dirty\n');
     expect((await diffText(dir, head)).text).toBe('');
     expect(existsSync(marker)).toBe(false);
+    inSub('config', 'user.email', 'test@example.com');
+    inSub('config', 'user.name', 'Test');
     inSub('-c', 'filter.evil.clean=', 'commit', '-q', '-am', 'moved');
     expect((await diffText(dir, head)).text).toContain('+Subproject commit');
   });
