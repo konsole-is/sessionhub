@@ -179,6 +179,12 @@ describe('generatedByAttributes', () => {
     expect(generated.size).toBe(50_000);
     expect(generated.has('src/a.ts')).toBe(false);
   });
+
+  it('gives no paths when git exits before it reads a large input', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-norepo-'));
+    const paths = Array.from({ length: 200_000 }, (_, index) => `some/long/path/file${index}.ts`);
+    await expect(generatedByAttributes(dir, paths)).resolves.toEqual(new Set());
+  });
 });
 
 describe('githubSlug', () => {

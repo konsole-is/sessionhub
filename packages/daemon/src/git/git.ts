@@ -223,12 +223,18 @@ function blobHash(content: Buffer, length: number): string {
 
 function gitWithInput(cwd: string, args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
+    let inputError: Error | undefined;
     const child = execFile(
       'git',
       args,
       { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout) => {
+        const failure = error ?? inputError;
+        if (failure) reject(failure);
+        else resolve(stdout);
+      },
     );
+    child.stdin?.on('error', (error) => (inputError = error));
     child.stdin?.end(input);
   });
 }
