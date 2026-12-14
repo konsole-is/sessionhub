@@ -84,9 +84,11 @@ describe('daemon over its socket', () => {
   };
 
   beforeEach(async () => {
-    home = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-daemon-')));
-    repo = join(home, 'repo');
-    mkdirSync(repo);
+    home = mkdtempSync(join(tmpdir(), 'sessionhub-daemon-'));
+    // The daemon stores the real path of a session folder, and tmpdir is a symlink
+    // on macOS. home keeps its short path, so the socket path stays under the limit.
+    mkdirSync(join(home, 'repo'));
+    repo = realpathSync(join(home, 'repo'));
     gitRepo(repo);
     paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     mkdirSync(paths.configDir, { recursive: true });
