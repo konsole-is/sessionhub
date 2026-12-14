@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, isAbsolute } from 'node:path';
+import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, relative, isAbsolute, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
 import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
@@ -479,8 +480,9 @@ export class ClaudeAdapter {
 
   /** A Markdown file in a temporary folder or under docs/ is a document worth keeping in view. */
   private collectWrittenFile(session: SessionRecord, input: unknown): void {
-    const path = (input as { file_path?: unknown } | undefined)?.file_path;
-    if (typeof path !== 'string' || !path.endsWith('.md')) return;
+    const given = (input as { file_path?: unknown } | undefined)?.file_path;
+    if (typeof given !== 'string' || !given.endsWith('.md')) return;
+    const path = resolve(session.cwd, given);
     const inRepo =
       !relative(session.cwd, path).startsWith('..') && !isAbsolute(relative(session.cwd, path));
     const temporary = isTemporary(path);
@@ -492,11 +494,12 @@ export class ClaudeAdapter {
       if (!start) return;
       if (!start.truncated) {
         try {
-          mkdirSync(this.savedCopiesDir, { recursive: true });
+          makePrivateDir(this.savedCopiesDir);
           // One copy per source file: two files with one name do not overwrite each other.
           const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
           savedPath = join(this.savedCopiesDir, `${session.id}-${source}-${basename(path)}`);
-          writeFileSync(savedPath, start.bytes);
+          writeFileSync(savedPath, start.bytes, { mode: 0o600 });
+          chmodSync(savedPath, 0o600);
           savedCopy = true;
         } catch {
           return;
