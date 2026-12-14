@@ -373,6 +373,7 @@ describe('daemon over its socket', () => {
     const id = `abc; touch ${marker} $&`;
     const session = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId: session.id });
+    await waitFor(() => !daemon.sessions.terminals(session.id).some((t) => t.alive));
     daemon.store.updateSession(session.id, { agentSessionId: id });
     await client.request('sessions.reopen', { sessionId: session.id });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
