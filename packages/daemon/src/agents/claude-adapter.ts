@@ -1,13 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
+import { readRegularFile } from '../changes/regular-file.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
-import { assistantMessages } from './transcript.ts';
+import { transcriptEntries } from './transcript.ts';
 
 const payloadSchema = z
   .object({
@@ -36,6 +37,19 @@ export interface ClaudeAdapterOptions {
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
+
+/** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
+const AGENT_SESSION_ID = /^\w[\w-]*$/;
+
+/** True for a Bash call that ran `gh pr create`: a pull request that the session opened. */
+function createdPullRequest(payload: Payload): boolean {
+  const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
+  return (
+    payload.tool_name === 'Bash' &&
+    typeof command === 'string' &&
+    /\bgh\s+pr\s+create\b/.test(command)
+  );
+}
 
 function truncate(text: string, length: number): string {
   const line = text.replace(/\s+/g, ' ').trim();
@@ -69,8 +83,13 @@ export class ClaudeAdapter {
     this.onTurnEnd = options.onTurnEnd;
   }
 
+  /** Applies one hook event. Ignores an event whose payload does not have the expected types. */
   handle(event: HookEventParams): void {
-    const payload = payloadSchema.parse(event.payload);
+    const parsed = payloadSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    const payload = parsed.data;
+    if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
+      delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
@@ -187,9 +206,16 @@ export class ClaudeAdapter {
     this.store.addActivity(session.id, attention, 'attention', at);
   }
 
+  /**
+   * Links issues and Claude artifacts named in a tool's input or output. A pull request
+   * link counts only in the output of `gh pr create`, so sessionhub tracks only the pull
+   * requests that the session opened; the agent adds others with add_artifact.
+   */
   private collectArtifacts(session: SessionRecord, payload: Payload): void {
-    const text = flattenToText(payload.tool_response) + '\n' + flattenToText(payload.tool_input);
-    for (const link of findArtifactLinks(text)) {
+    const output = flattenToText(payload.tool_response);
+    const opened = createdPullRequest(payload);
+    for (const link of findArtifactLinks(output + '\n' + flattenToText(payload.tool_input))) {
+      if (link.kind === 'pr' && !(opened && output.includes(link.url))) continue;
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
@@ -215,15 +241,19 @@ export class ClaudeAdapter {
     let savedPath = path;
     let savedCopy = false;
     if (temporary) {
-      try {
-        if (statSync(path).size <= MAX_SAVED_COPY_BYTES) {
+      const start = readRegularFile(path, MAX_SAVED_COPY_BYTES, { followSymlinks: true });
+      if (!start) return;
+      if (!start.truncated) {
+        try {
           mkdirSync(this.savedCopiesDir, { recursive: true });
-          savedPath = join(this.savedCopiesDir, `${session.id}-${basename(path)}`);
-          copyFileSync(path, savedPath);
+          // One copy per source file: two files with one name do not overwrite each other.
+          const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
+          savedPath = join(this.savedCopiesDir, `${session.id}-${source}-${basename(path)}`);
+          writeFileSync(savedPath, start.bytes);
           savedCopy = true;
+        } catch {
+          return;
         }
-      } catch {
-        return;
       }
     }
     this.store.addArtifact(session.id, {
@@ -236,28 +266,34 @@ export class ClaudeAdapter {
 }
 
 /**
- * Adds the agent's answer from the transcript to each comment thread that waits for
- * it, for agents that answered in the terminal instead of with reply_to_comment.
+ * Adds the agent's answer from the transcript to the comment thread that the last turn
+ * answered, for agents that answered in the terminal instead of with reply_to_comment.
+ * A turn answers a thread when its prompt holds the thread's `[sessionhub comment N`
+ * reference, so at most one thread gets an answer per call.
  */
 export function collectTranscriptReplies(store: Store, session: SessionRecord): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
-  const messages = assistantMessages(session.transcriptPath);
-  let added = 0;
-  for (const thread of waiting) {
-    const asked = thread.messages.at(-1)!.at;
-    const answer = messages.filter((message) => message.at > asked).at(-1);
-    if (!answer) continue;
-    store.addMessage({
-      threadId: thread.id,
-      author: 'agent',
-      authorName: 'Claude',
-      body: answer.text,
-      at: answer.at,
-      fromTranscript: true,
-    });
-    added++;
-  }
-  return added;
+  const entries = transcriptEntries(session.transcriptPath);
+  const prompt = entries.findLastIndex((entry) => entry.role === 'user');
+  if (prompt === -1) return 0;
+  const id = entries[prompt]!.text.match(/\[sessionhub comment (\d+) /)?.[1];
+  const thread = waiting.find((candidate) => String(candidate.id) === id);
+  if (!thread) return 0;
+  const asked = thread.messages.at(-1)!.at;
+  const answer = entries
+    .slice(prompt + 1)
+    .filter((entry) => entry.role === 'assistant' && entry.at > asked)
+    .at(-1);
+  if (!answer) return 0;
+  store.addMessage({
+    threadId: thread.id,
+    author: 'agent',
+    authorName: 'Claude',
+    body: answer.text,
+    at: answer.at,
+    fromTranscript: true,
+  });
+  return 1;
 }

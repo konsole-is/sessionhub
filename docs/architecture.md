@@ -30,7 +30,7 @@ The daemon (`packages/daemon`) is a Node.js process, separate from the app. From
 
 - One pseudo-terminal (PTY) per agent and per shell, through node-pty. An agent terminal starts your login shell and types the agent command into it, so your shell profile, direnv and shell functions apply. A ring buffer keeps the output, so a client that attaches later sees the screen.
 - A SQLite database (`node:sqlite`) with sessions, status reports, activity, artifacts, explanations, test links, coverage reports, comment threads and review marks.
-- A poller that reads linked pull requests with one GraphQL query through `gh`. It reads the pull requests of running sessions more often than the others.
+- A poller that reads linked pull requests through `gh`, with GraphQL queries of up to 20 pull requests each. It reads the pull requests of running sessions more often than the others.
 
 Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes three notifications: `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
 
@@ -63,11 +63,11 @@ The MCP server gives the agent these tools. Their schemas are in `packages/daemo
 | `spawn_session`     | Starts a child session in another folder                                                                                                                                                         |
 | `declare_workspace` | Adds another folder that the session changes                                                                                                                                                     |
 
-Hooks also collect artifacts without the agent's help: pull request, issue and Claude artifact links in tool output, and Markdown files that the agent writes.
+Hooks also collect artifacts without the agent's help: issue and Claude artifact links in tool output, pull request links in the output of `gh pr create`, and Markdown files that the agent writes. Only those pull requests, and the ones the agent adds with `add_artifact`, are tracked.
 
 ## Comments
 
-When you comment on code, the daemon types the comment into the agent terminal. It starts with a reference such as `[sessionhub comment 12 · internal/restore.go lines 52-53]`. The agent answers with `reply_to_comment`. When it answers in plain text instead, the daemon reads the answer from the transcript (the JSONL log that Claude Code writes for each session) when the agent's turn ends, that is, on the `Stop` hook.
+When you comment on code, the daemon types the comment into the agent terminal. It starts with a reference such as `[sessionhub comment 12 · internal/restore.go lines 52-53]`. The agent answers with `reply_to_comment`. When it answers in plain text instead, the daemon reads the answer from the transcript (the JSONL log that Claude Code writes for each session) when the agent's turn ends, that is, on the `Stop` hook. It takes the answer only when the prompt of that turn holds the comment's reference, so one turn answers at most one comment.
 
 A GitHub review thread is a thread like any other. Your first message also carries the reviewer's comment to the agent. Each message of the session in the thread has a "Post to GitHub" button, which posts that message as a reply on GitHub. "Resolve on GitHub" resolves the thread there.
 

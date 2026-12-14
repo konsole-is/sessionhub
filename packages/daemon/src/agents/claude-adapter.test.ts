@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -111,19 +111,19 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
-  it('links pull requests, issues and Claude artifacts found in tool output, once each', () => {
+  it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
-    const output = {
-      stdout:
-        'Created https://github.com/acme/app/pull/7 for https://github.com/acme/app/issues/3, see https://claude.ai/artifact/AbC-1',
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: {
+        stdout:
+          'Created https://github.com/acme/app/pull/7 for https://github.com/acme/app/issues/3, see https://claude.ai/artifact/AbC-1',
+      },
     };
-    adapter.handle(
-      hook('PostToolUse', { tool_name: 'Bash', tool_response: output }, { sessionEnv: 'hosted' }),
-    );
-    adapter.handle(
-      hook('PostToolUse', { tool_name: 'Bash', tool_response: output }, { sessionEnv: 'hosted' }),
-    );
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
     expect(
       store
         .artifactsOf(['hosted'])
@@ -133,6 +133,76 @@ describe('ClaudeAdapter', () => {
       ['claude', 'Claude artifact'],
       ['issue', 'app #3'],
       ['pr', 'app #7'],
+    ]);
+  });
+
+  it('does not track a pull request that a tool only mentions', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr list' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/8' },
+        },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr create --body "see https://github.com/acme/app/pull/9"' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/10' },
+        },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    expect(store.trackedPullRequests().map((entry) => entry.url)).toEqual([
+      'https://github.com/acme/app/pull/10',
+    ]);
+  });
+
+  it('ignores an event whose payload has unexpected types', () => {
+    const { store, adapter } = setup();
+    expect(() => adapter.handle(hook('SessionStart', { session_id: 42 }))).not.toThrow();
+    expect(store.listSessions()).toEqual([]);
+  });
+
+  it('does not take a session id that could change a resume command', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    adapter.handle(hook('SessionStart', { session_id: 'x; rm -rf ~' }, { sessionEnv: 'hosted' }));
+    adapter.handle(hook('SessionStart', { session_id: '--help' }));
+    expect(store.getSession('hosted')!.agentSessionId).toBeNull();
+    expect(store.listSessions()).toHaveLength(1);
+  });
+
+  it('keeps separate saved copies of two files with the same name', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
+    const files = ['one-', 'two-'].map((prefix, index) => {
+      const file = join(mkdtempSync(join(tmpdir(), prefix)), 'plan.md');
+      writeFileSync(file, `# Plan ${index}`);
+      return file;
+    });
+    for (const file of files) {
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Write', tool_input: { file_path: file } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+    }
+    const copies = store.artifactsOf(['hosted']).map((artifact) => artifact.path!);
+    expect(new Set(copies).size).toBe(2);
+    expect(copies.map((copy) => readFileSync(copy, 'utf8')).sort()).toEqual([
+      '# Plan 0',
+      '# Plan 1',
     ]);
   });
 
@@ -168,54 +238,81 @@ describe('ClaudeAdapter', () => {
 });
 
 describe('collectTranscriptReplies', () => {
-  it('adds the agent answer written after the comment, marked as from the transcript', () => {
+  const user = (at: string, text: string) => ({
+    type: 'user',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'user', content: text },
+  });
+  const agent = (at: string, text: string) => ({
+    type: 'assistant',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'assistant', content: [{ type: 'text', text }] },
+  });
+  const toolResult = (at: string) => ({
+    type: 'user',
+    timestamp: `2026-12-13T${at}Z`,
+    message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] },
+  });
+
+  function setupThreads(count: number) {
     const store = memoryStore();
     const transcript = join(mkdtempSync(join(tmpdir(), 'transcript-')), 't.jsonl');
-    writeFileSync(
-      transcript,
-      [
-        {
-          type: 'assistant',
-          timestamp: '2026-12-13T10:00:00Z',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'Old answer' }] },
-        },
-        {
-          type: 'user',
-          timestamp: '2026-12-13T10:01:00Z',
-          message: { role: 'user', content: 'comment' },
-        },
-        {
-          type: 'assistant',
-          timestamp: '2026-12-13T10:02:00Z',
-          message: { role: 'assistant', content: [{ type: 'text', text: 'Fixed it.' }] },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join('\n'),
-    );
     const session = sessionRecord({ id: 'hosted', transcriptPath: transcript });
     store.insertSession(session);
-    const threadId = store.createThread({
-      sessionId: 'hosted',
-      root: '/r',
-      path: 'a.go',
-      fromLine: 1,
-      toLine: 1,
+    const threads = Array.from({ length: count }, (_, index) => {
+      const threadId = store.createThread({
+        sessionId: 'hosted',
+        root: '/r',
+        path: `f${index}.go`,
+        fromLine: 1,
+        toLine: 1,
+      });
+      store.addMessage({
+        threadId,
+        author: 'you',
+        authorName: 'You',
+        body: `Why ${index}?`,
+        at: Date.parse('2026-12-13T10:00:30Z'),
+      });
+      return threadId;
     });
-    store.addMessage({
-      threadId,
-      author: 'you',
-      authorName: 'You',
-      body: 'Why?',
-      at: Date.parse('2026-12-13T10:01:00Z'),
-    });
+    const write = (entries: object[]) =>
+      writeFileSync(transcript, entries.map((entry) => JSON.stringify(entry)).join('\n'));
+    const last = (threadId: number) => store.getThread(threadId)!.messages.at(-1)!;
+    return { store, session, threads, write, last };
+  }
 
+  it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    write([
+      agent('10:00:00', 'Old answer'),
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nWhy 0?`),
+      agent('10:01:30', 'Looking.'),
+      toolResult('10:01:40'),
+      agent('10:02:00', 'Fixed it.'),
+    ]);
     expect(collectTranscriptReplies(store, session)).toBe(1);
-    expect(store.getThread(threadId)!.messages.at(-1)).toMatchObject({
-      author: 'agent',
-      body: 'Fixed it.',
-      fromTranscript: true,
-    });
+    expect(last(id)).toMatchObject({ author: 'agent', body: 'Fixed it.', fromTranscript: true });
     expect(collectTranscriptReplies(store, session)).toBe(0);
+  });
+
+  it('answers only the thread whose comment the turn answered when two threads wait', () => {
+    const { store, session, threads, write, last } = setupThreads(2);
+    const [first, second] = threads;
+    write([
+      user('10:01:00', `[sessionhub comment ${second} · f1.go line 1]\nWhy 1?`),
+      agent('10:02:00', 'Answer to the second.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(second!)).toMatchObject({ author: 'agent', body: 'Answer to the second.' });
+    expect(last(first!)).toMatchObject({ author: 'you' });
+  });
+
+  it('gives a comment queued during another turn no answer from that turn', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    write([user('10:00:00', 'Fix the restore loop'), agent('10:02:00', 'Restore loop fixed.')]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
+    expect(last(threads[0]!)).toMatchObject({ author: 'you' });
   });
 });
