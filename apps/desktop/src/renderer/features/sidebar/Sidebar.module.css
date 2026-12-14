@@ -1,7 +1,7 @@
 .sidebar {
   display: flex;
+  flex: none;
   flex-direction: column;
-  width: 280px;
   height: 100%;
   border-right: 1px solid var(--border);
   background: var(--surface);
@@ -172,4 +172,29 @@ button.section {
   border-color: var(--border);
   background: transparent;
   color: var(--text-dim);
+}
+
+/* Sits on the border of the sidebar, so the border is the place to grab. */
+.resizer {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 7px;
+  margin-left: -4px;
+  margin-right: -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer:hover,
+.resizer:focus-visible,
+.resizer[data-dragging] {
+  background: linear-gradient(
+    to right,
+    transparent 3px,
+    var(--accent) 3px,
+    var(--accent) 5px,
+    transparent 5px
+  );
+  outline: none;
 }
