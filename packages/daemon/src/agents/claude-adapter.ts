@@ -166,6 +166,14 @@ function truncate(text: string, length: number): string {
   return line.length > length ? `${line.slice(0, length - 1)}…` : line;
 }
 
+/** The first question of an AskUserQuestion call, or null for another tool. */
+function askedQuestion(name: string | undefined, input: unknown): string | null {
+  if (name !== 'AskUserQuestion') return null;
+  const questions = (input as { questions?: Array<{ question?: unknown }> } | undefined)?.questions;
+  const first = Array.isArray(questions) ? questions[0]?.question : undefined;
+  return truncate(`Asks: ${typeof first === 'string' ? first : 'a question'}`, 160);
+}
+
 function describeTool(name: string | undefined, input: unknown): string {
   const fields = (input ?? {}) as Record<string, unknown>;
   const detail = fields.command ?? fields.file_path ?? fields.url ?? fields.pattern ?? '';
@@ -268,9 +276,13 @@ export class ClaudeAdapter {
         }
         break;
       }
-      case 'PreToolUse':
-        this.setState(session, 'working');
+      case 'PreToolUse': {
+        // AskUserQuestion waits for the owner's answer, so the session does not work.
+        const question = askedQuestion(payload.tool_name, payload.tool_input);
+        if (question) this.needsYou(session, question, event.at, null);
+        else this.setState(session, 'working');
         break;
+      }
       case 'PostToolUse': {
         const pending = this.pendingTools.get(session.id);
         if (session.attentionKind !== 'permission' || !pending || payload.tool_use_id === pending)
@@ -278,7 +290,12 @@ export class ClaudeAdapter {
         this.collectArtifacts(session, payload);
         break;
       }
-      case 'PermissionRequest':
+      case 'PermissionRequest': {
+        const question = askedQuestion(payload.tool_name, payload.tool_input);
+        if (question) {
+          this.needsYou(session, question, event.at, null);
+          break;
+        }
         if (payload.tool_use_id) this.pendingTools.set(session.id, payload.tool_use_id);
         else this.pendingTools.delete(session.id);
         this.needsYou(
@@ -287,6 +304,7 @@ export class ClaudeAdapter {
           event.at,
         );
         break;
+      }
       case 'Notification':
         if (
           payload.notification_type === 'permission_prompt' ||
@@ -295,6 +313,9 @@ export class ClaudeAdapter {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
           this.setState(session, 'idle');
+        } else if (payload.notification_type !== 'auth_success' && payload.message) {
+          // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
+          this.needsYou(session, truncate(payload.message, 160), event.at, null);
         }
         break;
       case 'Stop': {
@@ -442,12 +463,18 @@ export class ClaudeAdapter {
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
-  private needsYou(session: SessionRecord, attention: string, at: number): void {
+  /** `kind` is 'permission' when the owner answers with Allow or Deny. */
+  private needsYou(
+    session: SessionRecord,
+    attention: string,
+    at: number,
+    kind: 'permission' | null = 'permission',
+  ): void {
     if (!this.live(session)) return;
     this.store.updateSession(session.id, {
       state: 'needs_you',
       attention,
-      attentionKind: 'permission',
+      attentionKind: kind,
     });
     this.store.addActivity(session.id, attention, 'attention', at);
   }
