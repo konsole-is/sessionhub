@@ -62,16 +62,15 @@ export function classifyFile(
     return {
       role: 'mechanical',
       reason:
-        'Folded because only import lines changed, each removed import paired with an added one of the same name.',
+        'Folded because only relative import paths changed, and each import keeps its module name and names.',
     };
   }
   return { role: 'core', reason: null };
 }
 
-type Language = 'go' | 'python' | 'script' | 'rust' | 'jvm';
+type Language = 'python' | 'script' | 'rust';
 
 const languages: Record<string, Language> = {
-  '.go': 'go',
   '.py': 'python',
   '.js': 'script',
   '.jsx': 'script',
@@ -83,98 +82,118 @@ const languages: Record<string, Language> = {
   '.cts': 'script',
   '.sol': 'script',
   '.rs': 'rust',
-  '.java': 'jvm',
-  '.kt': 'jvm',
-  '.scala': 'jvm',
 };
 
-/** The name a module path ends with: no extension, no index file, no Go major version. */
+/** The name a module path ends with: no extension, no index file. */
 function moduleStem(path: string): string {
   const parts = path.split(/[/.:]+/).filter(Boolean);
-  const scriptPath = /\.[cm]?[jt]sx?$|\.sol$/.test(path);
-  if (scriptPath) parts.pop();
-  if (parts.at(-1) === 'index' || /^v\d+$/.test(parts.at(-1) ?? '')) parts.pop();
-  return (parts.at(-1) ?? path).toLowerCase();
+  if (/\.[cm]?[jt]sx?$|\.sol$/.test(path)) parts.pop();
+  if (parts.at(-1) === 'index') parts.pop();
+  return parts.at(-1) ?? path;
 }
 
-function names(list: string): string[] {
+function sortedNames(list: string): string {
   return list
-    .split(/[^\w$]+/)
-    .filter((word) => word && word !== 'as' && word !== 'type' && word !== '_')
-    .map((word) => word.toLowerCase());
+    .replace(/[()]/g, '')
+    .split(',')
+    .map((name) => name.trim().replace(/\s+/g, ' '))
+    .filter(Boolean)
+    .sort()
+    .join(',');
 }
 
-/**
- * The module stems and symbols that an import line names, or null when the line is not
- * an import. A bare Go import path counts only inside an `import (` block.
- */
-function importNames(language: Language, text: string, inGoBlock: boolean): string[] | null {
+interface Import {
+  /** The kind of statement, such as `import`, `export` or `require`. */
+  kind: string;
+  stem: string;
+  /** What the statement binds, in a form that compares equal only for the same names. */
+  names: string;
+  /** True for a path relative to the importing file or to its own crate or package. */
+  relative: boolean;
+}
+
+/** The import that a line holds, or null when the line is not an import. */
+function parseImport(language: Language, text: string): Import | null {
   let match: RegExpMatchArray | null;
   switch (language) {
-    case 'go':
-      match =
-        text.match(/^\s*import\s+(?:([\w.]+)\s+)?"([^"]+)"\s*$/) ??
-        (inGoBlock ? text.match(/^\s*(?:([\w.]+)\s+)?"([^"]+)"\s*$/) : null);
-      return match ? [...names(match[1] ?? ''), moduleStem(match[2]!)] : null;
     case 'python':
-      if ((match = text.match(/^\s*from\s+([\w.]+)\s+import\s+\(?([\w\s,]+?)\)?\s*$/)))
-        return [moduleStem(match[1]!), ...names(match[2]!)];
+      if ((match = text.match(/^\s*from\s+(\.*)([\w.]*)\s+import\s+([\w\s,()]+?)\s*$/)))
+        return {
+          kind: 'from',
+          stem: moduleStem(match[2]!) || '.',
+          names: sortedNames(match[3]!),
+          relative: match[1] !== '',
+        };
+      match = text.match(/^\s*import\s+([\w.\s,]+)$/);
+      return match ? { kind: 'import', stem: '', names: match[1]!, relative: false } : null;
+    case 'script': {
+      const relative = (path: string) => path.startsWith('./') || path.startsWith('../');
+      if ((match = text.match(/^\s*(import|export)\s+(.+?)\s+from\s+['"]([^'"]+)['"];?\s*$/)))
+        return {
+          kind: match[1]!,
+          stem: moduleStem(match[3]!),
+          names: match[2]!.replace(/\s+/g, ''),
+          relative: relative(match[3]!),
+        };
+      if ((match = text.match(/^\s*import\s+['"]([^'"]+)['"];?\s*$/)))
+        return {
+          kind: 'side',
+          stem: moduleStem(match[1]!),
+          names: '',
+          relative: relative(match[1]!),
+        };
       match = text.match(
-        /^\s*import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)\s*$/,
+        /^\s*(const|let|var)\s+(.+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\);?\s*$/,
       );
       return match
-        ? match[1]!.split(',').flatMap((part) => {
-            const [module, alias] = part.trim().split(/\s+as\s+/);
-            return [moduleStem(module!), ...(alias ? [alias.toLowerCase()] : [])];
-          })
+        ? {
+            kind: `require ${match[1]}`,
+            stem: moduleStem(match[3]!),
+            names: match[2]!.replace(/\s+/g, ''),
+            relative: relative(match[3]!),
+          }
         : null;
-    case 'script':
-      if ((match = text.match(/^\s*(?:import|export)\s+(.+?)\s+from\s+['"]([^'"]+)['"];?\s*$/)))
-        return [...names(match[1]!), moduleStem(match[2]!)];
-      if ((match = text.match(/^\s*import\s+['"]([^'"]+)['"];?\s*$/)))
-        return [moduleStem(match[1]!)];
-      match = text.match(
-        /^\s*(?:const|let|var)\s+(.+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\);?\s*$/,
-      );
-      return match ? [...names(match[1]!), moduleStem(match[2]!)] : null;
-    case 'rust':
-      if ((match = text.match(/^\s*(?:pub\s+)?use\s+([\w:]+)::\{([\w\s,]+)\};\s*$/)))
-        return names(match[2]!);
-      match = text.match(/^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?;\s*$/);
-      return match ? [moduleStem(match[1]!), ...names(match[2] ?? '')] : null;
-    case 'jvm':
-      match = text.match(/^\s*import\s+(?:static\s+)?([\w.]+?)(?:\.\*)?;?\s*$/);
-      return match ? [moduleStem(match[1]!)] : null;
+    }
+    case 'rust': {
+      match = text.match(/^\s*(pub\s+)?use\s+([\w:]+?)(?:::\{([\w\s,]+)\}|\s+as\s+(\w+))?;\s*$/);
+      if (!match) return null;
+      const path = match[2]!.split('::');
+      const grouped = match[3] !== undefined;
+      return {
+        kind: match[1] ? 'pub use' : 'use',
+        stem: (grouped ? path.at(-1) : path.at(-2)) ?? '',
+        names: grouped ? sortedNames(match[3]!) : `${path.at(-1)} ${match[4] ?? ''}`,
+        relative: ['crate', 'self', 'super'].includes(path[0]!),
+      };
+    }
   }
 }
 
 /**
  * True when the file changes only import lines, and each removed import pairs with one
- * added import that names the same module stem or symbol: a path moved, not a new
- * dependency or another module.
+ * added import of the same kind, module name and bound names, with relative paths on
+ * both sides: a file moved inside the project, not another module.
  */
 function isImportRenameOnly(file: DiffFile): boolean {
   const language = languages[extname(file.path).toLowerCase()];
   if (!language) return false;
-  const removed: string[][] = [];
-  const added: string[][] = [];
-  for (const hunk of file.hunks) {
-    let inGoBlock = hunk.context.trim() === 'import (';
-    for (const line of hunk.lines) {
-      const trimmed = line.text.trim();
-      if (line.kind !== 'ctx') {
-        const found = importNames(language, line.text, inGoBlock);
-        if (!found) return false;
-        (line.kind === 'add' ? added : removed).push(found);
-      }
-      if (trimmed === 'import (') inGoBlock = true;
-      else if (trimmed === ')') inGoBlock = false;
-    }
+  const removed: Import[] = [];
+  const added: Import[] = [];
+  for (const line of file.hunks.flatMap((hunk) => hunk.lines)) {
+    if (line.kind === 'ctx') continue;
+    const found = parseImport(language, line.text);
+    if (!found?.relative) return false;
+    (line.kind === 'add' ? added : removed).push(found);
   }
   if (removed.length === 0 || removed.length !== added.length) return false;
   const free = [...added];
   return removed.every((wanted) => {
-    const index = free.findIndex((candidate) => candidate.some((name) => wanted.includes(name)));
+    const index = free.findIndex(
+      (candidate) =>
+        candidate.kind === wanted.kind &&
+        candidate.stem === wanted.stem &&
+        candidate.names === wanted.names,
+    );
     if (index === -1) return false;
     free.splice(index, 1);
     return true;

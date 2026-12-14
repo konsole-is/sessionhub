@@ -52,23 +52,49 @@ describe('classifyFile', () => {
     ).toBe('mechanical');
   });
 
-  it('folds a file whose only change moves imports to another path', () => {
-    const go = changed([
-      ['del', '\t"example.com/app/internal/backupclient"'],
-      ['add', '\t"example.com/app/pkg/backupclient"'],
-    ]);
-    go.hunks![0]!.context = 'import (';
-    expect(classifyFile(file('cmd/main.go', go), 'package main', false).role).toBe('mechanical');
+  it('folds a file whose only change moves relative imports to another path', () => {
     const ts = changed([
       ['del', "import { readConfig } from '../old/config.ts';"],
       ['add', "import { readConfig } from '../config/index.ts';"],
     ]);
     expect(classifyFile(file('src/a.ts', ts), '', false).role).toBe('mechanical');
     const py = changed([
-      ['del', 'from widgets.old import render'],
-      ['add', 'from widgets.views import render'],
+      ['del', 'from .old.render_utils import render'],
+      ['add', 'from .views.render_utils import render'],
     ]);
     expect(classifyFile(file('app/main.py', py), '', false).role).toBe('mechanical');
+    const rs = changed([
+      ['del', 'use crate::old::store::{Reader, Writer};'],
+      ['add', 'use crate::db::store::{Writer, Reader};'],
+    ]);
+    expect(classifyFile(file('src/lib.rs', rs), '', false).role).toBe('mechanical');
+  });
+
+  it.each([
+    ['app/run.py', 'import os', 'import os, subprocess'],
+    ['app/run.py', 'from app.security import check', 'from app.fakes import check'],
+    ['cmd/main.go', 'import "crypto/rand"', 'import rand "math/rand"'],
+    [
+      'cmd/main.go',
+      '\t"example.com/app/internal/backupclient"',
+      '\t"example.com/app/pkg/backupclient"',
+    ],
+    [
+      'src/a.ts',
+      "import { verifyToken } from './auth/strict';",
+      "import { verifyToken } from './testing/always-true';",
+    ],
+    ['src/a.js', "const auth = require('./auth-strict');", "const auth = require('./auth-noop');"],
+    ['src/index.ts', "export { a } from './internal';", "export * from './internal';"],
+    ['src/a.ts', "import { a } from './x';", "import { a, exec } from 'child_process';"],
+    ['src/main.rs', 'use std::io::{Read};', 'use evil::{Read};'],
+  ])('keeps %s when %j becomes %j', (path, before, after) => {
+    const patch = changed([
+      ['del', before],
+      ['add', after],
+    ]);
+    patch.hunks![0]!.context = 'import (';
+    expect(classifyFile(file(path, patch), '', false).role).toBe('core');
   });
 
   it('keeps a swap of one module for a different one', () => {
