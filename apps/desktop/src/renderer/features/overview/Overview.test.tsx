@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -32,5 +33,23 @@ describe('Overview', () => {
     show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Allow once' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
+  });
+
+  describe('summary age', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('says "just now" for a fresh report, and counts up while it shows', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      installBridge({
+        'overview.get': () =>
+          overview({
+            status: { summary: 'Added retries', phases: [], diagram: null, at: Date.now() },
+          }),
+      });
+      show();
+      expect(await screen.findByText('· reported just now')).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(5 * 60_000));
+      expect(screen.getByText('· reported 5m ago')).toBeInTheDocument();
+    });
   });
 });

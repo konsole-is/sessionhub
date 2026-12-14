@@ -6,6 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { StateDot, stateLabel } from '../../components/StateDot.tsx';
 import { ago, clock } from '../../components/format.ts';
+import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import styles from './Overview.module.css';
@@ -22,6 +23,11 @@ const phaseLabel: Record<Phase['state'], string> = {
   waiting: 'Waits for you',
   next: 'Next',
 };
+
+function reportedAt(at: number, now: number): string {
+  const age = ago(at, now);
+  return age === 'now' ? 'reported just now' : `reported ${age} ago`;
+}
 
 function Attention({ session }: { session: Session }) {
   const action = useAction();
@@ -81,6 +87,7 @@ function ActivityList({ activity }: { activity: Activity[] }) {
 /** What the session did, what comes next, and what it produced. */
 export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
+  const now = useNow();
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
@@ -91,8 +98,7 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
         <Attention session={session} />
         <section className={styles.card} aria-label="Summary">
           <h2 className={styles.heading}>
-            Summary{' '}
-            {status && <span className={styles.muted}>· reported {ago(status.at)} ago</span>}
+            Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
           </h2>
           {status ? (
             <p className={styles.summary}>{status.summary}</p>
