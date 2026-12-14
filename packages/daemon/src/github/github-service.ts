@@ -246,11 +246,8 @@ export class GithubService {
   }
 
   /**
-   * Mirrors the review threads of a pull request into one session of each family (a
-   * session with its descendants) that tracks it, and returns the sessions that hold them.
-   * A thread stays in the session that already has it. A new thread goes to a session with
-   * a folder of the repository, first one that has no descendant that tracks the pull
-   * request too, because a session's view also shows the threads of its descendants.
+   * Mirrors the review threads of a pull request into the sessions that track it, and
+   * returns the sessions that hold them.
    */
   private async syncThreads(
     sessionIds: string[],
@@ -267,6 +264,8 @@ export class GithubService {
           const session = this.store.getSession(id);
           return {
             id,
+            // A session's Changes view also shows the threads of its child sessions, so a
+            // thread in a child shows in both views.
             hasDescendant: members.some((other) => this.isAncestor(id, other)) ? 1 : 0,
             ended: session?.state === 'ended' ? 1 : 0,
             createdAt: session?.createdAt ?? 0,
@@ -336,10 +335,11 @@ export class GithubService {
   }
 
   /**
-   * Posts a sessionhub message as a reply in its GitHub review thread, once. Throws while
-   * an earlier post of the same message has not returned. After a failed post, a retry
-   * does not post again when one of the thread's last 100 comments has the same text and
-   * comes from the gh user after the first post started.
+   * Posts a sessionhub message as a reply in its GitHub review thread. A call for a message
+   * that is already posted does nothing. Throws while an earlier post of the same message
+   * has not returned. A retry after a failed post can post a second reply if the first post
+   * reached GitHub but is no longer among the thread's last 100 comments, or if the daemon
+   * restarted in between.
    */
   async postReply(messageId: number): Promise<void> {
     const message = this.store.getMessage(messageId);
