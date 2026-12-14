@@ -50,4 +50,27 @@ describe('RestartDialog', () => {
     expect(screen.getByText(/Backup guide/)).toBeInTheDocument();
     expect(screen.queryByText(/in the middle of a turn/)).not.toBeInTheDocument();
   });
+
+  it('restarts the daemon from the button when that is safe', async () => {
+    installBridge({
+      'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
+    });
+    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restart daemon' }));
+    expect(window.sessionhub!.restartDaemon).toHaveBeenCalledOnce();
+  });
+
+  it('offers a restart anyway when it is not safe', async () => {
+    installBridge({
+      'restart.status': () => ({
+        safe: false,
+        midTurn: [session()],
+        live: [session()],
+        needsReopen: [],
+      }),
+    });
+    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restart anyway' }));
+    expect(window.sessionhub!.restartDaemon).toHaveBeenCalledOnce();
+  });
 });

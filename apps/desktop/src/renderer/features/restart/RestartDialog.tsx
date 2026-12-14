@@ -1,5 +1,5 @@
 import type { Session } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
+import { bridge, request } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -20,11 +20,27 @@ function List({ sessions }: { sessions: Session[] }) {
   );
 }
 
-/** Whether the computer can restart without cutting a session off mid-turn, and the sessions to reopen after it. */
+/**
+ * Whether the daemon or the computer can restart without cutting work off, a button that
+ * restarts the daemon, and the sessions to reopen after a restart.
+ */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   const status = useRestartStatus().data;
   const reopen = useAction();
+  const restart = useAction();
   if (!status) return null;
+  const restartButton = (label: string, variant: 'primary' | 'default') => (
+    <>
+      <Button
+        variant={variant}
+        aria-disabled={restart.busy}
+        onClick={() => void restart.run(() => bridge().restartDaemon())}
+      >
+        {label}
+      </Button>
+      <ErrorText error={restart.error} />
+    </>
+  );
   return (
     <Dialog label="Restart" onClose={onClose} busy={reopen.busy} width={520}>
       <div className={styles.body}>
@@ -50,9 +66,12 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
           <>
             <h2 className={styles.title}>Safe to restart</h2>
             <p>
-              No session is in the middle of a turn or runs commands. After the restart, sessionhub
-              offers to reopen {plural(status.live.length, 'session')}.
+              No session is in the middle of a turn or runs commands, so you can restart the daemon
+              or the computer now. A restart stops the terminals of every session, and a restart of
+              the daemon starts the newest sessionhub. After the restart, sessionhub offers to
+              reopen {plural(status.live.length, 'session')}.
             </p>
+            {restartButton('Restart daemon', 'primary')}
           </>
         ) : (
           <>
@@ -72,6 +91,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
                 <List sessions={status.background!} />
               </>
             )}
+            {restartButton('Restart anyway', 'default')}
           </>
         )}
       </div>
