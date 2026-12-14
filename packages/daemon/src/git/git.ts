@@ -4,13 +4,88 @@ import { lstatSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from './run.ts';
 
+/**
+ * Settings that keep the repository's own configuration from running commands: an agent
+ * picks the folders, and their .git/config can name any program.
+ */
+const NO_REPO_COMMANDS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.untrackedCache=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+];
+
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
+  env?: NodeJS.ProcessEnv,
 ): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, maxBuffer, encoding: 'utf8' });
+  const { stdout } = await run('git', [...NO_REPO_COMMANDS, ...args], {
+    cwd,
+    maxBuffer,
+    encoding: 'utf8',
+    ...(env ? { env } : {}),
+  });
   return stdout;
+}
+
+/**
+ * The configuration keys of `root` that match `pattern`, as [scope, key, value] in the
+ * order git reads them. Empty when no key matches.
+ */
+async function configEntries(root: string, pattern: string): Promise<string[][]> {
+  let out: string;
+  try {
+    out = await git(root, ['config', '--show-scope', '-z', '--get-regexp', pattern]);
+  } catch {
+    return [];
+  }
+  const fields = out.split('\0');
+  const entries: string[][] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const line = fields[index + 1]!;
+    const newline = line.indexOf('\n');
+    entries.push([
+      fields[index]!,
+      newline === -1 ? line : line.slice(0, newline),
+      newline === -1 ? '' : line.slice(newline + 1),
+    ]);
+  }
+  return entries;
+}
+
+const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
+
+/**
+ * An environment that turns off each filter driver that the repository's own
+ * configuration defines, so that a diff or a hash of the working tree runs none of its
+ * programs. Filters of the user's global configuration, such as Git LFS, stay.
+ */
+async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+  const names = new Set(
+    (await configEntries(root, '^filter\\.'))
+      .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
+      .map(([, key]) => key!.slice('filter.'.length, key!.lastIndexOf('.'))),
+  );
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  let count = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
+  for (const name of names) {
+    for (const [field, value] of [
+      ['clean', ''],
+      ['smudge', ''],
+      ['process', ''],
+      ['required', 'false'],
+    ]) {
+      env[`GIT_CONFIG_KEY_${count}`] = `filter.${name}.${field}`;
+      env[`GIT_CONFIG_VALUE_${count}`] = value;
+      count++;
+    }
+  }
+  env.GIT_CONFIG_COUNT = String(count);
+  return env;
 }
 
 async function tryGit(cwd: string, args: string[]): Promise<string | null> {
@@ -80,23 +155,28 @@ export async function resolveBase(root: string, branch: string | null = null): P
  * keep the user's git settings (quoted paths, other prefixes, an external diff program,
  * text conversion) out of the output, so `parseDiff` can read it.
  */
-export function diffText(root: string, commit: string): Promise<string> {
-  return git(root, [
-    '-c',
-    'core.quotePath=false',
-    '-c',
-    'diff.suppressBlankEmpty=false',
-    'diff',
-    '--no-color',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--submodule=short',
-    '--src-prefix=a/',
-    '--dst-prefix=b/',
-    '--find-renames',
-    '-U3',
-    commit,
-  ]);
+export async function diffText(root: string, commit: string): Promise<string> {
+  return git(
+    root,
+    [
+      '-c',
+      'core.quotePath=false',
+      '-c',
+      'diff.suppressBlankEmpty=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--submodule=short',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--find-renames',
+      '-U3',
+      commit,
+    ],
+    64 * 1024 * 1024,
+    await withoutRepoFilters(root),
+  );
 }
 
 /** The branch that HEAD is on, or null for a detached HEAD. */
@@ -107,34 +187,59 @@ export function currentBranch(root: string): Promise<string | null> {
 /** A branch name that is safe to put in a refspec: no colon, no "..", no leading dash. */
 const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
+/** An HTTPS or SSH URL of a repository on github.com. */
+const GITHUB_FETCH_URL =
+  /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)[\w.-]+\/[\w.-]+?(?:\.git)?\/?$/;
+
 /**
  * Updates `origin/<branch>` from the remote, without prompts: a fetch that needs a
- * password fails instead of waiting. Returns false when the fetch fails.
+ * password fails instead of waiting. Returns false when the fetch fails, and fetches
+ * nothing unless origin is one HTTPS or SSH URL on github.com.
  */
 export async function fetchBranch(root: string, branch: string): Promise<boolean> {
   if (!BRANCH.test(branch)) return false;
-  const ownSsh =
-    process.env.GIT_SSH_COMMAND !== undefined ||
-    (await tryGit(root, ['config', '--get', 'core.sshCommand'])) !== null;
+  const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
+  if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return false;
+  // The ssh command and the credential helpers run programs, so only the user's own
+  // configuration may name them.
+  const trusted = (
+    await configEntries(root, '^core\\.sshcommand$|^credential\\.(.*\\.)?helper$')
+  ).filter(([scope, key]) => TRUSTED_SCOPES.has(scope!) && !key!.includes('='));
+  const ssh =
+    trusted.findLast(([, key]) => key === 'core.sshcommand')?.[2] ?? 'ssh -o BatchMode=yes';
+  const helpers = trusted
+    .filter(([, key]) => key !== 'core.sshcommand')
+    .flatMap(([, key, value]) => ['-c', `${key}=${value}`]);
   try {
     await run(
       'git',
       [
+        ...NO_REPO_COMMANDS,
+        '-c',
+        'protocol.allow=never',
+        '-c',
+        'protocol.https.allow=always',
+        '-c',
+        'protocol.ssh.allow=always',
+        '-c',
+        `core.sshCommand=${ssh}`,
+        '-c',
+        'core.askPass=',
+        '-c',
+        'credential.helper=',
+        ...helpers,
+        '-c',
+        'gc.auto=0',
+        '-c',
+        'maintenance.auto=false',
         'fetch',
         '--quiet',
         '--no-tags',
+        '--no-recurse-submodules',
         'origin',
         `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
       ],
-      {
-        cwd: root,
-        timeout: 60_000,
-        env: {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: '0',
-          ...(ownSsh ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-        },
-      },
+      { cwd: root, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
     );
     return true;
   } catch {
@@ -197,9 +302,12 @@ export async function filesOnRef(
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
+  const env = regular.length > 0 ? await withoutRepoFilters(root) : undefined;
   for (let index = 0; index < regular.length; index += 500) {
     const chunk = regular.slice(index, index + 500);
-    const hashes = (await git(root, ['hash-object', '--', ...chunk])).trim().split('\n');
+    const hashes = (await git(root, ['hash-object', '--', ...chunk], undefined, env))
+      .trim()
+      .split('\n');
     chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
   }
   for (const file of files) {
@@ -230,7 +338,7 @@ function gitWithInput(cwd: string, args: string[], input: string): Promise<strin
     let inputError: Error | undefined;
     const child = execFile(
       'git',
-      args,
+      [...NO_REPO_COMMANDS, ...args],
       { cwd, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
       (error, stdout) => {
         const failure = error ?? inputError;

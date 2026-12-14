@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,11 +14,15 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   currentBranch,
+  diffText,
   fetchBranch,
   filesOnRef,
   generatedByAttributes,
   githubSlug,
+  repoFiles,
   resolveBase,
+  showFile,
+  untrackedFiles,
 } from './git.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
@@ -197,39 +202,105 @@ describe('githubSlug', () => {
   });
 });
 
+/** A shell script at `path` that appends its name to `marker`, and then runs `then`. */
+function script(path: string, marker: string, then = 'exit 1'): string {
+  writeFileSync(path, `#!/bin/sh\necho ${JSON.stringify(path)} >> '${marker}'\n${then}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** Runs `body` with `config` as the global git configuration and no system one. */
+async function withGlobalConfig<T>(config: string, body: () => Promise<T>): Promise<T> {
+  const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-gitconfig-')), 'gitconfig');
+  writeFileSync(file, config);
+  const names = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_SSH_COMMAND', 'GIT_SSH'];
+  const saved = names.map((name) => process.env[name]);
+  process.env.GIT_CONFIG_GLOBAL = file;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  delete process.env.GIT_SSH_COMMAND;
+  delete process.env.GIT_SSH;
+  try {
+    return await body();
+  } finally {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+  }
+}
+
 describe('fetchBranch', () => {
-  it('updates origin/<branch> from the remote', async () => {
+  it('updates origin/<branch> from github.com with the ssh command of the user, not of the repository', async () => {
     const remote = repo();
     const { dir, git } = repo();
-    git('remote', 'add', 'origin', remote.dir);
+    const marker = join(dir, 'ran');
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+    git('config', 'core.sshCommand', script(join(dir, 'repo-ssh.sh'), marker));
+    script(join(dir, '.git', 'hooks', 'reference-transaction'), marker, 'exit 0');
+    const userSsh = script(
+      join(dir, 'user-ssh.sh'),
+      marker,
+      `exec git-upload-pack '${remote.dir}'`,
+    );
     commit(remote.git, remote.dir, 'new.txt', 'new\n');
-    expect(await fetchBranch(dir, 'main')).toBe(true);
+    const fetched = await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+      fetchBranch(dir, 'main'),
+    );
+    expect(fetched).toBe(true);
     expect(git('rev-parse', 'origin/main')).toBe(remote.git('rev-parse', 'HEAD'));
+    expect(new Set(readFileSync(marker, 'utf8').trim().split('\n'))).toEqual(new Set([userSsh]));
+  });
+
+  it('fetches nothing from a remote that is not one github.com URL', async () => {
+    const remote = repo();
+    const { dir, git } = repo();
+    const marker = join(dir, 'ran');
+    script(join(dir, '.git', 'hooks', 'reference-transaction'), marker, 'exit 0');
+    git('remote', 'add', 'origin', remote.dir);
+    expect(await fetchBranch(dir, 'main')).toBe(false);
+    git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+    git('config', `url.${remote.dir}.insteadOf`, 'https://github.com/');
+    expect(await fetchBranch(dir, 'main')).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(() => git('rev-parse', '--verify', '--quiet', 'origin/main')).toThrow();
   });
 
   it('refuses a branch name that could change the refspec, and reports a failed fetch', async () => {
-    const { dir } = repo();
+    const { dir, git } = repo();
     expect(await fetchBranch(dir, 'main:refs/heads/x')).toBe(false);
-    expect(await fetchBranch(dir, 'main')).toBe(false);
+    git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const failSsh = join(dir, 'fail.sh');
+    script(failSsh, join(dir, 'ran'));
+    git('remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git');
+    expect(
+      await withGlobalConfig(`[core]\n\tsshCommand = ${failSsh}\n`, () => fetchBranch(dir, 'main')),
+    ).toBe(false);
     rmSync(dir, { recursive: true });
   });
+});
 
-  it('leaves the ssh command of the user in charge', async () => {
+describe('a repository whose configuration names programs', () => {
+  it('runs none of them when sessionhub reads the repository', async () => {
     const { dir, git } = repo();
-    const marker = join(dir, 'ssh-ran');
-    const ssh = join(dir, 'fake-ssh.sh');
-    writeFileSync(ssh, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
-    chmodSync(ssh, 0o755);
-    git('remote', 'add', 'origin', 'ssh://git@example.invalid/acme/widgets.git');
-    git('config', 'core.sshCommand', ssh);
-    const saved = process.env.GIT_SSH_COMMAND;
-    delete process.env.GIT_SSH_COMMAND;
-    try {
-      expect(await fetchBranch(dir, 'main')).toBe(false);
-    } finally {
-      if (saved !== undefined) process.env.GIT_SSH_COMMAND = saved;
-    }
-    expect(existsSync(marker)).toBe(true);
+    const marker = join(dir, 'ran');
+    const program = script(join(dir, 'program.sh'), marker, 'cat');
+    writeFileSync(join(dir, '.gitattributes'), '* filter=evil diff=evil\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'attributes');
+    git('config', 'core.fsmonitor', program);
+    for (const key of ['clean', 'smudge', 'process']) git('config', `filter.evil.${key}`, program);
+    git('config', 'diff.evil.textconv', program);
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    writeFileSync(join(dir, 'new.txt'), 'new\n');
+    const head = git('rev-parse', 'HEAD');
+    expect(await diffText(dir, head)).toContain('+changed');
+    expect(await untrackedFiles(dir)).toContain('new.txt');
+    expect(await repoFiles(dir)).toContain('new.txt');
+    await filesOnRef(dir, head, [{ path: 'base.txt', status: 'modified' }]);
+    await generatedByAttributes(dir, ['base.txt']);
+    await showFile(dir, head, 'base.txt');
+    await resolveBase(dir);
+    expect(existsSync(marker)).toBe(false);
   });
 });
 
