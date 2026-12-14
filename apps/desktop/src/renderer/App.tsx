@@ -9,6 +9,7 @@ import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
+import { platform, shortcutLabels } from './platform.ts';
 import { appShortcut, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 
@@ -43,7 +44,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = appShortcut(event);
+      const action = appShortcut(event, platform);
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
@@ -98,7 +99,13 @@ export function App() {
           <div className={styles.empty}>
             <p>No session is open.</p>
             <p>
-              Press <kbd>Ctrl</kbd> <kbd>Space</kbd> to open a repo and start an agent in it.
+              Press{' '}
+              {shortcutLabels()
+                .launcher.split(' ')
+                .map((key) => (
+                  <kbd key={key}>{key}</kbd>
+                ))}{' '}
+              to open a repo and start an agent in it.
             </p>
           </div>
         )}

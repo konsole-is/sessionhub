@@ -1,0 +1,76 @@
+/**
+ * The sessionhub skill for Claude Code. `install` writes it to
+ * `<config folder>/skills/sessionhub/SKILL.md`. The MCP server instructions carry the
+ * short rules in every session. This skill holds the longer guidance, which Claude
+ * loads only when it reports to sessionhub.
+ */
+export const SKILL_NAME = 'sessionhub';
+
+export const SKILL_MARKDOWN = `---
+name: sessionhub
+description: Use when you call a sessionhub MCP tool (report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+---
+
+# Reporting to sessionhub
+
+sessionhub is the window where the owner watches this session. The owner reads your
+reports in its Overview tab and reviews your changes in its Changes tab. Write for a
+person who did not watch you work and who reads many sessions in one sitting.
+
+## report_status
+
+Call it when a turn ends with progress, and when you stop to wait for the owner.
+
+- \`summary\`: two to four plain sentences. Say what is done, what is next, and what
+  waits for the owner. Do not list every file or command.
+- \`phases\`: for work with more than two steps. Keep the same titles from one report
+  to the next, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
+  Use \`waiting\` only when the owner must act.
+- \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a
+  request that crosses three components. A diagram goes stale, so draw few.
+
+## explain_changes
+
+Call it when a piece of work is done, before you say it is done.
+
+- One change is one idea that a reviewer can accept or reject alone: a bug fix, a
+  new function with its callers, a rename. Do not split one idea over many changes,
+  and do not put two ideas in one change.
+- \`title\`: a few words that name the change, such as "Retry failed restores".
+- \`summary\`: what the change does and why, in plain sentences. Name the problem it
+  solves. Do not repeat the code.
+- \`read_order\`: the order that makes the change easy to follow. Put the file that
+  holds the idea first, and its callers and tests after it.
+- \`note\`: one or two sentences for a file whose role is not clear from its name.
+- Every changed file belongs to a change. sessionhub shows unexplained files under
+  "Not explained" at the top of the review.
+
+## link_tests and report_coverage
+
+- After you add or change tests, call \`link_tests\` for each test file, with the code
+  file it covers and one plain line per test: what the test checks, not how.
+- If you can run only those tests with coverage, pass the report as
+  \`coverage_file\`. sessionhub then shows which changed lines the tests run.
+- After a run of the full suite with coverage, call \`report_coverage\` with the
+  report. sessionhub reads LCOV, Cobertura XML and Go cover profiles.
+
+## Comments from the owner
+
+A message that starts with \`[sessionhub comment N · path lines A-B]\` is a review
+comment on those lines.
+
+1. Do what the comment asks. If it is a question, answer it. If it asks for a change,
+   make the change.
+2. Answer with \`reply_to_comment\`, with comment id N. Say what you did or why you
+   did not. Set \`resolved\` to true when your answer settles the comment.
+3. If the change is large, call \`explain_changes\` again for the new state.
+
+## add_artifact, spawn_session and declare_workspace
+
+- \`add_artifact\`: call it when you open a pull request or an issue, or write a
+  document, plan or report that the owner will read.
+- \`spawn_session\`: start a child session in another repository for work that belongs
+  there. Give it a complete first prompt and a short task name.
+- \`declare_workspace\`: call it before you change files in a folder outside the
+  session folder, so that the Changes tab shows those files.
+`;

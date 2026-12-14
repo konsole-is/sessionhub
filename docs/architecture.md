@@ -26,7 +26,7 @@ flowchart LR
 
 ## The daemon
 
-The daemon (`packages/daemon`) is a Node.js process that runs on the system Node, not inside Electron. It owns:
+The daemon (`packages/daemon`) is a Node.js process, separate from the app. From a checkout it runs on the system Node.js. In a packaged app it runs on the Node.js inside Electron (see [Packaged app](#packaged-app)). It owns:
 
 - One pseudo-terminal (PTY) per agent and per shell, through node-pty. An agent terminal starts your login shell and types the agent command into it, so your shell profile, direnv and shell functions apply. A ring buffer keeps the output, so a client that attaches later sees the screen.
 - A SQLite database (`node:sqlite`) with sessions, status reports, activity, artifacts, explanations, test links, coverage reports, comment threads and review marks.
@@ -41,11 +41,12 @@ When the daemon starts, it marks sessions that ran before as "needs reopen", bec
 `packages/cli` holds the `sessionhub` command.
 
 - `sessionhub hook claude <event>` runs for every Claude Code hook. It reads the event from stdin and sends it to the daemon over the same Unix socket. It prints nothing and always exits 0, so it never blocks the agent. When the daemon does not run, or does not answer within two seconds, the hook appends the event to `~/.local/state/sessionhub/spool.jsonl`, and the daemon reads that file when it starts.
-- `sessionhub mcp` is the MCP server that each Claude session starts. It lists the tools and forwards every call to the daemon. When the daemon does not run, it starts the daemon first.
+- `sessionhub mcp` is the MCP server that each Claude session starts. It lists the tools and forwards every call to the daemon. When the daemon does not run, it starts the daemon first. It also sends the server instructions: the short rules for when an agent calls each tool.
+- `sessionhub install` writes the hooks into the `settings.json` of a Claude configuration folder, writes the `sessionhub` skill (`packages/daemon/src/agents/skill.ts`) to `skills/sessionhub/SKILL.md` there, and registers the MCP server with `claude mcp add`. The skill holds the longer guidance on how to write reports, which Claude loads only when it uses the tools.
 
 ## How the daemon finds the session of a hook or a tool call
 
-A session that sessionhub starts gets `SESSIONHUB_SESSION` in its environment, and hooks and the MCP server pass it on. A session that started in another terminal has no such variable. The hook then sends the chain of its parent process ids, which includes the agent process, and the daemon creates an "outside" session for the agent's session id. The agent also starts the MCP server, so the parent process id of the MCP server is the agent process. An MCP call carries that id, and the daemon finds the session whose chain contains it. This lookup reads `/proc`, so it works on Linux only.
+A session that sessionhub starts gets `SESSIONHUB_SESSION` in its environment, and hooks and the MCP server pass it on. A session that started in another terminal has no such variable. The hook then sends the chain of its parent process ids, which includes the agent process, and the daemon creates an "outside" session for the agent's session id. The agent also starts the MCP server, so the parent process id of the MCP server is the agent process. An MCP call carries that id, and the daemon finds the session whose chain contains it. The hook reads the chain from `/proc` on Linux, and from one `ps` call on macOS.
 
 ## The agent tools
 
@@ -83,3 +84,13 @@ For each folder of a session, the daemon diffs the working tree against the merg
 - The renderer is React with TanStack Query. A `changed` notification marks the queries of its topic stale, so the page never polls.
 
 On Wayland, no window can keep itself above other windows. To keep the floating panel on top, the app runs under XWayland when the `floatingPanelX11` setting is true, which is the default. The [README](../README.md#configuration) lists every setting.
+
+On macOS, the app has an application menu, because Command+C and Command+V work only through its Edit menu. The page reads the platform from the bridge and uses the Command key for its shortcuts (`src/renderer/platform.ts`).
+
+## Packaged app
+
+electron-builder (`apps/desktop/electron-builder.yml`) packages the app as a `.deb` for Linux and a `.dmg` for macOS. A packaged app needs no Node.js on the system:
+
+- electron-vite builds a second bundle beside the main process, `out/main/cli.js`, with the command line tool and the daemon. Only node-pty stays outside the bundle. It uses Node-API, so the same native binary loads in Node.js and in Electron.
+- The launcher `resources/bin/sessionhub` (`apps/desktop/build/bin/sessionhub`) runs that bundle with the app's own executable and `ELECTRON_RUN_AS_NODE=1`. It sets `SESSIONHUB_CLI` to its own path, so that the hooks and the MCP registration call the launcher.
+- The main process starts the daemon through the launcher. An app that starts from the Dock or a desktop menu has a short `PATH`, so it first reads the `PATH` of the login shell, which the daemon needs to find `claude`, `git` and `gh`.

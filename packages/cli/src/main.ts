@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { hookCommand } from './commands/hook.ts';
 import { mcpCommand } from './commands/mcp.ts';
-import { cliCommand, ensureDaemon, spawnDaemon } from './daemon-control.ts';
+import { cliCommand, ensureDaemon, spawnDaemon, waitForDaemon } from './daemon-control.ts';
 
 const usage = `sessionhub: one window for every agent session
 
@@ -42,7 +42,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
         return 0;
       } catch {
         spawnDaemon(paths);
-        (await ensureDaemon(paths)).close();
+        (await waitForDaemon(paths)).close();
         process.stdout.write('Started the daemon.\n');
         return 0;
       }
@@ -75,7 +75,17 @@ async function daemonCommand(action: string | undefined): Promise<number> {
   }
 }
 
+/** Runs one CLI command and returns its exit code. An error prints one line and exits 1. */
 export async function main(argv: string[]): Promise<number> {
+  try {
+    return await run(argv);
+  } catch (error) {
+    process.stderr.write(`sessionhub: ${(error as Error).message}\n`);
+    return 1;
+  }
+}
+
+async function run(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case 'hook':

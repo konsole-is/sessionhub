@@ -1,4 +1,5 @@
 import type { Tab } from './features/session/SessionView.tsx';
+import type { Platform } from './platform.ts';
 
 export type AppAction =
   | { kind: 'launcher' }
@@ -22,18 +23,22 @@ const tabByDigit: Record<string, Tab> = {
 };
 
 /**
- * The app's own shortcuts, which win over the terminal: Ctrl+Space opens the launcher,
- * Ctrl+1 to Ctrl+3 switch tabs, Ctrl+` opens a shell, Alt+Up and Alt+Down move between sessions.
+ * The app's own shortcuts, which win over the terminal. On Linux, Ctrl+Space opens the launcher
+ * and Ctrl+1 to Ctrl+3 switch tabs. On macOS, Command+K and Command+1 to Command+3 do that,
+ * because macOS keeps Ctrl+Space for the input source. Ctrl+` opens a shell, and Alt+Up and
+ * Alt+Down (Option on macOS) move between sessions, on both.
  */
-export function appShortcut(input: KeyInput): AppAction | null {
-  if (input.metaKey) return null;
-  if (input.ctrlKey && !input.altKey && !input.shiftKey) {
-    if (input.code === 'Space') return { kind: 'launcher' };
-    if (input.code === 'Backquote') return { kind: 'shell' };
+export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppAction | null {
+  const mac = platform === 'mac';
+  const only = (ctrl: boolean, meta: boolean, alt: boolean) =>
+    input.ctrlKey === ctrl && input.metaKey === meta && input.altKey === alt && !input.shiftKey;
+  if (only(!mac, mac, false)) {
+    if (input.code === (mac ? 'KeyK' : 'Space')) return { kind: 'launcher' };
     const tab = tabByDigit[input.code];
     if (tab) return { kind: 'tab', tab };
   }
-  if (input.altKey && !input.ctrlKey && !input.shiftKey) {
+  if (only(true, false, false) && input.code === 'Backquote') return { kind: 'shell' };
+  if (only(false, false, true)) {
     if (input.key === 'ArrowUp') return { kind: 'session', step: -1 };
     if (input.key === 'ArrowDown') return { kind: 'session', step: 1 };
   }

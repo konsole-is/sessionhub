@@ -53,6 +53,7 @@ export function createPanelWindow(): BrowserWindow {
     webPreferences,
   });
   window.setAlwaysOnTop(true, 'floating');
+  if (process.platform === 'darwin') window.setVisibleOnAllWorkspaces(true);
   guard(window);
   load(window, 'panel');
   return window;

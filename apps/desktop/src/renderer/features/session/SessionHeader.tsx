@@ -3,6 +3,7 @@ import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { Button } from '../../components/Button.tsx';
 import { clock, plural } from '../../components/format.ts';
+import { shortcutLabels } from '../../platform.ts';
 import styles from './Session.module.css';
 
 /** The title of a session, which a click renames, with its actions. */
@@ -46,7 +47,10 @@ export function SessionHeader({ session, childCount }: { session: Session; child
       </div>
       <div className={styles.actions}>
         {active && !session.outside && (
-          <Button shortcut="Ctrl `" onClick={() => void request('terminals.openShell', id)}>
+          <Button
+            shortcut={shortcutLabels().shell}
+            onClick={() => void request('terminals.openShell', id)}
+          >
             Shell
           </Button>
         )}

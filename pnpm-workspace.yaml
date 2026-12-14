@@ -7,3 +7,5 @@ allowBuilds:
   # vite runs esbuild from its platform package; its install script only adds
   # a fallback download.
   esbuild: false
+  # electron-builder pulls in the Windows installer tool; sessionhub ships no Windows build.
+  electron-winstaller: false

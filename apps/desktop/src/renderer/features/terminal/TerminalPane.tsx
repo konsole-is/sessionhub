@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
+import { platform } from '../../platform.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import styles from './Terminal.module.css';
 
@@ -60,7 +61,7 @@ export function TerminalPane({
     };
 
     term.attachCustomKeyEventHandler((event) => {
-      const action = terminalKeyAction(event, term.hasSelection());
+      const action = terminalKeyAction(event, term.hasSelection(), platform);
       if (action.kind === 'default') return true;
       if (event.type === 'keydown') {
         event.preventDefault();
@@ -76,6 +77,16 @@ export function TerminalPane({
       else if (rightClick === 'paste') void paste();
     };
     element.addEventListener('contextmenu', onContextMenu);
+    // A paste from the Edit menu (Command+V on macOS) with only an image on the clipboard
+    // sends Ctrl+V, so the agent reads the image itself.
+    const onPaste = (event: ClipboardEvent) => {
+      const types = event.clipboardData?.types ?? [];
+      if (types.includes('text/plain') || !types.includes('Files')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      write(RAW_CTRL_V);
+    };
+    element.addEventListener('paste', onPaste, true);
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
     let pending: string[] | null = [];
@@ -110,6 +121,7 @@ export function TerminalPane({
     return () => {
       observer.disconnect();
       element.removeEventListener('contextmenu', onContextMenu);
+      element.removeEventListener('paste', onPaste, true);
       offData();
       offExit();
       void request('terminals.detach', { terminalId }).catch(() => {});

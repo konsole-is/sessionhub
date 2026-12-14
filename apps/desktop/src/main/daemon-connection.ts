@@ -15,17 +15,27 @@ import type { ConnectionState } from '../shared/bridge.ts';
 
 const NOTIFICATIONS: NotificationName[] = ['changed', 'terminal.data', 'terminal.exit'];
 
+/** A command line that runs the sessionhub CLI, without the CLI's own arguments. */
+export interface CliCommand {
+  command: string;
+  args: string[];
+}
+
 /**
- * The CLI starts the daemon. The daemon runs on the system Node, not inside
- * Electron, so its native PTY module needs no rebuild for Electron.
+ * The CLI of the workspace, run by the system Node. `make start` and `make dev` use it.
+ * A packaged app passes its own launcher instead.
  */
-function startDaemon(): void {
-  const cli = join(
+export function workspaceCli(): CliCommand {
+  const bin = join(
     dirname(createRequire(import.meta.url).resolve('@sessionhub/cli/package.json')),
     'bin',
     'sessionhub.js',
   );
-  const child = spawn(process.env.SESSIONHUB_NODE ?? 'node', [cli, 'daemon', 'start'], {
+  return { command: process.env.SESSIONHUB_NODE ?? 'node', args: [bin] };
+}
+
+function startDaemon(cli: CliCommand): void {
+  const child = spawn(cli.command, [...cli.args, 'daemon', 'start'], {
     detached: true,
     stdio: 'ignore',
   });
@@ -44,6 +54,13 @@ export class DaemonConnection extends EventEmitter<{
   private retry: NodeJS.Timeout | null = null;
   private closed = false;
   private readonly socket = resolvePaths().socket;
+
+  private readonly cli: CliCommand;
+
+  constructor(cli: CliCommand) {
+    super();
+    this.cli = cli;
+  }
 
   get state(): ConnectionState {
     return this.current;
@@ -88,7 +105,7 @@ export class DaemonConnection extends EventEmitter<{
     } catch {
       if (!this.startedDaemon) {
         this.startedDaemon = true;
-        startDaemon();
+        startDaemon(this.cli);
       }
       this.setState(this.current === 'connected' ? 'disconnected' : this.current);
       this.schedule(500);

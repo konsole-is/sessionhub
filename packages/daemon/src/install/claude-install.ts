@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
+import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 
 const run = promisify(execFile);
@@ -79,22 +80,44 @@ export function withHooks(settings: Settings, cliCommand: string): Settings {
   return { ...settings, hooks };
 }
 
-export function installStatus(configDirInput: string): InstallStatus {
+interface McpServer {
+  command?: string;
+  args?: string[];
+}
+
+/**
+ * Whether the hooks and the MCP server of a Claude configuration folder run `cliCommand`.
+ * Entries that run another copy of the CLI, such as a source checkout after the switch
+ * to a packaged app, count as missing, so that the install notice offers to replace them.
+ */
+export function installStatus(configDirInput: string, cliCommand: string): InstallStatus {
   const configDir = expandHome(configDirInput);
   const settings = readJson<Settings>(join(configDir, 'settings.json'), {});
   const hooks = HOOK_EVENTS.every((event) =>
     (settings.hooks?.[event] ?? []).some((matcher) =>
-      matcher.hooks.some((hook) => OURS.test(hook.command)),
+      matcher.hooks.some((hook) => hook.command === `${cliCommand} hook claude ${event}`),
     ),
   );
-  const mcpConfig = readJson<{ mcpServers?: Record<string, unknown> }>(mcpFile(configDir), {});
-  return { configDir, hooks, mcp: Boolean(mcpConfig.mcpServers?.sessionhub) };
+  const server = readJson<{ mcpServers?: Record<string, McpServer> }>(mcpFile(configDir), {})
+    .mcpServers?.sessionhub;
+  const mcp = [server?.command, ...(server?.args ?? [])].join(' ') === `${cliCommand} mcp`;
+  return { configDir, hooks, mcp };
 }
 
-/** Installs the hooks and registers the MCP server for one Claude configuration folder. */
+/** The file of the sessionhub skill in a Claude configuration folder. */
+export function skillFile(configDir: string): string {
+  return join(configDir, 'skills', SKILL_NAME, 'SKILL.md');
+}
+
+/**
+ * Installs the hooks, the sessionhub skill and the MCP server for one Claude
+ * configuration folder. The skill file is replaced on each install, so it follows
+ * the installed version of sessionhub.
+ */
 export async function install(configDirInput: string, cliCommand: string): Promise<InstallStatus> {
   const configDir = expandHome(configDirInput);
-  mkdirSync(configDir, { recursive: true });
+  mkdirSync(dirname(skillFile(configDir)), { recursive: true });
+  writeFileSync(skillFile(configDir), SKILL_MARKDOWN);
   const settingsFile = join(configDir, 'settings.json');
   const settings = existsSync(settingsFile) ? readJson<Settings>(settingsFile, {}) : {};
   writeFileSync(settingsFile, JSON.stringify(withHooks(settings, cliCommand), null, 2) + '\n');
@@ -113,5 +136,5 @@ export async function install(configDirInput: string, cliCommand: string): Promi
     ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', command!, ...args, 'mcp'],
     { env },
   );
-  return installStatus(configDir);
+  return installStatus(configDir, cliCommand);
 }

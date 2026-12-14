@@ -7,6 +7,7 @@ import { StateDot, stateLabel } from '../../components/StateDot.tsx';
 import { basename } from '../../components/format.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
+import { shortcutLabels } from '../../platform.ts';
 import styles from './Sidebar.module.css';
 
 interface SidebarProps {
@@ -85,7 +86,7 @@ export function Sidebar({
       <button type="button" className={styles.launch} onClick={onOpenLauncher}>
         <Icon name="search" size={15} />
         Open a repo
-        <span className={styles.shortcut}>Ctrl Space</span>
+        <span className={styles.shortcut}>{shortcutLabels().launcher}</span>
       </button>
       <InstallNotice />
       <div className={styles.list}>

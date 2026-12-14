@@ -1,3 +1,5 @@
+import type { Platform } from '../../platform.ts';
+
 export interface KeyInput {
   key: string;
   ctrlKey: boolean;
@@ -23,16 +25,21 @@ export const SOFT_NEWLINE = '\x1b\r';
 export const RAW_CTRL_V = '\x16';
 
 /**
- * Decides what a key press does in a terminal pane:
- * Shift+Enter adds a new line, Ctrl+C copies when text is selected and interrupts otherwise,
- * Ctrl+V pastes, and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste.
+ * Decides what a key press does in a terminal pane. Shift+Enter adds a new line.
+ * On Linux, Ctrl+C copies when text is selected and interrupts otherwise, Ctrl+V pastes,
+ * and Ctrl+Shift+C and Ctrl+Shift+V always copy and paste. On macOS, every Ctrl key goes
+ * to the terminal, and Command+C and Command+V copy and paste through the app's Edit menu.
  */
-export function terminalKeyAction(input: KeyInput, hasSelection: boolean): KeyAction {
+export function terminalKeyAction(
+  input: KeyInput,
+  hasSelection: boolean,
+  platform: Platform = 'other',
+): KeyAction {
   const key = input.key.toLowerCase();
   if (input.altKey || input.metaKey) return { kind: 'default' };
   if (key === 'enter' && input.shiftKey && !input.ctrlKey)
     return { kind: 'send', data: SOFT_NEWLINE };
-  if (!input.ctrlKey) return { kind: 'default' };
+  if (!input.ctrlKey || platform === 'mac') return { kind: 'default' };
   if (key === 'c') return input.shiftKey || hasSelection ? { kind: 'copy' } : { kind: 'default' };
   if (key === 'v') return { kind: 'paste' };
   return { kind: 'default' };

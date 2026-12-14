@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+/** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
+const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
+
+const defaultExternalTerminal =
+  platform === 'darwin'
+    ? 'open -a Terminal {dir}'
+    : 'x-terminal-emulator --working-directory={dir}';
+
 export const agentConfigSchema = z.object({
   /** The command typed into the shell to start the agent. */
   command: z.string().min(1),
@@ -23,7 +31,7 @@ export const configSchema = z.object({
   /** `{file}` and `{line}` are replaced. */
   editor: z.string().default('code -g {file}:{line}'),
   /** `{dir}` is replaced. */
-  externalTerminal: z.string().default('x-terminal-emulator --working-directory={dir}'),
+  externalTerminal: z.string().default(defaultExternalTerminal),
   /** Claude configuration folders whose sessions sessionhub reads. */
   claudeConfigDirs: z.array(z.string()).default(['~/.claude']),
   github: z
@@ -41,7 +49,7 @@ export const configSchema = z.object({
       scrollback: z.number().int().min(1000).max(200000).default(10000),
     })
     .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000 }),
-  /** Run the app under XWayland, so the floating panel can stay on top. */
+  /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
   floatingPanelX11: z.boolean().default(true),
 });
 

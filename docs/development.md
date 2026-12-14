@@ -20,6 +20,7 @@ The Makefile is the one entry point, and CI runs the same targets. Run `make` to
 make deps        # install the dependencies from the lockfile
 make check       # lint, typecheck, test and build, as CI does
 make dev         # run the desktop app with hot reload
+make dist        # package the app for this system into apps/desktop/dist
 ```
 
 Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
@@ -46,6 +47,22 @@ SESSIONHUB_RUNTIME_DIR=/tmp/sh-run SESSIONHUB_STATE_DIR=/tmp/sh-state SESSIONHUB
 ```
 
 The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
+
+## Release
+
+A release packages the app for Linux and macOS and publishes the packages on GitHub.
+
+1. Set the new version in `apps/desktop/package.json` and in `packages/protocol/src/version.ts`, and merge that change.
+2. Tag the merge commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+The tag starts `.github/workflows/release.yml`. It checks that the tag matches the version, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package, and publishes a release with the `.deb` and the two `.dmg` files. To test a package before a release, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
+
+The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The README tells users how to open them.
 
 ## Add an agent
 

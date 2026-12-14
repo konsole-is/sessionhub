@@ -4,14 +4,15 @@ import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader } from './SessionHeader.tsx';
+import { shortcutLabels } from '../../platform.ts';
 import styles from './Session.module.css';
 
 export type Tab = 'terminal' | 'overview' | 'changes';
 
 export const tabs: Array<{ id: Tab; label: string; shortcut: string }> = [
-  { id: 'terminal', label: 'Terminal', shortcut: 'Ctrl 1' },
-  { id: 'overview', label: 'Overview', shortcut: 'Ctrl 2' },
-  { id: 'changes', label: 'Changes', shortcut: 'Ctrl 3' },
+  { id: 'terminal', label: 'Terminal', shortcut: shortcutLabels().tab(1) },
+  { id: 'overview', label: 'Overview', shortcut: shortcutLabels().tab(2) },
+  { id: 'changes', label: 'Changes', shortcut: shortcutLabels().tab(3) },
 ];
 
 interface SessionViewProps {

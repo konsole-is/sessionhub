@@ -10,6 +10,8 @@ export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
+  /** The value of `process.platform` in the main process, such as "linux" or "darwin". */
+  platform: string;
   request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>;
   on<N extends NotificationName>(name: N, listener: (params: Notifications[N]) => void): () => void;
   /** Calls the listener now with the current state, and again on each change. */

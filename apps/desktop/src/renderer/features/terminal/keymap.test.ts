@@ -50,3 +50,33 @@ describe('terminalKeyAction', () => {
     expect(terminalKeyAction(key({ key: 'a' }), true)).toEqual({ kind: 'default' });
   });
 });
+
+describe('terminalKeyAction on macOS', () => {
+  it('turns Shift+Enter into a new line', () => {
+    expect(terminalKeyAction(key({ key: 'Enter', shiftKey: true }), false, 'mac')).toEqual({
+      kind: 'send',
+      data: SOFT_NEWLINE,
+    });
+  });
+
+  it('sends Ctrl+C to the terminal, also with a selection', () => {
+    expect(terminalKeyAction(key({ key: 'c', ctrlKey: true }), true, 'mac')).toEqual({
+      kind: 'default',
+    });
+  });
+
+  it('sends Ctrl+V to the terminal, so the agent reads an image itself', () => {
+    expect(terminalKeyAction(key({ key: 'v', ctrlKey: true }), false, 'mac')).toEqual({
+      kind: 'default',
+    });
+  });
+
+  it('leaves Command+C and Command+V to the Edit menu', () => {
+    expect(terminalKeyAction(key({ key: 'c', metaKey: true }), true, 'mac')).toEqual({
+      kind: 'default',
+    });
+    expect(terminalKeyAction(key({ key: 'v', metaKey: true }), false, 'mac')).toEqual({
+      kind: 'default',
+    });
+  });
+});

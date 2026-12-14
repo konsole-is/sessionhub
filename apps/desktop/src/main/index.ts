@@ -1,8 +1,11 @@
+import { join } from 'node:path';
 import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron';
 import type { MethodName } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { channels } from '../shared/bridge.ts';
-import { DaemonConnection } from './daemon-connection.ts';
+import { DaemonConnection, workspaceCli, type CliCommand } from './daemon-connection.ts';
+import { loginShellPath } from './login-shell.ts';
+import { installMenu } from './menu.ts';
 import { readX11Setting } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow } from './windows.ts';
 
@@ -12,7 +15,18 @@ if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY && readX11Settin
   app.commandLine.appendSwitch('ozone-platform', 'x11');
 }
 
-const connection = new DaemonConnection();
+/**
+ * A packaged app runs the CLI through its own launcher, which uses the Node.js inside
+ * Electron. It also takes the PATH of the login shell, because the daemon that it starts
+ * runs `claude`, `git` and `gh`.
+ */
+function cli(): CliCommand {
+  if (!app.isPackaged) return workspaceCli();
+  process.env.PATH = loginShellPath() ?? process.env.PATH;
+  return { command: join(process.resourcesPath, 'bin', 'sessionhub'), args: [] };
+}
+
+const connection = new DaemonConnection(cli());
 let mainWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 
@@ -72,6 +86,7 @@ if (!app.requestSingleInstanceLock()) {
     app.quit();
   });
   void app.whenReady().then(() => {
+    installMenu();
     registerIpc();
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => broadcast(channels.notification, name, params));

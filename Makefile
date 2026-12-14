@@ -47,6 +47,10 @@ dev: ## Run the desktop app with hot reload.
 start: build ## Build the desktop app and run it.
 	$(DESKTOP) electron-vite preview
 
+.PHONY: dist
+dist: build ## Package the app for this system into apps/desktop/dist.
+	$(DESKTOP) electron-builder --publish never
+
 .PHONY: link-cli
 link-cli: ## Put the sessionhub command in BIN_DIR (default ~/.local/bin).
 	mkdir -p $(BIN_DIR)

@@ -72,6 +72,25 @@ describe('sessionhub mcp', () => {
   });
 });
 
+describe('sessionhub daemon', () => {
+  it('starts one daemon, reports a failed request in one line, and stops', () => {
+    const env = isolatedEnv();
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    try {
+      expect(cli('daemon', 'start')).toMatchObject({ status: 0, stdout: 'Started the daemon.\n' });
+      expect(cli('daemon', 'status').status).toBe(0);
+      expect(cli('open', env.HOME!, '--agent', 'missing')).toMatchObject({
+        status: 1,
+        stderr: 'sessionhub: no agent named missing in the configuration\n',
+      });
+    } finally {
+      expect(cli('daemon', 'stop').status).toBe(0);
+    }
+    expect(readFileSync(resolvePaths(env).log, 'utf8')).not.toContain('could not start');
+  });
+});
+
 describe('sessionhub', () => {
   it('prints the usage for an unknown command and exits 2', () => {
     const result = spawnSync(process.execPath, [bin, 'frobnicate'], {

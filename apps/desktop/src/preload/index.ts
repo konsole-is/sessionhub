@@ -21,6 +21,7 @@ class BridgeError extends Error {
 }
 
 const bridge: Bridge = {
+  platform: process.platform,
   async request(method, params) {
     const reply = (await ipcRenderer.invoke(channels.request, method, params)) as
       { ok: true; result: never } | { ok: false; error: { message: string; code: string } };

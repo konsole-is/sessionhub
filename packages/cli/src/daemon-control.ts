@@ -5,24 +5,24 @@ import { fileURLToPath } from 'node:url';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 
-/** The command that runs this CLI, for hooks and for the MCP registration. */
+/**
+ * The command that runs this CLI, for hooks and for the MCP registration.
+ * The launcher of a packaged app sets `SESSIONHUB_CLI` to its own path.
+ */
 export function cliCommand(): string {
+  if (process.env.SESSIONHUB_CLI) return process.env.SESSIONHUB_CLI;
   const bin = fileURLToPath(new URL('../bin/sessionhub.js', import.meta.url));
   return `${process.execPath} ${bin}`;
-}
-
-function daemonBin(): string {
-  return fileURLToPath(import.meta.resolve('@sessionhub/daemon/main'));
 }
 
 /** Starts the daemon in the background, detached from this process. */
 export function spawnDaemon(paths: Paths = resolvePaths()): void {
   mkdirSync(dirname(paths.log), { recursive: true });
   const log = openSync(paths.log, 'a');
-  const child = spawn(process.execPath, [daemonBin()], {
+  const [command, ...args] = cliCommand().split(' ');
+  const child = spawn(command!, [...args, 'daemon', 'run'], {
     detached: true,
     stdio: ['ignore', log, log],
-    env: { ...process.env, SESSIONHUB_CLI: process.env.SESSIONHUB_CLI ?? cliCommand() },
   });
   child.unref();
 }
@@ -37,6 +37,14 @@ export async function ensureDaemon(
   } catch {
     spawnDaemon(paths);
   }
+  return waitForDaemon(paths, timeoutMs);
+}
+
+/** Connects to a daemon that is starting, and waits until it listens. */
+export async function waitForDaemon(
+  paths: Paths = resolvePaths(),
+  timeoutMs = 10_000,
+): Promise<RpcClient> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 150));

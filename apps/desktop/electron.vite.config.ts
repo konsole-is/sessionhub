@@ -1,17 +1,23 @@
+import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 
-// The workspace packages ship TypeScript sources, so they are bundled
-// instead of loaded by Electron at run time.
-const bundled = ['@sessionhub/protocol'];
-
+// Only the packages in "dependencies" stay outside the bundles: node-pty, whose native
+// binding cannot be bundled. Everything else, the workspace packages included, is bundled.
 export default defineConfig({
   main: {
-    build: { externalizeDeps: { exclude: bundled } },
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(import.meta.dirname, 'src/main/index.ts'),
+          // The CLI and the daemon, for the packaged app.
+          cli: resolve(import.meta.dirname, 'src/cli/index.ts'),
+        },
+      },
+    },
   },
   preload: {
     build: {
-      externalizeDeps: { exclude: bundled },
       // A sandboxed preload script must be CommonJS.
       rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } },
     },

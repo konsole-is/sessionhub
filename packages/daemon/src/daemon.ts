@@ -233,7 +233,7 @@ export class Daemon {
       },
       'install.status': ({ configDir }) => {
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
-        return dirs.map((dir) => installStatus(dir));
+        return dirs.map((dir) => installStatus(dir, this.cliCommand));
       },
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
       'github.refresh': async ({ sessionId }) => (await this.github.poll(true, sessionId), null),

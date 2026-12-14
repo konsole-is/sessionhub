@@ -18,6 +18,34 @@ const key = (patch: {
   ...patch,
 });
 
+describe('appShortcut on macOS', () => {
+  it('opens the launcher on Command+K, not on Ctrl+Space', () => {
+    expect(appShortcut(key({ code: 'KeyK', metaKey: true }), 'mac')).toEqual({ kind: 'launcher' });
+    expect(appShortcut(key({ code: 'Space', ctrlKey: true }), 'mac')).toBeNull();
+  });
+
+  it('switches tabs on Command+1 to Command+3', () => {
+    expect(appShortcut(key({ code: 'Digit2', metaKey: true }), 'mac')).toEqual({
+      kind: 'tab',
+      tab: 'overview',
+    });
+    expect(appShortcut(key({ code: 'Digit2', ctrlKey: true }), 'mac')).toBeNull();
+  });
+
+  it('opens a shell on Ctrl+`, because macOS keeps Command+` for its windows', () => {
+    expect(appShortcut(key({ code: 'Backquote', ctrlKey: true }), 'mac')).toEqual({
+      kind: 'shell',
+    });
+  });
+
+  it('moves between sessions on Option+Up and Option+Down', () => {
+    expect(appShortcut(key({ key: 'ArrowUp', altKey: true }), 'mac')).toEqual({
+      kind: 'session',
+      step: -1,
+    });
+  });
+});
+
 describe('appShortcut', () => {
   it('opens the launcher on Ctrl+Space', () => {
     expect(appShortcut(key({ code: 'Space', ctrlKey: true }))).toEqual({ kind: 'launcher' });
