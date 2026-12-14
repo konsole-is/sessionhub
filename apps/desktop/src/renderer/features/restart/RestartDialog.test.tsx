@@ -33,4 +33,21 @@ describe('RestartDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The agent command is missing');
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('names a session whose agent still runs commands as not safe', async () => {
+    installBridge({
+      'restart.status': () => ({
+        safe: false,
+        midTurn: [],
+        background: [session({ title: 'Backup guide' })],
+        live: [session({ title: 'Backup guide' })],
+        needsReopen: [],
+      }),
+    });
+    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    expect(await screen.findByText('Not safe to restart')).toBeInTheDocument();
+    expect(screen.getByText(/still run commands that their agent started/)).toBeInTheDocument();
+    expect(screen.getByText(/Backup guide/)).toBeInTheDocument();
+    expect(screen.queryByText(/in the middle of a turn/)).not.toBeInTheDocument();
+  });
 });

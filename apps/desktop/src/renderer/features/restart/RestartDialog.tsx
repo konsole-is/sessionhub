@@ -50,15 +50,28 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
           <>
             <h2 className={styles.title}>Safe to restart</h2>
             <p>
-              No session is in the middle of a turn. After the restart, sessionhub offers to reopen{' '}
-              {plural(status.live.length, 'session')}.
+              No session is in the middle of a turn or runs commands. After the restart, sessionhub
+              offers to reopen {plural(status.live.length, 'session')}.
             </p>
           </>
         ) : (
           <>
             <h2 className={styles.title}>Not safe to restart</h2>
-            <p>These sessions are in the middle of a turn. A restart now cuts them off.</p>
-            <List sessions={status.midTurn} />
+            {status.midTurn.length > 0 && (
+              <>
+                <p>These sessions are in the middle of a turn. A restart now cuts them off.</p>
+                <List sessions={status.midTurn} />
+              </>
+            )}
+            {(status.background?.length ?? 0) > 0 && (
+              <>
+                <p>
+                  These sessions still run commands that their agent started, such as a background
+                  job. A restart now stops those commands.
+                </p>
+                <List sessions={status.background!} />
+              </>
+            )}
           </>
         )}
       </div>
