@@ -118,3 +118,8 @@
 .error {
   color: var(--danger);
 }
+
+.post:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}

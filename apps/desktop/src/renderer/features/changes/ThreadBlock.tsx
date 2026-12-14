@@ -1,8 +1,10 @@
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Changes.module.css';
 
@@ -19,6 +21,7 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
  */
 export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
   const github = thread.github;
+  const resolve = useAction();
   const waitingForFirstReply =
     github !== null && !thread.messages.some((message) => message.author === 'you');
   const resolveLabel = github
@@ -43,19 +46,23 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
         <Button
           size="sm"
           variant="ghost"
+          disabled={resolve.busy}
           onClick={() =>
-            void request('threads.resolve', { threadId: thread.id, resolved: !thread.resolved })
+            void resolve.run(() =>
+              request('threads.resolve', { threadId: thread.id, resolved: !thread.resolved }),
+            )
           }
         >
           {resolveLabel}
         </Button>
       </div>
+      <ErrorText error={resolve.error} />
       <MessageList
         messages={thread.messages}
         {...(github
           ? {
               onPostToGithub: (message) =>
-                void request('threads.postToGithub', { messageId: message.id }),
+                request('threads.postToGithub', { messageId: message.id }),
             }
           : {})}
       />

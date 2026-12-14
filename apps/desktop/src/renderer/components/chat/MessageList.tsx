@@ -1,11 +1,33 @@
+import { useState } from 'react';
 import type { Message } from '@sessionhub/protocol';
+import { useAction } from '../../api/useAction.ts';
+import { ErrorText } from '../ErrorText.tsx';
 import { clock } from '../format.ts';
 import styles from './Chat.module.css';
 
 interface MessageListProps {
   messages: Message[];
   /** Shown on the owner's unposted messages in a GitHub thread. */
-  onPostToGithub?: (message: Message) => void;
+  onPostToGithub?: (message: Message) => Promise<unknown>;
+}
+
+function PostButton({ onPost }: { onPost: () => Promise<unknown> }) {
+  const action = useAction();
+  // Stays true until the data update that marks the message posted hides the button.
+  const [posted, setPosted] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.post}
+        disabled={action.busy || posted}
+        onClick={() => void action.run(onPost).then((ok) => ok && setPosted(true))}
+      >
+        Post to GitHub
+      </button>
+      <ErrorText error={action.error} />
+    </>
+  );
 }
 
 const senderClass = { you: styles.you, agent: styles.agent, github: styles.github } as const;
@@ -32,9 +54,7 @@ export function MessageList({ messages, onPostToGithub }: MessageListProps) {
           </div>
           <div className={styles.body}>{message.body}</div>
           {onPostToGithub && message.author !== 'github' && !message.postedToGithub && (
-            <button type="button" className={styles.post} onClick={() => onPostToGithub(message)}>
-              Post to GitHub
-            </button>
+            <PostButton onPost={() => onPostToGithub(message)} />
           )}
         </li>
       ))}

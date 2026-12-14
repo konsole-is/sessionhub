@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useFile } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { useTokens } from './highlight.ts';
@@ -58,6 +60,7 @@ function CommentableCode({
 }: CommentableCodeProps) {
   const [selection, setSelection] = useState<LineRange | null>(null);
   const [commentOnFile, setCommentOnFile] = useState(false);
+  const openInEditor = useAction();
   const tokens = useTokens(content, path);
   const shown = visibleLines(rows);
   const fileThreads = threads.filter((thread) => thread.toLine === null);
@@ -75,17 +78,21 @@ function CommentableCode({
         <Button
           size="sm"
           variant="ghost"
+          disabled={openInEditor.busy}
           onClick={() =>
-            void request('files.openInEditor', {
-              sessionId,
-              root,
-              path,
-              line: selection?.from ?? firstLine(rows),
-            })
+            void openInEditor.run(() =>
+              request('files.openInEditor', {
+                sessionId,
+                root,
+                path,
+                line: selection?.from ?? firstLine(rows),
+              }),
+            )
           }
         >
           <Icon name="external" size={13} /> Open in editor
         </Button>
+        <ErrorText error={openInEditor.error} />
       </div>
       {(fileThreads.length > 0 || commentOnFile) && (
         <div className={styles.fileThreads}>
@@ -192,6 +199,26 @@ export function FileView({
     return diffRows(diff?.hunks ?? [], lines, expanded);
   }, [mode, lines, diff, expanded]);
   const role = roleLabel[file.role];
+  const review = useAction();
+  // The box shows the click at once. The value counts only while the daemon still reports `from`.
+  const [pendingReview, setPendingReview] = useState<{ from: boolean; to: boolean } | null>(null);
+  const reviewed =
+    pendingReview && pendingReview.from === file.reviewed ? pendingReview.to : file.reviewed;
+  const setReviewed = (to: boolean) => {
+    setPendingReview({ from: file.reviewed, to });
+    void review
+      .run(() =>
+        request('files.setReviewed', {
+          sessionId: workspace.sessionId,
+          root: workspace.root,
+          path: file.path,
+          reviewed: to,
+        }),
+      )
+      .then((ok) => {
+        if (!ok) setPendingReview(null);
+      });
+  };
 
   return (
     <article className={styles.file}>
@@ -232,19 +259,14 @@ export function FileView({
         <label className={styles.reviewed}>
           <input
             type="checkbox"
-            checked={file.reviewed}
-            onChange={(event) =>
-              void request('files.setReviewed', {
-                sessionId: workspace.sessionId,
-                root: workspace.root,
-                path: file.path,
-                reviewed: event.target.checked,
-              })
-            }
+            checked={reviewed}
+            disabled={review.busy}
+            onChange={(event) => setReviewed(event.target.checked)}
           />
           Reviewed
         </label>
       </div>
+      <ErrorText error={review.error} />
       {diff?.binary ? (
         <p className={styles.muted}>A binary file changed.</p>
       ) : (

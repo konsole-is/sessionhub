@@ -1,7 +1,9 @@
 import type { Activity, Phase, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useOverview } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { StateDot, stateLabel } from '../../components/StateDot.tsx';
 import { ago, clock } from '../../components/format.ts';
 import { Artifacts } from './Artifacts.tsx';
@@ -22,21 +24,25 @@ const phaseLabel: Record<Phase['state'], string> = {
 };
 
 function Attention({ session }: { session: Session }) {
+  const action = useAction();
   if (session.state !== 'needs_you' || !session.attention) return null;
   const isPermission = /^Wants to /.test(session.attention);
   const answer = (allow: boolean) =>
-    void request('sessions.answer', { sessionId: session.id, allow });
+    void action.run(() => request('sessions.answer', { sessionId: session.id, allow }));
   return (
     <section className={styles.attention} aria-label="Needs you">
       <p>{session.attention}</p>
       {isPermission && !session.outside && (
         <div className={styles.actions}>
-          <Button variant="primary" onClick={() => answer(true)}>
+          <Button variant="primary" disabled={action.busy} onClick={() => answer(true)}>
             Allow once
           </Button>
-          <Button onClick={() => answer(false)}>Deny</Button>
+          <Button disabled={action.busy} onClick={() => answer(false)}>
+            Deny
+          </Button>
         </div>
       )}
+      <ErrorText error={action.error} />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@sessionhub/protocol';
@@ -29,7 +29,7 @@ describe('MessageList', () => {
   });
 
   it('offers to post only the messages of the session that are not on GitHub yet', async () => {
-    const onPost = vi.fn();
+    const onPost = vi.fn(async () => {});
     const messages = [
       message(1, 'github'),
       message(2, 'agent'),
@@ -45,5 +45,32 @@ describe('MessageList', () => {
   it('offers no posting outside a GitHub thread', () => {
     render(<MessageList messages={[message(1, 'agent')]} />);
     expect(screen.queryByRole('button', { name: 'Post to GitHub' })).not.toBeInTheDocument();
+  });
+
+  it('posts a message once, also on a second click before the first post settles', async () => {
+    let settle = () => {};
+    const onPost = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
+    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    const user = userEvent.setup();
+    const button = screen.getByRole('button', { name: 'Post to GitHub' });
+    await user.click(button);
+    await user.click(button);
+    expect(onPost).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    await act(async () => settle());
+    // The message stays posted until the data update hides the button.
+    expect(button).toBeDisabled();
+    expect(onPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows why a post failed and lets the owner try again', async () => {
+    const onPost = vi.fn(async () => {
+      throw new Error('GitHub refused the reply');
+    });
+    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Post to GitHub' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitHub refused the reply');
+    expect(screen.getByRole('button', { name: 'Post to GitHub' })).toBeEnabled();
   });
 });
