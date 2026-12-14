@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,8 +23,11 @@ function isolatedEnv(): Record<string, string> {
   return { PATH: process.env.PATH ?? '', HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') };
 }
 
-/** A socket server at the daemon's socket that answers each request with `null`, or never. */
-async function fakeDaemon(env: Record<string, string>, answer: boolean): Promise<Server> {
+/** A socket server at the daemon's socket that answers each request with `null`, an error, or never. */
+async function fakeDaemon(
+  env: Record<string, string>,
+  answer: 'result' | 'never' | { error: string },
+): Promise<Server> {
   const socket = resolvePaths(env).socket;
   mkdirSync(join(socket, '..'), { recursive: true });
   const server = createServer((connection) => {
@@ -29,7 +39,11 @@ async function fakeDaemon(env: Record<string, string>, answer: boolean): Promise
       while ((newline = pending.indexOf('\n')) !== -1) {
         const { id } = JSON.parse(pending.slice(0, newline)) as { id: number };
         pending = pending.slice(newline + 1);
-        if (answer) connection.write(JSON.stringify({ id, result: null }) + '\n');
+        const reply =
+          typeof answer === 'object'
+            ? { error: { message: 'failed', code: answer.error } }
+            : { result: null };
+        if (answer !== 'never') connection.write(JSON.stringify({ id, ...reply }) + '\n');
       }
     });
   });
@@ -50,7 +64,7 @@ function runHook(env: Record<string, string>, input: string) {
 describe('sessionhub hook', () => {
   it('ends soon after the daemon answers', async () => {
     const env = isolatedEnv();
-    const server = await fakeDaemon(env, true);
+    const server = await fakeDaemon(env, 'result');
     try {
       // Wake up the CLI's module cache, so that the time below is the hook's own.
       await runHook(env, '{}');
@@ -63,9 +77,9 @@ describe('sessionhub hook', () => {
     expect(existsSync(resolvePaths(env).spool)).toBe(false);
   });
 
-  it('ends within a few seconds and spools nothing when the daemon accepts but never answers', async () => {
+  it('ends within a few seconds and spools the event when the daemon accepts but never answers', async () => {
     const env = isolatedEnv();
-    const server = await fakeDaemon(env, false);
+    const server = await fakeDaemon(env, 'never');
     try {
       const { status, ms } = await runHook(env, '{}');
       expect(status).toBe(0);
@@ -73,7 +87,24 @@ describe('sessionhub hook', () => {
     } finally {
       server.close();
     }
-    expect(existsSync(resolvePaths(env).spool)).toBe(false);
+    expect(readFileSync(resolvePaths(env).spool, 'utf8')).toContain('"event":"Stop"');
+  });
+
+  it('spools nothing when the daemon refuses the event, and spools an internal error', async () => {
+    for (const [code, spooled] of [
+      ['invalid', false],
+      ['unknown_method', false],
+      ['internal', true],
+    ] as const) {
+      const env = isolatedEnv();
+      const server = await fakeDaemon(env, { error: code });
+      try {
+        expect((await runHook(env, '{}')).status).toBe(0);
+      } finally {
+        server.close();
+      }
+      expect(existsSync(resolvePaths(env).spool), code).toBe(spooled);
+    }
   });
 
   it('ends in time and spools the event when the daemon accepts but never reads it', async () => {
@@ -225,6 +256,35 @@ describe('sessionhub daemon', () => {
     }
   });
 
+  it('spawns one daemon when several starters race, and ignores a lock of a dead process', async () => {
+    const env = isolatedEnv();
+    const starts = join(env.HOME!, 'starts.log');
+    const script = join(env.HOME!, 'sessionhub');
+    writeFileSync(
+      script,
+      `#!/bin/sh\necho start >> "${starts}"\nexec "${process.execPath}" "${bin}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const cliEnv = { ...env, SESSIONHUB_CLI: script };
+    const lock = join(resolvePaths(cliEnv).log, '..', 'daemon-start.lock');
+    mkdirSync(join(lock, '..'), { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+      encoding: 'utf8',
+    }).stdout;
+    writeFileSync(lock, dead);
+    const start = () =>
+      new Promise<number | null>((resolve) =>
+        spawn(process.execPath, [bin, 'daemon', 'start'], { env: cliEnv }).on('exit', resolve),
+      );
+    try {
+      expect(await Promise.all([start(), start(), start(), start()])).toEqual([0, 0, 0, 0]);
+      expect(readFileSync(starts, 'utf8')).toBe('start\n');
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      spawnSync(process.execPath, [bin, 'daemon', 'stop'], { env: cliEnv, timeout: 20_000 });
+    }
+  }, 30_000);
+
   it('keeps the CLI command variables out of the terminals of the daemon', async () => {
     const env = isolatedEnv();
     const dump = join(env.HOME!, 'env.txt');
@@ -270,6 +330,106 @@ describe('sessionhub daemon', () => {
     } finally {
       cli('daemon', 'stop');
     }
+  });
+});
+
+describe('sessionhub uninstall', () => {
+  it('removes the hooks and the skill from a relative --config-dir, without a daemon', () => {
+    const env = isolatedEnv();
+    const dir = join(env.HOME!, 'claude-config');
+    mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
+    writeFileSync(join(dir, 'skills', 'sessionhub', 'SKILL.md'), 'skill');
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sessionhub hook claude Stop' }] }] },
+      }),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [bin, 'uninstall', '--config-dir', 'claude-config'],
+      {
+        env,
+        cwd: env.HOME,
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    );
+    // The CLI resolves the folder from its working folder, which is a real path on macOS.
+    const real = join(realpathSync(env.HOME!), 'claude-config');
+    expect(result).toMatchObject({
+      status: 0,
+      stdout: `Removed from ${real}: the hooks, the skill.\n`,
+    });
+    expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
+    expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
+    expect(existsSync(resolvePaths(env).socket)).toBe(false);
+  });
+});
+
+describe('sessionhub uninstall, with nothing or with no claude', () => {
+  it('says so when there is nothing to remove, or the folder does not exist', () => {
+    const env = isolatedEnv();
+    const dir = join(env.HOME!, 'empty-config');
+    mkdirSync(dir);
+    const run = (folder: string) =>
+      spawnSync(process.execPath, [bin, 'uninstall', '--config-dir', folder], {
+        env,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+    expect(run(dir)).toMatchObject({ status: 0, stdout: `Nothing to remove in ${dir}.\n` });
+    expect(run(join(dir, 'gone'))).toMatchObject({
+      status: 1,
+      stderr: `sessionhub: ${join(dir, 'gone')} does not exist. Nothing to remove.\n`,
+    });
+  });
+
+  it('exits 0 and prints the command that removes the MCP server when claude is not found', () => {
+    const env: Record<string, string> = { ...isolatedEnv(), PATH: '/nonexistent' };
+    const dir = join(env.HOME!, 'claude-config');
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    const result = spawnSync(process.execPath, [bin, 'uninstall', '--config-dir', dir], {
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`Nothing else to remove in ${dir}.\n`);
+    expect(result.stderr).toBe(
+      `sessionhub: claude was not found, so the MCP server is still registered in ${join(dir, '.claude.json')}. To remove it, run:\n  CLAUDE_CONFIG_DIR=${dir} claude mcp remove --scope user sessionhub\n`,
+    );
+  });
+});
+
+describe('sessionhub uninstall, when claude mcp remove fails', () => {
+  it('prints what it removed, then the error, and exits 1', () => {
+    const env = isolatedEnv();
+    const fakeBin = join(env.HOME!, 'bin');
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\necho refused >&2\nexit 1\n', {
+      mode: 0o755,
+    });
+    env.PATH = `${fakeBin}:${env.PATH}`;
+    const dir = join(env.HOME!, 'claude-config');
+    mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'sessionhub', args: ['mcp'] } } }),
+    );
+    const result = spawnSync(process.execPath, [bin, 'uninstall', '--config-dir', dir], {
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe(`Removed from ${dir}: the skill.\n`);
+    expect(result.stderr).toContain('sessionhub: claude mcp remove failed:');
+    expect(result.stderr).toContain(`still registered in ${join(dir, '.claude.json')}`);
   });
 });
 

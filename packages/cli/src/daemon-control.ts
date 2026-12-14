@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequestOptions, RpcClient } from '@sessionhub/protocol';
 import {
@@ -62,8 +62,144 @@ export async function ensureDaemon(
   try {
     return await connectToDaemon(paths.socket, 1000, options);
   } catch {
-    return waitForDaemon(paths, timeoutMs, spawnDaemon(paths), options);
+    return startDaemon(paths, timeoutMs, options);
   }
+}
+
+/**
+ * Starts the daemon and connects to it. A lock file lets only one starter spawn a daemon
+ * at a time; another starter waits for that daemon, and spawns one itself only when the
+ * lock is released and no daemon answers.
+ */
+export async function startDaemon(
+  paths: Paths = resolvePaths(),
+  timeoutMs = 10_000,
+  options: RequestOptions = {},
+): Promise<RpcClient> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const lock = takeStartLock(paths);
+    if (lock) {
+      try {
+        // A daemon that the previous holder of the lock started.
+        return await connectToDaemon(paths.socket, 500, options);
+      } catch {
+        const left = Math.max(deadline - Date.now(), 1000);
+        return await waitForDaemon(paths, left, spawnDaemon(paths), options);
+      } finally {
+        releaseStartLock(lock);
+      }
+    }
+    try {
+      return await connectToDaemon(paths.socket, 500, options);
+    } catch {
+      if (Date.now() >= deadline) throw new Error(`the daemon did not start; see ${paths.log}`);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  }
+}
+
+/** A lock older than this is stale, even when its process id belongs to a live process. */
+const STALE_LOCK_MS = 30_000;
+
+/** A breaker file older than this belongs to a starter that died while it broke a lock. */
+const STALE_BREAKER_MS = 5_000;
+
+/**
+ * Creates the start lock and returns its path, or null when another starter holds it.
+ *
+ * A lock whose process is gone, or that is older than STALE_LOCK_MS, is stale. Only the
+ * starter that holds the breaker file removes a stale lock, and only when the file is
+ * still the one that it judged stale: the same inode, and still stale. When the lock is
+ * gone, the starter tries to create it instead. A starter that stalls for longer than
+ * STALE_BREAKER_MS while it holds the breaker can lose it to another starter, and then
+ * two starters can hold the lock and start two daemons.
+ */
+export function takeStartLock(paths: Paths): string | null {
+  const file = join(dirname(paths.log), 'daemon-start.lock');
+  mkdirSync(dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (createExclusive(file)) return file;
+    const stale = staleInode(file, STALE_LOCK_MS, true);
+    if (stale === 'gone') continue;
+    if (stale === null) return null;
+    const breaker = `${file}.break`;
+    if (!createExclusive(breaker)) {
+      const staleBreaker = staleInode(breaker, STALE_BREAKER_MS, false);
+      if (typeof staleBreaker === 'number') removeIfInode(breaker, staleBreaker);
+      return null;
+    }
+    const ours = inodeOf(breaker);
+    try {
+      if (staleInode(file, STALE_LOCK_MS, true) === stale) removeIfInode(file, stale);
+    } finally {
+      if (ours !== null) removeIfInode(breaker, ours);
+    }
+  }
+  return null;
+}
+
+/** Removes the start lock, if it still holds this process id. */
+export function releaseStartLock(file: string): void {
+  try {
+    if (readFileSync(file, 'utf8') === String(process.pid)) rmSync(file, { force: true });
+  } catch {
+    // Gone already.
+  }
+}
+
+/** Creates `file` with this process id in it. False when the file exists. */
+function createExclusive(file: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(file, 'wx');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    writeSync(fd, String(process.pid));
+  } finally {
+    closeSync(fd);
+  }
+  return true;
+}
+
+/**
+ * The inode of `file` when it is older than `maxAgeMs`, or, with `checkPid`, names a
+ * process that is gone. Null when it is not stale, and 'gone' when it does not exist.
+ */
+function staleInode(file: string, maxAgeMs: number, checkPid: boolean): number | null | 'gone' {
+  let stats;
+  try {
+    stats = statSync(file);
+  } catch {
+    return 'gone';
+  }
+  if (Date.now() - stats.mtimeMs > maxAgeMs) return stats.ino;
+  if (!checkPid) return null;
+  try {
+    process.kill(Number(readFileSync(file, 'utf8')), 0);
+    return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // EPERM: the process lives, under another user. ENOENT: the file went away.
+    if (code === 'EPERM') return null;
+    return code === 'ENOENT' ? 'gone' : stats.ino;
+  }
+}
+
+function inodeOf(file: string): number | null {
+  try {
+    return statSync(file).ino;
+  } catch {
+    return null;
+  }
+}
+
+/** Removes `file` if it is still the file with inode `ino`. */
+function removeIfInode(file: string, ino: number): void {
+  if (inodeOf(file) === ino) rmSync(file, { force: true });
 }
 
 /**

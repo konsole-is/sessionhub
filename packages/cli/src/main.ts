@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
-import { cliCommand, ensureDaemon, spawnDaemon, waitForDaemon } from './daemon-control.ts';
+import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
 // every event, and it must not wait for the MCP SDK to load.
@@ -13,10 +13,19 @@ Usage:
   sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
   sessionhub status
   sessionhub install [--config-dir <folder>]
+  sessionhub uninstall [--config-dir <folder>]
   sessionhub daemon start|stop|status|run
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
 `;
+
+/** The --config-dir of `args`, or $CLAUDE_CONFIG_DIR, or ~/.claude. */
+function configDirArg(args: string[]): string {
+  const { values } = parseArgs({ args, options: { 'config-dir': { type: 'string' } } });
+  // The daemon runs in another folder, so a relative path is resolved here.
+  const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
+  return given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+}
 
 /** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
 async function withDaemon<T>(
@@ -45,7 +54,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
         process.stdout.write('The daemon already runs.\n');
         return 0;
       } catch {
-        (await waitForDaemon(paths, undefined, spawnDaemon(paths))).close();
+        (await startDaemon(paths)).close();
         process.stdout.write('Started the daemon.\n');
         return 0;
       }
@@ -159,10 +168,7 @@ async function run(argv: string[]): Promise<number> {
       return 0;
     }
     case 'install': {
-      const { values } = parseArgs({ args: rest, options: { 'config-dir': { type: 'string' } } });
-      // The daemon runs in another folder, so a relative path is resolved here.
-      const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
-      const configDir = given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+      const configDir = configDirArg(rest);
       // The install runs up to three `claude mcp` commands, each with a 30 s limit.
       const status = await withDaemon(
         (client) => client.request('install.run', { configDir }),
@@ -172,6 +178,33 @@ async function run(argv: string[]): Promise<number> {
         `Installed into ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}.\n`,
       );
       return status.hooks && status.mcp ? 0 : 1;
+    }
+    case 'uninstall': {
+      const configDir = configDirArg(rest);
+      const { uninstall, mcpRemoveCommand } = await import('@sessionhub/daemon/install');
+      const result = await uninstall(configDir);
+      if (!result.found) {
+        process.stderr.write(
+          `sessionhub: ${result.configDir} does not exist. Nothing to remove.\n`,
+        );
+        return 1;
+      }
+      const removed = [
+        result.hooks && 'the hooks',
+        result.skill && 'the skill',
+        result.mcp && 'the MCP server',
+      ].filter(Boolean);
+      process.stdout.write(
+        removed.length > 0
+          ? `Removed from ${result.configDir}: ${removed.join(', ')}.\n`
+          : `Nothing ${result.mcpLeftIn ? 'else ' : ''}to remove in ${result.configDir}.\n`,
+      );
+      if (!result.mcpLeftIn) return 0;
+      const reason = result.mcpError ?? 'claude was not found';
+      process.stderr.write(
+        `sessionhub: ${reason}, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
+      );
+      return result.mcpError ? 1 : 0;
     }
     case undefined:
     case 'help':

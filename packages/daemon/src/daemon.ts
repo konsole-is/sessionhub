@@ -1,4 +1,5 @@
-import { unwatchFile, watchFile } from 'node:fs';
+import { existsSync, unwatchFile, watchFile } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import type { Config, Overview } from '@sessionhub/protocol';
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -250,7 +251,6 @@ export class Daemon {
         return dirs.map((dir) => installStatus(dir, this.cliCommand));
       },
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
-      'github.refresh': async ({ sessionId }) => (await this.github.poll(true, sessionId), null),
       'hooks.event': (event) => this.handleHook(event),
       'mcp.call': async ({ caller, tool, args }) => ({
         text: await this.mcp.call(caller, tool, args),
@@ -262,11 +262,20 @@ export class Daemon {
     };
   }
 
-  /** Configuration folders from the settings and from sessions that reported one. */
+  /**
+   * Configuration folders from the settings, and folders that sessions reported. A
+   * reported folder counts only when it is absolute and holds a Claude configuration,
+   * since any hook caller can report one.
+   */
   private knownConfigDirs(): string[] {
     const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir)));
-    for (const session of this.store.listSessions())
-      if (session.configDir) dirs.add(session.configDir);
+    for (const { configDir } of this.store.listSessions())
+      if (configDir && isAbsolute(configDir) && holdsClaudeConfig(configDir)) dirs.add(configDir);
     return [...dirs];
   }
+}
+
+/** Whether `dir` holds a Claude settings file or Claude state file. */
+function holdsClaudeConfig(dir: string): boolean {
+  return existsSync(join(dir, 'settings.json')) || existsSync(join(dir, '.claude.json'));
 }

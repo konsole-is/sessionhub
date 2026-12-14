@@ -8,7 +8,6 @@ import {
   shell,
   type IpcMainInvokeEvent,
 } from 'electron';
-import type { MethodName } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
@@ -17,6 +16,7 @@ import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openTarget } from './open-path.ts';
+import { checkRendererMethod } from './renderer-methods.ts';
 import { readX11Setting } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 
@@ -72,8 +72,9 @@ function handle<A extends unknown[]>(
 }
 
 function registerIpc(connection: DaemonConnection): void {
-  handle(channels.request, async (event, method: MethodName, params: unknown) => {
+  handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
+      checkRendererMethod(method);
       const result = await connection.request(method, params as never, event.sender.id);
       return { ok: true, result };
     } catch (error) {

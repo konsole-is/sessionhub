@@ -7,6 +7,7 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { statusText } from '../../components/sessionState.ts';
 import { basename } from '../../components/format.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
+import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
 import { shortcutLabels } from '../../platform.ts';
 import styles from './Sidebar.module.css';
@@ -85,6 +86,7 @@ export function Sidebar({
         <span className={styles.shortcut}>{shortcutLabels().launcher}</span>
       </button>
       <InstallNotice />
+      <VersionNotice />
       <div className={styles.list}>
         <div className={styles.section}>Active</div>
         {grouped.active.length === 0 && (

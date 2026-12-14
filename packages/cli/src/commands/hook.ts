@@ -3,7 +3,11 @@ import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { appendToSpool } from '@sessionhub/daemon/spool';
 import { ancestors } from '../process-tree.ts';
 
-/** The most bytes of stdin that a hook reads. A larger payload is dropped. */
+/**
+ * The most bytes of stdin that a hook reads. A larger payload is dropped. The daemon reads
+ * a request line of up to MAX_REQUEST_LENGTH (32 Mi characters), but the spool holds at
+ * most SPOOL_LIMIT_BYTES (4 MiB), so a payload over 4 MiB that misses the daemon is dropped.
+ */
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 /** Stdin as text. Null when it holds more than `MAX_PAYLOAD_BYTES`. */
@@ -37,10 +41,13 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
   }
 }
 
+/** Errors of an event that the daemon refused. It would refuse a spooled copy again. */
+const NOT_SPOOLED = new Set(['invalid', 'unknown_method']);
+
 /**
  * Forwards one agent hook event to the daemon. A hook must never block or fail the
- * agent, so this prints nothing and always exits 0. When the daemon cannot be reached,
- * the event goes to the spool.
+ * agent, so this prints nothing and always exits 0. When the request fails, the event
+ * goes to the spool, unless the daemon refused it.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
@@ -67,10 +74,9 @@ export async function hookCommand(agent: string, event: string): Promise<number>
       client.destroy();
     }
   } catch (error) {
-    // A daemon that is too slow to answer has the whole event in its socket already and
-    // handles it later; a spooled copy would make it handle the event twice. If that
-    // daemon dies before it handles the event, the event is lost.
-    if (error instanceof RpcError && error.code === 'timeout') return 0;
+    // After 'timeout' or 'closed' the daemon can have the event already, so the spooled
+    // copy can repeat it; losing the event would be worse.
+    if (error instanceof RpcError && NOT_SPOOLED.has(error.code)) return 0;
     try {
       appendToSpool(paths.spool, params);
     } catch {
