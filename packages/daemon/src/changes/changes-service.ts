@@ -11,7 +11,7 @@ import type {
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
-import { classifyFile, fileMoves } from '../git/classify.ts';
+import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeGithubCopies } from './thread-copies.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
@@ -20,8 +20,8 @@ import {
   filesOnRef,
   generatedByAttributes,
   githubSlug,
+  filesAt,
   remoteUrl,
-  repoFiles,
   repoRoot,
   resolveBase,
   untrackedFiles,
@@ -281,7 +281,14 @@ export class ChangesService {
     const testPaths = new Set(links.map((link) => link.testPath));
     const linksByCode = Map.groupBy(links, (link) => link.codePath);
     const byPath = new Map(files.map((file) => [file.path, file]));
-    const moves = fileMoves(files, await repoFiles(ref.root));
+    const wanted = files.flatMap((file) => importCandidates(file) ?? []);
+    const before = [...new Set(wanted.flatMap((paths) => paths.before))];
+    const after = [...new Set(wanted.flatMap((paths) => paths.after))];
+    const moves = fileMoves(
+      files,
+      before.length > 0 ? await filesAt(ref.root, base.commit!, before) : new Set(),
+      new Set(after.filter((path) => isFile(join(ref.root, path)))),
+    );
 
     const describe = (
       file: DiffFile,
@@ -389,6 +396,14 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
 /** True when `path` is below the folder `root`. */
 function isInside(root: string, path: string): boolean {
   return path.startsWith(root.endsWith('/') ? root : root + '/');
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** True when the path names a file, a folder or a symlink, also a symlink to nothing. */

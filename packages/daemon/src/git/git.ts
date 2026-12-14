@@ -247,6 +247,26 @@ export async function untrackedFiles(root: string): Promise<string[]> {
   return (await gitEntries(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? [];
 }
 
+/** Which of `paths` are files (or symlinks) in the tree of `ref`. Empty when git fails. */
+export async function filesAt(root: string, ref: string, paths: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let start = 0; start < paths.length; start += 500) {
+    const entries = await gitEntries(root, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-z',
+      ref,
+      '--',
+      ...paths.slice(start, start + 500),
+    ]);
+    for (const entry of entries ?? []) {
+      const tab = entry.indexOf('\t');
+      if (entry.split(' ')[1] === 'blob') found.add(entry.slice(tab + 1));
+    }
+  }
+  return found;
+}
+
 /** Every file that git tracks or would add, relative to the root. */
 export async function repoFiles(root: string): Promise<string[]> {
   return (

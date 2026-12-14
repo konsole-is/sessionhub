@@ -26,8 +26,8 @@ export interface Classification {
 }
 
 /**
- * The renames that git found in one diff (old path to new path), and the files of the
- * repository before and after the diff.
+ * The renames that git found in one diff (old path to new path), and which of the paths
+ * that `importCandidates` asks for exist before and after the diff.
  */
 export interface FileMoves {
   renamed: Map<string, string>;
@@ -35,23 +35,10 @@ export interface FileMoves {
   after: Set<string>;
 }
 
-/** `repoFiles` lists the files of the working tree, as `git ls-files` does. */
-export function fileMoves(files: DiffFile[], repoFiles: string[]): FileMoves {
+export function fileMoves(files: DiffFile[], before: Set<string>, after: Set<string>): FileMoves {
   const renamed = new Map<string, string>();
-  const after = new Set(repoFiles);
   for (const file of files) {
-    if (file.status === 'deleted') after.delete(file.path);
-    else after.add(file.path);
-    if (file.status === 'renamed' && file.oldPath) {
-      renamed.set(file.oldPath, file.path);
-      after.delete(file.oldPath);
-    }
-  }
-  const before = new Set(after);
-  for (const file of files) {
-    if (file.status === 'added' || file.status === 'renamed') before.delete(file.path);
-    if (file.status === 'deleted') before.add(file.path);
-    if (file.status === 'renamed' && file.oldPath) before.add(file.oldPath);
+    if (file.status === 'renamed' && file.oldPath) renamed.set(file.oldPath, file.path);
   }
   return { renamed, before, after };
 }
@@ -91,10 +78,7 @@ export function classifyFile(
       reason: 'Folded because git reports a rename with no other change.',
     };
   }
-  if (
-    (file.status === 'renamed' || file.status === 'modified') &&
-    isImportRenameOnly(file, moves)
-  ) {
+  if (isImportRenameOnly(file, moves)) {
     return {
       role: 'mechanical',
       reason:
@@ -205,37 +189,66 @@ function moduleFiles(language: Language, importer: string, module: string): stri
   ];
 }
 
+interface ImportLine {
+  found: Import;
+  /** The paths that the import can name, in the order that it resolves them. */
+  files: string[];
+}
+
+/** The relative imports that a file removes and adds, or null when it changes other lines too. */
+function importChange(file: DiffFile): { removed: ImportLine[]; added: ImportLine[] } | null {
+  const language = languages[extname(file.path).toLowerCase()];
+  if (!language || (file.status !== 'renamed' && file.status !== 'modified')) return null;
+  const removed: ImportLine[] = [];
+  const added: ImportLine[] = [];
+  for (const line of file.hunks.flatMap((hunk) => hunk.lines)) {
+    if (line.kind === 'ctx') continue;
+    const found = parseImport(language, line.text);
+    if (!found?.relativeModule) return null;
+    const importer = line.kind === 'add' ? file.path : (file.oldPath ?? file.path);
+    const files = moduleFiles(language, importer, found.relativeModule);
+    if (files.length === 0) return null;
+    (line.kind === 'add' ? added : removed).push({ found, files });
+  }
+  if (removed.length === 0 || removed.length !== added.length) return null;
+  return { removed, added };
+}
+
+/**
+ * The paths whose existence before and after the diff decides whether `file` folds as an
+ * import move. Null when it cannot fold as one, so no path needs a look.
+ */
+export function importCandidates(file: DiffFile): { before: string[]; after: string[] } | null {
+  const change = importChange(file);
+  if (!change) return null;
+  return {
+    before: change.removed.flatMap((line) => line.files),
+    after: change.added.flatMap((line) => line.files),
+  };
+}
+
 /**
  * True when the file changes only import lines, and each removed import pairs with one
  * added import of the same kind and bound names that names the same file: where it was,
  * or where a rename that git found in this diff moved it.
  */
 function isImportRenameOnly(file: DiffFile, moves: FileMoves): boolean {
-  const language = languages[extname(file.path).toLowerCase()];
-  if (!language) return false;
-  const removed: Array<{ found: Import; target: string }> = [];
-  const added: Array<{ found: Import; target: string }> = [];
-  for (const line of file.hunks.flatMap((hunk) => hunk.lines)) {
-    if (line.kind === 'ctx') continue;
-    const found = parseImport(language, line.text);
-    if (!found?.relativeModule) return false;
-    const importer = line.kind === 'add' ? file.path : (file.oldPath ?? file.path);
-    const existing = line.kind === 'add' ? moves.after : moves.before;
-    const target = moduleFiles(language, importer, found.relativeModule).find((path) =>
-      existing.has(path),
-    );
+  const change = importChange(file);
+  if (!change) return false;
+  const resolve = (line: ImportLine, existing: Set<string>) => ({
+    found: line.found,
+    target: line.files.find((path) => existing.has(path)),
+  });
+  const removed = change.removed.map((line) => resolve(line, moves.before));
+  const free = change.added.map((line) => resolve(line, moves.after));
+  return removed.every(({ found, target }) => {
     if (target === undefined) return false;
-    (line.kind === 'add' ? added : removed).push({ found, target });
-  }
-  if (removed.length === 0 || removed.length !== added.length) return false;
-  const free = [...added];
-  return removed.every((wanted) => {
     const index = free.findIndex(
       (candidate) =>
-        candidate.found.kind === wanted.found.kind &&
-        candidate.found.names === wanted.found.names &&
-        (candidate.target === wanted.target ||
-          candidate.target === moves.renamed.get(wanted.target)),
+        candidate.target !== undefined &&
+        candidate.found.kind === found.kind &&
+        candidate.found.names === found.names &&
+        (candidate.target === target || candidate.target === moves.renamed.get(target)),
     );
     if (index === -1) return false;
     free.splice(index, 1);

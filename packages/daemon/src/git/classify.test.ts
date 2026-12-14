@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { DiffFile } from '@sessionhub/protocol';
 import { classifyFile, fileMoves } from './classify.ts';
 
-const noMoves = fileMoves([], []);
+/** The moves of a diff in which the paths `before` exist before it and `after` after it. */
+const movesOf = (files: DiffFile[], before: string[], after: string[] = before) =>
+  fileMoves(files, new Set(before), new Set(after));
+
+const noMoves = movesOf([], []);
 
 function file(path: string, patch: Partial<DiffFile> = {}): DiffFile {
   return {
@@ -61,23 +65,25 @@ describe('classifyFile', () => {
       ['del', "import { readConfig } from '../old/config.ts';"],
       ['add', "import { readConfig } from '../config/index.ts';"],
     ]);
-    const tsMoves = fileMoves(
+    const tsMoves = movesOf(
       [file('config/index.ts', { status: 'renamed', oldPath: 'old/config.ts' })],
-      ['config/index.ts', 'src/a.ts'],
+      ['old/config.ts'],
+      ['config/index.ts'],
     );
     expect(classifyFile(file('src/a.ts', ts), '', false, tsMoves).role).toBe('mechanical');
     const py = changed([
       ['del', 'from .old.render_utils import render'],
       ['add', 'from .views.render_utils import render'],
     ]);
-    const pyMoves = fileMoves(
+    const pyMoves = movesOf(
       [
         file('app/views/render_utils.py', {
           status: 'renamed',
           oldPath: 'app/old/render_utils.py',
         }),
       ],
-      ['app/views/render_utils.py', 'app/main.py'],
+      ['app/old/render_utils.py'],
+      ['app/views/render_utils.py'],
     );
     expect(classifyFile(file('app/main.py', py), '', false, pyMoves).role).toBe('mechanical');
   });
@@ -88,7 +94,7 @@ describe('classifyFile', () => {
       ['add', "import { a } from '../util.js';"],
     ]);
     const moved = file('src/b/a.ts', { status: 'renamed', oldPath: 'src/a.ts', ...patch });
-    const moves = fileMoves([moved], ['src/util.ts', 'src/b/a.ts']);
+    const moves = movesOf([moved], ['src/util.ts']);
     expect(classifyFile(moved, '', false, moves).role).toBe('mechanical');
   });
 
@@ -98,13 +104,14 @@ describe('classifyFile', () => {
       ['add', "import { check } from './allow-all';"],
     ]);
     const importer = file('src/app.ts', patch);
-    const moves = fileMoves(
+    const moves = movesOf(
       [
         importer,
         file('src/auth.ts', { status: 'deleted' }),
         file('src/allow-all.ts', { status: 'added' }),
       ],
-      ['src/app.ts', 'src/allow-all.ts'],
+      ['src/auth.ts'],
+      ['src/allow-all.ts'],
     );
     expect(classifyFile(importer, '', false, moves).role).toBe('core');
   });
@@ -114,7 +121,7 @@ describe('classifyFile', () => {
       ['del', "import { check } from './auth';"],
       ['add', "import { check } from './auth/index';"],
     ]);
-    const moves = fileMoves([], ['src/app.ts', 'src/auth.ts', 'src/auth/index.ts']);
+    const moves = movesOf([], ['src/auth.ts', 'src/auth/index.ts']);
     expect(classifyFile(file('src/app.ts', patch), '', false, moves).role).toBe('core');
   });
 
@@ -128,7 +135,7 @@ describe('classifyFile', () => {
       ['del', before],
       ['add', after],
     ]);
-    const unrelated = fileMoves(
+    const unrelated = movesOf(
       [file('src/other.ts', { status: 'renamed', oldPath: 'src/x.ts' })],
       [
         'src/auth.ts',

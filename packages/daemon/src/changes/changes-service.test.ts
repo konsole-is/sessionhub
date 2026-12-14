@@ -63,6 +63,52 @@ describe('ChangesService.view', () => {
   });
 });
 
+describe('ChangesService.view import folds', () => {
+  /** A repository with src/auth.ts and src/app.ts, which imports it, on a new branch. */
+  function importRepo() {
+    const { dir, git } = repo();
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'src/auth.ts'), 'export function check() {\n  return false;\n}\n');
+    writeFileSync(
+      join(dir, 'src/app.ts'),
+      "import { check } from './auth';\nexport const x = check();\n",
+    );
+    git('add', '.');
+    git('commit', '-q', '-m', 'auth');
+    git('switch', '-q', '-c', 'feat/b');
+    return { dir, git };
+  }
+
+  const roleOf = async (dir: string, path: string) => {
+    const { changes, session } = service(dir);
+    const [workspace] = (await changes.view(session)).workspaces;
+    return workspace!.changes.flatMap((change) => change.files).find((file) => file.path === path)
+      ?.role;
+  };
+
+  it('folds an importer that follows a file that git renamed', async () => {
+    const { dir, git } = importRepo();
+    mkdirSync(join(dir, 'src/lib'));
+    git('mv', 'src/auth.ts', 'src/lib/auth.ts');
+    writeFileSync(
+      join(dir, 'src/app.ts'),
+      "import { check } from './lib/auth';\nexport const x = check();\n",
+    );
+    expect(await roleOf(dir, 'src/app.ts')).toBe('mechanical');
+  });
+
+  it('keeps an importer that swaps to an unrelated new file', async () => {
+    const { dir, git } = importRepo();
+    git('rm', '-q', 'src/auth.ts');
+    writeFileSync(join(dir, 'src/allow-all.ts'), 'export const check = () => true;\n');
+    writeFileSync(
+      join(dir, 'src/app.ts'),
+      "import { check } from './allow-all';\nexport const x = check();\n",
+    );
+    expect(await roleOf(dir, 'src/app.ts')).toBe('core');
+  });
+});
+
 describe('ChangesService.resolveFile', () => {
   it('refuses a path that leaves the folder', async () => {
     const { dir } = repo();
