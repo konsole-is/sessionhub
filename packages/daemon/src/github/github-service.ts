@@ -196,9 +196,15 @@ export class GithubService {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
       if (event.attention) {
         const session = this.store.getSession(tracked.sessionId);
-        if (session && (session.state === 'idle' || session.state === 'ended')) {
-          this.store.updateSession(session.id, { state: 'needs_you', attention: event.text });
-        }
+        const look = { attention: event.text, attentionKind: 'review' as const };
+        if (session?.state === 'idle' && !session.needsReopen)
+          this.store.updateSession(session.id, { state: 'needs_you', ...look });
+        else if (
+          session &&
+          session.state !== 'archived' &&
+          (session.state === 'ended' || session.needsReopen)
+        )
+          this.store.updateSession(session.id, look);
       }
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);

@@ -464,6 +464,30 @@ describe('GithubService.poll', () => {
     expect(fetchedBefore.at(-1)).toBe(1);
   });
 
+  it('asks for a look at a review without changing the state of an ended or stopped session', async () => {
+    let decision: string | null = null;
+    const { dir, store, github } = setup(() => ({
+      pr0: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+      pr1: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+      pr2: { pullRequest: { ...pullRequest(), reviewDecision: decision } },
+    }));
+    store.insertSession(sessionRecord({ id: 'e', cwd: dir, state: 'ended' }));
+    store.insertSession(sessionRecord({ id: 'r', cwd: dir, state: 'idle', needsReopen: true }));
+    const urls = { s: PR_URL, e: `${PR_URL.slice(0, -1)}3`, r: `${PR_URL.slice(0, -1)}4` };
+    for (const [id, url] of Object.entries(urls))
+      store.addArtifact(id, { kind: 'pr', title: 'B', url });
+    await github.poll(true);
+    decision = 'CHANGES_REQUESTED';
+    await github.poll(true);
+    const look = (id: string) => {
+      const { state, attention, attentionKind } = store.getSession(id)!;
+      return { state, attention: attention !== null, attentionKind };
+    };
+    expect(look('s')).toEqual({ state: 'needs_you', attention: true, attentionKind: 'review' });
+    expect(look('e')).toEqual({ state: 'ended', attention: true, attentionKind: 'review' });
+    expect(look('r')).toEqual({ state: 'idle', attention: true, attentionKind: 'review' });
+  });
+
   it('tells the Changes view of new threads after it stores them', async () => {
     const { store, github, notifier } = setup(oneThread);
     store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
