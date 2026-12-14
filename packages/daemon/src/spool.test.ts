@@ -95,4 +95,20 @@ describe('spool', () => {
     }
     expect(existsSync(`${file}.dropped`)).toBe(false);
   });
+
+  it('logs the count that a daemon left behind while it read the counter', () => {
+    const file = spoolFile();
+    appendToSpool(file, event(1));
+    writeFileSync(`${file}.dropped.reading`, '1\n1\n1\n');
+    writeFileSync(`${file}.dropped`, '1\n1\n');
+    const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      drain(file);
+      expect(log).toHaveBeenCalledWith('the full spool dropped 3 hook events\n');
+      expect(log).toHaveBeenCalledWith('the full spool dropped 2 hook events\n');
+    } finally {
+      log.mockRestore();
+    }
+    expect(existsSync(`${file}.dropped.reading`)).toBe(false);
+  });
 });

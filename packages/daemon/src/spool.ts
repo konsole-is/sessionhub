@@ -30,12 +30,14 @@ export function appendToSpool(file: string, event: HookEventParams): void {
  */
 export function drainSpool(file: string, handle: (event: HookEventParams) => void): void {
   const taken = `${file}.reading`;
-  // A drop during the read goes to a new counter file and is not lost.
   const counted = `${file}.dropped.reading`;
-  if (existsSync(`${file}.dropped`)) renameSync(`${file}.dropped`, counted);
-  const dropped = readCount(counted);
-  if (dropped > 0) process.stderr.write(`the full spool dropped ${dropped} hook events\n`);
-  rmSync(counted, { force: true });
+  // A daemon that stopped before it removed the counter left it behind.
+  logDropped(counted);
+  // A drop during the read goes to a new counter file and is not lost.
+  if (existsSync(`${file}.dropped`)) {
+    renameSync(`${file}.dropped`, counted);
+    logDropped(counted);
+  }
   // A daemon that stopped during its drain left this file behind.
   if (existsSync(taken)) {
     appendFileSync(`${file}.bad`, readFileSync(taken), { mode: 0o600 });
@@ -78,6 +80,12 @@ function isHookEvent(value: unknown): value is HookEventParams {
     typeof event.event === 'string' &&
     typeof event.at === 'number'
   );
+}
+
+function logDropped(counter: string): void {
+  const dropped = readCount(counter);
+  if (dropped > 0) process.stderr.write(`the full spool dropped ${dropped} hook events\n`);
+  rmSync(counter, { force: true });
 }
 
 function readCount(file: string): number {
