@@ -17,14 +17,29 @@ const SKIP = new Set([
 ]);
 const CACHE_MS = 60_000;
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
+const SCAN_CONCURRENCY = 16;
 
 /** Finds git repositories below a folder, without entering a repository once found. */
 export async function findRepositories(root: string, depth: number): Promise<string[]> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const limited = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active < SCAN_CONCURRENCY) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      // A waiting call takes over the slot.
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+  const exists = (path: string) =>
+    limited(() => access(path)).then(
+      () => true,
+      () => false,
+    );
   const found: string[] = [];
   const walk = async (dir: string, level: number): Promise<void> => {
     if (await exists(join(dir, '.git'))) {
@@ -34,7 +49,7 @@ export async function findRepositories(root: string, depth: number): Promise<str
     if (level >= depth) return;
     let entries: string[];
     try {
-      entries = await readdir(dir);
+      entries = await limited(() => readdir(dir));
     } catch {
       return;
     }
@@ -44,7 +59,7 @@ export async function findRepositories(root: string, depth: number): Promise<str
         .map(async (entry) => {
           const path = join(dir, entry);
           try {
-            if ((await stat(path)).isDirectory()) await walk(path, level + 1);
+            if ((await limited(() => stat(path))).isDirectory()) await walk(path, level + 1);
           } catch {
             // A broken link or a folder without permission.
           }

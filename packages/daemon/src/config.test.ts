@@ -1,5 +1,9 @@
+import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { expandHome, fillTemplate } from './config.ts';
+import { defaultConfig } from '@sessionhub/protocol';
+import { expandHome, fillTemplate, saveConfig } from './config.ts';
 
 describe('fillTemplate', () => {
   it('fills placeholders and splits the command into words', () => {
@@ -33,5 +37,18 @@ describe('expandHome', () => {
     expect(expandHome('~/a', '/home/me')).toBe('/home/me/a');
     expect(expandHome('~', '/home/me')).toBe('/home/me');
     expect(expandHome('/x/~/a', '/home/me')).toBe('/x/~/a');
+  });
+});
+
+describe('saveConfig', () => {
+  it('writes through a symlinked configuration file and keeps the link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+    const real = join(dir, 'dotfiles-config.json');
+    const link = join(dir, 'config.json');
+    writeFileSync(real, '{}\n');
+    symlinkSync(real, link);
+    saveConfig(link, { ...defaultConfig(), editor: 'zed {file}' });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, 'utf8'))).toMatchObject({ editor: 'zed {file}' });
   });
 });

@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
@@ -23,10 +30,12 @@ export function loadConfig(file: string): Config {
 export function saveConfig(file: string, config: Config): Config {
   const parsed = configSchema.parse(config);
   mkdirSync(dirname(file), { recursive: true });
+  // A rename onto a symlink would replace the link with a plain file.
+  const target = existsSync(file) ? realpathSync(file) : file;
   // The daemon watches the file and reads it on each change, so it must never see half of it.
-  const temporary = `${file}.${process.pid}.tmp`;
+  const temporary = `${target}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify(parsed, null, 2) + '\n');
-  renameSync(temporary, file);
+  renameSync(temporary, target);
   return parsed;
 }
 

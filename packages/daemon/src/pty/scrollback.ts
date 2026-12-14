@@ -21,7 +21,7 @@ export class Scrollback {
     let first = this.chunks[0]!;
     if (this.size > this.limit) first = first.slice(first.length - this.limit);
     // The cut can fall inside an escape sequence, which a client would draw as text.
-    // A line start is a safe place to begin.
+    // Starting after the next line break avoids that when the kept output has one.
     const newline = first.indexOf('\n');
     if (newline !== -1) first = first.slice(newline + 1);
     this.size += first.length - this.chunks[0]!.length;
