@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { basename, isAbsolute, resolve } from 'node:path';
 import type {
   Config,
   CreateSessionParams,
@@ -30,9 +30,9 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Throws when text holds a control character other than a line feed or a tab. */
+/** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
-  if (CONTROL_CHARACTER.test(text))
+  if (CONTROL_CHARACTER.test(text) || /[\n\t]/.test(text))
     throw new RpcError(`the ${what} must not hold control characters`, 'invalid');
 }
 
@@ -53,6 +53,7 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   /** Stops whose terminals have not exited yet, by session id. */
   private readonly stopping = new Map<string, Promise<void>>();
+  private readonly archiving = new Set<string>();
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -82,10 +83,13 @@ export class SessionService {
     // read as an option, such as --settings=<file>, is refused.
     if (params.prompt?.trimStart().startsWith('-'))
       throw new RpcError('the prompt must not start with "-"', 'invalid');
-    const cwd = expandHome(params.cwd);
-    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
-      throw new RpcError(`${cwd} is not a folder`, 'invalid');
-    }
+    // A single word such as "logout" or "update" is a subcommand of the agent.
+    if (params.prompt !== undefined && /^\S+$/.test(params.prompt.trim()))
+      throw new RpcError(
+        'the prompt must be a full sentence: a single word can run a subcommand of the agent',
+        'invalid',
+      );
+    const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
@@ -159,14 +163,24 @@ export class SessionService {
   }
 
   async archive(sessionId: string): Promise<void> {
-    await this.stop(sessionId);
-    this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
-    for (const child of this.store.childrenOf(sessionId)) await this.archive(child.id);
+    this.archiving.add(sessionId);
+    try {
+      await this.stop(sessionId);
+      this.store.updateSession(sessionId, { state: 'archived', needsReopen: false });
+      await Promise.all(this.store.childrenOf(sessionId).map((child) => this.archive(child.id)));
+    } finally {
+      this.archiving.delete(sessionId);
+    }
     this.notifier.changed('sessions');
   }
 
-  /** Starts the agent again with its resume command, and reopens the shell tabs empty. */
+  /**
+   * Starts the agent again with its resume command, and reopens the shell tabs empty.
+   * Throws while the session is being archived.
+   */
   async reopen(sessionId: string): Promise<Session> {
+    if (this.archiving.has(sessionId))
+      throw new RpcError('the session is being archived', 'invalid');
     await this.stopping.get(sessionId);
     const session = this.get(sessionId);
     const agentConfig = this.agentConfig(session.agent);
@@ -267,10 +281,11 @@ export class SessionService {
   }
 
   /**
-   * Answers a permission prompt with keystrokes, but only while the prompt is still on
-   * the screen and, for a session that reports through hooks, while it waits for the
+   * Answers a permission prompt with keystrokes, but only when the recent output shows
+   * the prompt and, for a session that reports through hooks, while it waits for the
    * owner. An answer typed after the prompt closed would go into the input box. For a
-   * known session, returns false when it typed nothing.
+   * known session, returns false when it typed nothing. A session that reports through
+   * hooks counts as working after an answer, so a second answer is refused.
    */
   answerPermission(sessionId: string, allow: boolean): boolean {
     const session = this.get(sessionId);
@@ -279,8 +294,14 @@ export class SessionService {
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
     const screen = this.host.screenTail(terminal.id, 25);
     if (!/Do you want to|Would you like to/i.test(screen)) return false;
-    if (!/^\s*(?:❯\s*)?1\.\s+Yes/m.test(screen)) return false;
+    if (!/^[\s│]*(?:❯\s*)?1\.\s+Yes/m.test(screen)) return false;
     this.host.write(terminal.id, allow ? '1' : '\x1b');
+    // The erased dialog stays in the scrollback, so the screen check alone would
+    // answer it again.
+    if (session.hooksSeen) {
+      this.store.updateSession(sessionId, { state: 'working', attention: null });
+      this.notifier.changed('sessions');
+    }
     return true;
   }
 
@@ -318,6 +339,21 @@ export class SessionService {
     const terminal = this.store.getTerminal(terminalId);
     if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
     return terminal;
+  }
+
+  /**
+   * Gives the real path of a folder. A relative path of a session that another session
+   * starts is relative to the folder of that session; any other path must be absolute.
+   */
+  private absoluteFolder(path: string, parentId: string | null | undefined): string {
+    let folder = expandHome(path);
+    if (!isAbsolute(folder)) {
+      if (!parentId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
+      folder = resolve(this.get(parentId).cwd, folder);
+    }
+    if (!existsSync(folder) || !statSync(folder).isDirectory())
+      throw new RpcError(`${folder} is not a folder`, 'invalid');
+    return realpathSync(folder);
   }
 
   private agentConfig(agent: string): Config['agents'][string] | undefined {

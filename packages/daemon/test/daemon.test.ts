@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -83,7 +84,7 @@ describe('daemon over its socket', () => {
   };
 
   beforeEach(async () => {
-    home = mkdtempSync(join(tmpdir(), 'sessionhub-daemon-'));
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-daemon-')));
     repo = join(home, 'repo');
     mkdirSync(repo);
     gitRepo(repo);
@@ -345,13 +346,57 @@ describe('daemon over its socket', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it('refuses a prompt that the agent could read as an option', async () => {
-    for (const prompt of ['--version', '  -p hello']) {
+  it('refuses a prompt that the agent could read as an option or a subcommand', async () => {
+    for (const prompt of ['--version', '  -p hello', 'logout', ' update ']) {
       await expect(client.request('sessions.create', { cwd: repo, prompt })).rejects.toMatchObject({
         code: 'invalid',
       });
     }
     expect(await client.request('sessions.list', {})).toEqual([]);
+  });
+
+  it('stores the real path of an absolute folder and refuses a relative one', async () => {
+    const link = join(home, 'link');
+    symlinkSync(repo, link);
+    const session = await client.request('sessions.create', { cwd: link });
+    expect(session.cwd).toBe(repo);
+    for (const cwd of ['repo', '-n', './repo']) {
+      await expect(client.request('sessions.create', { cwd })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    }
+  });
+
+  it('starts a child session in a folder relative to the folder of its parent', async () => {
+    mkdirSync(join(repo, 'web'));
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({
+      cwd: 'web',
+      prompt: 'Build the page.',
+      parentId: parent.id,
+    });
+    expect(child.cwd).toBe(join(repo, 'web'));
+  });
+
+  it('reports a missing folder, not a missing command, when the external terminal cannot start', async () => {
+    await setConfig({ externalTerminal: 'sh -c true' });
+    const folder = join(home, 'gone');
+    mkdirSync(folder);
+    const session = await client.request('sessions.create', { cwd: folder });
+    rmSync(folder, { recursive: true });
+    await expect(
+      client.request('terminals.openExternal', { sessionId: session.id }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('does not exist') });
+  });
+
+  it('refuses to reopen a session while it is being archived', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const archived = client.request('sessions.archive', { sessionId: session.id });
+    await expect(
+      client.request('sessions.reopen', { sessionId: session.id }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await archived;
+    expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
   it('rejects control characters in the title and the folder of a session', async () => {
@@ -361,10 +406,15 @@ describe('daemon over its socket', () => {
     await expect(client.request('sessions.create', { cwd: `${repo}\r` })).rejects.toMatchObject({
       code: 'invalid',
     });
-    const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     await expect(
-      client.request('sessions.rename', { sessionId: session.id, title: 'a\x07b' }),
+      client.request('sessions.create', { cwd: repo, title: 'Restore\nloop' }),
     ).rejects.toMatchObject({ code: 'invalid' });
+    const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
+    for (const title of ['a\x07b', 'a\tb']) {
+      await expect(
+        client.request('sessions.rename', { sessionId: session.id, title }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
   });
 
   it('rejects an agent name that is not in the configuration, also a name of Object', async () => {
@@ -460,8 +510,23 @@ describe('daemon over its socket', () => {
 
     daemon.store.updateSession(session.id, { hooksSeen: true, state: 'working' });
     expect(await answer()).toBe(false);
-    daemon.store.updateSession(session.id, { state: 'needs_you' });
+    daemon.store.updateSession(session.id, { state: 'needs_you', attention: 'Wants to run ls' });
     expect(await answer()).toBe(true);
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'working', attention: null });
+    expect(await answer()).toBe(false);
+  });
+
+  it('answers a permission prompt whose choices stand inside a box', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    for (const line of ['│ Do you want to proceed? │', '│ ❯ 1. Yes │']) {
+      await client.request('terminals.write', { terminalId: terminal!.id, data: `${line}\r` });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes(`got: ${line}`));
+    }
+    expect(await client.request('sessions.answer', { sessionId: session.id, allow: true })).toBe(
+      true,
+    );
   });
 
   it('marks live sessions for reopening after a restart and reopens them', async () => {
