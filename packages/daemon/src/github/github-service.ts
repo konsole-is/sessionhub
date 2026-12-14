@@ -269,8 +269,8 @@ export class GithubService {
 
   /**
    * Posts a sessionhub message as a reply in its GitHub review thread, once. Throws while
-   * an earlier post of the same message has not returned. After a failed post, it first
-   * looks for a reply with the same text in the thread, which GitHub may have taken.
+   * an earlier post of the same message has not returned. After a failed post, a retry
+   * does not post again when one of the thread's last 100 comments has the same text.
    */
   async postReply(messageId: number): Promise<void> {
     const message = this.store.getMessage(messageId);

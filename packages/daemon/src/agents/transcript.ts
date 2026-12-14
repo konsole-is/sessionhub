@@ -32,7 +32,6 @@ function readTail(file: string, bytes: number): string {
 
 interface RawEntry {
   type?: string;
-  /** Set on text that Claude Code adds itself, such as a loaded skill. */
   isMeta?: boolean;
   timestamp?: string;
   message?: { role?: string; content?: unknown };
@@ -52,8 +51,8 @@ function textOf(content: unknown): string {
 
 /**
  * Lists the text messages of the user and the agent in a Claude Code transcript (JSON
- * lines), oldest first, without the text that Claude Code adds itself. Only the end of
- * the file is read.
+ * lines), in the order of the file, without entries marked `isMeta`. Only the end of the
+ * file is read.
  */
 export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
   let raw: string;
