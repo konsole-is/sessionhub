@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { RpcError } from '@sessionhub/protocol';
 
 // Claude Code sets these for the processes it starts. A daemon that starts from
@@ -44,6 +45,9 @@ export function spawnDetached(
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
+  // spawn reports a missing cwd as ENOENT too, which reads as a missing command.
+  if (!existsSync(cwd))
+    return Promise.reject(new RpcError(`the folder ${cwd} does not exist`, 'invalid'));
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
