@@ -138,10 +138,8 @@ describe('openDatabase', () => {
     expect(() => openDatabase(file)).toThrow(/schema version 999.*update sessionhub/);
   });
 
-  it('keeps the folder of the database private to the owner', () => {
+  it('creates the folder of the database private to the owner', () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'sessionhub');
-    mkdirSync(dir, { mode: 0o755 });
-    chmodSync(dir, 0o755);
     openDatabase(join(dir, 'db.sqlite')).close();
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   });

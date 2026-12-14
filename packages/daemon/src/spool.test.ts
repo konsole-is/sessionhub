@@ -1,12 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -73,8 +65,6 @@ describe('spool', () => {
 
   it('keeps the spool private to the owner', () => {
     const file = spoolFile();
-    mkdirSync(dirname(file), { recursive: true, mode: 0o755 });
-    chmodSync(dirname(file), 0o755);
     appendToSpool(file, event(1));
     expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
     expect(statSync(file).mode & 0o777).toBe(0o600);

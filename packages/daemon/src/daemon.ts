@@ -1,6 +1,7 @@
 import { unwatchFile, watchFile } from 'node:fs';
 import type { Config, Overview } from '@sessionhub/protocol';
 import type { Paths } from '@sessionhub/protocol/node';
+import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
@@ -62,6 +63,7 @@ export class Daemon {
     this.pollGithub = options.pollGithub ?? true;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
+    closeOwnFolders(this.paths, this.env);
     this.store = new Store(openDatabase(this.paths.database));
     this.sessions = new SessionService({
       store: this.store,
