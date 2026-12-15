@@ -27,8 +27,8 @@ The PRs run one after the other. Each one merges into main before the next start
 | Issue | Branch                            | Worktree path                                  | PR (→ base) | Status      |
 | ----- | --------------------------------- | ---------------------------------------------- | ----------- | ----------- |
 | #35   | feat/keyboard-navigation-settings | .claude/worktrees/keyboard-navigation-settings | #39 → main  | merged      |
-| #36   | feat/focus-zones                  | .claude/worktrees/focus-zones                  | → main      | in-progress |
-| #37   | feat/shell-columns-tabs           | .claude/worktrees/shell-columns-tabs           | → main      | not-started |
+| #36   | feat/focus-zones                  | .claude/worktrees/focus-zones                  | #40 → main  | merged      |
+| #37   | feat/shell-columns-tabs           | .claude/worktrees/shell-columns-tabs           | → main      | in-progress |
 | #38   | feat/settings-page                | .claude/worktrees/settings-page                | → main      | not-started |
 
 ## Contracts
@@ -38,6 +38,7 @@ None: the PRs are sequential, and each builds on the interfaces that the previou
 ## Bubble-up log
 
 - PR #39: the archive shortcut always confirms; macOS rename and archive defaults are Control+Option+R and Control+Option+A; text fields keep keys with Alt and no Meta; the More menu does not yet show or run the single letters, which PR 2 adds.
+- PR #40: Ctrl+1/2/3 move the focus; Overview and Changes scrollers take the focus on a click (`data-main-scroller`); a move from <body> starts at the agent terminal or the open panel; a shell that closes hands the focus to the shell on its left. The owner asked for local review instead of reviewer-agent rounds from PR 3 on.
 - The owner asked for drag handles to resize the agent terminal and the shell columns. Issue #37 holds it, with a decision comment; PR 3 builds it.
 
 ## Pending snapshot
