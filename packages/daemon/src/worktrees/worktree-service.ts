@@ -103,7 +103,8 @@ export class WorktreeService {
     let removal: WorktreeRemoval = { remoteDeleted: false, message: null };
     if (pr?.state === 'merged' && pr.headRefOid && worktree.branch)
       removal = await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid);
-    this.notifier.changed('worktrees', entry.sessionId);
+    for (const id of [entry.sessionId, ...this.store.ancestorsOf(entry.sessionId)])
+      this.notifier.changed('worktrees', id);
     changesChanged(this.notifier, this.store, entry.sessionId);
     return removal;
   }

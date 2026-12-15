@@ -44,9 +44,10 @@ function setup(
   const graphql = vi.fn(options.graphql ?? (async () => ({})));
   const pollPullRequests = vi.fn();
   const config = defaultConfig();
+  const notifier = quietNotifier();
   const service = new WorktreeService({
     store,
-    notifier: quietNotifier(),
+    notifier,
     config: () => config,
     graphql,
     env: process.env,
@@ -73,6 +74,7 @@ function setup(
     worktree,
     store,
     service,
+    notifier,
     session,
     graphql,
     pollPullRequests,
@@ -275,6 +277,28 @@ describe('WorktreeService.remove', () => {
     });
     expect(existsSync(worktree)).toBe(false);
     expect(queries.some((query) => query.startsWith('mutation'))).toBe(false);
+  });
+
+  it('tells the views of the owner and the sessions above it of a removal', async () => {
+    const { home, dir, git, store, service, notifier } = setup();
+    store.insertSession(sessionRecord({ id: 'child', cwd: '/nowhere', parentId: 's' }));
+    const worktree = join(home, 'by-child');
+    git(dir, 'worktree', 'add', '-q', worktree, '-b', 'by-child');
+    writeFileSync(join(dir, '.git/worktrees/by-child', MARKER_FILE), 'child\n');
+    const { id } = store.addArtifact('child', { kind: 'pr', title: '#13', url: `${PR_URL}3` });
+    store.setPullRequest(
+      id,
+      'Child',
+      status({
+        state: 'closed',
+        headRefName: 'by-child',
+        headRefOid: git(dir, 'rev-parse', 'HEAD'),
+      }),
+    );
+    const changed = vi.spyOn(notifier, 'changed');
+    await service.remove(store.getSession('s')!, worktree);
+    expect(changed).toHaveBeenCalledWith('worktrees', 'child');
+    expect(changed).toHaveBeenCalledWith('worktrees', 's');
   });
 
   it('removes a closed worktree but leaves the remote branch of a closed pull request', async () => {
