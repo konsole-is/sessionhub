@@ -73,6 +73,49 @@ describe('McpTools.call', () => {
     await expect(tools.call(caller, 'drop_tables', {})).rejects.toMatchObject({ code: 'invalid' });
   });
 
+  it('names a session that has the name of its folder, and tells the sidebar', async () => {
+    const { store, tools, notifier } = setup();
+    const changed = vi.spyOn(notifier, 'changed');
+    store.insertSession(sessionRecord({ id: 'a', title: 'widgets', titleBy: 'folder' }));
+    expect(await tools.call(caller, 'name_session', { title: ' Retry failed restores ' })).toBe(
+      'Named the session "Retry failed restores".',
+    );
+    expect(store.getSession('a')).toMatchObject({
+      title: 'Retry failed restores',
+      titleBy: 'agent',
+    });
+    expect(store.activityOf(['a']).map((entry) => entry.text)).toContain(
+      'Named the session "Retry failed restores"',
+    );
+    expect(changed).toHaveBeenCalledWith('sessions');
+  });
+
+  it('lets the agent replace a title that an agent chose', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', title: 'Restores', titleBy: 'agent' }));
+    await tools.call(caller, 'name_session', { title: 'Retry failed restores' });
+    expect(store.getSession('a')!.title).toBe('Retry failed restores');
+  });
+
+  it('keeps a title that the owner chose', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', title: 'My restore work', titleBy: 'owner' }));
+    expect(await tools.call(caller, 'name_session', { title: 'Retry failed restores' })).toBe(
+      'The owner named this session "My restore work", so the title stays.',
+    );
+    expect(store.getSession('a')).toMatchObject({ title: 'My restore work', titleBy: 'owner' });
+  });
+
+  it('refuses an empty title or one with control characters', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', title: 'widgets', titleBy: 'folder' }));
+    for (const title of ['   ', 'Retry\u001b[2J'])
+      await expect(tools.call(caller, 'name_session', { title })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    expect(store.getSession('a')!.title).toBe('widgets');
+  });
+
   it('lists an artifact once, however often the agent adds it', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

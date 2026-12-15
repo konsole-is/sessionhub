@@ -19,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
+import { MARKER_FILE } from '../src/worktrees/hooks.ts';
+import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
@@ -258,6 +260,32 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('lets the agent name a session until the owner renames it', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('mcp.call', {
+      caller,
+      tool: 'name_session',
+      args: { title: 'Retry failed restores' },
+    });
+    const titleOf = async () =>
+      (await client.request('sessions.list', {})).find((item) => item.id === session.id)!.title;
+    expect(await titleOf()).toBe('Retry failed restores');
+    await client.request('sessions.rename', { sessionId: session.id, title: 'My restores' });
+    await client.request('mcp.call', { caller, tool: 'name_session', args: { title: 'Other' } });
+    expect(await titleOf()).toBe('My restores');
+  });
+
+  it('keeps the title that the owner gave a new session when the agent names it', async () => {
+    const session = await client.request('sessions.create', { cwd: repo, title: 'Login bug' });
+    const { text } = await client.request('mcp.call', {
+      caller: { sessionEnv: session.id, parentPid: 0 },
+      tool: 'name_session',
+      args: { title: 'Retry failed restores' },
+    });
+    expect(text).toBe('The owner named this session "Login bug", so the title stays.');
+  });
+
   it('rejects MCP arguments that do not match the tool schema', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await expect(
@@ -300,6 +328,53 @@ describe('daemon over its socket', () => {
       ['Return errors', ['restore.go']],
     ]);
     expect(workspace!.changes[1]!.files[0]).toMatchObject({ note: 'New signature.' });
+  });
+
+  /**
+   * Makes the worktree `.claude/worktrees/demo` of the repository in an ignored folder, as
+   * an agent of the session would, with the marker that the git hook writes, and a new
+   * file in it. Returns the real path of the worktree.
+   */
+  const makeMarkedWorktree = (sessionId: string): string => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: gitTestEnv });
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n');
+    git('add', '.gitignore');
+    git('commit', '-q', '-m', 'ignore');
+    git('worktree', 'add', '-q', '.claude/worktrees/demo', '-b', 'demo');
+    writeFileSync(join(repo, '.git/worktrees/demo', MARKER_FILE), `${sessionId}\n`);
+    const worktree = realpathSync(join(repo, '.claude/worktrees/demo'));
+    writeFileSync(join(worktree, 'demo.txt'), 'demo\n');
+    return worktree;
+  };
+
+  it('shows a worktree that the session made in Changes, without the Worktrees tab', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const worktree = makeMarkedWorktree(session.id);
+
+    const view = await client.request('changes.get', { sessionId: session.id });
+    const workspace = view.workspaces.find((item) => item.root === worktree);
+    expect(workspace?.changes.flatMap((change) => change.files.map((file) => file.path))).toEqual([
+      'demo.txt',
+    ]);
+    await client.request('changes.get', { sessionId: session.id });
+    expect(daemon.store.getSession(session.id)!.workspaces).toEqual([worktree]);
+    expect(
+      daemon.store
+        .activityOf([session.id])
+        .filter((entry) => entry.text === `Made the worktree ${worktree}`),
+    ).toHaveLength(1);
+  });
+
+  it('counts the files of a worktree made in the turn in the reminder at its Stop', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    makeMarkedWorktree(session.id);
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain('demo.txt');
   });
 
   it('accepts a folder of the session by another name, through a symlink', async () => {

@@ -139,6 +139,11 @@ const migrations: string[] = [
   );
   `,
   `ALTER TABLE sessions ADD COLUMN attention_kind TEXT;`,
+  // A title that is the last part of the folder came from the folder; any other title the
+  // owner typed or an agent gave at the start, and both stay.
+  `ALTER TABLE sessions ADD COLUMN title_by TEXT NOT NULL DEFAULT 'owner';
+  UPDATE sessions SET title_by = 'folder'
+    WHERE title = replace(cwd, rtrim(cwd, replace(cwd, '/', '')), '');`,
 ];
 
 export type Database = DatabaseSync;

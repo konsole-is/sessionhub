@@ -445,6 +445,7 @@ export class ClaudeAdapter {
       hooksSeen: true,
       workspaces: [],
       ancestors: event.ancestors,
+      titleBy: 'folder',
       createdAt: now,
       updatedAt: now,
       endedAt: null,

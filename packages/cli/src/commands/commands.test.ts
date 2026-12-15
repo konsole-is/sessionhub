@@ -226,6 +226,7 @@ describe('sessionhub mcp', () => {
         'declare_workspace',
         'explain_changes',
         'link_tests',
+        'name_session',
         'read_status',
         'reply_to_comment',
         'report_coverage',

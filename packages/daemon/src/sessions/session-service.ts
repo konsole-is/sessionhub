@@ -86,7 +86,7 @@ function programName(path: string): string {
 
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
-  const { ancestors: _ancestors, ...session } = record;
+  const { ancestors: _ancestors, titleBy: _titleBy, ...session } = record;
   return session;
 }
 
@@ -140,7 +140,14 @@ export class SessionService {
     return session;
   }
 
-  async create(params: CreateSessionParams): Promise<Session> {
+  /**
+   * Starts a session. `titleBy` says who chose `params.title`: the owner, unless an agent
+   * started the session. Without a title, the session has the name of its folder.
+   */
+  async create(
+    params: CreateSessionParams,
+    titleBy: 'owner' | 'agent' = 'owner',
+  ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
     if (title) rejectControlCharacters(title, 'title');
@@ -171,6 +178,7 @@ export class SessionService {
       hooksSeen: false,
       workspaces: [],
       ancestors: [],
+      titleBy: title ? titleBy : 'folder',
       createdAt: now,
       updatedAt: now,
       endedAt: null,
@@ -199,8 +207,25 @@ export class SessionService {
     const trimmed = title.trim();
     rejectControlCharacters(trimmed, 'title');
     this.get(sessionId);
-    this.store.updateSession(sessionId, { title: trimmed || 'Untitled' });
+    this.store.updateSession(sessionId, { title: trimmed || 'Untitled', titleBy: 'owner' });
     this.notifier.changed('sessions');
+  }
+
+  /**
+   * Gives the session the title that its agent chose, unless the owner named the session.
+   * Returns whether the title changed.
+   */
+  nameByAgent(sessionId: string, title: string): boolean {
+    const trimmed = title.trim();
+    rejectControlCharacters(trimmed, 'title');
+    if (!trimmed) throw new RpcError('the title is empty', 'invalid');
+    const session = this.get(sessionId);
+    if (session.titleBy === 'owner') return false;
+    this.store.updateSession(sessionId, { title: trimmed, titleBy: 'agent' });
+    if (session.title !== trimmed)
+      this.store.addActivity(sessionId, `Named the session "${trimmed}"`);
+    this.notifier.changed('sessions');
+    return true;
   }
 
   /**

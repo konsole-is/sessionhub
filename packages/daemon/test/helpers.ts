@@ -28,6 +28,7 @@ export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord
     hooksSeen: false,
     workspaces: [],
     ancestors: [],
+    titleBy: 'folder',
     createdAt: 1,
     updatedAt: 1,
     endedAt: null,
