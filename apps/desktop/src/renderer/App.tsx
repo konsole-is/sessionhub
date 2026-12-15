@@ -20,6 +20,7 @@ import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResiz
 import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
+  claimMove,
   focusMainScrollerWhenReady,
   useZoneRegistry,
 } from './keys/FocusZones.tsx';
@@ -131,6 +132,7 @@ export function App() {
   // move along the zone steps through its items first.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
+      if (!plain && claimMove(from, move)) return true;
       let zone = zones.zoneOf(from);
       // With the focus on no control, a move starts from the open tab.
       if (!zone) {
