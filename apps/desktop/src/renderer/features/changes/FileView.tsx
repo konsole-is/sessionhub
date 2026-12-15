@@ -160,6 +160,63 @@ function CommentableCode({
   );
 }
 
+/**
+ * A box that marks every file of a group reviewed, or none. It shows a partly reviewed group
+ * as mixed, with a count, and the click at once, until the daemon reports the files.
+ */
+function GroupReview({ workspace, change }: { workspace: Workspace; change: Change }) {
+  const review = useAction();
+  const [pending, setPending] = useState<boolean | null>(null);
+  const count = change.files.filter((file) => file.reviewed).length;
+  const all = count === change.files.length;
+  if (pending !== null && (pending ? all : count === 0)) setPending(null);
+  const checked = pending ?? all;
+  const mixed = pending === null && count > 0 && !all;
+  const setGroup = (to: boolean) => {
+    if (review.busy) return;
+    setPending(to);
+    void review
+      .run(async () => {
+        for (const file of change.files) {
+          if (file.reviewed === to) continue;
+          await request('files.setReviewed', {
+            sessionId: workspace.sessionId,
+            root: workspace.root,
+            path: file.path,
+            reviewed: to,
+          });
+        }
+      })
+      .then((ok) => {
+        if (!ok) setPending(null);
+      });
+  };
+  return (
+    <div className={styles.groupReview}>
+      <label className={styles.reviewed}>
+        <input
+          type="checkbox"
+          className={styles.checkbox}
+          checked={checked}
+          aria-checked={mixed ? 'mixed' : checked}
+          aria-disabled={review.busy}
+          ref={(box) => {
+            if (box) box.indeterminate = mixed;
+          }}
+          onChange={() => setGroup(!checked)}
+        />
+        Whole group reviewed
+        {mixed && (
+          <span className={styles.muted}>
+            {count} of {change.files.length}
+          </span>
+        )}
+      </label>
+      <ErrorText error={review.error} />
+    </div>
+  );
+}
+
 interface FileViewProps {
   workspace: Workspace;
   change: Change;
@@ -234,7 +291,10 @@ export function FileView({
   return (
     <article className={styles.file}>
       <header className={styles.changeBox}>
-        <div className={styles.changeTitle}>{change.title}</div>
+        <div className={styles.changeHead}>
+          <div className={styles.changeTitle}>{change.title}</div>
+          {change.kind !== 'landed' && <GroupReview workspace={workspace} change={change} />}
+        </div>
         <p className={styles.changeSummary}>{change.summary}</p>
         {file.note && (
           <p className={styles.fileNote}>
@@ -265,6 +325,7 @@ export function FileView({
         <label className={styles.reviewed}>
           <input
             type="checkbox"
+            className={styles.checkbox}
             checked={reviewed}
             aria-disabled={review.busy}
             onChange={(event) => setReviewed(event.target.checked)}

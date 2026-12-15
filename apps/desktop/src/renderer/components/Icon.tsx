@@ -15,6 +15,14 @@ const paths = {
   ),
   restart: <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" />,
   chevron: <path d="M6 3.5l4.5 4.5L6 12.5" />,
+  pullRequest: (
+    <>
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="12.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 11V7a2 2 0 0 0-2-2H7.5M9 3.5 7.5 5 9 6.5" />
+    </>
+  ),
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   external: <path d="M9 3h4v4M13 3L7.5 8.5M11.5 9.5V13H3V4.5h3.5" />,
   check: <path d="M3 8.5l3 3 7-7" />,

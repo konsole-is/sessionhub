@@ -85,6 +85,15 @@ describe('ChangesService.view', () => {
       'target/f.txt',
     ]);
   });
+
+  it('names the branch that the folder has checked out, and none when HEAD is detached', async () => {
+    const { dir, git } = repo();
+    git('switch', '-q', '-c', 'feat/retries');
+    const { changes, session } = service(dir);
+    expect((await changes.view(session)).workspaces[0]!.branch).toBe('feat/retries');
+    git('switch', '-q', '--detach');
+    expect((await changes.view(session)).workspaces[0]!.branch).toBeNull();
+  });
 });
 
 describe('ChangesService.view import folds', () => {

@@ -33,6 +33,116 @@ const show = () =>
     />,
   );
 
+const groupView = (files: Array<{ path: string; reviewed: boolean }>) => (
+  <FileView
+    workspace={workspace()}
+    change={change(files.map((entry) => changeFile(entry)))}
+    file={changeFile(files[0])}
+    threads={[]}
+    mode="diff"
+    onModeChange={vi.fn()}
+    focusedThread={null}
+    onOpenTest={vi.fn()}
+  />
+);
+
+describe('FileView group review', () => {
+  const groupBox = () => screen.getByRole('checkbox', { name: /Whole group reviewed/ });
+
+  it('shows a partly reviewed group as mixed, with how many files are reviewed', () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      groupView([
+        { path: 'retry.go', reviewed: true },
+        { path: 'backoff.go', reviewed: false },
+        { path: 'clock.go', reviewed: false },
+      ]),
+    );
+    expect(groupBox()).toHaveAttribute('aria-checked', 'mixed');
+    expect(groupBox().closest('label')).toHaveTextContent('1 of 3');
+  });
+
+  it('marks every file of the group reviewed that is not yet, and checks the box at once', async () => {
+    const calls: Array<{ path: string; reviewed: boolean }> = [];
+    installBridge({
+      'files.read': () => ({ content: fileContent }),
+      'files.setReviewed': (params: { path: string; reviewed: boolean }) => {
+        calls.push({ path: params.path, reviewed: params.reviewed });
+        return null;
+      },
+    });
+    renderWithQueries(
+      groupView([
+        { path: 'retry.go', reviewed: true },
+        { path: 'backoff.go', reviewed: false },
+        { path: 'clock.go', reviewed: false },
+      ]),
+    );
+    await userEvent.setup().click(groupBox());
+    expect(groupBox()).toBeChecked();
+    expect(calls).toEqual([
+      { path: 'backoff.go', reviewed: true },
+      { path: 'clock.go', reviewed: true },
+    ]);
+  });
+
+  it('clears every file of a fully reviewed group', async () => {
+    const calls: string[] = [];
+    installBridge({
+      'files.read': () => ({ content: fileContent }),
+      'files.setReviewed': (params: { path: string; reviewed: boolean }) => {
+        calls.push(`${params.path}:${params.reviewed}`);
+        return null;
+      },
+    });
+    renderWithQueries(
+      groupView([
+        { path: 'retry.go', reviewed: true },
+        { path: 'backoff.go', reviewed: true },
+      ]),
+    );
+    await userEvent.setup().click(groupBox());
+    expect(calls).toEqual(['retry.go:false', 'backoff.go:false']);
+  });
+
+  it('shows the old state again and why when marking the group fails', async () => {
+    installBridge({
+      'files.read': () => ({ content: fileContent }),
+      'files.setReviewed': () => {
+        throw new Error('the daemon is gone');
+      },
+    });
+    renderWithQueries(
+      groupView([
+        { path: 'retry.go', reviewed: false },
+        { path: 'backoff.go', reviewed: false },
+      ]),
+    );
+    await userEvent.setup().click(groupBox());
+    expect(groupBox()).not.toBeChecked();
+    expect(await screen.findByText('the daemon is gone')).toBeInTheDocument();
+  });
+
+  it('has no group box for the files that main already has', () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      <FileView
+        workspace={workspace()}
+        change={{ ...change(), kind: 'landed' }}
+        file={changeFile()}
+        threads={[]}
+        mode="diff"
+        onModeChange={vi.fn()}
+        focusedThread={null}
+        onOpenTest={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole('checkbox', { name: /Whole group reviewed/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe('FileView', () => {
   it('checks Reviewed at once, before the daemon reports the change', async () => {
     installBridge({
