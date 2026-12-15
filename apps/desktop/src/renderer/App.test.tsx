@@ -872,6 +872,77 @@ describe('App focus zones', () => {
       expect(fireEvent.keyDown(document.body, { key, code })).toBe(true);
   });
 
+  it('runs the tab shortcuts from a comment field', async () => {
+    setup([session({ id: 's1', state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.click(screen.getByRole('textbox', { name: /on line 5/ }));
+    await user.keyboard('draft');
+    await user.keyboard('{Control>}1{/Control}');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('runs the tab shortcuts from the reply field of a thread', async () => {
+    setup([session({ id: 's1', state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView({ threads: [thread({ fromLine: 5, toLine: 5 })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    await user.click(await screen.findByRole('textbox', { name: /Reply/ }));
+    await user.keyboard('draft');
+    await user.keyboard('{Control>}1{/Control}');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('leaves the reply field of a thread on Escape and keeps the draft, so the letters act again', async () => {
+    setup([session({ id: 's1', state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView({ threads: [thread({ fromLine: 5, toLine: 5 })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    const reply = await screen.findByRole('textbox', { name: /Reply/ });
+    await user.click(reply);
+    await user.keyboard('draft{Escape}');
+    expect(reply).not.toHaveFocus();
+    expect(reply).toHaveValue('draft');
+    await user.keyboard('t');
+    expect(textarea).toHaveFocus();
+    expect(reply).toHaveValue('draft');
+  });
+
+  it('keeps a new comment with a draft on Escape, and closes an empty one', async () => {
+    setup([session({ id: 's1', state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    const comment = screen.getByRole('textbox', { name: /on line 5/ });
+    await user.click(comment);
+    await user.keyboard('draft{Escape}');
+    expect(comment).not.toHaveFocus();
+    expect(comment).toHaveValue('draft');
+    await user.click(comment);
+    await user.clear(comment);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('textbox', { name: /on line 5/ })).not.toBeInTheDocument();
+  });
+
   it('returns to the agent terminal on Escape outside a terminal', async () => {
     setup([session({ state: 'idle' })], liveTerminals());
     const textarea = await agentTextarea();
