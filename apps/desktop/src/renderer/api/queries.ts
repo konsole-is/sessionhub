@@ -7,6 +7,7 @@ export const keys = {
   overview: (sessionId: string) => ['overview', sessionId] as const,
   changes: (sessionId: string) => ['changes', sessionId] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
+  worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
@@ -22,6 +23,14 @@ export const useOverview = (sessionId: string) =>
   useQuery({
     queryKey: keys.overview(sessionId),
     queryFn: () => request('overview.get', { sessionId }),
+  });
+
+export const useWorktrees = (sessionId: string) =>
+  useQuery({
+    queryKey: keys.worktrees(sessionId),
+    queryFn: () => request('worktrees.list', { sessionId }),
+    // A process that starts or leaves a worktree, and a commit in it, send no event.
+    refetchInterval: 30_000,
   });
 
 /**

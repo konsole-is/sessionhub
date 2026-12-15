@@ -1,0 +1,118 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { Worktree } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { Worktrees } from './Worktrees.tsx';
+
+const worktree = (patch: Partial<Worktree> = {}): Worktree => ({
+  path: '/home/test/widgets/.worktrees/feat-a',
+  name: 'feat-a',
+  branch: 'feat/a',
+  repo: 'widgets',
+  sessionId: 's1',
+  createdAt: 1000,
+  state: 'safe',
+  reason: 'Pull request #12 is merged, and all work is on GitHub.',
+  pullRequest: { url: 'https://github.com/acme/widgets/pull/12', number: 12, state: 'merged' },
+  ...patch,
+});
+
+const show = (worktrees: Worktree[]) =>
+  renderWithQueries(<Worktrees sessionId="s1" worktrees={worktrees} />);
+
+describe('Worktrees', () => {
+  it('shows each worktree with its state, reason, branch and pull request', async () => {
+    installBridge();
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    show([worktree()]);
+    const item = screen.getByRole('listitem');
+    expect(within(item).getByText('feat-a')).toBeInTheDocument();
+    expect(within(item).getByText('Safe to remove')).toBeInTheDocument();
+    expect(
+      within(item).getByText('Pull request #12 is merged, and all work is on GitHub.'),
+    ).toBeInTheDocument();
+    expect(item).toHaveTextContent(/^feat-a.*feat\/a · widgets · made \d+d ago · #12/);
+    await userEvent.setup().click(within(item).getByRole('link', { name: '#12' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/12');
+  });
+
+  it('leaves out the age when git did not say when it made the worktree', () => {
+    installBridge();
+    show([worktree({ createdAt: 0 })]);
+    expect(screen.getByRole('listitem')).not.toHaveTextContent('made');
+  });
+
+  it('offers Remove only for a worktree that is safe to remove', () => {
+    installBridge();
+    show([
+      worktree({ name: 'busy', path: '/w/busy', state: 'unsaved', reason: '1 uncommitted file.' }),
+      worktree({ name: 'open', path: '/w/open', state: 'pr_open' }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Open in editor' })).toHaveLength(2);
+  });
+
+  it('removes a worktree after a confirmation that says what goes', async () => {
+    const calls: unknown[] = [];
+    installBridge({
+      'worktrees.remove': (params) => (calls.push(params), { remoteDeleted: true, message: null }),
+    });
+    show([worktree()]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remove feat-a?' });
+    expect(dialog).toHaveTextContent(
+      'This deletes the folder /home/test/widgets/.worktrees/feat-a and the local branch feat/a. The remote branch goes too, if it still has only the commits of pull request #12.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(calls).toEqual([{ sessionId: 's1', path: '/home/test/widgets/.worktrees/feat-a' }]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('Removed feat-a and its remote branch.')).toBeInTheDocument();
+  });
+
+  it('says why the remote branch stayed', async () => {
+    installBridge({
+      'worktrees.remove': () => ({ remoteDeleted: false, message: 'The remote branch stays.' }),
+    });
+    show([worktree({ pullRequest: { url: 'https://x/pull/3', number: 3, state: 'closed' } })]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('remote branch goes');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('The remote branch stays.')).toBeInTheDocument();
+  });
+
+  it('keeps the dialog open with the reason when the daemon refuses the removal', async () => {
+    installBridge({
+      'worktrees.remove': () => {
+        throw new Error('feat-a is not safe to remove: 1 uncommitted file.');
+      },
+    });
+    show([worktree()]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'feat-a is not safe to remove: 1 uncommitted file.',
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('opens the worktree folder in the editor', async () => {
+    const calls: unknown[] = [];
+    installBridge({ 'worktrees.openInEditor': (params) => (calls.push(params), null) });
+    show([worktree({ state: 'in_use' })]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open in editor' }));
+    expect(calls).toEqual([{ sessionId: 's1', path: '/home/test/widgets/.worktrees/feat-a' }]);
+  });
+
+  it('says where the worktrees appear when there are none', () => {
+    installBridge();
+    show([]);
+    expect(
+      screen.getByText('The git worktrees that the session makes appear here.'),
+    ).toBeInTheDocument();
+  });
+});
