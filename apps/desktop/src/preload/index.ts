@@ -20,6 +20,9 @@ class BridgeError extends Error {
   }
 }
 
+// The speech engine is not built yet.
+const notYet = () => Promise.reject(new Error('Speech to text is not available yet.'));
+
 const bridge: Bridge = {
   platform: process.platform,
   async request(method, params) {
@@ -60,6 +63,16 @@ const bridge: Bridge = {
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
+  speech: {
+    start: notYet,
+    pushAudio: () => {},
+    stop: notYet,
+    cancel: notYet,
+    onEvent: () => () => {},
+    listModels: notYet,
+    deleteModel: notYet,
+    requestMicrophone: notYet,
+  },
 };
 
 contextBridge.exposeInMainWorld('sessionhub', bridge);

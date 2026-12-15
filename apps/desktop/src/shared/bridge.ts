@@ -5,6 +5,7 @@ import type {
   Notifications,
   ParamsOf,
   ResultOf,
+  SpeechModelId,
 } from '@sessionhub/protocol';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
@@ -24,6 +25,46 @@ export interface SaveConfigResult {
   saved: boolean;
   config: Config | null;
   error?: string;
+}
+
+export type SpeechErrorReason = 'download' | 'engine';
+
+/** What the speech engine tells the page that started a run. */
+export type SpeechEvent =
+  | { type: 'downloading'; model: SpeechModelId; received: number; total: number }
+  | { type: 'partial'; text: string }
+  | { type: 'final'; text: string }
+  | { type: 'error'; reason: SpeechErrorReason; message: string };
+
+/** A speech model that is on disk. */
+export interface SpeechModelInfo {
+  id: SpeechModelId;
+  /** Bytes on disk. */
+  bytes: number;
+}
+
+/**
+ * Speech to text. A run is one listening, from `start` to its `final` event. One run is open at a
+ * time in the whole app.
+ */
+export interface SpeechBridge {
+  /**
+   * Opens a run with the model, and downloads and loads the model first when needed. Resolves
+   * when the engine takes audio. Rejects when the run was cancelled before that, or with the
+   * message of an error event.
+   */
+  start(model: SpeechModelId): Promise<void>;
+  /** 16 kHz mono samples of the open run. Ignored when no run is open. */
+  pushAudio(samples: Float32Array): void;
+  /** Ends the open run. The engine decodes the rest and sends one `final` event. */
+  stop(): Promise<void>;
+  /** Drops the open run, or the start that waits, without a `final` event. */
+  cancel(): Promise<void>;
+  onEvent(listener: (event: SpeechEvent) => void): () => void;
+  listModels(): Promise<SpeechModelInfo[]>;
+  deleteModel(model: SpeechModelId): Promise<void>;
+  /** On macOS, asks the system for access to the microphone. Resolves true on other systems. */
+  requestMicrophone(): Promise<boolean>;
 }
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
@@ -71,6 +112,7 @@ export interface Bridge {
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
+  speech: SpeechBridge;
 }
 
 /** IPC channel names shared by the main process and the preload script. */
@@ -99,4 +141,14 @@ export const channels = {
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */
   showSession: 'sessionhub:show-session',
+  speechStart: 'sessionhub:speech-start',
+  speechStop: 'sessionhub:speech-stop',
+  speechCancel: 'sessionhub:speech-cancel',
+  /** The main process sends a speech event to the page that started the run. */
+  speechEvent: 'sessionhub:speech-event',
+  speechListModels: 'sessionhub:speech-list-models',
+  speechDeleteModel: 'sessionhub:speech-delete-model',
+  speechRequestMicrophone: 'sessionhub:speech-request-microphone',
+  /** The main process gives the page the port that carries the audio of a run. */
+  speechPort: 'sessionhub:speech-port',
 } as const;
