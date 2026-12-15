@@ -1,4 +1,3 @@
-import { keepPhaseHistory } from './phase-history.ts';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
@@ -14,6 +13,7 @@ import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { keepPhaseHistory } from './phase-history.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
 export interface McpToolsOptions {
@@ -163,10 +163,8 @@ export class McpTools {
       ...modelStep(phase),
       ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
     }));
-    const { phases, kept } = keepPhaseHistory(
-      this.store.getStatus(session.id)?.phases ?? [],
-      reported,
-    );
+    const previous = this.store.getStatus(session.id);
+    const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
     const linked = new Set(
@@ -174,7 +172,15 @@ export class McpTools {
     );
     const unlinked = this.store
       .artifactsOf([session.id])
-      .filter((artifact) => artifact.kind === 'pr' && artifact.url && !linked.has(artifact.url))
+      // Only those added since the last report, so that the note comes once, when the
+      // pull request is new, and not in each reply of a long session.
+      .filter(
+        (artifact) =>
+          artifact.kind === 'pr' &&
+          artifact.url &&
+          !linked.has(artifact.url) &&
+          (previous === null || artifact.createdAt > previous.at),
+      )
       .map((artifact) => artifact.url);
     return [
       'Status recorded.',

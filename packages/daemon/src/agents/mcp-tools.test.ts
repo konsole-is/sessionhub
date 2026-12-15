@@ -443,5 +443,7 @@ describe('McpTools read_status', () => {
       `No phase or step links these pull requests of the session: ${url(2)}.`,
     );
     expect(reply).not.toContain(url(1));
+    const later = await tools.call(caller, 'report_status', { summary: 'Two', phases: [] });
+    expect(later).toBe('Status recorded.');
   });
 });
