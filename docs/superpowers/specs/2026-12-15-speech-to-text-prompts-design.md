@@ -99,7 +99,7 @@ Moonshine's work grows with the length of the audio, and pieces are at most 20 s
 
 The silero VAD model is downloaded with either one.
 
-- The app downloads a model on first use, from the model releases of the sherpa-onnx project. It shows the progress in the overlay and in Settings. Listening starts when the download is complete.
+- The app downloads a model on first use, from the model releases of the sherpa-onnx project. It shows the progress in the overlay. Listening starts when the download is complete.
 - Each file has a fixed URL and a SHA-256 checksum in the code. A file with another checksum is deleted, and the app shows an error.
 - A download goes to a temporary folder and is moved into place only when it is complete. An interrupted download leaves no model that looks complete.
 - Models are kept in `<userData>/speech-models/<model>/`. Settings show the size of each model on disk, with a Delete button.
