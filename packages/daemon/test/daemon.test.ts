@@ -260,6 +260,32 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('lets the agent name a session until the owner renames it', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('mcp.call', {
+      caller,
+      tool: 'name_session',
+      args: { title: 'Retry failed restores' },
+    });
+    const titleOf = async () =>
+      (await client.request('sessions.list', {})).find((item) => item.id === session.id)!.title;
+    expect(await titleOf()).toBe('Retry failed restores');
+    await client.request('sessions.rename', { sessionId: session.id, title: 'My restores' });
+    await client.request('mcp.call', { caller, tool: 'name_session', args: { title: 'Other' } });
+    expect(await titleOf()).toBe('My restores');
+  });
+
+  it('keeps the title that the owner gave a new session when the agent names it', async () => {
+    const session = await client.request('sessions.create', { cwd: repo, title: 'Login bug' });
+    const { text } = await client.request('mcp.call', {
+      caller: { sessionEnv: session.id, parentPid: 0 },
+      tool: 'name_session',
+      args: { title: 'Retry failed restores' },
+    });
+    expect(text).toBe('The owner named this session "Login bug", so the title stays.');
+  });
+
   it('rejects MCP arguments that do not match the tool schema', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await expect(
