@@ -897,7 +897,8 @@ describe('daemon over its socket', () => {
     const list = await client.request('worktrees.list', { sessionId: session.id });
     expect(list).toEqual([
       expect.objectContaining({
-        path: worktree,
+        // The daemon gives real paths, and the temporary folder can be behind a link, as on macOS.
+        path: realpathSync(worktree),
         name: 'listed-worktree',
         branch: 'feat/listed',
         sessionId: session.id,
