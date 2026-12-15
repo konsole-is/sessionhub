@@ -235,6 +235,26 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     }
   });
 
+  it('types a second message only after the Enter of the first, so two messages stay apart', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+      reopen('A');
+      expect(sessionService.sendToAgent('A', 'one')).toBe(true);
+      expect(sessionService.sendToAgent('A', 'two')).toBe(true);
+      expect(host.written).toEqual([['term-A', 'one']]);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 4);
+      expect(host.written).toEqual([
+        ['term-A', 'one'],
+        ['term-A', '\r'],
+        ['term-A', 'two'],
+        ['term-A', '\r'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('presses no Enter when the agent exits before the delay ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     try {

@@ -90,12 +90,16 @@ export function publicSession(record: SessionRecord): Session {
   return session;
 }
 
-/** How long sendToAgent waits after the text before it presses Enter. */
+/** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
+  /** The message that each agent terminal types now, by terminal id. */
+  private readonly typing = new Map<string, Promise<void>>();
   private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
@@ -451,12 +455,23 @@ export class SessionService {
       return false;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    this.host.write(id, toInputText(text));
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
-    // submit it. A separate write a moment later is a key press.
-    setTimeout(() => {
+    // submit it. A separate write a moment later is a key press. A message waits for the one
+    // before it, so that two messages do not run together.
+    const type = async () => {
+      if (!this.host.isAlive(id)) return;
+      this.host.write(id, toInputText(text));
+      await pause(SUBMIT_DELAY_MS);
       if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
-    }, SUBMIT_DELAY_MS).unref();
+      await pause(SUBMIT_DELAY_MS);
+    };
+    const before = this.typing.get(id);
+    const typed = before ? before.then(type, type) : type();
+    this.typing.set(id, typed);
+    const done = () => {
+      if (this.typing.get(id) === typed) this.typing.delete(id);
+    };
+    void typed.then(done, done);
     return true;
   }
 
