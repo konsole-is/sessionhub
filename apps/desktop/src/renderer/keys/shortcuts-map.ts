@@ -213,17 +213,25 @@ function platformKey(key: ParsedKey, platform: Platform): ParsedKey {
  * matches by its physical position, so a shortcut works on every keyboard layout.
  */
 export function matchShortcut(map: ShortcutMap, input: KeyInput): ShortcutId | null {
-  for (const [id, { key }] of map) {
-    if (
-      input.code === key.code &&
-      input.ctrlKey === key.ctrl &&
-      input.metaKey === key.mod &&
-      input.altKey === key.alt &&
-      input.shiftKey === key.shift
-    )
-      return id;
-  }
+  for (const [id, { key }] of map) if (sameKey(key, input)) return id;
   return null;
+}
+
+/** Whether a key event is the key given in its text form, matched like `matchShortcut`. */
+export function matchesKey(text: string, input: KeyInput, platform: Platform): boolean {
+  const key = parseKey(text);
+  return !!key && sameKey(platformKey(key, platform), input);
+}
+
+// The key comes from platformKey, so its mod is the Command key.
+function sameKey(key: ParsedKey, input: KeyInput): boolean {
+  return (
+    input.code === key.code &&
+    input.ctrlKey === key.ctrl &&
+    input.metaKey === key.mod &&
+    input.altKey === key.alt &&
+    input.shiftKey === key.shift
+  );
 }
 
 /**

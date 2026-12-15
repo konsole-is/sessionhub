@@ -7,6 +7,8 @@ import {
   type RefObject,
 } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
+import { platform } from '../../platform.ts';
 import styles from './Session.module.css';
 
 export interface MenuItem {
@@ -14,6 +16,8 @@ export interface MenuItem {
   label: string;
   /** The label of the item's shortcut, or empty when it has none. */
   keys: string;
+  /** The single key of the item, in the text form of `config.shortcuts`, such as `R`. */
+  letter?: string;
   onSelect: () => void;
   disabled?: boolean;
   /** Draws a line above the item, to set it apart from the items before it. */
@@ -23,9 +27,9 @@ export interface MenuItem {
 /**
  * A More button with a menu of the less used actions. Opening the menu puts the focus on its
  * first item. In the menu, Up and Down move, Home and End go to the first and the last item,
- * Enter runs an item and closes the menu, and Escape closes it and gives the focus back to the
- * More button. A click outside, and a focus that moves out of both the More button and the
- * menu, close it.
+ * Enter or the letter of an item runs the item and closes the menu, and Escape closes it and
+ * gives the focus back to the More button. A click outside, and a focus that moves out of both
+ * the More button and the menu, close it.
  */
 export function MoreMenu({
   items,
@@ -88,7 +92,19 @@ export function MoreMenu({
                 ? last
                 : index - 1;
       list[next]?.focus();
+    } else {
+      const item = items.find(({ letter }) => letter && matchesKey(letter, event, platform));
+      if (!item) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run(item);
     }
+  };
+
+  const run = (item: MenuItem) => {
+    if (item.disabled) return;
+    close();
+    item.onSelect();
   };
 
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
@@ -125,14 +141,17 @@ export function MoreMenu({
                 tabIndex={-1}
                 className={styles.menuItem}
                 aria-disabled={item.disabled || undefined}
-                onClick={() => {
-                  if (item.disabled) return;
-                  close();
-                  item.onSelect();
-                }}
+                onClick={() => run(item)}
               >
                 <span>{item.label}</span>
-                {item.keys && <span className={styles.menuKeys}>{item.keys}</span>}
+                {(item.letter || item.keys) && (
+                  <span className={styles.menuKeys}>
+                    {item.letter && (
+                      <kbd className={styles.menuLetter}>{keyLabel(item.letter, platform)}</kbd>
+                    )}
+                    {item.keys}
+                  </span>
+                )}
               </button>
             </div>
           ))}

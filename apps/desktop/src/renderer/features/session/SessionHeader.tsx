@@ -7,6 +7,8 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
 import { clock, plural } from '../../components/format.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
+import type { LetterId } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 import styles from './Session.module.css';
@@ -113,6 +115,11 @@ export function SessionHeader({
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const headingZone = useRef<HTMLDivElement>(null);
+  const buttonsZone = useRef<HTMLDivElement>(null);
+  useFocusZone({ kind: 'name' }, headingZone);
+  useFocusZone({ kind: 'buttons' }, buttonsZone);
+  const letter = (id: LetterId) => shortcuts.map.get(id)?.text;
   const action = useAction();
   const rename = useAction();
   // The title that the owner typed, shown until the session reports a new title, and kept after a failure.
@@ -157,6 +164,7 @@ export function SessionHeader({
       id: 'editor',
       label: 'Open in editor',
       keys: shortcuts.label('editor'),
+      letter: letter('letterEditor'),
       onSelect: sessionActions.openEditor,
       disabled: action.busy,
     },
@@ -164,6 +172,7 @@ export function SessionHeader({
       id: 'external',
       label: 'External terminal',
       keys: shortcuts.label('external'),
+      letter: letter('letterExternal'),
       onSelect: sessionActions.openExternal,
       disabled: action.busy,
     },
@@ -171,6 +180,7 @@ export function SessionHeader({
       id: 'rename',
       label: 'Rename',
       keys: shortcuts.label('rename'),
+      letter: letter('letterRename'),
       onSelect: sessionActions.startRename,
       disabled: rename.busy,
     },
@@ -189,6 +199,7 @@ export function SessionHeader({
       id: 'archive',
       label: 'Archive',
       keys: shortcuts.label('archive'),
+      letter: letter('letterArchive'),
       onSelect: archiveFromMenu,
       disabled: action.busy,
     },
@@ -215,7 +226,7 @@ export function SessionHeader({
 
   return (
     <header className={styles.header}>
-      <div className={styles.heading}>
+      <div ref={headingZone} className={styles.heading}>
         {editing ? (
           <input
             className={styles.titleInput}
@@ -267,7 +278,7 @@ export function SessionHeader({
         <ErrorText error={shell.error && `Shell: ${shell.error}`} />
         <ErrorText error={action.error && `${actionName}: ${action.error}`} />
       </div>
-      <div className={styles.actions}>
+      <div ref={buttonsZone} className={styles.actions}>
         {active && !session.outside && (
           <Button
             shortcut={shortcuts.label('shell')}

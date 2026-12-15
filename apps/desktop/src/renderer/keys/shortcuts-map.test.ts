@@ -5,6 +5,7 @@ import {
   keyLabel,
   keyParts,
   matchShortcut,
+  matchesKey,
   parseKey,
   type KeyInput,
 } from './shortcuts-map.ts';
@@ -207,6 +208,20 @@ describe('buildShortcutMap and matchShortcut', () => {
     const map = buildShortcutMap({ toString: 'Alt+Q', constructor: 'Alt+W' }, 'other');
     expect(matchShortcut(map, key({ code: 'KeyQ', altKey: true }))).toBeNull();
     expect(matchShortcut(map, key({ code: 'KeyW', altKey: true }))).toBeNull();
+  });
+});
+
+describe('matchesKey', () => {
+  it('matches a key event against one key in its text form, with the exact modifiers', () => {
+    expect(matchesKey('R', key({ code: 'KeyR', key: 'r' }), 'other')).toBe(true);
+    expect(matchesKey('R', key({ code: 'KeyR', key: 'к' }), 'other')).toBe(true);
+    expect(matchesKey('R', key({ code: 'KeyR', altKey: true }), 'other')).toBe(false);
+    expect(matchesKey('Mod+E', key({ code: 'KeyE', metaKey: true }), 'mac')).toBe(true);
+    expect(matchesKey('Mod+E', key({ code: 'KeyE', ctrlKey: true }), 'other')).toBe(true);
+  });
+
+  it('matches nothing for a key that does not parse', () => {
+    expect(matchesKey('Hyper+R', key({ code: 'KeyR' }), 'other')).toBe(false);
   });
 });
 

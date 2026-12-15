@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { RestartStatus, Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
@@ -8,6 +8,7 @@ import { statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import styles from './Sidebar.module.css';
@@ -33,18 +34,25 @@ function SessionLink({
   selected,
   onSelect,
   child = false,
+  tabStop,
+  onFocus,
 }: {
   session: Session;
   selected: boolean;
   onSelect: () => void;
   child?: boolean;
+  /** Whether Tab reaches this row. One row of the list is reachable at a time. */
+  tabStop: boolean;
+  onFocus: () => void;
 }) {
   return (
     <button
       type="button"
       className={`${styles.session} ${child ? styles.child : ''}`}
       aria-current={selected ? 'true' : undefined}
+      tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
+      onFocus={onFocus}
     >
       <StateDot state={session.state} />
       <span className={styles.text}>
@@ -67,6 +75,22 @@ export function Sidebar({
   const [showEnded, setShowEnded] = useState(false);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
+  const list = useRef<HTMLDivElement>(null);
+  useFocusZone({ kind: 'sessions' }, list);
+  // The row that Tab reaches: the one that last had the focus, else the selected one, else the first.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const shown = [
+    ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
+    ...(showEnded ? grouped.ended : []),
+  ].map((session) => session.id);
+  const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
+  const row = (session: Session) => ({
+    session,
+    selected: session.id === selectedId,
+    onSelect: () => onSelect(session.id),
+    tabStop: session.id === tabStopId,
+    onFocus: () => setFocusedId(session.id),
+  });
 
   return (
     <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
@@ -92,26 +116,16 @@ export function Sidebar({
       </button>
       <InstallNotice />
       <VersionNotice />
-      <div className={styles.list}>
+      <div ref={list} className={styles.list}>
         <div className={styles.section}>Active</div>
         {grouped.active.length === 0 && (
           <p className={styles.empty}>No sessions. Open a repo to start one.</p>
         )}
         {grouped.active.map(({ session, children }) => (
           <div key={session.id}>
-            <SessionLink
-              session={session}
-              selected={session.id === selectedId}
-              onSelect={() => onSelect(session.id)}
-            />
+            <SessionLink {...row(session)} />
             {children.map((child) => (
-              <SessionLink
-                key={child.id}
-                child
-                session={child}
-                selected={child.id === selectedId}
-                onSelect={() => onSelect(child.id)}
-              />
+              <SessionLink key={child.id} child {...row(child)} />
             ))}
           </div>
         ))}
@@ -126,14 +140,7 @@ export function Sidebar({
               Ended <span className={styles.count}>{grouped.ended.length}</span>
             </button>
             {showEnded &&
-              grouped.ended.map((session) => (
-                <SessionLink
-                  key={session.id}
-                  session={session}
-                  selected={session.id === selectedId}
-                  onSelect={() => onSelect(session.id)}
-                />
-              ))}
+              grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
           </>
         )}
       </div>

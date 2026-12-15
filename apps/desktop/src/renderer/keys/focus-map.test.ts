@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { itemStep, nextZone, type Layout, type Move, type Zone } from './focus-map.ts';
+
+const sessions: Zone = { kind: 'sessions' };
+const name: Zone = { kind: 'name' };
+const buttons: Zone = { kind: 'buttons' };
+const tabs: Zone = { kind: 'tabs' };
+const panel: Zone = { kind: 'panel' };
+const agent: Zone = { kind: 'agent' };
+const shell = (column: number): Zone => ({ kind: 'shell', column });
+
+const twoShells: Layout = { shellColumns: 2, tab: 'terminal' };
+
+describe('nextZone', () => {
+  it.each<[string, Zone, Move, Layout, Zone]>([
+    ['agent terminal, Shift Left: sessions list', agent, 'left', twoShells, sessions],
+    ['agent terminal, Shift Right: first shell', agent, 'right', twoShells, shell(0)],
+    ['shell, Shift Right: next shell', shell(0), 'right', twoShells, shell(1)],
+    ['shell, Shift Left: previous shell', shell(1), 'left', twoShells, shell(0)],
+    ['first shell, Shift Left: agent terminal', shell(0), 'left', twoShells, agent],
+    ['agent terminal, Shift Up: tab row', agent, 'up', twoShells, tabs],
+    ['shell, Shift Up: tab row', shell(1), 'up', twoShells, tabs],
+    ['tab row, Shift Up: session name', tabs, 'up', twoShells, name],
+    ['tab row, Shift Down: the terminal', tabs, 'down', twoShells, agent],
+    ['session name, Shift Right: header buttons', name, 'right', twoShells, buttons],
+    ['session name, Shift Down: tab row', name, 'down', twoShells, tabs],
+    ['header buttons, Shift Left past the first: session name', buttons, 'left', twoShells, name],
+    ['header buttons, Shift Down: tab row', buttons, 'down', twoShells, tabs],
+    ['sessions list, Shift Right: agent terminal', sessions, 'right', twoShells, agent],
+  ])('%s', (_, from, move, layout, to) => {
+    expect(nextZone(from, move, layout)).toEqual(to);
+  });
+
+  it('goes from the tab row into the open Overview or Changes tab, and back up', () => {
+    expect(nextZone(tabs, 'down', { shellColumns: 0, tab: 'overview' })).toEqual(panel);
+    expect(nextZone(tabs, 'down', { shellColumns: 0, tab: 'changes' })).toEqual(panel);
+    expect(nextZone(panel, 'up', { shellColumns: 0, tab: 'changes' })).toEqual(tabs);
+  });
+
+  it.each<[string, Zone, Move]>([
+    ['sessions list, Shift Left', sessions, 'left'],
+    ['session name, Shift Up', name, 'up'],
+    ['agent terminal, Shift Down', agent, 'down'],
+    ['the open tab, Shift Right', panel, 'right'],
+  ])('goes nowhere on a move that the table does not list: %s', (_, from, move) => {
+    expect(nextZone(from, move, twoShells)).toBeNull();
+  });
+
+  it('goes nowhere on Shift Right from the agent terminal when no shell is open', () => {
+    expect(nextZone(agent, 'right', { shellColumns: 0, tab: 'terminal' })).toBeNull();
+  });
+
+  it('does not wrap from the last shell to the first', () => {
+    expect(nextZone(shell(1), 'right', twoShells)).toBeNull();
+  });
+});
+
+describe('itemStep', () => {
+  it('steps through the sessions list with Up and Down', () => {
+    expect(itemStep(sessions, 'down')).toBe(1);
+    expect(itemStep(sessions, 'up')).toBe(-1);
+    expect(itemStep(sessions, 'right')).toBeNull();
+  });
+
+  it('steps through the header buttons and the tabs with Left and Right', () => {
+    for (const zone of [buttons, tabs]) {
+      expect(itemStep(zone, 'right')).toBe(1);
+      expect(itemStep(zone, 'left')).toBe(-1);
+      expect(itemStep(zone, 'up')).toBeNull();
+    }
+  });
+
+  it('has no items to step through in the other zones', () => {
+    for (const zone of [name, panel, agent, shell(0)]) {
+      for (const move of ['left', 'right', 'up', 'down'] as const)
+        expect(itemStep(zone, move)).toBeNull();
+    }
+  });
+});

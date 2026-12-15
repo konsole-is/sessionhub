@@ -79,7 +79,13 @@ export function TerminalView({
           <span className={styles.cwd}>{session.cwd}</span>
         </header>
         {agent ? (
-          <TerminalPane key={agent.id} terminalId={agent.id} autoFocus {...settings} />
+          <TerminalPane
+            key={agent.id}
+            terminalId={agent.id}
+            zone={{ kind: 'agent' }}
+            autoFocus
+            {...settings}
+          />
         ) : (
           <div className={styles.notice}>
             <p>
@@ -102,10 +108,15 @@ export function TerminalView({
       </section>
       {shells.length > 0 && (
         <div className={styles.shells}>
-          {shells.map((shell) => (
+          {shells.map((shell, column) => (
             <section key={shell.id} className={styles.column} aria-label="Shell" data-shell>
               <ShellHeader terminalId={shell.id} />
-              <TerminalPane terminalId={shell.id} autoFocus {...settings} />
+              <TerminalPane
+                terminalId={shell.id}
+                zone={{ kind: 'shell', column }}
+                autoFocus
+                {...settings}
+              />
             </section>
           ))}
         </div>
