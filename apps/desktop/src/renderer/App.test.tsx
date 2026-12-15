@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
@@ -520,6 +520,8 @@ describe('App focus zones', () => {
   });
 
   it('moves from the Overview summary to the tabs of its side panel with Shift Right', async () => {
+    // The tab it opens is remembered, and the other tests expect the Artifacts tab.
+    onTestFinished(() => localStorage.removeItem('sessionhub.overviewSideTab'));
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
