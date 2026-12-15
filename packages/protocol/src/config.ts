@@ -20,6 +20,10 @@ export const agentConfigSchema = z.object({
   prompt: z.string().optional(),
 });
 
+/** The speech to text models that the app can download, by setting value. */
+export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b'] as const;
+export type SpeechModelId = (typeof speechModelIds)[number];
+
 function renameShellColumns(terminal: unknown): unknown {
   if (!terminal || typeof terminal !== 'object' || !('shellColumns' in terminal)) return terminal;
   const { shellColumns, ...rest } = terminal as Record<string, unknown>;
@@ -77,6 +81,12 @@ export const configSchema = z.object({
    * or without a status report, is asked to report before it stops, once a turn.
    */
   remindToReport: z.boolean().default(true),
+  speech: z
+    .object({
+      /** The model that turns speech into text, downloaded on first use. */
+      model: z.enum(speechModelIds).default('moonshine-base'),
+    })
+    .default({ model: 'moonshine-base' }),
   /** Minimizing the main window shows the floating panel. */
   panelOnMinimize: z.boolean().default(true),
   /**
