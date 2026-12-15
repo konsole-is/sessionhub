@@ -1,26 +1,86 @@
 .layout {
   display: flex;
-  gap: 1px;
   height: 100%;
-  background: var(--border);
-}
-
-.column {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  /* Without it, a shell keeps the height of its terminal and pushes the next one out of view. */
-  min-height: 0;
   background: var(--bg);
 }
 
-.shells {
+/* The widths come from flex-grow, as parts of the row, so the basis is 0. */
+.column {
   display: flex;
-  flex: 0 0 40%;
+  flex: 1 1 0;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
+  /* Without it, a terminal keeps its height and pushes the rest of the column out of view. */
+  min-height: 0;
+}
+
+/* A 1 px line between two columns, with a wider area to grab. */
+.resizer {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 7px;
+  margin: 0 -3px;
+  background: linear-gradient(
+    to right,
+    transparent 3px,
+    var(--border) 3px,
+    var(--border) 4px,
+    transparent 4px
+  );
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer:hover,
+.resizer:focus-visible,
+.resizer[data-dragging] {
+  background: linear-gradient(
+    to right,
+    transparent 2px,
+    var(--accent) 2px,
+    var(--accent) 5px,
+    transparent 5px
+  );
+  outline: none;
+}
+
+.slot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.slot[hidden] {
+  display: none;
+}
+
+.shellTabs {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+}
+
+.shellTabs button {
+  flex: none;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.shellTabs button:hover {
+  color: var(--text);
+}
+
+.shellTabs button[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
 }
 
 .bar {

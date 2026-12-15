@@ -22,7 +22,7 @@ export interface ZoneRegistry {
    * focus is on the last button in that direction, or not on a button of the zone.
    */
   stepItem(zone: Zone, step: 1 | -1): boolean;
-  /** The number of shell zones on the screen. */
+  /** The number of shell columns on the screen, each a zone. */
   shellCount(): number;
 }
 

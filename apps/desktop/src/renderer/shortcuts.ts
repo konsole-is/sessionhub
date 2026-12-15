@@ -80,6 +80,20 @@ export function focusKey(
   return arrow && !id && !modified ? { move: arrow, plain: true } : null;
 }
 
+/**
+ * The step through the shell tabs of a column that a key event is: 1 for the next tab, -1 for
+ * the previous one, or null. It counts in a terminal too. A key that an input method is
+ * composing and a key in a text field are no step.
+ */
+export function shellTabStep(
+  input: KeyInput & { isComposing?: boolean; inTextField?: boolean },
+  map: ShortcutMap,
+): 1 | -1 | null {
+  if (input.isComposing || input.inTextField) return null;
+  const id = matchShortcut(map, input);
+  return id === 'nextShellTab' ? 1 : id === 'prevShellTab' ? -1 : null;
+}
+
 /** Whether a key event target is the input of a terminal. */
 export function isTerminal(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.classList.contains('xterm-helper-textarea');
