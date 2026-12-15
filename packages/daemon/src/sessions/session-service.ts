@@ -1,3 +1,4 @@
+import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
@@ -31,6 +32,11 @@ export interface SessionServiceOptions {
   env?: NodeJS.ProcessEnv;
   /** Lists the processes of the machine. Tests replace it. */
   readProcesses?: () => Promise<ProcessRow[]>;
+  /**
+   * sessionhub's git hooks folder (installGitHooks). Agent terminals use it as
+   * core.hooksPath, so that a worktree that the agent makes names its session.
+   */
+  gitHooksDir?: string;
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -94,6 +100,7 @@ export class SessionService {
   private readonly config: () => Config;
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
+  private readonly gitHooksDir: string | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -106,6 +113,7 @@ export class SessionService {
     this.config = options.config;
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
+    this.gitHooksDir = options.gitHooksDir ?? null;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -592,12 +600,13 @@ export class SessionService {
    * shell tab is a session of its own.
    */
   private terminalEnv(sessionId: string | null): Record<string, string> {
-    return {
+    const env = {
       ...childEnv(this.env),
       ...(sessionId ? { SESSIONHUB_SESSION: sessionId } : {}),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
     };
+    return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
   }
 
   private async startAgentTerminal(

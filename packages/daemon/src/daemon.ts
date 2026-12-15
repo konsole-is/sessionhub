@@ -1,3 +1,4 @@
+import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
@@ -88,12 +89,15 @@ export class Daemon {
     const config = () => this.config;
     closeOwnFolders(this.paths, this.env);
     this.store = new Store(openDatabase(this.paths.database));
+    const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
+    installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
       store: this.store,
       host: this.host,
       notifier: this.notifier,
       config,
       env: this.env,
+      gitHooksDir,
     });
     // The base branches that the poll fetches, one bare repository per GitHub repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
