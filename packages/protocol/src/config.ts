@@ -20,6 +20,12 @@ export const agentConfigSchema = z.object({
   prompt: z.string().optional(),
 });
 
+function renameShellColumns(terminal: unknown): unknown {
+  if (!terminal || typeof terminal !== 'object' || !('shellColumns' in terminal)) return terminal;
+  const { shellColumns, ...rest } = terminal as Record<string, unknown>;
+  return 'shellRows' in rest ? rest : { ...rest, shellRows: shellColumns };
+}
+
 export const configSchema = z.object({
   /** Folders that the launcher searches for repositories. */
   roots: z.array(z.string()).default(['~/Documents']),
@@ -46,16 +52,24 @@ export const configSchema = z.object({
       idleIntervalMinutes: z.number().positive().default(15),
     })
     .default({ enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 }),
-  terminal: z
-    .object({
-      fontSize: z.number().int().min(8).max(32).default(13),
-      /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
-      rightClick: z.enum(['paste', 'menu']).default('paste'),
-      scrollback: z.number().int().min(1000).max(200000).default(10000),
-      /** The most shell columns beside the agent terminal. More shells open as tabs in them. */
-      shellColumns: z.number().int().min(1).max(4).default(2),
-    })
-    .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000, shellColumns: 2 }),
+  // A file from before the rename can still hold shellColumns. It counts as shellRows when
+  // the file has no shellRows.
+  terminal: z.preprocess(
+    renameShellColumns,
+    z
+      .object({
+        fontSize: z.number().int().min(8).max(32).default(13),
+        /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
+        rightClick: z.enum(['paste', 'menu']).default('paste'),
+        scrollback: z.number().int().min(1000).max(200000).default(10000),
+        /**
+         * The most shell rows, stacked beside the agent terminal. More shells open as tabs in
+         * them.
+         */
+        shellRows: z.number().int().min(1).max(4).default(2),
+      })
+      .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000, shellRows: 2 }),
+  ),
   /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
   floatingPanelX11: z.boolean().default(true),
   /**

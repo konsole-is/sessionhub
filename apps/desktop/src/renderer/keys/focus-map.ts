@@ -2,7 +2,7 @@ import type { Tab } from '../features/session/SessionView.tsx';
 
 /**
  * A part of the window that the focus moves between. `panel` is the open Overview or Changes
- * tab. Shell columns count from 0, left to right.
+ * tab. Shell rows count from 0, top to bottom.
  */
 export type Zone =
   | { kind: 'sessions' }
@@ -11,14 +11,17 @@ export type Zone =
   | { kind: 'tabs' }
   | { kind: 'panel' }
   | { kind: 'agent' }
-  | { kind: 'shell'; column: number };
+  | { kind: 'shell'; row: number };
 
 export type Move = 'left' | 'right' | 'up' | 'down';
 
-/** What a move needs to know of the window: the open shell columns and the open tab. */
+/** What a move needs to know of the window. */
 export interface Layout {
-  shellColumns: number;
+  /** The number of shell rows on the screen. */
+  shellRows: number;
   tab: Tab;
+  /** The shell row that last had the focus, or null when none had it. */
+  lastShellRow: number | null;
 }
 
 const zone = <K extends Zone['kind']>(kind: K) => ({ kind }) as Extract<Zone, { kind: K }>;
@@ -46,14 +49,20 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
     case 'agent':
       if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('tabs');
-      if (move === 'right' && layout.shellColumns > 0) return { kind: 'shell', column: 0 };
-      return null;
+      if (move !== 'right' || layout.shellRows === 0) return null;
+      return {
+        kind: 'shell',
+        row:
+          layout.lastShellRow !== null && layout.lastShellRow < layout.shellRows
+            ? layout.lastShellRow
+            : 0,
+      };
     case 'shell':
-      if (move === 'up') return zone('tabs');
-      if (move === 'left')
-        return from.column === 0 ? zone('agent') : { kind: 'shell', column: from.column - 1 };
-      if (move === 'right' && from.column + 1 < layout.shellColumns)
-        return { kind: 'shell', column: from.column + 1 };
+      if (move === 'left') return zone('agent');
+      if (move === 'up')
+        return from.row === 0 ? zone('tabs') : { kind: 'shell', row: from.row - 1 };
+      if (move === 'down' && from.row + 1 < layout.shellRows)
+        return { kind: 'shell', row: from.row + 1 };
       return null;
   }
 }

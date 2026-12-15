@@ -40,29 +40,30 @@ The window has these zones:
 - the header buttons, followed by the More button;
 - the tab row;
 - the agent terminal;
-- each open shell, in order.
+- each shell row, from top to bottom.
 
 The moves are fixed:
 
-| From                        | Key                        | To                                                  |
-| --------------------------- | -------------------------- | --------------------------------------------------- |
-| Agent terminal              | Shift ←                    | Sessions list                                       |
-| Agent terminal              | Shift →                    | First shell                                         |
-| Shell                       | Shift →                    | Next shell                                          |
-| Shell                       | Shift ←                    | Previous shell, or the agent terminal               |
-| Agent terminal or a shell   | Shift ↑                    | The current tab in the tab row                      |
-| Tab row                     | Shift → or →               | Next tab                                            |
-| Tab row                     | Shift ← or ←               | Previous tab                                        |
-| Tab row                     | Shift ↑                    | Session name                                        |
-| Tab row                     | Shift ↓                    | Back to the terminal                                |
-| Session name                | Shift →                    | First header button                                 |
-| Header buttons              | Shift → or →               | Next button, ending at the More button              |
-| Session name                | Shift ↓                    | Tab row                                             |
-| Header buttons              | Shift ← or ←               | Previous button, then the session name              |
-| Header buttons              | Shift ↓                    | Tab row                                             |
-| Sessions list               | Shift ↓ or ↓, Shift ↑ or ↑ | Next or previous session, ending at the gear button |
-| Sessions list               | Shift →                    | The agent terminal                                  |
-| Any zone outside a terminal | Esc                        | The agent terminal                                  |
+| From                        | Key                        | To                                                                |
+| --------------------------- | -------------------------- | ----------------------------------------------------------------- |
+| Agent terminal              | Shift ←                    | Sessions list                                                     |
+| Agent terminal              | Shift →                    | The shell row that last had the focus, else the top shell row     |
+| Shell row                   | Shift ←                    | The agent terminal                                                |
+| Shell row                   | Shift ↓                    | The row below. From the bottom row, nothing.                      |
+| Shell row                   | Shift ↑                    | The row above, or the current tab in the tab row from the top row |
+| Agent terminal              | Shift ↑                    | The current tab in the tab row                                    |
+| Tab row                     | Shift → or →               | Next tab                                                          |
+| Tab row                     | Shift ← or ←               | Previous tab                                                      |
+| Tab row                     | Shift ↑                    | Session name                                                      |
+| Tab row                     | Shift ↓                    | Back to the terminal                                              |
+| Session name                | Shift →                    | First header button                                               |
+| Header buttons              | Shift → or →               | Next button, ending at the More button                            |
+| Session name                | Shift ↓                    | Tab row                                                           |
+| Header buttons              | Shift ← or ←               | Previous button, then the session name                            |
+| Header buttons              | Shift ↓                    | Tab row                                                           |
+| Sessions list               | Shift ↓ or ↓, Shift ↑ or ↑ | Next or previous session, ending at the gear button               |
+| Sessions list               | Shift →                    | The agent terminal                                                |
+| Any zone outside a terminal | Esc                        | The agent terminal                                                |
 
 A key that the table does not list does nothing: the focus stays where it is, and nothing wraps around. Esc is never taken from a terminal, because Claude Code uses it to stop the agent and editors such as vim need it.
 
@@ -70,13 +71,17 @@ Outside the terminal, plain arrows also move inside a zone. Enter acts on the fo
 
 When the Overview or Changes tab is open, Shift ↓ from the tab row goes to the first focusable control of that tab, and Shift ↑ from any control in the tab goes back to the tab row.
 
-## Shell columns and shell tabs
+## Shell rows and shell tabs
 
-Shells stay in columns next to the agent terminal, as today, up to a maximum that the owner sets: the new `terminal.shellColumns` setting, from 1 to 4, default 2. When every column is in use, the next shell becomes a tab in a column instead. New shells go to the columns in turn: the first extra shell becomes the second tab of the first column, the next one the second tab of the second column, and so on. A column with more than one shell shows a tab strip with the shell names.
+The agent terminal stays on the left. To its right, one strip holds the shells, stacked as rows from top to bottom, up to a maximum that the owner sets: the `terminal.shellRows` setting, from 1 to 4, default 2. With no shell open, the agent terminal takes the full width. When every row is in use, the next shell becomes a tab in a row instead. New shells go to the rows in turn: the first extra shell becomes the second tab of the top row, the next one the second tab of the second row, and so on. A row with more than one shell shows a tab strip with the shell names.
 
-Closing a shell removes its tab. A column whose last shell closes disappears, and the other shells keep their places, so nothing moves under the owner's eyes.
+The setting was `terminal.shellColumns` while the shells stood in columns. A configuration file that still has `terminal.shellColumns` and no `terminal.shellRows` uses that value as `terminal.shellRows`.
 
-Movement follows the columns. Shift → and Shift ← move between columns and focus the visible shell of each. Ctrl Page Down and Ctrl Page Up switch to the next and previous tab inside the focused column. Ctrl Shift W closes the focused shell. Lowering `terminal.shellColumns` while shells are open moves the shells of the removed columns into the remaining columns as tabs, in the same turn order.
+A vertical handle between the agent terminal and the strip changes their widths, and a horizontal handle between two rows changes the heights of those rows. A handle moves with a drag, or with the arrows along its axis while it has the focus. A double click shares the width, or the heights, equally. The app keeps the sizes for the next start.
+
+Closing a shell removes its tab. A row whose last shell closes disappears, and the other shells keep their places, so nothing moves under the owner's eyes. When the closed shell had the focus, the focus goes to the next tab of its row, else to the row above, else to the agent terminal.
+
+Movement follows the rows. Each row is one zone. Shift → from the agent terminal goes to the row that last had the focus, else the top row, and Shift ← from any row goes back to the agent terminal. Shift ↑ and Shift ↓ move between the rows and focus the visible shell of each. Ctrl Page Down and Ctrl Page Up switch to the next and previous tab inside the focused row. Ctrl Shift W closes the focused shell. Lowering `terminal.shellRows` while shells are open moves the shells of the removed rows into the remaining rows as tabs, in the same turn order.
 
 ## Shortcuts
 
@@ -92,7 +97,7 @@ The keys follow one rule:
 | Terminal, Overview, Changes tab           | Ctrl 1, Ctrl 2, Ctrl 3 (kept) |            |
 | Open a shell                              | Ctrl ` (kept)                 |            |
 | Close the focused shell                   | Ctrl Shift W                  |            |
-| Next or previous shell tab in a column    | Ctrl Page Down, Ctrl Page Up  |            |
+| Next or previous shell tab in a row       | Ctrl Page Down, Ctrl Page Up  |            |
 | Previous or next session                  | Alt ↑, Alt ↓ (kept)           |            |
 | Open the session in the editor            | Ctrl Shift E                  | E          |
 | Open the session in an external terminal  | Ctrl Shift X                  | X          |
@@ -124,7 +129,7 @@ The page replaces the session view and has a section list on the left. Only the 
 
 - **General:** the folders that the launcher searches, the search depth, the pinned folders, the editor command, the external terminal command and the Claude configuration folders. Folder lists are lists of items with an Add button.
 - **Agents:** the agents with their start and resume commands, the default agent, and the switch for the end-of-turn reminder.
-- **Terminal:** the font size, the lines kept to scroll back, what a right click does, and the most shell columns.
+- **Terminal:** the font size, the lines kept to scroll back, what a right click does, and the most shell rows.
 - **Windows:** the floating panel on minimize, and XWayland on Linux.
 - **GitHub:** the switch, and the two check intervals.
 - **Shortcuts:** every action with its keys, a Change button that records new keys, and Reset all.

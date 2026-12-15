@@ -23,18 +23,32 @@ describe('configSchema shortcuts', () => {
   });
 });
 
-describe('configSchema terminal.shellColumns', () => {
-  it('opens at most two shell columns by default, also when the file sets other terminal settings', () => {
-    expect(configSchema.parse({}).terminal.shellColumns).toBe(2);
-    expect(configSchema.parse({ terminal: { fontSize: 15 } }).terminal.shellColumns).toBe(2);
+describe('configSchema terminal.shellRows', () => {
+  it('opens at most two shell rows by default, also when the file sets other terminal settings', () => {
+    expect(configSchema.parse({}).terminal.shellRows).toBe(2);
+    expect(configSchema.parse({ terminal: { fontSize: 15 } }).terminal.shellRows).toBe(2);
   });
 
   it('takes a whole number from 1 to 4, and refuses any other', () => {
-    for (const shellColumns of [1, 4])
-      expect(configSchema.parse({ terminal: { shellColumns } }).terminal.shellColumns).toBe(
-        shellColumns,
-      );
-    for (const shellColumns of [0, 5, 2.5])
-      expect(configSchema.safeParse({ terminal: { shellColumns } }).success).toBe(false);
+    for (const shellRows of [1, 4])
+      expect(configSchema.parse({ terminal: { shellRows } }).terminal.shellRows).toBe(shellRows);
+    for (const shellRows of [0, 5, 2.5])
+      expect(configSchema.safeParse({ terminal: { shellRows } }).success).toBe(false);
+  });
+
+  it('takes the old shellColumns setting as shellRows when the file has no shellRows', () => {
+    const parsed = configSchema.parse({ terminal: { fontSize: 15, shellColumns: 3 } }).terminal;
+    expect(parsed).toMatchObject({ fontSize: 15, shellRows: 3 });
+    expect(parsed).not.toHaveProperty('shellColumns');
+  });
+
+  it('keeps shellRows when the file has both settings', () => {
+    expect(
+      configSchema.parse({ terminal: { shellRows: 1, shellColumns: 3 } }).terminal.shellRows,
+    ).toBe(1);
+  });
+
+  it('refuses an old shellColumns setting outside 1 to 4', () => {
+    expect(configSchema.safeParse({ terminal: { shellColumns: 5 } }).success).toBe(false);
   });
 });

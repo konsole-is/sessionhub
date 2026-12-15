@@ -81,7 +81,7 @@ export function focusKey(
 }
 
 /**
- * The step through the shell tabs of a column that a key event is: 1 for the next tab, -1 for
+ * The step through the shell tabs of a row that a key event is: 1 for the next tab, -1 for
  * the previous one, or null. It counts in a terminal too. A key that an input method is
  * composing and a key in a text field are no step.
  */

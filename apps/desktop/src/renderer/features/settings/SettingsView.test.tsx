@@ -99,13 +99,13 @@ describe('SettingsView', () => {
     await waitFor(() => expect(fontSize).toHaveAccessibleDescription(/<=32/));
   });
 
-  it('saves the choice of what a right click does, and the most shell columns', async () => {
+  it('saves the choice of what a right click does, and the most shell rows', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Terminal');
     await user.click(screen.getByRole('radio', { name: 'Opens a menu' }));
     expect(savedConfig(saveConfig).terminal.rightClick).toBe('menu');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Most shell columns' }), '3');
-    expect(savedConfig(saveConfig).terminal.shellColumns).toBe(3);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Most shell rows' }), '3');
+    expect(savedConfig(saveConfig).terminal.shellRows).toBe(3);
   });
 
   it('saves an empty resume command as no resume command', async () => {

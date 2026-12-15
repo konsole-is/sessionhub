@@ -22,8 +22,10 @@ export interface ZoneRegistry {
    * focus is on the last button in that direction, or not on a button of the zone.
    */
   stepItem(zone: Zone, step: 1 | -1): boolean;
-  /** The number of shell columns on the screen, each a zone. */
-  shellCount(): number;
+  /** The number of shell rows on the screen, each a zone. */
+  shellRowCount(): number;
+  /** The shell row that last held the focus, or null when no shell row held it yet. */
+  lastShellRow(): number | null;
 }
 
 const ZoneContext = createContext<ZoneRegistry | null>(null);
@@ -32,7 +34,7 @@ export const FocusZonesProvider = ZoneContext.Provider;
 /** The zones of the window, or null outside a FocusZonesProvider. */
 export const useZones = () => useContext(ZoneContext);
 
-const keyOf = (zone: Zone) => (zone.kind === 'shell' ? `shell:${zone.column}` : zone.kind);
+const keyOf = (zone: Zone) => (zone.kind === 'shell' ? `shell:${zone.row}` : zone.kind);
 
 const focusable =
   'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -101,6 +103,7 @@ const items = (element: HTMLElement) =>
  */
 export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
+  const lastShellRow = useRef<number | null>(null);
   const registry = useMemo<ZoneRegistry>(() => {
     const matching = (element: Element | null) => {
       let best: { zone: Zone; element: HTMLElement } | null = null;
@@ -140,8 +143,9 @@ export function useZoneRegistry(): ZoneRegistry {
         next?.focus();
         return !!next;
       },
-      shellCount: () =>
+      shellRowCount: () =>
         [...entries.current.values()].filter(({ zone }) => zone.kind === 'shell').length,
+      lastShellRow: () => lastShellRow.current,
     };
   }, []);
 
@@ -159,7 +163,12 @@ export function useZoneRegistry(): ZoneRegistry {
       return zone ? (entries.current.get(keyOf(zone))?.entry.ref.current ?? null) : null;
     };
     const onFocusIn = (event: FocusEvent) => mark(find(event.target as Element));
-    const onFocusOut = (event: FocusEvent) => mark(find(event.relatedTarget as Element | null));
+    // On the way out, because a terminal can take the focus before its row registers.
+    const onFocusOut = (event: FocusEvent) => {
+      const left = registry.zoneOf(event.target as Element);
+      if (left?.kind === 'shell') lastShellRow.current = left.row;
+      mark(find(event.relatedTarget as Element | null));
+    };
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {

@@ -398,12 +398,12 @@ function Terminal({ config, save, errors }: SectionProps) {
         onSave={(value) => setTerminal('rightClick', value)}
       />
       <SelectSetting
-        label="Most shell columns"
-        hint="More shells open as tabs in the columns."
-        value={config.terminal.shellColumns}
+        label="Most shell rows"
+        hint="More shells open as tabs in the rows."
+        value={config.terminal.shellRows}
         options={[1, 2, 3, 4].map((count) => ({ value: count, label: String(count) }))}
-        error={errors['terminal.shellColumns']}
-        onSave={(value) => setTerminal('shellColumns', value)}
+        error={errors['terminal.shellRows']}
+        onSave={(value) => setTerminal('shellRows', value)}
       />
     </>
   );

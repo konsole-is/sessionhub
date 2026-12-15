@@ -4,17 +4,27 @@
   background: var(--bg);
 }
 
-/* The widths come from flex-grow, as parts of the row, so the basis is 0. */
-.column {
+/* The sizes come from flex-grow, as parts of the row or the strip, so the basis is 0. */
+.column,
+.row {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
-  /* Without it, a terminal keeps its height and pushes the rest of the column out of view. */
+  /* Without it, a terminal keeps its height and pushes the rest of the pane out of view. */
   min-height: 0;
 }
 
-/* A 1 px line between two columns, with a wider area to grab. */
+/* The shell rows, stacked to the right of the agent terminal. */
+.strip {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A 1 px line between two panes, with a wider area to grab. */
 .resizer {
   position: relative;
   z-index: 1;
@@ -43,6 +53,32 @@
     transparent 5px
   );
   outline: none;
+}
+
+.resizer[aria-orientation='horizontal'] {
+  width: auto;
+  height: 7px;
+  margin: -3px 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 3px,
+    var(--border) 3px,
+    var(--border) 4px,
+    transparent 4px
+  );
+  cursor: row-resize;
+}
+
+.resizer[aria-orientation='horizontal']:hover,
+.resizer[aria-orientation='horizontal']:focus-visible,
+.resizer[aria-orientation='horizontal'][data-dragging] {
+  background: linear-gradient(
+    to bottom,
+    transparent 2px,
+    var(--accent) 2px,
+    var(--accent) 5px,
+    transparent 5px
+  );
 }
 
 .slot {

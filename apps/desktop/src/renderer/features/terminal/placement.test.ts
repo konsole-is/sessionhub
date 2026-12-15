@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 
-const shells = (placement: Placement) => placement.map((column) => column.shells);
-const actives = (placement: Placement) => placement.map((column) => column.active);
+const shells = (placement: Placement) => placement.map((row) => row.shells);
+const actives = (placement: Placement) => placement.map((row) => row.active);
 
 /** Opens the shells one at a time, as the daemon reports them. */
-function openInOrder(ids: string[], maxColumns: number): Placement {
+function openInOrder(ids: string[], maxRows: number): Placement {
   let placement: Placement = [];
   for (let count = 1; count <= ids.length; count++)
-    placement = placeShells(placement, ids.slice(0, count), maxColumns);
+    placement = placeShells(placement, ids.slice(0, count), maxRows);
   return placement;
 }
 
 describe('placeShells', () => {
-  it('fills empty columns first, then adds tabs to the columns in turn', () => {
+  it('fills empty rows first, then adds tabs to the rows in turn', () => {
     const three = openInOrder(['s1', 's2', 's3'], 2);
     expect(shells(three)).toEqual([['s1', 's3'], ['s2']]);
     const four = placeShells(three, ['s1', 's2', 's3', 's4'], 2);
@@ -23,7 +23,7 @@ describe('placeShells', () => {
     ]);
   });
 
-  it('shows a new shell as the open tab of its column', () => {
+  it('shows a new shell as the open tab of its row', () => {
     expect(actives(openInOrder(['s1', 's2', 's3'], 2))).toEqual(['s3', 's2']);
   });
 
@@ -34,23 +34,23 @@ describe('placeShells', () => {
     ]);
   });
 
-  it('keeps one column per shell up to the maximum', () => {
+  it('keeps one row per shell up to the maximum', () => {
     expect(shells(openInOrder(['s1', 's2', 's3'], 4))).toEqual([['s1'], ['s2'], ['s3']]);
   });
 
-  it('removes a column whose last shell closed, and moves no other shell', () => {
+  it('removes a row whose last shell closed, and moves no other shell', () => {
     const four = openInOrder(['s1', 's2', 's3', 's4'], 2);
     const closed = placeShells(four, ['s1', 's3'], 2);
     expect(shells(closed)).toEqual([['s1', 's3']]);
     expect(closed[0]!.id).toBe(four[0]!.id);
   });
 
-  it('keeps the place of the columns to the right of a column that went away', () => {
+  it('keeps the place of the rows below a row that went away', () => {
     const three = openInOrder(['s1', 's2', 's3'], 3);
     expect(shells(placeShells(three, ['s1', 's3'], 3))).toEqual([['s1'], ['s3']]);
   });
 
-  it('keeps the open tab of a column when another tab of it closes', () => {
+  it('keeps the open tab of a row when another tab of it closes', () => {
     const placement = selectShell(openInOrder(['s1', 's2', 's3', 's4', 's5'], 2), 's3');
     expect(actives(placeShells(placement, ['s1', 's2', 's3', 's4'], 2))).toEqual(['s3', 's4']);
     expect(actives(placeShells(placement, ['s2', 's3', 's4', 's5'], 2))).toEqual(['s3', 's4']);
@@ -63,7 +63,7 @@ describe('placeShells', () => {
     expect(actives(placeShells(five, ['s1', 's2', 's3', 's4'], 2))[0]).toBe('s3');
   });
 
-  it('moves the shells of removed columns into the remaining columns in turn', () => {
+  it('moves the shells of removed rows into the remaining rows in turn', () => {
     const three = openInOrder(['s1', 's2', 's3', 's4', 's5', 's6'], 3);
     expect(shells(three)).toEqual([
       ['s1', 's4'],
@@ -79,7 +79,7 @@ describe('placeShells', () => {
     ]);
   });
 
-  it('keeps the open tab of a column that takes shells from a removed column', () => {
+  it('keeps the open tab of a row that takes shells from a removed row', () => {
     const three = openInOrder(['s1', 's2', 's3'], 3);
     expect(actives(placeShells(three, ['s1', 's2', 's3'], 1))).toEqual(['s1']);
   });
@@ -95,7 +95,7 @@ describe('placeShells', () => {
 });
 
 describe('selectShell', () => {
-  it('opens the tab of a shell in its column, and changes no other column', () => {
+  it('opens the tab of a shell in its row, and changes no other row', () => {
     const placement = openInOrder(['s1', 's2', 's3', 's4'], 2);
     expect(actives(selectShell(placement, 's1'))).toEqual(['s1', 's4']);
   });
@@ -106,11 +106,11 @@ describe('selectShell', () => {
   });
 });
 
-describe('placeShells column ids', () => {
-  it('gives a new column an id of its own when a shell opens again with the same id', () => {
+describe('placeShells row ids', () => {
+  it('gives a new row an id of its own when a shell opens again with the same id', () => {
     const two = openInOrder(['s1', 's2', 's3'], 2);
     const reopened = placeShells(placeShells(two, ['s2', 's3'], 2), ['s1', 's2', 's3'], 3);
-    const ids = reopened.map((column) => column.id);
+    const ids = reopened.map((row) => row.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
