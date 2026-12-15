@@ -342,6 +342,8 @@ export class Daemon {
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
         this.launcher.invalidate();
+        // The file watch notices the write too, but only after its next poll.
+        this.notifier.changed('sessions');
         return this.config;
       },
       'install.status': ({ configDir }) => {

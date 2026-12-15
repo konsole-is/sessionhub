@@ -57,6 +57,7 @@ const bridge: Bridge = {
       return subscribe(channels.windowMaximized, listener);
     },
   },
+  saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
 };

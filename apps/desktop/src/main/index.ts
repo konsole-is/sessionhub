@@ -21,6 +21,7 @@ import { installMenu } from './menu.ts';
 import { openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
+import { describeChanges, saveConfig } from './save-config.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { toggleMaximize } from './window-frame.ts';
@@ -191,6 +192,35 @@ function registerIpc(connection: DaemonConnection): void {
           cancelId: 0,
           message: 'Restart the daemon anyway?',
           detail: `${reason} A restart now cuts them off.`,
+        };
+        const { response } = window
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+        return response === 1;
+      },
+    ),
+  );
+  // The window may not call config.set. A changed command runs a program, so only the owner
+  // approves one, in a dialog that the page cannot draw or press.
+  handle(channels.saveConfig, (event, next: unknown) =>
+    saveConfig(
+      {
+        getConfig: () => connection.request('config.get', {}, event.sender.id),
+        setConfig: (config) => connection.request('config.set', { config }, event.sender.id),
+      },
+      next,
+      async (changes) => {
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const options = {
+          type: 'warning' as const,
+          buttons: ['Cancel', 'Save'],
+          defaultId: 0,
+          cancelId: 0,
+          message:
+            changes.length === 1
+              ? 'Save a changed command?'
+              : `Save ${changes.length} changed commands?`,
+          detail: `sessionhub runs these commands as programs.\n\n${describeChanges(changes)}`,
         };
         const { response } = window
           ? await dialog.showMessageBox(window, options)
