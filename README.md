@@ -100,7 +100,49 @@ Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path,
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
-The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the shortcut of each. In the open menu, Up and Down move, Enter runs the item, and Escape closes the menu.
+The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the single key and the shortcut of each. In the open menu, Up and Down move, Enter or the single key of an item runs the item, and Escape closes the menu.
+
+### Move with the keyboard
+
+Shift and an arrow key move the focus between the parts of the window: the sessions list, the session name, the header buttons, the tab row, the agent terminal and each shell. A thin line marks the part that has the focus.
+
+| From                        | Key                  | To                                                                      |
+| --------------------------- | -------------------- | ----------------------------------------------------------------------- |
+| Agent terminal              | Shift+Left           | Sessions list                                                           |
+| Agent terminal              | Shift+Right          | First shell                                                             |
+| Shell                       | Shift+Right          | Next shell                                                              |
+| Shell                       | Shift+Left           | Previous shell, or the agent terminal from the first shell              |
+| Agent terminal or a shell   | Shift+Up             | The open tab in the tab row                                             |
+| Tab row                     | Shift+Right or Right | Next tab                                                                |
+| Tab row                     | Shift+Left or Left   | Previous tab                                                            |
+| Tab row                     | Shift+Up             | Session name                                                            |
+| Tab row                     | Shift+Down           | The agent terminal, or into the Overview or Changes tab when it is open |
+| Overview or Changes tab     | Shift+Up             | Tab row                                                                 |
+| Session name                | Shift+Right          | First header button                                                     |
+| Session name                | Shift+Down           | Tab row                                                                 |
+| Header buttons              | Shift+Right or Right | Next button. The last one is More.                                      |
+| Header buttons              | Shift+Left or Left   | Previous button, then the session name                                  |
+| Header buttons              | Shift+Down           | Tab row                                                                 |
+| Sessions list               | Shift+Down or Down   | Next session                                                            |
+| Sessions list               | Shift+Up or Up       | Previous session                                                        |
+| Sessions list               | Shift+Right          | Agent terminal                                                          |
+| Anywhere outside a terminal | Escape               | Agent terminal                                                          |
+
+A key that the table does not list does nothing. For example, Shift+Right in the agent terminal does nothing when no shell is open. The focus does not wrap around at the end of a list. Enter acts on the item that has the focus: it opens a session or a tab, starts a rename from the session name, presses a button, or opens the More menu. A move to a tab puts the focus on it, and Enter opens it.
+
+Shift and the arrow keys work also in a terminal, so the program in the terminal does not get them. Escape always reaches the program in a terminal, because Claude Code and editors such as vim need it. In a text field, such as the rename field, every arrow and letter types or selects text as usual.
+
+When the focus is outside a terminal and outside a text field, and no dialog is open, these single keys act:
+
+| Key | Action                                          |
+| --- | ----------------------------------------------- |
+| T   | Go back to the agent terminal                   |
+| R   | Rename the session                              |
+| A   | Archive the session. It always asks first.      |
+| E   | Open the session folder in the editor           |
+| X   | Open the session folder in an external terminal |
+
+To change or turn off a move or a single key, see `shortcuts` in [Configuration](#configuration).
 
 In a terminal on Linux:
 
@@ -173,23 +215,32 @@ The `shortcuts` key maps an action to a key. An action that is not in the map ke
 }
 ```
 
-A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. The moves and the single keys are the exception: they can use any key. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
 
-| Action        | Default                         |
-| ------------- | ------------------------------- |
-| `launcher`    | `Ctrl+Space` (`Mod+K` on macOS) |
-| `tab1`        | `Mod+1`                         |
-| `tab2`        | `Mod+2`                         |
-| `tab3`        | `Mod+3`                         |
-| `shell`       | `` Ctrl+` ``                    |
-| `closeShell`  | `Mod+Shift+W`                   |
-| `prevSession` | `Alt+ArrowUp`                   |
-| `nextSession` | `Alt+ArrowDown`                 |
-| `editor`      | `Mod+Shift+E`                   |
-| `external`    | `Mod+Shift+X`                   |
-| `rename`      | `Alt+R` (`Ctrl+Alt+R` on macOS) |
-| `archive`     | `Alt+A` (`Ctrl+Alt+A` on macOS) |
-| `settings`    | `Mod+,`                         |
+| Action           | Default                         |
+| ---------------- | ------------------------------- |
+| `launcher`       | `Ctrl+Space` (`Mod+K` on macOS) |
+| `tab1`           | `Mod+1`                         |
+| `tab2`           | `Mod+2`                         |
+| `tab3`           | `Mod+3`                         |
+| `shell`          | `` Ctrl+` ``                    |
+| `closeShell`     | `Mod+Shift+W`                   |
+| `prevSession`    | `Alt+ArrowUp`                   |
+| `nextSession`    | `Alt+ArrowDown`                 |
+| `editor`         | `Mod+Shift+E`                   |
+| `external`       | `Mod+Shift+X`                   |
+| `rename`         | `Alt+R` (`Ctrl+Alt+R` on macOS) |
+| `archive`        | `Alt+A` (`Ctrl+Alt+A` on macOS) |
+| `settings`       | `Mod+,`                         |
+| `moveLeft`       | `Shift+ArrowLeft`               |
+| `moveRight`      | `Shift+ArrowRight`              |
+| `moveUp`         | `Shift+ArrowUp`                 |
+| `moveDown`       | `Shift+ArrowDown`               |
+| `letterTerminal` | `T`                             |
+| `letterRename`   | `R`                             |
+| `letterArchive`  | `A`                             |
+| `letterEditor`   | `E`                             |
+| `letterExternal` | `X`                             |
 
 A text field keeps every key with Alt or Ctrl+Alt and no Command, so that Option types characters on macOS. Rename and archive, and Alt+Up and Alt+Down, do nothing while you type in a text field.
 
