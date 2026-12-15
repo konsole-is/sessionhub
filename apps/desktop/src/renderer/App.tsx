@@ -229,11 +229,20 @@ export function App() {
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
     };
-    // Escape goes back to the agent terminal, unless the terminal, a text field, a dialog or
-    // a menu needs it. It waits for the bubble phase, so a part that used it can prevent it.
+    // Escape goes back to the agent terminal, unless the terminal, a dialog or a menu needs
+    // it. From a text field of the session view it first leaves the field and keeps its text,
+    // so that the letters and the moves act again. It waits for the bubble phase, so a part
+    // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (dialogOpen() || isTerminal(event.target) || isTextField(event.target)) return;
+      if (dialogOpen() || isTerminal(event.target)) return;
+      if (isTextField(event.target)) {
+        if (view === 'session' && event.target === document.activeElement) {
+          (event.target as HTMLElement).blur();
+          event.preventDefault();
+        }
+        return;
+      }
       if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
     // The capture phase runs before the terminal sees the key.

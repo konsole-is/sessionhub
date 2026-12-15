@@ -9,6 +9,7 @@ interface ComposerProps {
   /** Lets an empty message be sent, for a GitHub comment that speaks for itself. */
   allowEmpty?: boolean;
   autoFocus?: boolean;
+  /** Runs on Escape while the field is empty. With text, Escape leaves the field and keeps it. */
   onCancel?: () => void;
 }
 
@@ -43,7 +44,7 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
-    } else if (event.key === 'Escape' && onCancel) {
+    } else if (event.key === 'Escape' && onCancel && !text.trim()) {
       event.preventDefault();
       onCancel();
     }
