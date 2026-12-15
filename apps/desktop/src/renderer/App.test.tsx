@@ -224,6 +224,31 @@ describe('App session actions', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'More' }));
     press({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
+  });
+
+  it('lets an action that moves the focus keep it after a shortcut closes the More menu', async () => {
+    setup([session()]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More' }));
+    press({ code: 'KeyR', key: 'r', altKey: true });
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('closes a focused shell also after the session ended', async () => {
+    const { request } = setup([session({ state: 'ended' })], {
+      'terminals.list': () => [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })],
+      'terminals.attach': () => ({ buffer: '' }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+      'terminals.close': () => null,
+    });
+    const [shell] = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => shell!.querySelector<HTMLElement>('.xterm-helper-textarea')!.focus());
+    press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
+    expect(callsOf(request, 'terminals.close')).toEqual([
+      ['terminals.close', { terminalId: 'sh1' }],
+    ]);
   });
 
   it('runs no session shortcut while Settings shows, and puts the focus on its heading', async () => {
@@ -233,6 +258,14 @@ describe('App session actions', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
     press({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
     expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+    openShell();
+    expect(shellCalls(request)).toHaveLength(0);
+    press({ code: 'Digit2', key: '2', ctrlKey: true });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to the session' }));
+    expect(await screen.findByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   it('ignores a shortcut value of the wrong type, and keeps the default key', async () => {

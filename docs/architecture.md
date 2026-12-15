@@ -105,7 +105,7 @@ On Wayland, no window can keep itself above other windows. To keep the floating 
 
 On macOS, the app has an application menu, because Command+C and Command+V work only through its Edit menu. The page reads the platform from the bridge and uses the Command key for its shortcuts (`src/renderer/platform.ts`).
 
-The page builds one map of its shortcuts from the defaults of the platform and the `shortcuts` key of the configuration (`src/renderer/keys/shortcuts-map.ts`). One key listener on the window, in the capture phase, matches each key against the map before the terminal gets it, and runs the action (`src/renderer/App.tsx`). Keys match by `KeyboardEvent.code`, the physical key, so a shortcut does not depend on the keyboard layout. The labels on buttons, tabs and the More menu come from the same map. The actions of the session header are in `SessionHeader`, which gives them to `App` through a ref, so a shortcut and a menu item run the same code.
+The page builds one map of its shortcuts from the defaults of the platform and the `shortcuts` key of the configuration (`src/renderer/keys/shortcuts-map.ts`). One key listener on the window, in the capture phase, matches each key against the map before the terminal gets it, and runs the action (`src/renderer/App.tsx`). Keys match by `KeyboardEvent.code`, the position of the key on a US keyboard. So shortcuts work on layouts without Latin letters, and on a layout such as AZERTY the owner presses the key that sits where the US key would be. The labels on buttons, tabs and the More menu come from the same map. The actions of the session header are in `SessionHeader`, which gives them to `App` through a ref, so a shortcut and a menu item run the same code.
 
 ## Packaged app
 

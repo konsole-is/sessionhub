@@ -173,7 +173,7 @@ The `shortcuts` key maps an action to a key. An action that is not in the map ke
 }
 ```
 
-A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the physical key, so a shortcut works with every keyboard layout. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
 
 | Action        | Default                         |
 | ------------- | ------------------------------- |
@@ -191,7 +191,7 @@ A key is zero or more modifiers and one key, joined by `+`. The modifiers are `M
 | `archive`     | `Alt+A` (`Ctrl+Alt+A` on macOS) |
 | `settings`    | `Mod+,`                         |
 
-A text field keeps every shortcut whose only modifier is Alt.
+A text field keeps every key with Alt or Ctrl+Alt and no Command, so that Option types characters on macOS. Rename and archive, and Alt+Up and Alt+Down, do nothing while you type in a text field.
 
 ## Command line
 

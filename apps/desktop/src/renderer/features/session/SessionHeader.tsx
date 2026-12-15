@@ -81,8 +81,9 @@ export interface ShellControl {
 
 /**
  * The actions of the session header, for the shortcuts. Each shows its error in the header.
- * askArchive always asks before it archives, also where the Archive item of the More menu
- * archives at once. stopOrReopen does nothing for a session that runs outside sessionhub.
+ * askArchive always asks before it archives. stopOrReopen does nothing for a session that runs
+ * outside sessionhub. closeMenu gives the focus to the More button when the menu was open, so
+ * call it before an action that moves the focus.
  */
 export interface SessionActions {
   openEditor(): void;
@@ -111,6 +112,7 @@ export function SessionHeader({
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const action = useAction();
   const rename = useAction();
   // The title that the owner typed, shown until the session reports a new title, and kept after a failure.
@@ -138,7 +140,11 @@ export function SessionHeader({
       if (active) run('Stop', () => request('sessions.stop', id));
       else run('Reopen', () => request('sessions.reopen', id));
     },
-    closeMenu: () => setMenuOpen(false),
+    closeMenu: () => {
+      if (!menuOpen) return;
+      setMenuOpen(false);
+      moreButton.current?.focus();
+    },
   };
   const archiveFromMenu = () => {
     if (action.busy) return;
@@ -271,7 +277,12 @@ export function SessionHeader({
             Shell
           </Button>
         )}
-        <MoreMenu items={menuItems} open={menuOpen} onOpenChange={setMenuOpen} />
+        <MoreMenu
+          items={menuItems}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          buttonRef={moreButton}
+        />
       </div>
       {confirmArchive && (
         <ArchiveDialog

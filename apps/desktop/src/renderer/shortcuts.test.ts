@@ -149,6 +149,15 @@ describe('appShortcut and the configured map', () => {
     expect(appShortcut(key({ code: 'KeyT', key: 't' }))).toBeNull();
   });
 
+  it('leaves the macOS rename and archive keys, Control+Option, to a text field', () => {
+    const renameKey = { code: 'KeyR', altKey: true, ctrlKey: true };
+    expect(appShortcut(key({ ...renameKey, inTextField: true }), 'mac')).toBeNull();
+    expect(
+      appShortcut(key({ code: 'KeyA', altKey: true, ctrlKey: true, inTextField: true }), 'mac'),
+    ).toBeNull();
+    expect(appShortcut(key(renameKey), 'mac')).toBe('rename');
+  });
+
   it('leaves every Alt shortcut to a text field, so Option still types characters on macOS', () => {
     expect(appShortcut(key({ code: 'KeyR', altKey: true, inTextField: true }))).toBeNull();
     expect(appShortcut(key({ code: 'KeyR', altKey: true, inTextField: true }), 'mac')).toBeNull();

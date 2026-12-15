@@ -27,8 +27,8 @@ const appActions = new Set<ActionId>([
 
 /**
  * The app's own shortcut that a key event is, or null. These win over the terminal. A key
- * that an input method is composing is never a shortcut. A text field keeps the shortcuts
- * whose only modifier is Alt, such as Alt+Up, because Option types characters on macOS.
+ * that an input method is composing is never a shortcut. A text field keeps the keys with
+ * Alt and no Meta, such as Alt+Up and the macOS rename key Control+Option+R.
  */
 export function appShortcut(
   input: KeyInput & {
@@ -39,7 +39,7 @@ export function appShortcut(
   map: ShortcutMap,
 ): ActionId | null {
   if (input.isComposing) return null;
-  if (input.inTextField && input.altKey && !input.ctrlKey && !input.metaKey) return null;
+  if (input.inTextField && input.altKey && !input.metaKey) return null;
   const id = matchShortcut(map, input);
   return id && appActions.has(id as ActionId) ? (id as ActionId) : null;
 }

@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, type FocusEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type FocusEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import { Button } from '../../components/Button.tsx';
 import styles from './Session.module.css';
 
@@ -24,14 +31,18 @@ export function MoreMenu({
   items,
   open,
   onOpenChange,
+  buttonRef,
 }: {
   items: MenuItem[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Gets the More button, so the owner of the menu can give it the focus. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const ownButton = useRef<HTMLButtonElement>(null);
+  const button = buttonRef ?? ownButton;
   const menu = useRef<HTMLDivElement>(null);
   const enabled = () => [
     ...(menu.current?.querySelectorAll<HTMLElement>(

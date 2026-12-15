@@ -112,7 +112,7 @@ export function App() {
       else if (action === 'tab2') setTab('overview');
       else if (action === 'tab3') setTab('changes');
       else if (action === 'shell' && hosted) openShell(selected.id);
-      else if (action === 'closeShell' && hosted) closeFocusedShell();
+      else if (action === 'closeShell') closeFocusedShell();
       else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
