@@ -85,14 +85,22 @@ After the install, Claude sessions that you start in another terminal also appea
 
 Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path, and press Enter. The launcher finds repositories below the folders in `roots`, and a path that starts with `/`, `~` or `.` lists the folders there. Before you press Enter, Tab cycles through the agents in your configuration, starting with `defaultAgent`. The footer of the launcher names the agent that Enter starts.
 
-| Linux                  | macOS                  | Action                                                                       |
-| ---------------------- | ---------------------- | ---------------------------------------------------------------------------- |
-| Ctrl+Space             | Command+K              | Open the launcher                                                            |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                   |
-| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside" |
-| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                 |
+| Linux                  | macOS                  | Action                                                                                                                                             |
+| ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ctrl+Space             | Command+K              | Open the launcher                                                                                                                                  |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                                                                                         |
+| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside"                                                                       |
+| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                                                                                       |
+| Ctrl+Shift+E           | Command+Shift+E        | Open the session folder in the editor                                                                                                              |
+| Ctrl+Shift+X           | Command+Shift+X        | Open the session folder in an external terminal                                                                                                    |
+| Alt+R                  | Option+R               | Rename the session, when not in a text field                                                                                                       |
+| Alt+A                  | Option+A               | Archive the session, when not in a text field. A session that runs or that started other sessions asks first. Another session is archived at once. |
+| Ctrl+Shift+W           | Command+Shift+W        | Close the shell that has the focus                                                                                                                 |
+| Ctrl+,                 | Command+,              | Open Settings. For now this page only points to `config.json`.                                                                                     |
 
-These shortcuts do nothing while a dialog is open.
+These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
+
+The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the shortcut of each. In the open menu, Up and Down move, Enter runs the item, and Escape closes the menu.
 
 In a terminal on Linux:
 
@@ -138,7 +146,7 @@ The configuration file is `~/.config/sessionhub/config.json`. Every key is optio
 | `pinned`                     | `[]`                                              | Folders that the launcher always lists, git repositories or not                                                                                                                                                                                                     |
 | `agents`                     | `claude`, `codex`, `gemini`                       | Per agent: `command` starts it, `resume` resumes a session (`{id}` is the session id, which sessionhub quotes for the shell), and the optional `prompt` gives the arguments of a start prompt (`{prompt}` is the prompt; the default for `claude` is `-- {prompt}`) |
 | `defaultAgent`               | `"claude"`                                        | The agent that Enter starts in the launcher                                                                                                                                                                                                                         |
-| `editor`                     | `"code -g {file}:{line}"`                         | The command for "Open in editor". `{file}` is the full path, `{line}` the line number.                                                                                                                                                                              |
+| `editor`                     | `"code -g {file}:{line}"`                         | The command for "Open in editor". `{file}` is the full path, `{line}` the line number. For the session folder, `{file}` and `{dir}` are the folder and `{line}` is `1`.                                                                                             |
 | `externalTerminal`           | `"x-terminal-emulator --working-directory={dir}"` | The command for "External terminal". `{dir}` is the session folder. The default on macOS is `"open -a Terminal {dir}"`.                                                                                                                                             |
 | `claudeConfigDirs`           | `["~/.claude"]`                                   | Claude configuration folders that the install notice checks. Folders that running sessions report are checked too.                                                                                                                                                  |
 | `github.enabled`             | `true`                                            | Read pull request status with `gh`                                                                                                                                                                                                                                  |
@@ -149,7 +157,41 @@ The configuration file is `~/.config/sessionhub/config.json`. Every key is optio
 | `terminal.scrollback`        | `10000`                                           | Lines that each terminal keeps                                                                                                                                                                                                                                      |
 | `floatingPanelX11`           | `true`                                            | Linux only. On Wayland, run the app under XWayland so that the floating panel can stay on top                                                                                                                                                                       |
 | `panelOnMinimize`            | `true`                                            | Minimizing the main window shows the floating panel, and restoring it hides the panel. Minimizing the panel leaves the app minimized in the taskbar                                                                                                                 |
+| `shortcuts`                  | `{}`                                              | Changes the keys of the app shortcuts. See [Shortcuts](#shortcuts).                                                                                                                                                                                                 |
 | `remindToReport`             | `true`                                            | At the end of a turn that changed files without an explanation or a status report, ask the Claude Code agent of a session that sessionhub started once to call `explain_changes` and `report_status` before it stops                                                |
+
+### Shortcuts
+
+The `shortcuts` key maps an action to a key. An action that is not in the map keeps its default. `null` turns the shortcut off:
+
+```json
+{
+  "shortcuts": {
+    "rename": "Alt+N",
+    "archive": null
+  }
+}
+```
+
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. The app matches the physical key, so a shortcut works with every keyboard layout, and Option+R renames on macOS. The app ignores an unknown action and a key that it cannot read, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+
+| Action        | Default                         |
+| ------------- | ------------------------------- |
+| `launcher`    | `Ctrl+Space` (`Mod+K` on macOS) |
+| `tab1`        | `Mod+1`                         |
+| `tab2`        | `Mod+2`                         |
+| `tab3`        | `Mod+3`                         |
+| `shell`       | `` Ctrl+` ``                    |
+| `closeShell`  | `Mod+Shift+W`                   |
+| `prevSession` | `Alt+ArrowUp`                   |
+| `nextSession` | `Alt+ArrowDown`                 |
+| `editor`      | `Mod+Shift+E`                   |
+| `external`    | `Mod+Shift+X`                   |
+| `rename`      | `Alt+R`                         |
+| `archive`     | `Alt+A`                         |
+| `settings`    | `Mod+,`                         |
+
+A text field keeps every shortcut whose only modifier is Alt, so that Option types characters on macOS.
 
 ## Command line
 
