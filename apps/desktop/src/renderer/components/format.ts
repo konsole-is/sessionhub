@@ -14,6 +14,37 @@ export function clock(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/**
+ * A time that says its day when it is not today: "08:37 PM" today, "Tue 08:37 PM" in the six
+ * days before, "Thu Oct 8th 08:37 PM" a week ago or more, with the year when it is not this
+ * year's. The time of day is as clock shows it.
+ */
+export function when(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  const days = Math.round((startOfDay(now) - startOfDay(at)) / DAY_MS);
+  if (days <= 0) return clock(at);
+  const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+  if (days < 7) return `${weekday} ${clock(at)}`;
+  const month = date.toLocaleDateString('en-US', { month: 'short' });
+  const year = date.getFullYear() === new Date(now).getFullYear() ? '' : ` ${date.getFullYear()}`;
+  return `${weekday} ${month} ${ordinal(date.getDate())}${year} ${clock(at)}`;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Local midnight of the day of `at`. */
+function startOfDay(at: number): number {
+  const date = new Date(at);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/** "1st", "2nd", "3rd", "11th", "22nd". */
+function ordinal(day: number): string {
+  const teen = day % 100 >= 11 && day % 100 <= 13;
+  const suffix = teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] ?? 'th');
+  return `${day}${suffix}`;
+}
+
 export function basename(path: string): string {
   return path.split('/').filter(Boolean).at(-1) ?? path;
 }

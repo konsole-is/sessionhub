@@ -1,7 +1,7 @@
 import type { ChangeFile, TestLink, Workspace } from '@sessionhub/protocol';
 import { Badge, type Tone } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
-import { clock, plural } from '../../components/format.ts';
+import { when, plural } from '../../components/format.ts';
 import styles from './Changes.module.css';
 
 const checkBadge: Record<TestLink['check'], { tone: Tone; text: string; title: string }> = {
@@ -81,7 +81,7 @@ export function TestsDrawer({
           {lineCount > 0
             ? `${plural(lineCount, 'changed line')} ran in no test: ${describeRanges(uncovered)}.`
             : 'Every changed line ran in a test.'}{' '}
-          Coverage from {clock(workspace.coverageAt)}
+          Coverage from {when(workspace.coverageAt)}
           {workspace.coverageStale ? ', older than the latest change.' : '.'}
         </p>
       )}

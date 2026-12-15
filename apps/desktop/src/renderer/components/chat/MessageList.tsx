@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Message } from '@sessionhub/protocol';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../ErrorText.tsx';
-import { clock } from '../format.ts';
+import { when } from '../format.ts';
 import styles from './Chat.module.css';
 
 interface MessageListProps {
@@ -53,7 +53,7 @@ export function MessageList({ messages, onPostToGithub }: MessageListProps) {
             <span className={styles.sender}>
               {message.author === 'you' ? 'You' : message.authorName}
             </span>
-            <span>{clock(message.at)}</span>
+            <span>{when(message.at)}</span>
             {message.fromTranscript && (
               <span title="Read from the session transcript">from transcript</span>
             )}

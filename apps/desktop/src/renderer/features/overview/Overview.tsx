@@ -7,7 +7,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
-import { ago, clock } from '../../components/format.ts';
+import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
@@ -63,7 +63,7 @@ function ActivityList({ activity }: { activity: Activity[] }) {
     <ol className={styles.activity}>
       {activity.map((entry) => (
         <li key={entry.id} data-tone={entry.tone}>
-          <span className={styles.time}>{clock(entry.at)}</span>
+          <span className={styles.time}>{when(entry.at)}</span>
           <span>{entry.text}</span>
         </li>
       ))}
