@@ -313,6 +313,10 @@ export class Daemon {
         await this.sessions.openExternal(sessionId),
         null
       ),
+      'sessions.openInEditor': async ({ sessionId }) => (
+        await this.sessions.openInEditor(sessionId),
+        null
+      ),
       'overview.get': ({ sessionId }) => this.overview(sessionId),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
       'files.read': async ({ sessionId, root, path }) => ({

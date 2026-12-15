@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
+import { Button } from './components/Button.tsx';
 import { Kbd } from './components/Kbd.tsx';
 import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
+import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
@@ -22,6 +24,14 @@ import styles from './App.module.css';
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
 
+/** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
+function closeFocusedShell() {
+  document.activeElement
+    ?.closest('[data-shell]')
+    ?.querySelector<HTMLButtonElement>('[data-close-shell]')
+    ?.click();
+}
+
 export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions } = useSessions();
@@ -30,6 +40,8 @@ export function App() {
     localStorage.getItem(LAST_SESSION),
   );
   const [tab, setTab] = useState<Tab>('terminal');
+  const [view, setView] = useState<'session' | 'settings'>('session');
+  const sessionActions = useRef<SessionActions>(null);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
@@ -57,6 +69,7 @@ export function App() {
     : 0;
 
   const select = (sessionId: string) => {
+    setView('session');
     setSelectedId(sessionId);
     localStorage.setItem(LAST_SESSION, sessionId);
   };
@@ -83,17 +96,23 @@ export function App() {
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
+      const hosted = selected && !selected.outside && isLive(selected);
+      const header = sessionActions.current;
       if (action === 'launcher') setLauncherOpen(true);
+      else if (action === 'settings') setView('settings');
       else if (action === 'tab1') setTab('terminal');
       else if (action === 'tab2') setTab('overview');
       else if (action === 'tab3') setTab('changes');
-      else if (action === 'shell' && selected && !selected.outside && isLive(selected)) {
-        openShell(selected.id);
-      } else if (action === 'prevSession' || action === 'nextSession') {
+      else if (action === 'shell' && hosted) openShell(selected.id);
+      else if (action === 'closeShell' && hosted) closeFocusedShell();
+      else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
         if (next) select(next);
-      }
+      } else if (action === 'editor') header?.openEditor();
+      else if (action === 'external') header?.openExternal();
+      else if (action === 'rename') header?.startRename();
+      else if (action === 'archive') header?.askArchive();
     };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
@@ -119,7 +138,17 @@ export function App() {
           width={sidebarWidth}
         />
         <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
-        {selected ? (
+        {view === 'settings' ? (
+          <main className={styles.settings}>
+            <h1>Settings</h1>
+            <p>
+              The Settings page is not built yet. To change the configuration, edit config.json.
+            </p>
+            <Button onClick={() => setView('session')}>
+              {selected ? 'Back to the session' : 'Back'}
+            </Button>
+          </main>
+        ) : selected ? (
           <SessionView
             key={selected.id}
             session={selected}
@@ -135,6 +164,8 @@ export function App() {
             }}
             connectionEpoch={connection.epoch}
             shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
+            actions={sessionActions}
+            onOpenSettings={() => setView('settings')}
           />
         ) : (
           <div className={styles.empty}>

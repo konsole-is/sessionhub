@@ -16,6 +16,7 @@ function ShellHeader({ terminalId }: { terminalId: string }) {
       <ErrorText error={close.error} />
       <IconButton
         label="Close shell"
+        data-close-shell
         aria-disabled={close.busy}
         onClick={() => void close.run(() => request('terminals.close', { terminalId }))}
       >
@@ -102,7 +103,7 @@ export function TerminalView({
       {shells.length > 0 && (
         <div className={styles.shells}>
           {shells.map((shell) => (
-            <section key={shell.id} className={styles.column} aria-label="Shell">
+            <section key={shell.id} className={styles.column} aria-label="Shell" data-shell>
               <ShellHeader terminalId={shell.id} />
               <TerminalPane terminalId={shell.id} autoFocus {...settings} />
             </section>
