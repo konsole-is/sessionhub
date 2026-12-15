@@ -9,10 +9,17 @@ interface Entry {
 /** The zones on the screen, for the keys that move the focus between them. */
 export interface ZoneRegistry {
   register(zone: Zone, entry: Entry): () => void;
-  /** Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus. */
+  /**
+   * Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus.
+   */
   focusZone(zone: Zone): boolean;
   /** Whether a zone is on the screen, also in a hidden tab. */
   has(zone: Zone): boolean;
+  /**
+   * Puts the focus on the element of a zone itself, which needs a tabIndex. False when the zone
+   * is not on the screen.
+   */
+  focusContainer(zone: Zone): boolean;
   /** The innermost zone that holds an element, or null. */
   zoneOf(element: Element | null): Zone | null;
   /**
@@ -43,6 +50,17 @@ function focusFirst(element: HTMLElement): boolean {
     [...element.querySelectorAll<HTMLElement>(focusable)].find((item) => !item.closest('[hidden]'));
   target?.focus();
   return !!target;
+}
+
+/**
+ * Focuses the first control of an element, in the order of the page, that is selected or
+ * focusable.
+ */
+export function focusFirstInOrder(element: HTMLElement | null) {
+  const selector = `[aria-current="true"], [aria-selected="true"], ${focusable}`;
+  [...(element?.querySelectorAll<HTMLElement>(selector) ?? [])]
+    .find((item) => !item.closest('[hidden]'))
+    ?.focus();
 }
 
 const items = (element: HTMLElement) =>
@@ -85,6 +103,11 @@ export function useZoneRegistry(): ZoneRegistry {
         return true;
       },
       has: (zone) => !!entries.current.get(keyOf(zone))?.entry.ref.current,
+      focusContainer(zone) {
+        const element = entries.current.get(keyOf(zone))?.entry.ref.current;
+        element?.focus();
+        return !!element;
+      },
       zoneOf: (element) => matching(element)?.zone ?? null,
       stepItem(zone, step) {
         const element = entries.current.get(keyOf(zone))?.entry.ref.current;

@@ -166,9 +166,8 @@ function isShortcutId(name: string): name is ShortcutId {
 
 const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
 
-// The terminal needs Escape. An action other than a single key or a shell tab key also fires
-// from the terminal, so a key without Ctrl, Mod or Alt, or for a move without any modifier,
-// would no longer reach the program there.
+// The terminal needs Escape. A single key never fires in a terminal. Every other action can, so
+// a move needs a modifier and the rest need Ctrl, Mod or Alt.
 function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
   if (key.code === 'Escape') return false;
   if (id.startsWith('letter')) return true;

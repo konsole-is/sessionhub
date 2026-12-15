@@ -510,7 +510,44 @@ describe('App focus zones', () => {
     expect(textarea).toHaveFocus();
   });
 
-  it('goes from the tab row into the open Overview tab, and back up to the tab row', async () => {
+  it('goes from the tab row to the first control of the open Overview tab, and back up', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () =>
+        overviewOf({ children: [session({ id: 's3', title: 'Write docs', parentId: 's1' })] }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('button', { name: '1 unresolved thread' });
+    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    // The child session comes before the selected Artifacts tab in the page.
+    expect(screen.getByRole('button', { name: /Write docs/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
+
+  it('moves the focus with the tab shortcuts, so a letter acts and does not reach the hidden terminal', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toHaveFocus();
+    await user.keyboard('{Control>}3{/Control}');
+    expect(screen.getByRole('tabpanel', { name: 'Changes' })).toHaveFocus();
+    await user.keyboard('{Control>}1{/Control}');
+    expect(textarea).toHaveFocus();
+    await user.keyboard('{Control>}2{/Control}r');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('makes the open tab the focused zone after a click inside it, so Shift Up goes to the tab row', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
@@ -518,15 +555,58 @@ describe('App focus zones', () => {
     await agentTextarea();
     const user = userEvent.setup();
     await user.keyboard('{Control>}2{/Control}');
-    const threads = await screen.findByRole('button', { name: '1 unresolved thread' });
-    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
-    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    await screen.findByRole('button', { name: '1 unresolved thread' });
     const panel = screen.getByRole('tabpanel', { name: 'Overview' });
-    expect(panel).toContainElement(document.activeElement as HTMLElement);
-    expect(document.activeElement).not.toBe(panel);
-    expect(threads).toBeInTheDocument();
+    await user.click(panel);
+    expect(panel).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
+
+  it('starts a move with no focused control from the open Overview tab, not the hidden terminal', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('leaves Shift and an arrow to a text selection outside a terminal', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    act(() => textarea.blur());
+    const meta = screen.getByRole('heading', { name: 'Add retries' });
+    act(() => {
+      const range = document.createRange();
+      range.selectNodeContents(meta);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
+    expect(
+      fireEvent.keyDown(document.body, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }),
+    ).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    act(() => window.getSelection()!.removeAllRanges());
+  });
+
+  it('leaves the single letters alone when no session is open', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    await screen.findByText('No session is open.');
+    for (const [key, code] of [
+      ['r', 'KeyR'],
+      ['a', 'KeyA'],
+      ['e', 'KeyE'],
+      ['x', 'KeyX'],
+    ])
+      expect(fireEvent.keyDown(document.body, { key, code })).toBe(true);
   });
 
   it('returns to the agent terminal on Escape outside a terminal', async () => {

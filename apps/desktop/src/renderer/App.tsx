@@ -27,6 +27,7 @@ import styles from './App.module.css';
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
 const agentZone: Zone = { kind: 'agent' };
+const panelZone: Zone = { kind: 'panel' };
 
 const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
@@ -86,8 +87,10 @@ export function App() {
   // A terminal zone in a hidden tab gets the focus once its tab shows.
   const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
-    if (!pendingZone.current) return;
-    zones.focusZone(pendingZone.current);
+    const zone = pendingZone.current;
+    if (!zone) return;
+    if (zone.kind === 'panel') zones.focusContainer(zone);
+    else zones.focusZone(zone);
     pendingZone.current = null;
   }, [tab, zones]);
   // Whether the focus went to the zone, or will once the Terminal tab shows.
@@ -107,9 +110,13 @@ export function App() {
   // move along the zone steps through its items first.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
-      const zone = zones.zoneOf(from);
-      // With the focus on no control, a move starts from the agent terminal.
-      if (!zone) return from === document.body && !plain && goToZone(agentZone);
+      let zone = zones.zoneOf(from);
+      // With the focus on no control, a move starts from the open tab.
+      if (!zone) {
+        if (from !== document.body || plain) return false;
+        if (tab === 'terminal') return goToZone(agentZone);
+        zone = panelZone;
+      }
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
@@ -144,9 +151,11 @@ export function App() {
         const key = focusKey(input, shortcutMap);
         if (!key) return;
         if ('move' in key) {
+          // Shift and an arrow extend a text selection, such as one made with the mouse.
+          if (!key.plain && !input.inTerminal && window.getSelection()?.toString()) return;
           // From a terminal, a move never reaches the program, also when it goes nowhere.
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
-        } else if (view !== 'session') return;
+        } else if (view !== 'session' || !header) return;
         // A row of another session must not rename, archive or open the open session.
         else if (
           key.letter !== 'letterTerminal' &&
@@ -177,10 +186,17 @@ export function App() {
       // The other actions act on the session view, which Settings hides.
       if (view !== 'session') return;
       const hosted = selected && !selected.outside && isLive(selected);
-      if (action === 'tab1') setTab('terminal');
-      else if (action === 'tab2') setTab('overview');
-      else if (action === 'tab3') setTab('changes');
-      else if (action === 'shell' && hosted) openShell(selected.id);
+      // A tab shortcut also moves the focus, so it does not stay in a hidden terminal.
+      if (action === 'tab1') {
+        if (!goToZone(agentZone)) setTab('terminal');
+      } else if (action === 'tab2' || action === 'tab3') {
+        const next = action === 'tab2' ? 'overview' : 'changes';
+        if (next === tab) zones.focusContainer(panelZone);
+        else {
+          pendingZone.current = panelZone;
+          setTab(next);
+        }
+      } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
       else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
@@ -201,7 +217,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keydown', onEscape);
     };
-  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones]);
+  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab]);
 
   const settingsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

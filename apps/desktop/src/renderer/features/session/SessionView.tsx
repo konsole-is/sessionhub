@@ -5,7 +5,7 @@ import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
@@ -66,7 +66,7 @@ export function SessionView({
   const tabRow = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
-  useFocusZone({ kind: 'panel' }, openPanel);
+  useFocusZone({ kind: 'panel' }, openPanel, () => focusFirstInOrder(openPanel.current));
 
   const panel = (id: Tab) => ({
     id: panelId(id),
@@ -74,6 +74,8 @@ export function SessionView({
     'aria-labelledby': tabId(id),
     className: styles.panel,
     hidden: tab !== id,
+    // A click inside the Overview or Changes tab puts the focus on it, so it is the focused zone.
+    tabIndex: id === 'terminal' ? undefined : -1,
   });
 
   return (
