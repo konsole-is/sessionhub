@@ -196,6 +196,9 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
   return { testPath: link.testPath, notes: link.notes, check, checkedAt: link.checkedAt };
 }
 
+/** Adds the worktrees that the session and the sessions it started made to their folders. */
+export type ClaimWorktrees = (session: SessionRecord) => Promise<void>;
+
 /**
  * Builds the changes view of a session: the diff of each folder it works in, grouped
  * into the changes the agent explained, with roles, tests, coverage and review marks.
@@ -204,15 +207,23 @@ export class ChangesService {
   private readonly store: Store;
   private readonly running: AgentRunning;
   private readonly mirrors: string | null;
+  private readonly claimWorktrees: ClaimWorktrees;
 
   /**
    * `running` tells which sessions can take a reply to a review thread now. `mirrors`
-   * holds the base branches that fetchBranch fetched.
+   * holds the base branches that fetchBranch fetched. `claimWorktrees` adds the worktrees
+   * that a session made to its folders before `roots` reads them.
    */
-  constructor(store: Store, running: AgentRunning, mirrors: string | null = null) {
+  constructor(
+    store: Store,
+    running: AgentRunning,
+    mirrors: string | null = null,
+    claimWorktrees: ClaimWorktrees = async () => {},
+  ) {
     this.store = store;
     this.running = running;
     this.mirrors = mirrors;
+    this.claimWorktrees = claimWorktrees;
   }
 
   /** workspaceDiff with the mirrors of this service. */
@@ -223,10 +234,17 @@ export class ChangesService {
     return workspaceDiff(root, pr, this.mirrors);
   }
 
+  /**
+   * The folders of the session and the sessions it started, each once: the repository
+   * that holds a folder, or the folder itself outside git. The worktrees that they made
+   * count from the moment that git made them.
+   */
   async roots(session: SessionRecord): Promise<RootRef[]> {
+    await this.claimWorktrees(session);
     const refs: RootRef[] = [];
     const seen = new Set<string>();
-    const sessions = [session, ...this.store.descendantsOf(session.id)];
+    const current = this.store.getSession(session.id) ?? session;
+    const sessions = [current, ...this.store.descendantsOf(session.id)];
     for (const owner of sessions) {
       for (const dir of [owner.cwd, ...owner.workspaces]) {
         if (!existsSync(dir)) continue;

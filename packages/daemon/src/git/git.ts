@@ -797,13 +797,14 @@ export function headCommit(root: string): Promise<string | null> {
 }
 
 /**
- * The files of the commits that HEAD of `root` has and `commit` has not, leaving out
- * commits that a remote branch holds and commits made before `since` (ms). So a pull, a
- * rebase on a remote branch or a checkout of one adds no files. Empty when git fails.
+ * The files of the commits that HEAD of `root` has and `commit` has not, or with a null
+ * `commit` all commits of HEAD, leaving out commits that a remote branch holds and commits
+ * made before `since` (ms). So a pull, a rebase on a remote branch or a checkout of one
+ * adds no files. Empty when git fails.
  */
 export async function filesCommittedSince(
   root: string,
-  commit: string,
+  commit: string | null,
   since: number,
 ): Promise<string[]> {
   const after = `--since=@${Math.floor(since / 1000)}`;
@@ -813,7 +814,7 @@ export async function filesCommittedSince(
     '--name-only',
     '-z',
     after,
-    `${commit}..HEAD`,
+    commit ? `${commit}..HEAD` : 'HEAD',
     '--not',
     '--remotes',
     '--',

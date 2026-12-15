@@ -19,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
+import { MARKER_FILE } from '../src/worktrees/hooks.ts';
+import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
@@ -300,6 +302,53 @@ describe('daemon over its socket', () => {
       ['Return errors', ['restore.go']],
     ]);
     expect(workspace!.changes[1]!.files[0]).toMatchObject({ note: 'New signature.' });
+  });
+
+  /**
+   * Makes the worktree `.claude/worktrees/demo` of the repository in an ignored folder, as
+   * an agent of the session would, with the marker that the git hook writes, and a new
+   * file in it. Returns the real path of the worktree.
+   */
+  const makeMarkedWorktree = (sessionId: string): string => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: gitTestEnv });
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n');
+    git('add', '.gitignore');
+    git('commit', '-q', '-m', 'ignore');
+    git('worktree', 'add', '-q', '.claude/worktrees/demo', '-b', 'demo');
+    writeFileSync(join(repo, '.git/worktrees/demo', MARKER_FILE), `${sessionId}\n`);
+    const worktree = realpathSync(join(repo, '.claude/worktrees/demo'));
+    writeFileSync(join(worktree, 'demo.txt'), 'demo\n');
+    return worktree;
+  };
+
+  it('shows a worktree that the session made in Changes, without the Worktrees tab', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const worktree = makeMarkedWorktree(session.id);
+
+    const view = await client.request('changes.get', { sessionId: session.id });
+    const workspace = view.workspaces.find((item) => item.root === worktree);
+    expect(workspace?.changes.flatMap((change) => change.files.map((file) => file.path))).toEqual([
+      'demo.txt',
+    ]);
+    await client.request('changes.get', { sessionId: session.id });
+    expect(daemon.store.getSession(session.id)!.workspaces).toEqual([worktree]);
+    expect(
+      daemon.store
+        .activityOf([session.id])
+        .filter((entry) => entry.text === `Made the worktree ${worktree}`),
+    ).toHaveLength(1);
+  });
+
+  it('counts the files of a worktree made in the turn in the reminder at its Stop', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    makeMarkedWorktree(session.id);
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain('demo.txt');
   });
 
   it('accepts a folder of the session by another name, through a symlink', async () => {
