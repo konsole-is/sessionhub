@@ -33,9 +33,15 @@ describe('Worktrees', () => {
     expect(
       within(item).getByText('Pull request #12 is merged, and all work is on GitHub.'),
     ).toBeInTheDocument();
-    expect(item).toHaveTextContent('feat/a · widgets · #12');
+    expect(item).toHaveTextContent(/^feat-a.*feat\/a · widgets · made \d+d ago · #12/);
     await userEvent.setup().click(within(item).getByRole('link', { name: '#12' }));
     expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/12');
+  });
+
+  it('leaves out the age when git did not say when it made the worktree', () => {
+    installBridge();
+    show([worktree({ createdAt: 0 })]);
+    expect(screen.getByRole('listitem')).not.toHaveTextContent('made');
   });
 
   it('offers Remove only for a worktree that is safe to remove', () => {

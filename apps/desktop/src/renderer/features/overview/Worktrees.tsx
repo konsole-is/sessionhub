@@ -6,6 +6,8 @@ import { Badge, type Tone } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { ago } from '../../components/format.ts';
+import { useNow } from '../../components/useNow.ts';
 import styles from './Overview.module.css';
 
 const stateBadge: Record<WorktreeState, { text: string; tone: Tone }> = {
@@ -89,6 +91,7 @@ function WorktreeItem({
   onRemove: (worktree: Worktree) => void;
 }) {
   const open = useAction();
+  const now = useNow();
   const badge = stateBadge[worktree.state];
   const pr = worktree.pullRequest;
   return (
@@ -101,6 +104,7 @@ function WorktreeItem({
       </div>
       <div className={styles.muted}>
         {worktree.branch ?? 'detached HEAD'} · {worktree.repo}
+        {worktree.createdAt > 0 && ` · made ${ago(worktree.createdAt, now)} ago`}
         {pr && (
           <>
             {' · '}
