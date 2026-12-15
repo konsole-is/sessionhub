@@ -12,7 +12,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import { changesChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -302,7 +302,7 @@ export class SessionService {
     this.store.updateSession(sessionId, { needsReopen: false });
     this.store.addActivity(sessionId, 'Reopened');
     this.notifier.changed('sessions');
-    this.notifier.changed('terminals', sessionId);
+    terminalsChanged(this.notifier, this.store, sessionId);
     return publicSession(this.get(sessionId));
   }
 
@@ -342,7 +342,7 @@ export class SessionService {
     };
     this.store.insertTerminal(record);
     this.spawnShell(record);
-    this.notifier.changed('terminals', sessionId);
+    terminalsChanged(this.notifier, this.store, sessionId);
     return { ...record, alive: true };
   }
 
@@ -352,7 +352,7 @@ export class SessionService {
       throw new RpcError('stop the session to close its agent terminal', 'invalid');
     this.host.kill(terminalId);
     this.store.deleteTerminal(terminalId);
-    this.notifier.changed('terminals', terminal.sessionId);
+    terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 
   async openExternal(sessionId: string): Promise<void> {
@@ -634,7 +634,7 @@ export class SessionService {
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
     this.host.write(record.id, command + '\r');
-    this.notifier.changed('terminals', session.id);
+    terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);
   }
@@ -670,6 +670,6 @@ export class SessionService {
       this.notifier.changed('sessions');
       changesChanged(this.notifier, this.store, terminal.sessionId);
     }
-    this.notifier.changed('terminals', terminal.sessionId);
+    terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 }
