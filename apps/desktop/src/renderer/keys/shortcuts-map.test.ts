@@ -49,11 +49,13 @@ describe('defaultShortcuts', () => {
     });
   });
 
-  it('opens the launcher on Command+K on macOS, because macOS keeps Ctrl+Space', () => {
-    expect(defaultShortcuts('mac').launcher).toBe('Mod+K');
-    expect({ ...defaultShortcuts('mac'), launcher: 'Ctrl+Space' }).toEqual(
-      defaultShortcuts('other'),
-    );
+  it('differs on macOS only for the launcher, rename and archive', () => {
+    expect(defaultShortcuts('mac')).toEqual({
+      ...defaultShortcuts('other'),
+      launcher: 'Mod+K',
+      rename: 'Ctrl+Alt+R',
+      archive: 'Ctrl+Alt+A',
+    });
   });
 });
 
@@ -78,6 +80,13 @@ describe('parseKey', () => {
       shift: false,
       code: 'KeyR',
     });
+  });
+
+  it('reads key names and modifiers without regard to case', () => {
+    expect(parseKey('ctrl+space')).toEqual(parseKey('Ctrl+Space'));
+    expect(parseKey('mod+pagedown')).toEqual(parseKey('Mod+PageDown'));
+    expect(parseKey('ALT+ARROWUP')).toEqual(parseKey('Alt+ArrowUp'));
+    expect(parseKey('mod+pagedown')?.code).toBe('PageDown');
   });
 
   it('refuses text that is not one key after its modifiers', () => {
@@ -129,13 +138,21 @@ describe('buildShortcutMap and matchShortcut', () => {
     expect(matchShortcut(mac, key({ ...editor, ctrlKey: true }))).toBeNull();
   });
 
+  it('leaves Option and a letter alone on macOS, where Option types a character', () => {
+    expect(matchShortcut(mac, key({ code: 'KeyA', key: 'å', altKey: true }))).toBeNull();
+    expect(matchShortcut(mac, key({ code: 'KeyA', altKey: true, ctrlKey: true }))).toBe('archive');
+    expect(matchShortcut(mac, key({ code: 'KeyR', altKey: true, ctrlKey: true }))).toBe('rename');
+  });
+
   it('reads Ctrl as the Control key also on macOS', () => {
     expect(matchShortcut(mac, key({ code: 'Backquote', ctrlKey: true }))).toBe('shell');
   });
 
-  it('matches by physical key, so a Cyrillic layout and Option on macOS still rename', () => {
+  it('matches by physical key, so a Cyrillic layout still renames', () => {
     expect(matchShortcut(linux, key({ code: 'KeyR', key: 'к', altKey: true }))).toBe('rename');
-    expect(matchShortcut(mac, key({ code: 'KeyR', key: '®', altKey: true }))).toBe('rename');
+    expect(matchShortcut(mac, key({ code: 'KeyR', key: '®', altKey: true, ctrlKey: true }))).toBe(
+      'rename',
+    );
   });
 
   it('moves an action to the key that the configuration gives', () => {
@@ -154,6 +171,36 @@ describe('buildShortcutMap and matchShortcut', () => {
     const map = buildShortcutMap({ noSuchAction: 'Alt+Q', rename: 'Alt+Banana' }, 'other');
     expect(matchShortcut(map, key({ code: 'KeyQ', altKey: true }))).toBeNull();
     expect(matchShortcut(map, key({ code: 'KeyR', altKey: true }))).toBe('rename');
+  });
+
+  it('ignores a value that is neither a key string nor null', () => {
+    const map = buildShortcutMap({ archive: false, rename: 7, editor: { key: 'E' } }, 'other');
+    expect(matchShortcut(map, key({ code: 'KeyA', altKey: true }))).toBe('archive');
+    expect(matchShortcut(map, key({ code: 'KeyR', altKey: true }))).toBe('rename');
+    expect(matchShortcut(map, key({ code: 'KeyE', ctrlKey: true, shiftKey: true }))).toBe('editor');
+  });
+
+  it('refuses for an action a key without Ctrl, Mod or Alt, which the terminal would lose', () => {
+    const map = buildShortcutMap({ rename: 'R', archive: 'Shift+A', editor: 'F2' }, 'other');
+    expect(map.get('rename')?.text).toBe('Alt+R');
+    expect(map.get('archive')?.text).toBe('Alt+A');
+    expect(map.get('editor')?.text).toBe('Mod+Shift+E');
+    expect(matchShortcut(map, key({ code: 'KeyR' }))).not.toBe('rename');
+  });
+
+  it('keeps a plain letter for a single key', () => {
+    const map = buildShortcutMap({ letterRename: 'N' }, 'other');
+    expect(map.get('letterRename')?.text).toBe('N');
+  });
+
+  it('refuses Escape for every action and single key, because the terminal needs it', () => {
+    const map = buildShortcutMap(
+      { settings: 'Ctrl+Escape', letterTerminal: 'Escape', moveLeft: 'Shift+Escape' },
+      'other',
+    );
+    expect(map.get('settings')?.text).toBe('Mod+,');
+    expect(map.get('letterTerminal')?.text).toBe('T');
+    expect(map.get('moveLeft')?.text).toBe('Shift+ArrowLeft');
   });
 
   it('ignores a name that only exists on objects, such as toString', () => {
@@ -177,6 +224,7 @@ describe('keyLabel and keyParts', () => {
     expect(keyLabel('Mod+Shift+E', 'mac')).toBe('⇧ ⌘ E');
     expect(keyLabel('Mod+K', 'mac')).toBe('⌘ K');
     expect(keyLabel('Alt+R', 'mac')).toBe('⌥ R');
+    expect(keyLabel('Ctrl+Alt+A', 'mac')).toBe('⌃ ⌥ A');
     expect(keyLabel('Ctrl+`', 'mac')).toBe('⌃ `');
   });
 

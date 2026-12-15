@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, type FocusEvent, type KeyboardEvent } from 'react';
 import { Button } from '../../components/Button.tsx';
 import styles from './Session.module.css';
 
@@ -15,8 +15,10 @@ export interface MenuItem {
 
 /**
  * A More button with a menu of the less used actions. Opening the menu puts the focus on its
- * first item. In the menu, Up and Down move, Enter runs an item and closes the menu, and
- * Escape closes it and gives the focus back to the More button. A click outside closes it.
+ * first item. In the menu, Up and Down move, Home and End go to the first and the last item,
+ * Enter runs an item and closes the menu, and Escape closes it and gives the focus back to the
+ * More button. A click outside, and a focus that moves out of both the More button and the
+ * menu, close it.
  */
 export function MoreMenu({
   items,
@@ -57,19 +59,33 @@ export function MoreMenu({
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       const list = enabled();
       const index = list.indexOf(document.activeElement as HTMLElement);
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      list[(index + step + list.length) % list.length]?.focus();
-    } else if (event.key === 'Tab') {
-      onOpenChange(false);
+      const last = list.length - 1;
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? last
+            : event.key === 'ArrowDown'
+              ? index === last
+                ? 0
+                : index + 1
+              : index <= 0
+                ? last
+                : index - 1;
+      list[next]?.focus();
     }
   };
 
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (open && !root.current?.contains(event.relatedTarget as Node | null)) onOpenChange(false);
+  };
+
   return (
-    <div ref={root} className={styles.more}>
+    <div ref={root} className={styles.more} onBlur={onBlur}>
       <Button
         ref={button}
         variant="ghost"

@@ -15,4 +15,10 @@ describe('configSchema shortcuts', () => {
     };
     expect(configSchema.parse({ shortcuts }).shortcuts).toEqual(shortcuts);
   });
+
+  it('loads a configuration whose shortcuts hold a value that is not a key string', () => {
+    const shortcuts = { archive: false, rename: 7, editor: 'Mod+Shift+E' };
+    expect(configSchema.safeParse({ shortcuts }).success).toBe(true);
+    expect(configSchema.parse({ shortcuts }).shortcuts).toEqual(shortcuts);
+  });
 });

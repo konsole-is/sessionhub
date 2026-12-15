@@ -18,7 +18,12 @@ vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     buffer = { active: { type: 'normal' }, onBufferChange() {} };
     loadAddon() {}
-    open() {}
+    // Like xterm.js, the terminal takes keys through a textarea of its own.
+    open(element: HTMLElement) {
+      const textarea = document.createElement('textarea');
+      textarea.className = 'xterm-helper-textarea';
+      element.append(textarea);
+    }
     attachCustomKeyEventHandler() {}
     onData() {}
     onResize() {}
@@ -63,6 +68,12 @@ const press = (patch: {
   shiftKey?: boolean;
   altKey?: boolean;
 }) => fireEvent.keyDown(document.activeElement ?? window, { key: '', ...patch });
+const waitForTextarea = async (container: HTMLElement) => {
+  await screen.findAllByRole('region');
+  const found = container.querySelector<HTMLElement>('.xterm-helper-textarea');
+  if (!found) throw new Error('the terminal has no textarea');
+  return found;
+};
 const terminal = (patch: Partial<Terminal>): Terminal => ({
   id: 't1',
   sessionId: 's1',
@@ -176,11 +187,69 @@ describe('App session actions', () => {
     expect(shells).toHaveLength(2);
     press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
     expect(callsOf(request, 'terminals.close')).toHaveLength(0);
-    within(shells[1]!).getByRole('button', { name: 'Close shell' }).focus();
+    act(() => shells[1]!.querySelector<HTMLElement>('.xterm-helper-textarea')!.focus());
     press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
     expect(callsOf(request, 'terminals.close')).toEqual([
       ['terminals.close', { terminalId: 'sh2' }],
     ]);
+  });
+
+  it('runs a shortcut that comes from inside the agent terminal', async () => {
+    setup([session({ state: 'idle' })], {
+      'terminals.list': () => [terminal({ id: 'agent' })],
+      'terminals.attach': () => ({ buffer: '' }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    const agent = await screen.findByRole('region', { name: 'Agent terminal' });
+    const textarea = await waitForTextarea(agent);
+    act(() => textarea.focus());
+    fireEvent.keyDown(textarea, { key: 'r', code: 'KeyR', altKey: true });
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('asks on Alt+A also for an ended session without children', async () => {
+    const { request } = setup([session({ state: 'ended' })], { 'sessions.archive': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'KeyA', key: 'a', altKey: true });
+    expect(
+      screen.getByRole('dialog', { name: 'Archive this session?' }),
+    ).toHaveAccessibleDescription(/^This session ended\./);
+    expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
+  });
+
+  it('closes the More menu when a shortcut runs', async () => {
+    setup([session()], { 'sessions.openInEditor': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More' }));
+    press({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('runs no session shortcut while Settings shows, and puts the focus on its heading', async () => {
+    const { request } = setup([session()], { 'sessions.openInEditor': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+    press({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+  });
+
+  it('ignores a shortcut value of the wrong type, and keeps the default key', async () => {
+    setup([session({ state: 'idle' })], {
+      'config.get': () => ({ ...defaultConfig(), shortcuts: { archive: false } }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    press({ code: 'KeyA', key: 'a', altKey: true });
+    expect(screen.getByRole('dialog', { name: 'Archive this session?' })).toBeInTheDocument();
+  });
+
+  it('names no key on the empty screen when the launcher shortcut is off', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([], { 'config.get': () => ({ ...defaultConfig(), shortcuts: { launcher: null } }) });
+    expect(await screen.findByText(/Open a repo in the sidebar/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Press/)).not.toBeInTheDocument();
   });
 
   it('runs no session shortcut while a dialog is open', async () => {

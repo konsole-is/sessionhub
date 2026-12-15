@@ -96,20 +96,24 @@ export function App() {
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      const hosted = selected && !selected.outside && isLive(selected);
       const header = sessionActions.current;
+      header?.closeMenu();
       if (action === 'launcher') setLauncherOpen(true);
       else if (action === 'settings') setView('settings');
-      else if (action === 'tab1') setTab('terminal');
-      else if (action === 'tab2') setTab('overview');
-      else if (action === 'tab3') setTab('changes');
-      else if (action === 'shell' && hosted) openShell(selected.id);
-      else if (action === 'closeShell' && hosted) closeFocusedShell();
       else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
         if (next) select(next);
-      } else if (action === 'editor') header?.openEditor();
+      }
+      // The other actions act on the session view, which Settings hides.
+      if (view !== 'session') return;
+      const hosted = selected && !selected.outside && isLive(selected);
+      if (action === 'tab1') setTab('terminal');
+      else if (action === 'tab2') setTab('overview');
+      else if (action === 'tab3') setTab('changes');
+      else if (action === 'shell' && hosted) openShell(selected.id);
+      else if (action === 'closeShell' && hosted) closeFocusedShell();
+      else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
@@ -117,7 +121,13 @@ export function App() {
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected, openShell, shortcutMap]);
+  }, [grouped, selected, openShell, shortcutMap, view]);
+
+  const settingsHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (view === 'settings') settingsHeading.current?.focus();
+  }, [view]);
+  const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
   return (
     <div className={styles.app}>
@@ -140,7 +150,9 @@ export function App() {
         <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
         {view === 'settings' ? (
           <main className={styles.settings}>
-            <h1>Settings</h1>
+            <h1 ref={settingsHeading} tabIndex={-1}>
+              Settings
+            </h1>
             <p>
               The Settings page is not built yet. To change the configuration, edit config.json.
             </p>
@@ -170,13 +182,17 @@ export function App() {
         ) : (
           <div className={styles.empty}>
             <p>No session is open.</p>
-            <p>
-              Press{' '}
-              {keyParts(shortcutMap.get('launcher')?.text ?? '', platform).map((key) => (
-                <Kbd key={key}>{key}</Kbd>
-              ))}{' '}
-              to open a repo and start an agent in it.
-            </p>
+            {launcherKeys.length > 0 ? (
+              <p>
+                Press{' '}
+                {launcherKeys.map((key) => (
+                  <Kbd key={key}>{key}</Kbd>
+                ))}{' '}
+                to open a repo and start an agent in it.
+              </p>
+            ) : (
+              <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
+            )}
           </div>
         )}
       </div>

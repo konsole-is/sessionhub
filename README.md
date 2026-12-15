@@ -85,18 +85,18 @@ After the install, Claude sessions that you start in another terminal also appea
 
 Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path, and press Enter. The launcher finds repositories below the folders in `roots`, and a path that starts with `/`, `~` or `.` lists the folders there. Before you press Enter, Tab cycles through the agents in your configuration, starting with `defaultAgent`. The footer of the launcher names the agent that Enter starts.
 
-| Linux                  | macOS                  | Action                                                                                                                                             |
-| ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ctrl+Space             | Command+K              | Open the launcher                                                                                                                                  |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                                                                                         |
-| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside"                                                                       |
-| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                                                                                       |
-| Ctrl+Shift+E           | Command+Shift+E        | Open the session folder in the editor                                                                                                              |
-| Ctrl+Shift+X           | Command+Shift+X        | Open the session folder in an external terminal                                                                                                    |
-| Alt+R                  | Option+R               | Rename the session, when not in a text field                                                                                                       |
-| Alt+A                  | Option+A               | Archive the session, when not in a text field. A session that runs or that started other sessions asks first. Another session is archived at once. |
-| Ctrl+Shift+W           | Command+Shift+W        | Close the shell that has the focus                                                                                                                 |
-| Ctrl+,                 | Command+,              | Open Settings. For now this page only points to `config.json`.                                                                                     |
+| Linux                  | macOS                  | Action                                                                                                                                                                   |
+| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ctrl+Space             | Command+K              | Open the launcher                                                                                                                                                        |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                                                                                                               |
+| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside"                                                                                             |
+| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                                                                                                             |
+| Ctrl+Shift+E           | Command+Shift+E        | Open the session folder in the editor                                                                                                                                    |
+| Ctrl+Shift+X           | Command+Shift+X        | Open the session folder in an external terminal                                                                                                                          |
+| Alt+R                  | Control+Option+R       | Rename the session, when not in a text field                                                                                                                             |
+| Alt+A                  | Control+Option+A       | Archive the session, when not in a text field. It always asks first. The Archive item of the More menu asks only for a session that runs or that started other sessions. |
+| Ctrl+Shift+W           | Command+Shift+W        | Close the shell that has the focus                                                                                                                                       |
+| Ctrl+,                 | Command+,              | Open Settings. For now this page only points to `config.json`.                                                                                                           |
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
@@ -173,7 +173,7 @@ The `shortcuts` key maps an action to a key. An action that is not in the map ke
 }
 ```
 
-A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. The app matches the physical key, so a shortcut works with every keyboard layout, and Option+R renames on macOS. The app ignores an unknown action and a key that it cannot read, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the physical key, so a shortcut works with every keyboard layout. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
 
 | Action        | Default                         |
 | ------------- | ------------------------------- |
@@ -187,11 +187,11 @@ A key is zero or more modifiers and one key, joined by `+`. The modifiers are `M
 | `nextSession` | `Alt+ArrowDown`                 |
 | `editor`      | `Mod+Shift+E`                   |
 | `external`    | `Mod+Shift+X`                   |
-| `rename`      | `Alt+R`                         |
-| `archive`     | `Alt+A`                         |
+| `rename`      | `Alt+R` (`Ctrl+Alt+R` on macOS) |
+| `archive`     | `Alt+A` (`Ctrl+Alt+A` on macOS) |
 | `settings`    | `Mod+,`                         |
 
-A text field keeps every shortcut whose only modifier is Alt, so that Option types characters on macOS.
+A text field keeps every shortcut whose only modifier is Alt.
 
 ## Command line
 

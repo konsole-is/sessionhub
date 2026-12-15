@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,12 @@ import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 
 function Harness({ items }: { items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
-  return <MoreMenu items={items} open={open} onOpenChange={setOpen} />;
+  return (
+    <>
+      <MoreMenu items={items} open={open} onOpenChange={setOpen} />
+      <button type="button">Outside</button>
+    </>
+  );
 }
 
 const setup = () => {
@@ -16,8 +21,13 @@ const setup = () => {
     { id: 'stop', label: 'Stop', keys: '', onSelect: vi.fn(), disabled: true },
     { id: 'archive', label: 'Archive', keys: 'Alt A', onSelect: vi.fn() },
   ];
-  render(<Harness items={items} />);
-  return { items, user: userEvent.setup(), more: screen.getByRole('button', { name: 'More' }) };
+  const { rerender } = render(<Harness items={items} />);
+  return {
+    items,
+    rerender,
+    user: userEvent.setup(),
+    more: screen.getByRole('button', { name: 'More' }),
+  };
 };
 
 describe('MoreMenu', () => {
@@ -67,6 +77,35 @@ describe('MoreMenu', () => {
     await user.click(document.body);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(items.every((item) => vi.mocked(item.onSelect).mock.calls.length === 0)).toBe(true);
+  });
+
+  it('closes when the focus leaves the menu, such as on Tab', async () => {
+    const { user, more } = setup();
+    await user.click(more);
+    act(() => screen.getByRole('button', { name: 'Outside' }).focus());
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('moves to the first item on Home and to the last on End', async () => {
+    const { user, more } = setup();
+    await user.click(more);
+    await user.keyboard('{End}');
+    expect(screen.getByRole('menuitem', { name: /Archive/ })).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('menuitem', { name: /Open in editor/ })).toHaveFocus();
+  });
+
+  it('moves to the last item on Up and the first on Down when the focused item is not enabled', async () => {
+    const { items, rerender, user, more } = setup();
+    await user.click(more);
+    const changed = items.map((item, index) => (index === 0 ? { ...item, disabled: true } : item));
+    rerender(<Harness items={changed} />);
+    expect(screen.getByRole('menuitem', { name: /Open in editor/ })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: /Archive/ })).toHaveFocus();
+    screen.getByRole('menuitem', { name: /Open in editor/ }).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: /Rename/ })).toHaveFocus();
   });
 
   it('does not run a disabled item', async () => {

@@ -30,7 +30,9 @@ function ArchiveDialog({
       ? 'Archiving stops this session and every session it started, and archives them all.'
       : active
         ? 'Archiving stops this session and archives it.'
-        : 'Archiving also stops and archives every session that this session started.';
+        : childCount > 0
+          ? 'Archiving also stops and archives every session that this session started.'
+          : 'This session ended.';
   return (
     <Dialog
       label="Archive this session?"
@@ -78,9 +80,9 @@ export interface ShellControl {
 }
 
 /**
- * The actions of the session header, for the shortcuts. Each does what its item in the More
- * menu does, and shows its error in the header. stopOrReopen does nothing for a session that
- * runs outside sessionhub.
+ * The actions of the session header, for the shortcuts. Each shows its error in the header.
+ * askArchive always asks before it archives, also where the Archive item of the More menu
+ * archives at once. stopOrReopen does nothing for a session that runs outside sessionhub.
  */
 export interface SessionActions {
   openEditor(): void;
@@ -88,6 +90,7 @@ export interface SessionActions {
   startRename(): void;
   askArchive(): void;
   stopOrReopen(): void;
+  closeMenu(): void;
 }
 
 /** The title of a session, which a click renames, with its actions. */
@@ -129,16 +132,18 @@ export function SessionHeader({
     openEditor: () => run('Open in editor', () => request('sessions.openInEditor', id)),
     openExternal: () => run('External terminal', () => request('terminals.openExternal', id)),
     startRename: () => !rename.busy && setEditing(true),
-    askArchive: () => {
-      if (action.busy) return;
-      if (active || childCount > 0) setConfirmArchive(true);
-      else run('Archive', () => request('sessions.archive', id));
-    },
+    askArchive: () => !action.busy && setConfirmArchive(true),
     stopOrReopen: () => {
       if (session.outside) return;
       if (active) run('Stop', () => request('sessions.stop', id));
       else run('Reopen', () => request('sessions.reopen', id));
     },
+    closeMenu: () => setMenuOpen(false),
+  };
+  const archiveFromMenu = () => {
+    if (action.busy) return;
+    if (active || childCount > 0) setConfirmArchive(true);
+    else run('Archive', () => request('sessions.archive', id));
   };
   useImperativeHandle(actions, () => sessionActions);
   const menuItems: MenuItem[] = [
@@ -178,7 +183,7 @@ export function SessionHeader({
       id: 'archive',
       label: 'Archive',
       keys: shortcuts.label('archive'),
-      onSelect: sessionActions.askArchive,
+      onSelect: archiveFromMenu,
       disabled: action.busy,
     },
     {

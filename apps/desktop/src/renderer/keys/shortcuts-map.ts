@@ -67,8 +67,9 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     nextSession: 'Alt+ArrowDown',
     editor: 'Mod+Shift+E',
     external: 'Mod+Shift+X',
-    rename: 'Alt+R',
-    archive: 'Alt+A',
+    // Option and a letter types a character on macOS, and Control+Option types none.
+    rename: platform === 'mac' ? 'Ctrl+Alt+R' : 'Alt+R',
+    archive: platform === 'mac' ? 'Ctrl+Alt+A' : 'Alt+A',
     settings: 'Mod+,',
     moveLeft: 'Shift+ArrowLeft',
     moveRight: 'Shift+ArrowRight',
@@ -101,7 +102,7 @@ const symbolCodes: Record<string, string> = {
   '`': 'Backquote',
 };
 
-const namedKeys = new Set([
+const namedKeys = [
   'Space',
   'Enter',
   'Escape',
@@ -118,7 +119,8 @@ const namedKeys = new Set([
   'ArrowLeft',
   'ArrowRight',
   ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
-]);
+];
+const namedCodes = new Map(namedKeys.map((name) => [name.toLowerCase(), name]));
 
 const keyNames: Record<string, string> = {
   ArrowUp: '↑',
@@ -134,14 +136,14 @@ function codeOf(token: string): string | null {
   if (/^[a-z]$/i.test(token)) return `Key${token.toUpperCase()}`;
   if (/^[0-9]$/.test(token)) return `Digit${token}`;
   if (Object.hasOwn(symbolCodes, token)) return symbolCodes[token]!;
-  return namedKeys.has(token) ? token : null;
+  return namedCodes.get(token.toLowerCase()) ?? null;
 }
 
 /**
  * Reads a key in its text form: modifiers, then one key, joined by `+`, such as `Mod+Shift+E`.
  * The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. The key is a letter, a digit, a symbol
- * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. Returns null
- * for text that is not exactly that.
+ * such as `,` or `` ` ``, or a key name such as `Space`, `ArrowUp` or `PageDown`. Case does not
+ * matter. Returns null for text that is not exactly that.
  */
 export function parseKey(text: string): ParsedKey | null {
   const parts = text.split('+');
@@ -162,18 +164,35 @@ function isShortcutId(name: string): name is ShortcutId {
   return Object.hasOwn(DEFAULT_SHORTCUTS, name);
 }
 
+const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
+
+// The terminal needs Escape. An action other than a single key or a move also fires from the
+// terminal, so a key without Ctrl, Mod or Alt would no longer reach the program there.
+function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
+  if (key.code === 'Escape') return false;
+  if (id.startsWith('letter') || moves.has(id)) return true;
+  return key.ctrl || key.mod || key.alt;
+}
+
 /**
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
- * entry given as overrides. An override of null turns that shortcut off. An unknown action
- * name and a key that `parseKey` cannot read are ignored, so that action keeps its default.
+ * entry given as overrides. An override of null turns that shortcut off. The map ignores an
+ * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
+ * read, Escape, and, for an action other than a single key or a move, a key without Ctrl, Mod
+ * or Alt. That action keeps its default.
  */
 export function buildShortcutMap(
-  overrides: Record<string, string | null>,
+  overrides: Record<string, unknown>,
   platform: Platform,
 ): ShortcutMap {
   const texts: Record<ShortcutId, string | null> = defaultShortcuts(platform);
   for (const [name, text] of Object.entries(overrides)) {
-    if (isShortcutId(name) && (text === null || parseKey(text))) texts[name] = text;
+    if (!isShortcutId(name)) continue;
+    if (text === null) texts[name] = null;
+    else if (typeof text === 'string') {
+      const key = parseKey(text);
+      if (key && allowedKey(name, key)) texts[name] = text;
+    }
   }
   const map = new Map<ShortcutId, { text: string; key: ParsedKey }>();
   for (const [id, text] of Object.entries(texts) as Array<[ShortcutId, string | null]>) {

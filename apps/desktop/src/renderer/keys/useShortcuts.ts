@@ -3,7 +3,7 @@ import { useConfig } from '../api/queries.ts';
 import { platform } from '../platform.ts';
 import { buildShortcutMap, keyLabel, type ShortcutId, type ShortcutMap } from './shortcuts-map.ts';
 
-const noOverrides: Record<string, string | null> = {};
+const noOverrides: Record<string, unknown> = {};
 
 /**
  * The shortcuts of the running app, from `config.shortcuts`, and the label of each. The

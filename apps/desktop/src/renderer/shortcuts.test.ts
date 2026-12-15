@@ -123,6 +123,11 @@ describe('appShortcut and text input', () => {
 });
 
 describe('appShortcut and the configured map', () => {
+  it('archives on Control+Option+A on macOS, and leaves Option+A to the terminal', () => {
+    expect(appShortcut(key({ code: 'KeyA', key: 'å', altKey: true }), 'mac')).toBeNull();
+    expect(appShortcut(key({ code: 'KeyA', altKey: true, ctrlKey: true }), 'mac')).toBe('archive');
+  });
+
   it('runs the new session actions', () => {
     expect(appShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true }))).toBe('editor');
     expect(appShortcut(key({ code: 'KeyX', ctrlKey: true, shiftKey: true }))).toBe('external');
