@@ -62,8 +62,9 @@ Call it when a piece of work is done, before you say it is done.
 
 - After you add or change tests, call \`link_tests\` for each test file, with the code
   file it covers and one plain line per test: what the test checks, not how.
-- If you can run only those tests with coverage, pass the report as
-  \`coverage_file\`. sessionhub then shows which changed lines the tests run.
+- Run those tests with coverage and pass the report as \`coverage_file\`.
+  sessionhub then shows which changed lines the tests run. Send it before the
+  change merges: the Changes tab checks off lines only while the change is there.
 - After a run of the full suite with coverage, call \`report_coverage\` with the
   report. sessionhub reads LCOV, Cobertura XML and Go cover profiles.
 

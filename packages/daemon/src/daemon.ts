@@ -360,7 +360,7 @@ export class Daemon {
           // The call itself reports an unknown caller.
         }
         const text = await this.mcp.call(caller, tool, args);
-        if (sessionId) this.turns.noteCall(sessionId, tool);
+        if (sessionId) this.turns.noteCall(sessionId, tool, args);
         return { text };
       },
       'daemon.stop': () => {

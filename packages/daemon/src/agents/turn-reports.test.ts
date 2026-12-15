@@ -83,6 +83,56 @@ describe('TurnReports', () => {
     expect(reminder).toContain('report_status');
   });
 
+  it('asks for coverage when the turn changed a test file and sent none', async () => {
+    const { dir } = repo();
+    const turns = setup(dir, ['restore_test.go']);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    turns.noteCall('s1', 'link_tests');
+    turns.noteCall('s1', 'report_status');
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toContain('coverage_file');
+    expect(reminder).toContain('report_coverage');
+    expect(reminder).not.toContain('explain_changes');
+  });
+
+  it('asks for coverage when the turn linked tests without a report', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'link_tests');
+    expect(await turns.end('s1', false)).toContain('coverage_file');
+  });
+
+  it('is satisfied by a test link with a coverage file', async () => {
+    const { dir } = repo();
+    const turns = setup(dir, ['restore.test.ts']);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.test.ts'), 'export {};\n');
+    turns.noteCall('s1', 'link_tests', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBeNull();
+  });
+
+  it('is satisfied by a coverage report of the full suite', async () => {
+    const { dir } = repo();
+    const turns = setup(dir, ['test_restore.py']);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'test_restore.py'), 'def test_restore(): pass\n');
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBeNull();
+  });
+
+  it('does not ask for coverage when the turn changed no test file and linked no test', async () => {
+    const { dir } = repo();
+    const turns = setup(dir, ['restore.go']);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBeNull();
+  });
+
   it('is null for a turn that changed nothing', async () => {
     const { dir } = repo();
     const turns = setup(dir);
