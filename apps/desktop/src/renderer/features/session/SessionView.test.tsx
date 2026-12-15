@@ -42,7 +42,7 @@ describe('SessionView', () => {
     expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
   });
 
-  it('moves between tabs with the arrow keys, and each tab names its panel', async () => {
+  it('names the panel of each tab, and opens a tab on a click', async () => {
     bridge();
     const onTab = vi.fn();
     renderWithQueries(view('terminal', onTab));
@@ -51,12 +51,8 @@ describe('SessionView', () => {
       'role',
       'tabpanel',
     );
-    terminal.focus();
-    const user = userEvent.setup();
-    await user.keyboard('{ArrowRight}');
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Overview' }));
     expect(onTab).toHaveBeenLastCalledWith('overview');
-    await user.keyboard('{ArrowLeft}');
-    expect(onTab).toHaveBeenLastCalledWith('changes');
   });
 
   it('stops refetching the hidden Changes tab, and catches up when it shows again', async () => {

@@ -127,6 +127,7 @@ function SidePanel({
       <div
         id="overview-side-panel"
         className={styles.sideBody}
+        tabIndex={-1}
         role="tabpanel"
         aria-labelledby={`overview-${tab}-tab`}
       >
@@ -152,7 +153,8 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
 
   return (
     <div className={styles.grid}>
-      <div className={styles.main}>
+      {/* A click in a column focuses it, so the keys that scroll start there. */}
+      <div className={styles.main} tabIndex={-1} data-main-scroller>
         {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
         <Attention
           key={session.state === 'needs_you' ? (session.attention ?? '') : ''}

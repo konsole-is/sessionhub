@@ -7,6 +7,8 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
 import { clock, plural } from '../../components/format.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
+import type { LetterId } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 import styles from './Session.module.css';
@@ -35,14 +37,14 @@ function ArchiveDialog({
           : 'This session ended.';
   return (
     <Dialog
-      label="Archive this session?"
+      label={`Archive ${session.title}?`}
       describedBy={effectId}
       onClose={onClose}
       busy={archive.busy}
       width={440}
     >
       <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>Archive this session?</h2>
+        <h2 className={styles.confirmTitle}>Archive {session.title}?</h2>
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>
@@ -113,6 +115,11 @@ export function SessionHeader({
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const headingZone = useRef<HTMLDivElement>(null);
+  const buttonsZone = useRef<HTMLDivElement>(null);
+  useFocusZone({ kind: 'name' }, headingZone);
+  useFocusZone({ kind: 'buttons' }, buttonsZone);
+  const letter = (id: LetterId) => shortcuts.map.get(id)?.text;
   const action = useAction();
   const rename = useAction();
   // The title that the owner typed, shown until the session reports a new title, and kept after a failure.
@@ -146,17 +153,13 @@ export function SessionHeader({
       moreButton.current?.focus();
     },
   };
-  const archiveFromMenu = () => {
-    if (action.busy) return;
-    if (active || childCount > 0) setConfirmArchive(true);
-    else run('Archive', () => request('sessions.archive', id));
-  };
   useImperativeHandle(actions, () => sessionActions);
   const menuItems: MenuItem[] = [
     {
       id: 'editor',
       label: 'Open in editor',
       keys: shortcuts.label('editor'),
+      letter: letter('letterEditor'),
       onSelect: sessionActions.openEditor,
       disabled: action.busy,
     },
@@ -164,6 +167,7 @@ export function SessionHeader({
       id: 'external',
       label: 'External terminal',
       keys: shortcuts.label('external'),
+      letter: letter('letterExternal'),
       onSelect: sessionActions.openExternal,
       disabled: action.busy,
     },
@@ -171,6 +175,7 @@ export function SessionHeader({
       id: 'rename',
       label: 'Rename',
       keys: shortcuts.label('rename'),
+      letter: letter('letterRename'),
       onSelect: sessionActions.startRename,
       disabled: rename.busy,
     },
@@ -189,7 +194,8 @@ export function SessionHeader({
       id: 'archive',
       label: 'Archive',
       keys: shortcuts.label('archive'),
-      onSelect: archiveFromMenu,
+      letter: letter('letterArchive'),
+      onSelect: sessionActions.askArchive,
       disabled: action.busy,
     },
     {
@@ -215,7 +221,7 @@ export function SessionHeader({
 
   return (
     <header className={styles.header}>
-      <div className={styles.heading}>
+      <div ref={headingZone} className={styles.heading}>
         {editing ? (
           <input
             className={styles.titleInput}
@@ -267,7 +273,7 @@ export function SessionHeader({
         <ErrorText error={shell.error && `Shell: ${shell.error}`} />
         <ErrorText error={action.error && `${actionName}: ${action.error}`} />
       </div>
-      <div className={styles.actions}>
+      <div ref={buttonsZone} className={styles.actions}>
         {active && !session.outside && (
           <Button
             shortcut={shortcuts.label('shell')}

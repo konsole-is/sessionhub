@@ -166,11 +166,12 @@ function isShortcutId(name: string): name is ShortcutId {
 
 const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
 
-// The terminal needs Escape. An action other than a single key or a move also fires from the
-// terminal, so a key without Ctrl, Mod or Alt would no longer reach the program there.
+// The terminal needs Escape. A single key never fires in a terminal. Every other action can, so
+// a move needs a modifier and the rest need Ctrl, Mod or Alt.
 function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
   if (key.code === 'Escape') return false;
-  if (id.startsWith('letter') || moves.has(id)) return true;
+  if (id.startsWith('letter')) return true;
+  if (moves.has(id)) return key.ctrl || key.mod || key.alt || key.shift;
   return key.ctrl || key.mod || key.alt;
 }
 
@@ -178,8 +179,8 @@ function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
  * entry given as overrides. An override of null turns that shortcut off. The map ignores an
  * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
- * read, Escape, and, for an action other than a single key or a move, a key without Ctrl, Mod
- * or Alt. That action keeps its default.
+ * read, Escape, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for
+ * an action other than a single key or a move. That action keeps its default.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,
@@ -213,17 +214,25 @@ function platformKey(key: ParsedKey, platform: Platform): ParsedKey {
  * matches by its physical position, so a shortcut works on every keyboard layout.
  */
 export function matchShortcut(map: ShortcutMap, input: KeyInput): ShortcutId | null {
-  for (const [id, { key }] of map) {
-    if (
-      input.code === key.code &&
-      input.ctrlKey === key.ctrl &&
-      input.metaKey === key.mod &&
-      input.altKey === key.alt &&
-      input.shiftKey === key.shift
-    )
-      return id;
-  }
+  for (const [id, { key }] of map) if (sameKey(key, input)) return id;
   return null;
+}
+
+/** Whether a key event is the key given in its text form, matched like `matchShortcut`. */
+export function matchesKey(text: string, input: KeyInput, platform: Platform): boolean {
+  const key = parseKey(text);
+  return !!key && sameKey(platformKey(key, platform), input);
+}
+
+// The key comes from platformKey, so its mod is the Command key.
+function sameKey(key: ParsedKey, input: KeyInput): boolean {
+  return (
+    input.code === key.code &&
+    input.ctrlKey === key.ctrl &&
+    input.metaKey === key.mod &&
+    input.altKey === key.alt &&
+    input.shiftKey === key.shift
+  );
 }
 
 /**

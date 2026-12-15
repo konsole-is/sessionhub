@@ -16,9 +16,15 @@ function Harness({ items }: { items: MenuItem[] }) {
 
 const setup = () => {
   const items: MenuItem[] = [
-    { id: 'editor', label: 'Open in editor', keys: 'Ctrl Shift E', onSelect: vi.fn() },
-    { id: 'rename', label: 'Rename', keys: 'Alt R', onSelect: vi.fn() },
-    { id: 'stop', label: 'Stop', keys: '', onSelect: vi.fn(), disabled: true },
+    {
+      id: 'editor',
+      label: 'Open in editor',
+      keys: 'Ctrl Shift E',
+      letter: 'E',
+      onSelect: vi.fn(),
+    },
+    { id: 'rename', label: 'Rename', keys: 'Alt R', letter: 'R', onSelect: vi.fn() },
+    { id: 'stop', label: 'Stop', keys: '', letter: 'S', onSelect: vi.fn(), disabled: true },
     { id: 'archive', label: 'Archive', keys: 'Alt A', onSelect: vi.fn() },
   ];
   const { rerender } = render(<Harness items={items} />);
@@ -113,5 +119,35 @@ describe('MoreMenu', () => {
     await user.click(more);
     await user.click(screen.getByRole('menuitem', { name: /Stop/ }));
     expect(items[2]!.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('shows the single letter of each item next to its keys', async () => {
+    const { user, more } = setup();
+    await user.click(more);
+    const rename = screen.getByRole('menuitem', { name: /Rename/ });
+    expect(rename).toHaveTextContent(/R\s*Alt R/);
+    expect(screen.getByRole('menuitem', { name: /Archive/ })).toHaveTextContent(
+      /^Archive\s*Alt A$/,
+    );
+  });
+
+  it('runs an item on its letter, closes the menu, and gives the focus back to More', async () => {
+    const { user, more, items } = setup();
+    await user.click(more);
+    await user.keyboard('r');
+    expect(items[1]!.onSelect).toHaveBeenCalledOnce();
+    expect(items[0]!.onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+  });
+
+  it('runs nothing on the letter of a disabled item, or on a letter with a modifier', async () => {
+    const { user, more, items } = setup();
+    await user.click(more);
+    await user.keyboard('s');
+    await user.keyboard('{Control>}e{/Control}');
+    await user.keyboard('{Alt>}r{/Alt}');
+    expect(items.every((item) => vi.mocked(item.onSelect).mock.calls.length === 0)).toBe(true);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 });

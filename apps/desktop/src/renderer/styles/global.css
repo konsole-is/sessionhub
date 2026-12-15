@@ -54,6 +54,12 @@ kbd {
   outline-offset: 1px;
 }
 
+/* The zone that holds the focus, set by the focus zones. A terminal shows no focused control. */
+[data-zone-focused] {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

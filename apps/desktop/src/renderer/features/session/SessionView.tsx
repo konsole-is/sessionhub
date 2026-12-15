@@ -1,10 +1,11 @@
-import { useId, useState, type KeyboardEvent, type Ref } from 'react';
+import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
+import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
@@ -55,24 +56,21 @@ export function SessionView({
   const [changesOpened, setChangesOpened] = useState(tab === 'changes');
   if (tab === 'changes' && !changesOpened) setChangesOpened(true);
 
-  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = tabs.findIndex((item) => item.id === tab);
-    const next =
-      event.key === 'ArrowRight'
-        ? (index + 1) % tabs.length
-        : event.key === 'ArrowLeft'
-          ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? tabs.length - 1
-              : null;
-    if (next === null) return;
-    event.preventDefault();
-    const id = tabs[next]!.id;
-    onTab(id);
-    document.getElementById(tabId(id))?.focus();
-  };
+  // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
+  const [rovingTab, setRovingTab] = useState(tab);
+  const [shownTab, setShownTab] = useState(tab);
+  if (shownTab !== tab) {
+    setShownTab(tab);
+    setRovingTab(tab);
+  }
+  const tabRow = useRef<HTMLDivElement>(null);
+  const openPanel = useRef<HTMLDivElement>(null);
+  useFocusZone({ kind: 'tabs' }, tabRow);
+  useFocusZone(
+    { kind: 'panel' },
+    openPanel,
+    () => focusFirstInOrder(openPanel.current) || focusMainScroller(openPanel.current),
+  );
 
   const panel = (id: Tab) => ({
     id: panelId(id),
@@ -91,7 +89,15 @@ export function SessionView({
         actions={actions}
         onOpenSettings={onOpenSettings}
       />
-      <div className={styles.tabs} aria-label="Session views" role="tablist">
+      <div
+        ref={tabRow}
+        className={styles.tabs}
+        aria-label="Session views"
+        role="tablist"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
+        }}
+      >
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -100,10 +106,10 @@ export function SessionView({
             role="tab"
             aria-selected={tab === item.id}
             aria-controls={panelId(item.id)}
-            tabIndex={tab === item.id ? 0 : -1}
+            tabIndex={rovingTab === item.id ? 0 : -1}
             title={shortcuts.label(item.shortcut) || undefined}
             onClick={() => onTab(item.id)}
-            onKeyDown={onTabKeyDown}
+            onFocus={() => setRovingTab(item.id)}
           >
             {item.label}
           </button>
@@ -114,7 +120,7 @@ export function SessionView({
         <div {...panel('terminal')}>
           <TerminalView session={session} connectionEpoch={connectionEpoch} />
         </div>
-        <div {...panel('overview')}>
+        <div {...panel('overview')} ref={tab === 'overview' ? openPanel : undefined}>
           {tab === 'overview' && (
             <Overview
               sessionId={session.id}
@@ -124,7 +130,7 @@ export function SessionView({
           )}
         </div>
         {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
-        <div {...panel('changes')}>
+        <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
           {changesOpened && (
             <ChangesView
               sessionId={session.id}

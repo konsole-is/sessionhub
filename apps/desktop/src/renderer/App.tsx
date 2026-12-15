@@ -16,14 +16,32 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
+import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
+import {
+  FocusZonesProvider,
+  focusMainScrollerWhenReady,
+  useZoneRegistry,
+} from './keys/FocusZones.tsx';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
-import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
+import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
+const agentZone: Zone = { kind: 'agent' };
+const panelZone: Zone = { kind: 'panel' };
+
+// A selection where the key goes, such as one made with the mouse in a tab, keeps Shift and the
+// arrows to extend it. A selection left elsewhere does not.
+function selectionAt(target: Element): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode) return false;
+  return target === document.body || target.contains(selection.anchorNode);
+}
+
+const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
 /** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
 function closeFocusedShell() {
@@ -77,27 +95,96 @@ export function App() {
 
   useEffect(() => bridge().onShowSession(select), []);
 
+  const zones = useZoneRegistry();
+  // A terminal zone in a hidden tab gets the focus once its tab shows.
+  const pendingZone = useRef<Zone | null>(null);
+  useEffect(() => {
+    const zone = pendingZone.current;
+    if (!zone) return;
+    if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
+    else zones.focusZone(zone);
+    pendingZone.current = null;
+  }, [tab, zones]);
+  // Whether the focus went to the zone, or will once the Terminal tab shows.
+  const goToZone = useCallback(
+    (zone: Zone): boolean => {
+      if ((zone.kind === 'agent' || zone.kind === 'shell') && tab !== 'terminal') {
+        if (!zones.has(zone)) return false;
+        pendingZone.current = zone;
+        setTab('terminal');
+        return true;
+      }
+      return zones.focusZone(zone);
+    },
+    [tab, zones],
+  );
+  // Whether a move went somewhere. In the sessions list, the header buttons and the tab row, a
+  // move along the zone steps through its items first.
+  const moveFocus = useCallback(
+    (from: Element, move: Move, plain: boolean): boolean => {
+      let zone = zones.zoneOf(from);
+      // With the focus on no control, a move starts from the open tab.
+      if (!zone) {
+        if (from !== document.body || plain) return false;
+        if (tab === 'terminal') return goToZone(agentZone);
+        zone = panelZone;
+      }
+      const step = itemStep(zone, move);
+      if (plain && step === null) return false;
+      if (step !== null && zones.stepItem(zone, step)) return true;
+      const target = nextZone(zone, move, { shellColumns: zones.shellCount(), tab });
+      return (!!target && goToZone(target)) || plain;
+    },
+    [goToZone, tab, zones],
+  );
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open.
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      const action = appShortcut(
-        {
-          key: event.key,
-          code: event.code,
-          ctrlKey: event.ctrlKey,
-          shiftKey: event.shiftKey,
-          altKey: event.altKey,
-          metaKey: event.metaKey,
-          isComposing: event.isComposing,
-          inTextField: isTextField(event.target),
-        },
-        shortcutMap,
-      );
-      if (!action) return;
+      if (dialogOpen()) return;
+      const input = {
+        key: event.key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        isComposing: event.isComposing,
+        inTextField: isTextField(event.target),
+        inTerminal: isTerminal(event.target),
+      };
+      const action = appShortcut(input, shortcutMap);
+      const header = sessionActions.current;
+      if (!action) {
+        const target = event.target instanceof Element ? event.target : null;
+        // The open More menu takes its own keys, its letters included.
+        if (!target || target.closest('[role="menu"]')) return;
+        const key = focusKey(input, shortcutMap);
+        if (!key) return;
+        if ('move' in key) {
+          if (!key.plain && !input.inTerminal && selectionAt(target)) return;
+          // From a terminal, a move never reaches the program, also when it goes nowhere.
+          if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
+        } else if (view !== 'session' || !header) return;
+        // A row of another session must not rename, archive or open the open session.
+        else if (
+          key.letter !== 'letterTerminal' &&
+          zones.zoneOf(target)?.kind === 'sessions' &&
+          target.getAttribute('aria-current') !== 'true'
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!('letter' in key)) return;
+        if (key.letter === 'letterTerminal') goToZone(agentZone);
+        else if (key.letter === 'letterEditor') header?.openEditor();
+        else if (key.letter === 'letterExternal') header?.openExternal();
+        else if (key.letter === 'letterRename') header?.startRename();
+        else if (key.letter === 'letterArchive') header?.askArchive();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      const header = sessionActions.current;
       header?.closeMenu();
       if (action === 'launcher') setLauncherOpen(true);
       else if (action === 'settings') setView('settings');
@@ -109,20 +196,38 @@ export function App() {
       // The other actions act on the session view, which Settings hides.
       if (view !== 'session') return;
       const hosted = selected && !selected.outside && isLive(selected);
-      if (action === 'tab1') setTab('terminal');
-      else if (action === 'tab2') setTab('overview');
-      else if (action === 'tab3') setTab('changes');
-      else if (action === 'shell' && hosted) openShell(selected.id);
+      // A tab shortcut also moves the focus, so it does not stay in a hidden terminal.
+      if (action === 'tab1') {
+        if (!goToZone(agentZone)) setTab('terminal');
+      } else if (action === 'tab2' || action === 'tab3') {
+        const next = action === 'tab2' ? 'overview' : 'changes';
+        if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
+        else {
+          pendingZone.current = panelZone;
+          setTab(next);
+        }
+      } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
       else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
     };
+    // Escape goes back to the agent terminal, unless the terminal, a text field, a dialog or
+    // a menu needs it. It waits for the bubble phase, so a part that used it can prevent it.
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (dialogOpen() || isTerminal(event.target) || isTextField(event.target)) return;
+      if (view === 'session' && goToZone(agentZone)) event.preventDefault();
+    };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected, openShell, shortcutMap, view]);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab]);
 
   const settingsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -131,84 +236,86 @@ export function App() {
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
   return (
-    <div className={styles.app}>
-      <TitleBar />
-      {connection.state !== 'connected' && (
-        <div className={styles.connection} role="status">
-          {connection.state === 'connecting'
-            ? 'Starting the sessionhub daemon'
-            : 'The daemon stopped. Reconnecting'}
-        </div>
-      )}
-      <div className={styles.body}>
-        <Sidebar
-          grouped={grouped}
-          selectedId={selected?.id ?? null}
-          onSelect={select}
-          onOpenLauncher={() => setLauncherOpen(true)}
-          onOpenRestart={() => setRestartOpen(true)}
-          width={sidebarWidth}
-        />
-        <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
-        {view === 'settings' ? (
-          <main className={styles.settings}>
-            <h1 ref={settingsHeading} tabIndex={-1}>
-              Settings
-            </h1>
-            <p>
-              The Settings page is not built yet. To change the configuration, edit config.json.
-            </p>
-            <Button onClick={() => setView('session')}>
-              {selected ? 'Back to the session' : 'Back'}
-            </Button>
-          </main>
-        ) : selected ? (
-          <SessionView
-            key={selected.id}
-            session={selected}
-            childCount={childCount}
-            tab={tab}
-            onTab={setTab}
-            focus={focus?.sessionId === selected.id ? focus.focus : null}
-            onFocusHandled={clearFocus}
-            onShowSession={select}
-            onOpenThreads={(prUrl) => {
-              setTab('changes');
-              setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
-            }}
-            connectionEpoch={connection.epoch}
-            shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
-            actions={sessionActions}
-            onOpenSettings={() => setView('settings')}
-          />
-        ) : (
-          <div className={styles.empty}>
-            <p>No session is open.</p>
-            {launcherKeys.length > 0 ? (
-              <p>
-                Press{' '}
-                {launcherKeys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
-                ))}{' '}
-                to open a repo and start an agent in it.
-              </p>
-            ) : (
-              <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
-            )}
+    <FocusZonesProvider value={zones}>
+      <div className={styles.app}>
+        <TitleBar />
+        {connection.state !== 'connected' && (
+          <div className={styles.connection} role="status">
+            {connection.state === 'connecting'
+              ? 'Starting the sessionhub daemon'
+              : 'The daemon stopped. Reconnecting'}
           </div>
         )}
+        <div className={styles.body}>
+          <Sidebar
+            grouped={grouped}
+            selectedId={selected?.id ?? null}
+            onSelect={select}
+            onOpenLauncher={() => setLauncherOpen(true)}
+            onOpenRestart={() => setRestartOpen(true)}
+            width={sidebarWidth}
+          />
+          <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
+          {view === 'settings' ? (
+            <main className={styles.settings}>
+              <h1 ref={settingsHeading} tabIndex={-1}>
+                Settings
+              </h1>
+              <p>
+                The Settings page is not built yet. To change the configuration, edit config.json.
+              </p>
+              <Button onClick={() => setView('session')}>
+                {selected ? 'Back to the session' : 'Back'}
+              </Button>
+            </main>
+          ) : selected ? (
+            <SessionView
+              key={selected.id}
+              session={selected}
+              childCount={childCount}
+              tab={tab}
+              onTab={setTab}
+              focus={focus?.sessionId === selected.id ? focus.focus : null}
+              onFocusHandled={clearFocus}
+              onShowSession={select}
+              onOpenThreads={(prUrl) => {
+                setTab('changes');
+                setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
+              }}
+              connectionEpoch={connection.epoch}
+              shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
+              actions={sessionActions}
+              onOpenSettings={() => setView('settings')}
+            />
+          ) : (
+            <div className={styles.empty}>
+              <p>No session is open.</p>
+              {launcherKeys.length > 0 ? (
+                <p>
+                  Press{' '}
+                  {launcherKeys.map((key) => (
+                    <Kbd key={key}>{key}</Kbd>
+                  ))}{' '}
+                  to open a repo and start an agent in it.
+                </p>
+              ) : (
+                <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
+              )}
+            </div>
+          )}
+        </div>
+        {launcherOpen && (
+          <Launcher
+            onClose={() => setLauncherOpen(false)}
+            onStarted={(sessionId) => {
+              setLauncherOpen(false);
+              setTab('terminal');
+              select(sessionId);
+            }}
+          />
+        )}
+        {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
       </div>
-      {launcherOpen && (
-        <Launcher
-          onClose={() => setLauncherOpen(false)}
-          onStarted={(sessionId) => {
-            setLauncherOpen(false);
-            setTab('terminal');
-            select(sessionId);
-          }}
-        />
-      )}
-      {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
-    </div>
+    </FocusZonesProvider>
   );
 }

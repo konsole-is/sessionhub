@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildShortcutMap } from './keys/shortcuts-map.ts';
-import { appShortcut as appShortcutWith, isTextField, stepSession } from './shortcuts.ts';
+import {
+  appShortcut as appShortcutWith,
+  focusKey as focusKeyWith,
+  isTextField,
+  stepSession,
+} from './shortcuts.ts';
 import type { Platform } from './platform.ts';
 
 const appShortcut = (input: Parameters<typeof appShortcutWith>[0], platform: Platform = 'other') =>
@@ -15,6 +20,7 @@ const key = (patch: {
   metaKey?: boolean;
   isComposing?: boolean;
   inTextField?: boolean;
+  inTerminal?: boolean;
 }) => ({
   key: '',
   code: '',
@@ -164,5 +170,51 @@ describe('appShortcut and the configured map', () => {
     expect(
       appShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true, inTextField: true })),
     ).toBe('editor');
+  });
+});
+
+describe('focusKey', () => {
+  const focusKey = (input: Parameters<typeof focusKeyWith>[0], overrides = {}) =>
+    focusKeyWith(input, buildShortcutMap(overrides, 'other'));
+
+  it('reads Shift and an arrow as a move, also in a terminal', () => {
+    expect(focusKey(key({ code: 'ArrowLeft', shiftKey: true }))).toEqual({
+      move: 'left',
+      plain: false,
+    });
+    expect(focusKey(key({ code: 'ArrowUp', shiftKey: true, inTerminal: true }))).toEqual({
+      move: 'up',
+      plain: false,
+    });
+  });
+
+  it('reads a plain arrow as a move inside a zone, but not in a terminal', () => {
+    expect(focusKey(key({ code: 'ArrowDown' }))).toEqual({ move: 'down', plain: true });
+    expect(focusKey(key({ code: 'ArrowDown', inTerminal: true }))).toBeNull();
+    expect(focusKey(key({ code: 'ArrowDown', ctrlKey: true }))).toBeNull();
+  });
+
+  it('reads the single letters by physical key, but not in a terminal', () => {
+    expect(focusKey(key({ code: 'KeyT', key: 'т' }))).toEqual({ letter: 'letterTerminal' });
+    expect(focusKey(key({ code: 'KeyA' }))).toEqual({ letter: 'letterArchive' });
+    expect(focusKey(key({ code: 'KeyA', inTerminal: true }))).toBeNull();
+    expect(focusKey(key({ code: 'KeyA', shiftKey: true }))).toBeNull();
+  });
+
+  it('leaves every key to a text field and to an input method', () => {
+    expect(focusKey(key({ code: 'KeyR', inTextField: true }))).toBeNull();
+    expect(focusKey(key({ code: 'ArrowLeft', shiftKey: true, inTextField: true }))).toBeNull();
+    expect(focusKey(key({ code: 'ArrowLeft', inTextField: true }))).toBeNull();
+    expect(focusKey(key({ code: 'KeyR', isComposing: true }))).toBeNull();
+  });
+
+  it('uses the moves and the letters that the configuration gives', () => {
+    const overrides = { moveLeft: 'Alt+H', letterRename: 'N', letterArchive: null };
+    expect(focusKey(key({ code: 'KeyH', altKey: true }), overrides)).toEqual({
+      move: 'left',
+      plain: false,
+    });
+    expect(focusKey(key({ code: 'KeyN' }), overrides)).toEqual({ letter: 'letterRename' });
+    expect(focusKey(key({ code: 'KeyA' }), overrides)).toBeNull();
   });
 });

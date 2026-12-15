@@ -3,6 +3,8 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
+import type { Zone } from '../../keys/focus-map.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
@@ -16,6 +18,8 @@ interface TerminalPaneProps {
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
   autoFocus?: boolean;
+  /** The focus zone of the terminal, for the keys that move the focus. */
+  zone?: Zone;
 }
 
 /** One terminal of the daemon, shown with xterm.js. */
@@ -26,8 +30,13 @@ export function TerminalPane({
   rightClick,
   connectionEpoch,
   autoFocus = false,
+  zone,
 }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const terminal = useRef<Terminal | null>(null);
+  // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
+  useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
   // Read through a ref, so that a new setting does not rebuild the terminal.
   const rightClickSetting = useRef(rightClick);
   useEffect(() => {
@@ -52,6 +61,7 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
+    terminal.current = term;
 
     const write = (data: string) =>
       void request('terminals.write', { terminalId, data }).catch(() => {});
@@ -154,12 +164,13 @@ export function TerminalPane({
       offData();
       offExit();
       void request('terminals.detach', { terminalId }).catch(() => {});
+      terminal.current = null;
       term.dispose();
     };
   }, [terminalId, fontSize, scrollback, connectionEpoch, autoFocus]);
 
   return (
-    <div className={styles.pane}>
+    <div ref={pane} className={styles.pane}>
       <div ref={host} className={styles.host} />
     </div>
   );

@@ -8,7 +8,7 @@ feature_worktree: .claude/worktrees/keyboard-navigation-settings
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: foundational-wave
+status: consumer-wave
 ---
 
 # Keyboard navigation and a Settings page — orchestration state
@@ -26,8 +26,8 @@ The PRs run one after the other. Each one merges into main before the next start
 
 | Issue | Branch                            | Worktree path                                  | PR (→ base) | Status      |
 | ----- | --------------------------------- | ---------------------------------------------- | ----------- | ----------- |
-| #35   | feat/keyboard-navigation-settings | .claude/worktrees/keyboard-navigation-settings | → main      | in-progress |
-| #36   | feat/focus-zones                  | .claude/worktrees/focus-zones                  | → main      | not-started |
+| #35   | feat/keyboard-navigation-settings | .claude/worktrees/keyboard-navigation-settings | #39 → main  | merged      |
+| #36   | feat/focus-zones                  | .claude/worktrees/focus-zones                  | → main      | in-progress |
 | #37   | feat/shell-columns-tabs           | .claude/worktrees/shell-columns-tabs           | → main      | not-started |
 | #38   | feat/settings-page                | .claude/worktrees/settings-page                | → main      | not-started |
 
@@ -37,7 +37,8 @@ None: the PRs are sequential, and each builds on the interfaces that the previou
 
 ## Bubble-up log
 
-- _No concerns yet._
+- PR #39: the archive shortcut always confirms; macOS rename and archive defaults are Control+Option+R and Control+Option+A; text fields keep keys with Alt and no Meta; the More menu does not yet show or run the single letters, which PR 2 adds.
+- The owner asked for drag handles to resize the agent terminal and the shell columns. Issue #37 holds it, with a decision comment; PR 3 builds it.
 
 ## Pending snapshot
 

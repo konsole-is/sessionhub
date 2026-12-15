@@ -1,7 +1,9 @@
+import type { Move } from './keys/focus-map.ts';
 import {
   matchShortcut,
   type ActionId,
   type KeyInput,
+  type LetterId,
   type ShortcutMap,
 } from './keys/shortcuts-map.ts';
 
@@ -42,6 +44,45 @@ export function appShortcut(
   if (input.inTextField && input.altKey && !input.metaKey) return null;
   const id = matchShortcut(map, input);
   return id && appActions.has(id as ActionId) ? (id as ActionId) : null;
+}
+
+const moves: Partial<Record<string, Move>> = {
+  moveLeft: 'left',
+  moveRight: 'right',
+  moveUp: 'up',
+  moveDown: 'down',
+};
+const arrows: Partial<Record<string, Move>> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+/**
+ * The focus key that a key event is, or null: a move (Shift and an arrow by default), a plain
+ * arrow, or a single letter. A key that an input method is composing and a key in a text field
+ * are none of them. In a terminal, only a move counts, so the terminal keeps the arrows and
+ * the letters.
+ */
+export function focusKey(
+  input: KeyInput & { isComposing?: boolean; inTextField?: boolean; inTerminal?: boolean },
+  map: ShortcutMap,
+): { move: Move; plain: boolean } | { letter: LetterId } | null {
+  if (input.isComposing || input.inTextField) return null;
+  const id = matchShortcut(map, input);
+  const move = id && moves[id];
+  if (move) return { move, plain: false };
+  if (input.inTerminal) return null;
+  if (id?.startsWith('letter')) return { letter: id as LetterId };
+  const arrow = arrows[input.code];
+  const modified = input.ctrlKey || input.altKey || input.metaKey || input.shiftKey;
+  return arrow && !id && !modified ? { move: arrow, plain: true } : null;
+}
+
+/** Whether a key event target is the input of a terminal. */
+export function isTerminal(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.classList.contains('xterm-helper-textarea');
 }
 
 const textInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);

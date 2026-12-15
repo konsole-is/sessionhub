@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
@@ -18,16 +18,19 @@ vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     buffer = { active: { type: 'normal' }, onBufferChange() {} };
     loadAddon() {}
-    // Like xterm.js, the terminal takes keys through a textarea of its own.
+    textarea: HTMLTextAreaElement | null = null;
+    // Like xterm.js, the terminal takes keys through a textarea of its own, which focus() focuses.
     open(element: HTMLElement) {
-      const textarea = document.createElement('textarea');
-      textarea.className = 'xterm-helper-textarea';
-      element.append(textarea);
+      this.textarea = document.createElement('textarea');
+      this.textarea.className = 'xterm-helper-textarea';
+      element.append(this.textarea);
     }
     attachCustomKeyEventHandler() {}
     onData() {}
     onResize() {}
-    focus() {}
+    focus() {
+      this.textarea?.focus();
+    }
     hasSelection() {
       return false;
     }
@@ -52,8 +55,8 @@ const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0
     },
     ...handlers,
   });
-  renderWithQueries(<App />);
-  return bridge;
+  const { client } = renderWithQueries(<App />);
+  return { ...bridge, client };
 };
 
 const openShell = () => fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
@@ -151,7 +154,7 @@ describe('App session actions', () => {
     const { request } = setup([session({ state: 'idle' })], { 'sessions.archive': () => null });
     await screen.findByRole('heading', { name: 'Add retries' });
     press({ code: 'KeyA', key: 'a', altKey: true });
-    const dialog = screen.getByRole('dialog', { name: 'Archive this session?' });
+    const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
     expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Archive' }));
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
@@ -185,6 +188,7 @@ describe('App session actions', () => {
     });
     const shells = await screen.findAllByRole('region', { name: 'Shell' });
     expect(shells).toHaveLength(2);
+    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
     press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
     expect(callsOf(request, 'terminals.close')).toHaveLength(0);
     act(() => shells[1]!.querySelector<HTMLElement>('.xterm-helper-textarea')!.focus());
@@ -213,7 +217,7 @@ describe('App session actions', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     press({ code: 'KeyA', key: 'a', altKey: true });
     expect(
-      screen.getByRole('dialog', { name: 'Archive this session?' }),
+      screen.getByRole('dialog', { name: 'Archive Add retries?' }),
     ).toHaveAccessibleDescription(/^This session ended\./);
     expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
   });
@@ -275,7 +279,7 @@ describe('App session actions', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     press({ code: 'KeyA', key: 'a', altKey: true });
-    expect(screen.getByRole('dialog', { name: 'Archive this session?' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Archive Add retries?' })).toBeInTheDocument();
   });
 
   it('names no key on the empty screen when the launcher shortcut is off', async () => {
@@ -294,7 +298,7 @@ describe('App session actions', () => {
     expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
     press({ code: 'KeyA', key: 'a', altKey: true });
     press({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
-    expect(screen.queryByRole('dialog', { name: 'Archive this session?' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Archive Add retries?' })).not.toBeInTheDocument();
     expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
   });
 
@@ -331,7 +335,7 @@ describe('App session actions', () => {
     expect(await screen.findByRole('menuitem', { name: /Rename/ })).toHaveTextContent('Alt N');
     await user.keyboard('{Escape}');
     press({ code: 'KeyA', key: 'a', altKey: true });
-    expect(screen.queryByRole('dialog', { name: 'Archive this session?' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Archive Add retries?' })).not.toBeInTheDocument();
     press({ code: 'KeyN', key: 'n', altKey: true });
     expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
   });
@@ -369,6 +373,623 @@ const pr: Artifact = {
     headRefName: 'feat/retries',
   },
 };
+
+const liveTerminals = (shells = 0): Parameters<typeof installBridge>[0] => ({
+  'terminals.list': () => [
+    terminal({ id: 'agent' }),
+    ...Array.from({ length: shells }, (_, index) =>
+      terminal({ id: `sh${index + 1}`, kind: 'shell', title: 'shell' }),
+    ),
+  ],
+  'terminals.attach': () => ({ buffer: '' }),
+  'terminals.detach': () => null,
+  'terminals.resize': () => null,
+});
+const agentTextarea = async () =>
+  waitForTextarea(await screen.findByRole('region', { name: 'Agent terminal' }));
+const zoneRing = () => [...document.querySelectorAll('[data-zone-focused]')];
+const overviewOf = (patch: Partial<Overview> = {}): Overview => ({
+  session: session(),
+  status: null,
+  lastMessage: null,
+  children: [],
+  artifacts: [pr],
+  activity: [],
+  ...patch,
+});
+
+const selectText = (element: HTMLElement) =>
+  act(() => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+
+describe('App focus zones', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const twoSessions = [
+    session({ id: 's1', state: 'idle' }),
+    session({ id: 's2', title: 'Fix login', state: 'idle' }),
+  ];
+
+  it('opens another session from the agent terminal with Shift Left, Down and Enter', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    ).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+  });
+
+  it('opens the Overview tab from the agent terminal with Shift Up, Shift Right and Enter', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+    });
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('starts a rename from the agent terminal with Shift Up twice and Enter', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('button', { name: 'Rename Add retries' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('walks the header buttons to More and back to the session name, without wrapping', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('button', { name: /^Shell/ })).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(screen.getByRole('button', { name: 'Rename Add retries' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(await agentTextarea()).toHaveFocus();
+  });
+
+  it('moves the focus along the tab row with the arrows, without opening a tab or wrapping', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const tab = (name: string) => screen.getByRole('tab', { name });
+    act(() => tab('Terminal').focus());
+    const user = userEvent.setup();
+    await user.keyboard('{ArrowLeft}');
+    expect(tab('Terminal')).toHaveFocus();
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
+    expect(tab('Changes')).toHaveFocus();
+    expect(tab('Changes')).toHaveAttribute('tabindex', '0');
+    expect(tab('Terminal')).toHaveAttribute('tabindex', '-1');
+    expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('moves between the agent terminal and the shells in order, and stops at the last', async () => {
+    setup([session({ state: 'idle' })], liveTerminals(2));
+    const [first, second] = await screen.findAllByRole('region', { name: 'Shell' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const textareaOf = (region: HTMLElement) =>
+      region.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(textareaOf(first!)).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{/Shift}');
+    expect(textareaOf(second!)).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}');
+    expect(agent).toHaveFocus();
+  });
+
+  it('keeps Shift and an arrow from the terminal also when the move goes nowhere', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    expect(
+      fireEvent.keyDown(textarea, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true }),
+    ).toBe(false);
+    expect(textarea).toHaveFocus();
+  });
+
+  it('goes from the tab row to the first control of the open Overview tab, and back up', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () =>
+        overviewOf({ children: [session({ id: 's3', title: 'Write docs', parentId: 's1' })] }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('button', { name: '1 unresolved thread' });
+    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    // The child session comes before the selected Artifacts tab in the page.
+    expect(screen.getByRole('button', { name: /Write docs/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
+
+  it('moves the focus with the tab shortcuts to the main scroller of the tab, so a letter acts there', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+      'changes.get': () => changesView({ workspaces: [] }),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await waitFor(() =>
+      expect(document.activeElement).toContainElement(
+        screen.getByRole('region', { name: 'Summary' }),
+      ),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Overview' }));
+    await user.keyboard('{Control>}3{/Control}');
+    await waitFor(() =>
+      expect(document.activeElement).toContainElement(
+        screen.getByText('The session has not changed any files yet.'),
+      ),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
+    await user.keyboard('{Control>}1{/Control}');
+    expect(textarea).toHaveFocus();
+    await user.keyboard('{Control>}2{/Control}r');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('gives the focus to the scroller that a click lands in, and Shift Up still goes to the tab row', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    const text = await screen.findByText('The session reports a summary here when a turn ends.');
+    const panel = screen.getByRole('tabpanel', { name: 'Overview' });
+    expect(panel).not.toHaveAttribute('tabindex');
+    await user.click(text);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused).toContainElement(text);
+    expect(focused).not.toBe(panel);
+    expect(panel).toContainElement(focused);
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
+
+  it('goes to the main scroller of an open tab that has no control to focus', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView({ workspaces: [] }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}3{/Control}');
+    const empty = await screen.findByText('The session has not changed any files yet.');
+    act(() => screen.getByRole('tab', { name: 'Changes' }).focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(document.activeElement).toContainElement(empty);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
+  });
+
+  it('moves from the sessions list while a selection in the session header stays', async () => {
+    setup(
+      [
+        session({ id: 's1', state: 'idle' }),
+        session({ id: 's2', title: 'Fix login', state: 'idle' }),
+      ],
+      liveTerminals(),
+    );
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Fix login/,
+      }),
+    ).toHaveFocus();
+    act(() => window.getSelection()!.removeAllRanges());
+  });
+
+  it('moves from a terminal while a selection exists, and keeps the key from the program', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
+    act(() => textarea.focus());
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })).toBe(
+      false,
+    );
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    act(() => window.getSelection()!.removeAllRanges());
+  });
+
+  it('starts a move with no focused control from the open Overview tab, not the hidden terminal', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('leaves Shift and an arrow to a text selection outside a terminal', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    act(() => textarea.blur());
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
+    expect(
+      fireEvent.keyDown(document.body, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }),
+    ).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    act(() => window.getSelection()!.removeAllRanges());
+  });
+
+  it('leaves the single letters alone when no session is open', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    await screen.findByText('No session is open.');
+    for (const [key, code] of [
+      ['r', 'KeyR'],
+      ['a', 'KeyA'],
+      ['e', 'KeyE'],
+      ['x', 'KeyX'],
+    ])
+      expect(fireEvent.keyDown(document.body, { key, code })).toBe(true);
+  });
+
+  it('returns to the agent terminal on Escape outside a terminal', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(textarea).not.toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('returns to the agent terminal on Escape from the Overview tab', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('button', { name: '1 unresolved thread' });
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('lets Escape in a terminal reach the program', async () => {
+    setup([session({ state: 'idle' })], liveTerminals(1));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    expect(fireEvent.keyDown(agent, { key: 'Escape', code: 'Escape' })).toBe(true);
+    const [shell] = await screen.findAllByRole('region', { name: 'Shell' });
+    const shellTextarea = shell!.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    act(() => shellTextarea.focus());
+    expect(fireEvent.keyDown(shellTextarea, { key: 'Escape', code: 'Escape' })).toBe(true);
+    expect(shellTextarea).toHaveFocus();
+  });
+
+  it('runs the single letters outside the terminal and outside a text field', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+      'terminals.openExternal': () => null,
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('e');
+    expect(request).toHaveBeenCalledWith('sessions.openInEditor', { sessionId: 's1' });
+    await user.keyboard('x');
+    expect(request).toHaveBeenCalledWith('terminals.openExternal', { sessionId: 's1' });
+    await user.keyboard('t');
+    expect(textarea).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}r');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('asks before it archives on the letter A', async () => {
+    const { request } = setup([session({ state: 'ended' })], { 'sessions.archive': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
+    await userEvent.setup().keyboard('a');
+    expect(screen.getByRole('dialog', { name: 'Archive Add retries?' })).toBeInTheDocument();
+    expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
+  });
+
+  it('leaves the single letters to the program in the terminal', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+    });
+    const textarea = await agentTextarea();
+    for (const [key, code] of [
+      ['t', 'KeyT'],
+      ['r', 'KeyR'],
+      ['a', 'KeyA'],
+      ['e', 'KeyE'],
+      ['x', 'KeyX'],
+    ])
+      expect(fireEvent.keyDown(textarea, { key, code })).toBe(true);
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+    expect(screen.queryByRole('textbox', { name: 'Session title' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('types the letters and the arrows into the rename field', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Rename Add retries' }));
+    const input = screen.getByRole('textbox', { name: 'Session title' });
+    await user.clear(input);
+    await user.keyboard('tarex{Shift>}{ArrowLeft}{ArrowUp}{/Shift}');
+    expect(input).toHaveValue('tarex');
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('runs no single letter and no move while a dialog is open', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+    });
+    await agentTextarea();
+    press({ code: 'KeyA', key: 'a', altKey: true });
+    const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
+    const user = userEvent.setup();
+    await user.keyboard('e{Shift>}{ArrowLeft}{ArrowUp}{/Shift}t');
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('runs a More menu item on its letter, and shows each letter in the menu', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    const item = (name: RegExp) => screen.getByRole('menuitem', { name });
+    expect(item(/Open in editor/)).toHaveTextContent(/E\s*Ctrl Shift E/);
+    expect(item(/External terminal/)).toHaveTextContent(/X\s*Ctrl Shift X/);
+    expect(item(/Rename/)).toHaveTextContent(/R\s*Alt R/);
+    expect(item(/Archive/)).toHaveTextContent(/A\s*Alt A/);
+    await user.keyboard('e');
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(1);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('uses the single letters that the configuration gives', async () => {
+    const { request } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({
+        ...defaultConfig(),
+        shortcuts: { letterEditor: 'O', letterRename: null },
+      }),
+      'sessions.openInEditor': () => null,
+    });
+    await agentTextarea();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
+    const user = userEvent.setup();
+    await user.keyboard('er');
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+    expect(screen.queryByRole('textbox', { name: 'Session title' })).not.toBeInTheDocument();
+    await user.keyboard('o');
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(1);
+  });
+
+  it('asks before it archives on the letter A in the open More menu, also for an ended session', async () => {
+    const { request } = setup([session({ state: 'ended' })], { 'sessions.archive': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.keyboard('a');
+    expect(screen.getByRole('dialog', { name: 'Archive Add retries?' })).toBeInTheDocument();
+    expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
+  });
+
+  it('runs only T from a row of the sessions list that is not the open session', async () => {
+    const { request } = setup(twoSessions, {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+      'terminals.openExternal': () => null,
+    });
+    const textarea = await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}{ArrowDown}');
+    const row = within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+      name: /Fix login/,
+    });
+    expect(row).toHaveFocus();
+    await user.keyboard('raex');
+    expect(screen.queryByRole('textbox', { name: 'Session title' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(0);
+    expect(callsOf(request, 'terminals.openExternal')).toHaveLength(0);
+    expect(row).toHaveFocus();
+    await user.keyboard('t');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('runs the single letters from the row of the open session', async () => {
+    const { request } = setup(twoSessions, {
+      ...liveTerminals(),
+      'sessions.openInEditor': () => null,
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}e');
+    expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(1);
+  });
+
+  it('goes to the agent terminal on a move when no part of the window has the focus', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    act(() => textarea.blur());
+    expect(document.activeElement).toBe(document.body);
+    await userEvent.setup().keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('puts the focus on the previous shell when a shell closes, then on the agent terminal', async () => {
+    let open = ['sh1', 'sh2'];
+    const { client } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => [
+        terminal({ id: 'agent' }),
+        ...open.map((id) => terminal({ id, kind: 'shell', title: 'shell' })),
+      ],
+      'terminals.close': ({ terminalId }) => {
+        open = open.filter((id) => id !== terminalId);
+        return null;
+      },
+    });
+    const [first, second] = await screen.findAllByRole('region', { name: 'Shell' });
+    const textareaOf = (region: HTMLElement) =>
+      region.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    const firstTextarea = textareaOf(first!);
+    act(() => textareaOf(second!).focus());
+    const closeFocused = async () => {
+      press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
+      await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    };
+    await closeFocused();
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Shell' })).toHaveLength(1));
+    expect(firstTextarea).toHaveFocus();
+    await closeFocused();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Shell' })).toBeNull());
+    expect(await agentTextarea()).toHaveFocus();
+  });
+
+  it('goes to Reopen when the session has no agent terminal, on Escape, T and the moves', async () => {
+    setup([session({ state: 'ended' })]);
+    const reopen = await screen.findByRole('button', { name: 'Reopen' });
+    const terminalTab = screen.getByRole('tab', { name: 'Terminal' });
+    const user = userEvent.setup();
+    act(() => terminalTab.focus());
+    await user.keyboard('{Escape}');
+    expect(reopen).toHaveFocus();
+    act(() => terminalTab.focus());
+    await user.keyboard('t');
+    expect(reopen).toHaveFocus();
+    act(() => terminalTab.focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(reopen).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(reopen).toHaveFocus();
+  });
+
+  it('goes to Take over on Escape in a session that runs outside sessionhub', async () => {
+    setup([session({ state: 'idle', outside: true })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
+    await userEvent.setup().keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Take over' })).toHaveFocus();
+  });
+
+  it('leaves Escape alone when there is no terminal to go back to', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    await screen.findByText('No session is open.');
+    expect(fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' })).toBe(true);
+  });
+
+  it('gives Tab back the open tab when the focus leaves the tab row', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const tab = (name: string) => screen.getByRole('tab', { name });
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}{ArrowRight}');
+    expect(tab('Overview')).toHaveAttribute('tabindex', '0');
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(tab('Terminal')).toHaveAttribute('tabindex', '0');
+    expect(tab('Overview')).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('gives Tab back the open session when the focus leaves the sessions list', async () => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const row = (name: RegExp) =>
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', { name });
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}{ArrowDown}');
+    expect(row(/Fix login/)).toHaveAttribute('tabindex', '0');
+    await user.keyboard('{Escape}');
+    expect(row(/Add retries/)).toHaveAttribute('tabindex', '0');
+    expect(row(/Fix login/)).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('marks the zone that has the focus, and only that zone', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const user = userEvent.setup();
+    const expectRingOn = (label: string) => {
+      const ring = zoneRing();
+      expect(ring, label).toHaveLength(1);
+      expect(ring[0], label).toContainElement(document.activeElement as HTMLElement);
+    };
+    expectRingOn('agent terminal');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expectRingOn('tab row');
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expectRingOn('session name');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expectRingOn('header buttons');
+    await user.keyboard('{Escape}{Shift>}{ArrowLeft}{/Shift}');
+    expectRingOn('sessions list');
+    act(() => screen.getByRole('button', { name: /Open a repo/ }).focus());
+    expect(zoneRing()).toHaveLength(0);
+  });
+});
 
 describe('App thread focus', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));

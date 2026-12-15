@@ -211,7 +211,8 @@ export function ChangesView({
           selected={located ? { root: located.workspace.root, path: located.file.path } : null}
           onSelect={select}
         />
-        <div className={styles.main}>
+        {/* A click in the file view focuses it, so the keys that scroll start there. */}
+        <div className={styles.main} tabIndex={-1} data-main-scroller>
           <ErrorText error={error?.message ?? null} />
           {main}
         </div>
