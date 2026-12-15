@@ -196,7 +196,9 @@ Auto-fix is one setting for the whole app, off by default, as on the GitAlerts b
 When to send is a setting:
 
 - When the agent waits for input (the default). The daemon holds the entries until the session's agent finishes its turn, then sends them together.
-- At once. The text goes into the agent's input as it lands. The agent reads it after its current step.
+- At once. The text goes into the agent's input as soon as the poll finds it. The agent reads it after its current step.
+
+Auto-fix sends one message per batch, never one message per thread. A batch holds every entry of a session that is due at that moment: in the default mode, all entries that came in while the agent worked; in "At once" mode, all entries that one poll found. The threads and the summary of one review always go in the same message, also when the host returns them over several pages. The message starts with one line that says how many entries it holds and from which pull requests or issues. Then it has one block per entry, each with its own `[sessionhub comment N · ...]` reference and the comment text, so that the agent can answer and resolve each entry by its id. The owner's instructions come once, at the end. A batch that is too long for one input (the builder sets the limit) is split between entries, never inside one, and the parts are sent one after the other.
 
 The owner's instructions are free text in Settings, with a default that tells the agent when to fix and when to ask. They follow each message that auto-fix sends, under the line "The owner's instructions:".
 
