@@ -119,6 +119,49 @@ describe('filesOnRef', () => {
     expect([...landed]).toEqual(['a.txt']);
   });
 
+  it('finds a file that the base branch had after the merge base and changed again later', async () => {
+    const { dir, git } = repo();
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'from the merged pull request\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'from the merged pull request\n');
+    commit(git, dir, 'a.txt', 'a later pull request\n');
+    git('switch', '-q', 'feat/b');
+    const candidates = [{ path: 'a.txt', status: 'added' }];
+    expect([...(await filesOnRef(dir, 'main', candidates))]).toEqual([]);
+    expect([...(await filesOnRef(dir, 'main', candidates, null, since))]).toEqual(['a.txt']);
+  });
+
+  it('does not count a file whose copy the base branch never had after the merge base', async () => {
+    const { dir, git } = repo();
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'only on the branch\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'something else\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'added' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('counts a deletion as landed when the base branch deleted the file and added it back later', async () => {
+    const { dir, git } = repo();
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    git('rm', '-q', 'base.txt');
+    git('commit', '-q', '-m', 'remove');
+    git('switch', '-q', 'main');
+    git('rm', '-q', 'base.txt');
+    git('commit', '-q', '-m', 'remove');
+    commit(git, dir, 'base.txt', 'back again\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'base.txt', status: 'deleted' }], null, since)),
+    ]).toEqual(['base.txt']);
+  });
+
   it('counts a deletion as landed when the base branch deleted the file too', async () => {
     const { dir, git } = repo();
     git('switch', '-q', '-c', 'feat/b');

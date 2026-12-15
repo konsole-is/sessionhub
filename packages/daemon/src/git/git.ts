@@ -650,13 +650,16 @@ export interface LandedCandidate {
 /**
  * The changed files whose state in the working tree `ref` already has: the same content,
  * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request. Empty when git cannot read `ref`.
+ * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
+ * when a first-parent commit of `ref` after `since` had that state, so a later change on
+ * `ref` does not hide work that landed. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
   ref: string,
   files: LandedCandidate[],
   mirror: string | null = null,
+  since: string | null = null,
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -702,6 +705,7 @@ export async function filesOnRef(
       .split('\n');
     chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
   }
+  const pending: LandedCandidate[] = [];
   for (const file of files) {
     if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
     const same =
@@ -709,8 +713,66 @@ export async function filesOnRef(
         ? !onRef.has(file.path)
         : working.has(file.path) && working.get(file.path) === onRef.get(file.path);
     if (same) landed.add(file.path);
+    else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
+  }
+  if (since && pending.length > 0) {
+    const history = await statesSince(mirror ?? root, since, ref, pending, mirror);
+    for (const file of pending) {
+      const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
+      if (history.get(file.path)?.has(want)) landed.add(file.path);
+    }
   }
   return landed;
+}
+
+const DELETED = 'deleted';
+
+/**
+ * For each path, the blob ids that the first-parent commits of `ref` after `since` gave it,
+ * with DELETED for a commit that deleted it. Empty when git cannot read the range.
+ */
+async function statesSince(
+  cwd: string,
+  since: string,
+  ref: string,
+  files: LandedCandidate[],
+  mirror: string | null,
+): Promise<Map<string, Set<string>>> {
+  const states = new Map<string, Set<string>>();
+  for (let index = 0; index < files.length; index += 500) {
+    const paths = files.slice(index, index + 500).map((file) => file.path);
+    const entries = await gitEntries(
+      cwd,
+      [
+        '--literal-pathspecs',
+        'log',
+        '--first-parent',
+        '-m',
+        '--no-renames',
+        '--raw',
+        '--no-abbrev',
+        '-z',
+        '--format=',
+        `${since}..${ref}`,
+        '--',
+        ...paths,
+      ],
+      mirror ? mirrorEnv(mirror) : undefined,
+    );
+    if (entries === null) return states;
+    for (let at = 0; at + 1 < entries.length; at += 2) {
+      // A raw entry is ":<old mode> <new mode> <old id> <new id> <status>", then the path.
+      const fields = entries[at]!.trim().split(' ');
+      const status = fields[4];
+      const blob = fields[3];
+      const path = entries[at + 1]!;
+      if (!status || !blob) continue;
+      const set = states.get(path) ?? new Set<string>();
+      set.add(status.startsWith('D') ? DELETED : blob);
+      states.set(path, set);
+    }
+  }
+  return states;
 }
 
 /** The git object id of a blob, for a repository whose ids have `length` hex digits. */

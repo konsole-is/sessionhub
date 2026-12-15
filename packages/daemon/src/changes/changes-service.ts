@@ -330,7 +330,9 @@ export class ChangesService {
       found && prBase ? { branch: prBase, slug: found.slug } : null,
     );
     const landed = base.tip
-      ? await filesOnRef(ref.root, base.tip, files, base.mirror).catch(() => new Set<string>())
+      ? await filesOnRef(ref.root, base.tip, files, base.mirror, base.commit).catch(
+          () => new Set<string>(),
+        )
       : new Set<string>();
     const generated = await generatedByAttributes(
       ref.root,
@@ -418,7 +420,7 @@ export class ChangesService {
       changes.push({
         id: 'landed',
         title: `Already on ${branch}`,
-        summary: `${branch} already has these files as they are here, for example after a squash merge of an earlier pull request. Rebase the branch on ${branch} to drop them from this view.`,
+        summary: `${branch} has or had these files as they are here, for example after a squash merge of an earlier pull request. A later pull request can have changed them again. Rebase the branch on ${branch} to drop them from this view.`,
         kind: 'landed',
         tooBig: false,
         files: sortFiles(
