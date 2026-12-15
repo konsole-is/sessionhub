@@ -6,12 +6,15 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  MessageChannelMain,
   screen,
   session,
   shell,
+  systemPreferences,
+  utilityProcess,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, speechModelIds, type SpeechModelId } from '@sessionhub/protocol';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
@@ -28,6 +31,8 @@ import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
 import { readSetting } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
+import { deleteModel, ensureModel, listModels } from './speech/download.ts';
+import { SpeechService } from './speech/speech-service.ts';
 
 /** Starts the app again with X11_SWITCH and ends this process once that one ends. */
 function restartUnderX11(): void {
@@ -164,6 +169,38 @@ function handle<A extends unknown[]>(
   });
 }
 
+/** Answers a speech call with its result, or with the message of its error. */
+async function speechReply(work: () => unknown): Promise<unknown> {
+  try {
+    return { ok: true, result: await work() };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+}
+
+function speechModel(model: unknown): SpeechModelId {
+  if (!speechModelIds.includes(model as SpeechModelId)) throw new Error('Unknown speech model.');
+  return model as SpeechModelId;
+}
+
+function registerSpeech(speech: SpeechService): void {
+  const userData = app.getPath('userData');
+  handle(channels.speechStart, (event, model: unknown) =>
+    speechReply(() => speech.start(event.sender, speechModel(model))),
+  );
+  handle(channels.speechStop, () => speechReply(() => speech.stop()));
+  handle(channels.speechCancel, () => speechReply(() => speech.cancel()));
+  handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
+  handle(channels.speechDeleteModel, (_event, model: unknown) =>
+    speechReply(() => deleteModel(userData, speechModel(model))),
+  );
+  handle(channels.speechRequestMicrophone, () =>
+    speechReply(() =>
+      process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true,
+    ),
+  );
+}
+
 function registerIpc(connection: DaemonConnection): void {
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
@@ -282,14 +319,30 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
   // the daemon waits for it.
   const pathReady = takeLoginShellPath();
   const connection = new DaemonConnection({ cli: cli(), beforeStart: pathReady });
+  const speech = new SpeechService({
+    userData: app.getPath('userData'),
+    fork: () =>
+      utilityProcess.fork(join(import.meta.dirname, 'speech.js'), [], {
+        serviceName: 'sessionhub speech',
+      }),
+    ensureModel,
+    channel: () => {
+      const { port1, port2 } = new MessageChannelMain();
+      return { worker: port1, page: port2 };
+    },
+  });
   app.on('second-instance', () => showMain());
   app.on('window-all-closed', () => {
     connection.close();
+    speech.dispose();
     app.quit();
   });
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
-    onPageEnd(contents, () => connection.forgetWindow(id));
+    onPageEnd(contents, () => {
+      connection.forgetWindow(id);
+      speech.forgetSender(id);
+    });
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
   void app.whenReady().then(() => {
@@ -300,6 +353,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
     registerIpc(connection);
+    registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => broadcast(channels.notification, name, params));
     connection.connect();
