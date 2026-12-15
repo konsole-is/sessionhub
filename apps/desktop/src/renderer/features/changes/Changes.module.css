@@ -301,6 +301,12 @@
   width: 16px;
   color: var(--text-faint);
   user-select: none;
+  cursor: pointer;
+}
+
+.dragging {
+  user-select: none;
+  cursor: pointer;
 }
 
 .text {
