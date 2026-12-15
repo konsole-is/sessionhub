@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
   ChangeFile,
+  LineNote,
   ChangesView as View,
   Thread,
   Workspace,
@@ -42,6 +43,12 @@ function firstFile(view: View): FileRef | null {
     if (file) return { root: workspace.root, path: file.path };
   }
   return null;
+}
+
+/** The changed file that a test is linked to, with the agent's notes on that test. */
+function codeOf(view: View, ref: FileRef): { file: ChangeFile; notes: LineNote[] } | null {
+  const owner = testOwner(view, ref);
+  return owner ? { file: owner.located.file, notes: owner.notes } : null;
 }
 
 /** The test file a path belongs to, when the path is a test linked to a changed file. */
@@ -106,7 +113,9 @@ export function ChangesView({
     setHandledFocus(focus.nonce);
     const thread = findFocusedThread(view.threads, focus);
     if (thread) {
-      const owner = testOwner(view, thread);
+      // A changed test file opens on its own, with its diff. A test that did not change opens
+      // in full from the code file that it tests.
+      const owner = locate(view, thread) ? null : testOwner(view, thread);
       setSelected(
         owner
           ? { root: owner.located.workspace.root, path: owner.located.file.path }
@@ -158,6 +167,16 @@ export function ChangesView({
     setScrollTarget(null);
   };
 
+  // A changed test, open on its own, with the agent's notes and a way back to its code file.
+  const code = located
+    ? codeOf(view, { root: located.workspace.root, path: located.file.path })
+    : null;
+  const openTest = (path: string) => {
+    if (located && locate(view, { root: located.workspace.root, path }))
+      select({ root: located.workspace.root, path });
+    else setTestPath(path);
+  };
+
   let main;
   if (located && testPath) {
     const link = located.file.tests.find((test) => test.testPath === testPath);
@@ -188,8 +207,17 @@ export function ChangesView({
         mode={mode}
         onModeChange={setMode}
         focusedThread={focusedThread}
-        onOpenTest={setTestPath}
+        onOpenTest={openTest}
         visible={visible}
+        {...(code
+          ? {
+              testOf: {
+                codePath: code.file.path,
+                notes: code.notes,
+                onBack: () => select({ root: located.workspace.root, path: code.file.path }),
+              },
+            }
+          : {})}
       />
     );
   } else if (ref) {

@@ -48,6 +48,9 @@ function FileRow({
   open,
   selected,
   onSelect,
+  test = false,
+  hiddenTests = 0,
+  children,
 }: {
   file: ChangeFile;
   diff: DiffFile | undefined;
@@ -55,6 +58,11 @@ function FileRow({
   open: number;
   selected: boolean;
   onSelect: () => void;
+  /** The row is a test under its code file. */
+  test?: boolean;
+  /** How many tests sit under the file while they are hidden. */
+  hiddenTests?: number;
+  children?: ReactNode;
 }) {
   const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/') + 1) : '';
   return (
@@ -66,14 +74,25 @@ function FileRow({
         onClick={onSelect}
         title={file.path}
       >
+        {test && (
+          <span className={styles.navTestMark} aria-hidden="true">
+            └
+          </span>
+        )}
         <span className={styles.navCheck}>{file.reviewed && <Icon name="check" size={12} />}</span>
         <span className={styles.navPath}>
           <span className={styles.navDir}>{dir}</span>
           {basename(file.path)}
         </span>
+        {hiddenTests > 0 && (
+          <span className={styles.navTestCount}>
+            {hiddenTests} {hiddenTests === 1 ? 'test' : 'tests'}
+          </span>
+        )}
         {open > 0 && <Badge tone="attention">{open}</Badge>}
         {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
       </button>
+      {children}
     </li>
   );
 }
@@ -192,17 +211,60 @@ interface GroupProps {
   onSelect: (file: FileRef) => void;
 }
 
-function rowOf({ workspace, diffs, openThreads, selected, onSelect }: GroupProps) {
-  return (file: ChangeFile) => (
-    <FileRow
-      key={file.path}
-      file={file}
-      diff={diffs.get(file.path)}
-      open={openThreads.get(fileKey(workspace.root, file.path)) ?? 0}
-      selected={selected?.root === workspace.root && selected.path === file.path}
-      onSelect={() => onSelect({ root: workspace.root, path: file.path })}
-    />
-  );
+/**
+ * The changed tests of a group that sit under a code file of the same group, by the path of
+ * that code file. A test linked to several code files sits under the first one.
+ */
+function testsUnder(files: ChangeFile[]): Map<string, ChangeFile[]> {
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const under = new Map<string, ChangeFile[]>();
+  const placed = new Set<string>();
+  for (const file of files) {
+    if (placed.has(file.path)) continue;
+    for (const link of file.tests) {
+      const test = byPath.get(link.testPath);
+      if (!test || test === file || placed.has(test.path) || under.has(test.path)) continue;
+      placed.add(test.path);
+      under.set(file.path, [...(under.get(file.path) ?? []), test]);
+    }
+  }
+  return under;
+}
+
+/**
+ * Rows for the files of a group. Each code file carries its changed tests, shown under it while
+ * the code file or one of those tests is open.
+ */
+function rowsOf(
+  { workspace, diffs, openThreads, selected, onSelect }: GroupProps,
+  files: ChangeFile[],
+) {
+  const under = testsUnder(files);
+  const nested = new Set([...under.values()].flat().map((test) => test.path));
+  const isSelected = (file: ChangeFile) =>
+    selected?.root === workspace.root && selected.path === file.path;
+  const row = (file: ChangeFile, test: boolean, tests: ChangeFile[] = []) => {
+    const showTests = isSelected(file) || tests.some(isSelected);
+    return (
+      <FileRow
+        key={file.path}
+        file={file}
+        diff={diffs.get(file.path)}
+        open={openThreads.get(fileKey(workspace.root, file.path)) ?? 0}
+        selected={isSelected(file)}
+        onSelect={() => onSelect({ root: workspace.root, path: file.path })}
+        test={test}
+        hiddenTests={showTests ? 0 : tests.length}
+      >
+        {showTests && tests.length > 0 && (
+          <ul className={styles.navTests}>{tests.map((child) => row(child, true))}</ul>
+        )}
+      </FileRow>
+    );
+  };
+  return files
+    .filter((file) => !nested.has(file.path))
+    .map((file) => row(file, false, under.get(file.path)));
 }
 
 /** Whether the file on screen is one of these files of the folder. */
@@ -219,7 +281,6 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
   const [open, setOpen] = useGroupOpen(!landed, done, current);
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
-  const row = rowOf(props);
   // A click on the name of a folded group opens it at the file to read next.
   const onTitle = () => {
     if (open) return setOpen(false);
@@ -250,7 +311,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
           <BranchLine workspace={workspace} showName={showName} />
         )}
       </GroupHead>
-      {open && <ul>{main.map(row)}</ul>}
+      {open && <ul>{rowsOf(props, main)}</ul>}
       {open && rest.length > 0 && (
         <>
           <button
@@ -261,7 +322,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
           >
             {rest.length} generated or mechanical {rest.length === 1 ? 'file' : 'files'}
           </button>
-          {showFolded && <ul>{rest.map(row)}</ul>}
+          {showFolded && <ul>{rowsOf(props, rest)}</ul>}
         </>
       )}
     </li>
@@ -291,7 +352,7 @@ function MergedGroup(props: GroupProps) {
       >
         <BranchLine workspace={workspace} showName={showName} />
       </GroupHead>
-      {open && <ul>{files.map(rowOf(props))}</ul>}
+      {open && <ul>{rowsOf(props, files)}</ul>}
     </li>
   );
 }

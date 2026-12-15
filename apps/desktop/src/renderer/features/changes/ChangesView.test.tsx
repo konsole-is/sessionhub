@@ -88,6 +88,71 @@ describe('ChangesView', () => {
     });
   });
 
+  describe('a changed test file', () => {
+    const testPath = 'retry_test.go';
+    const view = () =>
+      changesView({
+        workspaces: [
+          workspace({
+            diff: [diffFile(), diffFile({ path: testPath })],
+            changes: [
+              change([
+                changeFile({
+                  tests: [
+                    {
+                      testPath,
+                      notes: [{ line: 20, text: 'Retries a restore that fails twice' }],
+                      check: 'unchecked',
+                      checkedAt: null,
+                    },
+                  ],
+                }),
+                changeFile({ path: testPath, role: 'test' }),
+              ]),
+            ],
+          }),
+        ],
+      });
+    const show = (focus: { threadId: number; nonce: number } | null = null) => {
+      const shown = view();
+      installBridge({
+        'changes.get': () =>
+          focus ? { ...shown, threads: [thread({ id: 3, path: testPath })] } : shown,
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(<ChangesView sessionId="s1" focus={focus} />);
+    };
+    const filePath = () => document.querySelector('header + div code')?.textContent;
+
+    it('opens with its diff, its Reviewed box, the agent notes, and a way back to its code file', async () => {
+      show();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /^retry\.go/ }));
+      await user.click(await screen.findByRole('button', { name: /retry_test\.go/ }));
+      expect(filePath()).toBe(testPath);
+      expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('checkbox', { name: 'Reviewed' })).toBeInTheDocument();
+      expect(await screen.findByText('Retries a restore that fails twice')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Back to retry\.go/ }));
+      expect(filePath()).toBe('retry.go');
+    });
+
+    it('opens the changed test from the tests of its code file with its diff', async () => {
+      show();
+      await userEvent
+        .setup()
+        .click(await screen.findByRole('button', { name: 'Open the test code' }));
+      expect(filePath()).toBe(testPath);
+      expect(screen.getByRole('button', { name: 'Diff' })).toBeInTheDocument();
+    });
+
+    it('opens a comment on the changed test in the test file with its diff', async () => {
+      show({ threadId: 3, nonce: 1 });
+      await waitFor(() => expect(filePath()).toBe(testPath));
+      expect(screen.getByRole('button', { name: 'Diff' })).toBeInTheDocument();
+    });
+  });
+
   it('scrolls to a requested thread once, and not again on a data update', async () => {
     const view = changesView({ threads: [thread({ id: 7 })] });
     installBridge({

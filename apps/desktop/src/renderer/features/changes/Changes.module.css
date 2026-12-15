@@ -191,6 +191,26 @@ section > .navBranch {
   color: var(--text);
 }
 
+.navTests {
+  padding-left: 14px;
+}
+
+.navTestMark {
+  flex: none;
+  margin-right: -2px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+}
+
+.navTestCount {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
 .navCheck {
   display: inline-grid;
   flex: none;

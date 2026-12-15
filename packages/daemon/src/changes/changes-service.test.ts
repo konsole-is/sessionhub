@@ -96,6 +96,67 @@ describe('ChangesService.view', () => {
   });
 });
 
+describe('ChangesService.view test files', () => {
+  /** A branch that changes retry.ts and backoff.ts with their tests. */
+  function testRepo() {
+    const { dir, git } = repo();
+    git('switch', '-q', '-c', 'feat/retries');
+    for (const name of ['retry', 'backoff']) {
+      writeFileSync(join(dir, `${name}.ts`), `export const ${name} = 1;\n`);
+      writeFileSync(join(dir, `${name}.test.ts`), `test('${name}', () => {});\n`);
+    }
+    const { changes, session, store } = service(dir);
+    const link = (codePath: string, testPath: string) =>
+      store.upsertTestLink('s', { root: dir, codePath, testPath, notes: [], coveragePath: null });
+    const groups = async () =>
+      (await changes.view(session)).workspaces[0]!.changes.map((change) => [
+        change.title,
+        change.files.map((file) => file.path),
+      ]);
+    return { dir, store, link, groups };
+  }
+
+  it('puts a changed test file in the group of the code file that it tests', async () => {
+    const { dir, store, link, groups } = testRepo();
+    store.replaceExplanations('s', dir, [
+      { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }] },
+      { title: 'Backoff', summary: 'x', files: [{ path: 'backoff.ts' }] },
+    ]);
+    link('retry.ts', 'retry.test.ts');
+    link('backoff.ts', 'backoff.test.ts');
+    expect(await groups()).toEqual([
+      ['Retries', ['retry.ts', 'retry.test.ts']],
+      ['Backoff', ['backoff.ts', 'backoff.test.ts']],
+    ]);
+  });
+
+  it('leaves a test file in the group that the agent put it in', async () => {
+    const { dir, store, link, groups } = testRepo();
+    store.replaceExplanations('s', dir, [
+      { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }, { path: 'backoff.ts' }] },
+      {
+        title: 'Tests',
+        summary: 'x',
+        files: [{ path: 'retry.test.ts' }, { path: 'backoff.test.ts' }],
+      },
+    ]);
+    link('retry.ts', 'retry.test.ts');
+    link('backoff.ts', 'backoff.test.ts');
+    expect(await groups()).toEqual([
+      ['Retries', ['backoff.ts', 'retry.ts']],
+      ['Tests', ['backoff.test.ts', 'retry.test.ts']],
+    ]);
+  });
+
+  it('puts the test of a file that no change claims under Not explained with it', async () => {
+    const { link, groups } = testRepo();
+    link('retry.ts', 'retry.test.ts');
+    expect(await groups()).toEqual([
+      ['Not explained', ['backoff.test.ts', 'backoff.ts', 'retry.ts', 'retry.test.ts']],
+    ]);
+  });
+});
+
 describe('ChangesService.view import folds', () => {
   /** A repository with src/auth.ts and src/app.ts, which imports it, on a new branch. */
   function importRepo() {
