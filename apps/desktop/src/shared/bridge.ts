@@ -18,14 +18,12 @@ export interface DaemonInfo {
 /**
  * What a save of the configuration did. `config` is the configuration in force afterwards, or
  * null when the daemon did not answer. `error` says why a value was refused or the write
- * failed, and `field` is the dotted path of a refused value, such as `terminal.fontSize`. A
- * result without `saved` and without `error` is a save that the owner cancelled.
+ * failed. A result without `saved` and without `error` is a save that the owner cancelled.
  */
 export interface SaveConfigResult {
   saved: boolean;
   config: Config | null;
   error?: string;
-  field?: string;
 }
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */

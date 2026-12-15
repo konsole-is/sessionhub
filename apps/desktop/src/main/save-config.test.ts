@@ -111,12 +111,12 @@ describe('saveConfig', () => {
     expect(fake.setConfig).not.toHaveBeenCalled();
   });
 
-  it('refuses a value that the schema refuses, with the message and the path of the field', async () => {
+  it('refuses a value that the schema refuses, with the message of the schema', async () => {
     const fake = daemon(base());
     const confirm = vi.fn(async () => true);
     const next = { ...base(), terminal: { ...base().terminal, fontSize: 40 } };
     const result = await saveConfig(fake, next, confirm);
-    expect(result).toMatchObject({ saved: false, config: base(), field: 'terminal.fontSize' });
+    expect(result).toMatchObject({ saved: false, config: base() });
     expect(result.error).toMatch(/32/);
     expect(confirm).not.toHaveBeenCalled();
     expect(fake.setConfig).not.toHaveBeenCalled();

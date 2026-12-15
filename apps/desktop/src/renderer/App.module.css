@@ -31,14 +31,16 @@
   margin: 4px 0;
 }
 
-.settings {
-  padding: var(--space-5);
-  color: var(--text-soft);
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 
-.settings h1 {
-  margin: 0 0 var(--space-2);
-  color: var(--text);
-  font-size: var(--text-xl);
-  font-weight: 500;
+.link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }

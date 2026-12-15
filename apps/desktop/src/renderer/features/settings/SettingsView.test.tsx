@@ -1,0 +1,166 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { SettingsView } from './SettingsView.tsx';
+
+const config = (patch: Partial<Config> = {}): Config => ({
+  ...defaultConfig(),
+  roots: ['~/Documents'],
+  pinned: ['~/Documents/widgets-api'],
+  ...patch,
+});
+
+const setup = (current = config()) => {
+  const bridge = installBridge({ 'config.get': () => current });
+  const onClose = vi.fn();
+  renderWithQueries(<SettingsView onClose={onClose} />);
+  return { ...bridge, onClose, user: userEvent.setup() };
+};
+
+const savedConfig = (saveConfig: ReturnType<typeof installBridge>['saveConfig']) =>
+  saveConfig.mock.calls.at(-1)![0];
+
+const openSection = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
+  user.click(await screen.findByRole('tab', { name }));
+
+describe('SettingsView', () => {
+  it('puts the focus on its heading when it opens', async () => {
+    setup();
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toHaveFocus();
+  });
+
+  it('shows only the chosen section', async () => {
+    const { user } = setup();
+    expect(await screen.findByRole('spinbutton', { name: 'Search depth' })).toBeInTheDocument();
+    await openSection(user, 'Terminal');
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'Search depth' })).not.toBeInTheDocument();
+  });
+
+  it('moves between the sections with Up and Down', async () => {
+    const { user } = setup();
+    await screen.findByRole('spinbutton', { name: 'Search depth' });
+    screen.getByRole('tab', { name: 'General' }).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('saves a folder added to the folders that the launcher searches', async () => {
+    const { user, saveConfig } = setup();
+    const roots = await screen.findByRole('group', { name: 'Folders that the launcher searches' });
+    await user.type(within(roots).getByRole('textbox', { name: 'New folder' }), '~/work');
+    await user.click(within(roots).getByRole('button', { name: 'Add' }));
+    expect(savedConfig(saveConfig).roots).toEqual(['~/Documents', '~/work']);
+  });
+
+  it('saves a pinned folder list without the folder that was removed', async () => {
+    const { user, saveConfig } = setup();
+    const pinned = await screen.findByRole('group', { name: 'Pinned folders' });
+    await user.click(
+      within(pinned).getByRole('button', { name: 'Remove ~/Documents/widgets-api' }),
+    );
+    expect(savedConfig(saveConfig).pinned).toEqual([]);
+  });
+
+  it('saves a changed editor command on Enter', async () => {
+    const { user, saveConfig } = setup();
+    const editor = await screen.findByRole('textbox', { name: 'Editor command' });
+    await user.clear(editor);
+    await user.type(editor, 'zed {{file}:{{line}{Enter}');
+    expect(savedConfig(saveConfig).editor).toBe('zed {file}:{line}');
+  });
+
+  it('puts the saved command back in the field when the owner cancels the save', async () => {
+    const { user, saveConfig } = setup();
+    saveConfig.mockImplementation(async () => ({ saved: false, config: config() }));
+    const editor = await screen.findByRole('textbox', { name: 'Editor command' });
+    await user.clear(editor);
+    await user.type(editor, 'zed {{file}:{{line}{Enter}');
+    await waitFor(() => expect(editor).toHaveValue(config().editor));
+  });
+
+  it('shows a refused value next to its field', async () => {
+    const { user, saveConfig } = setup();
+    saveConfig.mockImplementation(async () => ({
+      saved: false,
+      config: config(),
+      error: 'Too big: expected number to be <=32',
+    }));
+    await openSection(user, 'Terminal');
+    const fontSize = screen.getByRole('spinbutton', { name: 'Font size' });
+    await user.clear(fontSize);
+    await user.type(fontSize, '40{Enter}');
+    expect(savedConfig(saveConfig).terminal.fontSize).toBe(40);
+    await waitFor(() => expect(fontSize).toHaveAccessibleDescription(/<=32/));
+  });
+
+  it('saves the choice of what a right click does, and the most shell columns', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Terminal');
+    await user.click(screen.getByRole('radio', { name: 'Opens a menu' }));
+    expect(savedConfig(saveConfig).terminal.rightClick).toBe('menu');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Most shell columns' }), '3');
+    expect(savedConfig(saveConfig).terminal.shellColumns).toBe(3);
+  });
+
+  it('saves an empty resume command as no resume command', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    const claude = screen.getByRole('group', { name: 'claude' });
+    const resume = within(claude).getByRole('textbox', { name: 'Resume command' });
+    await user.clear(resume);
+    await user.tab();
+    expect(savedConfig(saveConfig).agents.claude!.resume).toBeNull();
+  });
+
+  it('saves an added agent and a changed default agent', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    await user.type(screen.getByRole('textbox', { name: 'New agent name' }), 'fake{Enter}');
+    expect(savedConfig(saveConfig).agents.fake).toEqual({ command: 'fake', resume: null });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Default agent' }), 'codex');
+    expect(savedConfig(saveConfig).defaultAgent).toBe('codex');
+  });
+
+  it('saves the switches of the Windows and GitHub sections', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Windows');
+    await user.click(screen.getByRole('checkbox', { name: /floating panel when the window/ }));
+    expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
+    await openSection(user, 'GitHub');
+    await user.click(screen.getByRole('checkbox', { name: /Check GitHub/ }));
+    expect(savedConfig(saveConfig).github.enabled).toBe(false);
+  });
+
+  it('says that XWayland applies when the app starts again', async () => {
+    const { user } = setup();
+    await openSection(user, 'Windows');
+    expect(screen.getByRole('checkbox', { name: /XWayland/ })).toHaveAccessibleDescription(
+      /starts again/,
+    );
+  });
+
+  it('closes on Escape and on Back', async () => {
+    const { user, onClose } = setup();
+    await screen.findByRole('heading', { name: 'Settings' });
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes back an unsaved edit on Escape before it closes', async () => {
+    const { user, onClose, saveConfig } = setup();
+    const editor = await screen.findByRole('textbox', { name: 'Editor command' });
+    await user.type(editor, ' --wait');
+    await user.keyboard('{Escape}');
+    expect(editor).toHaveValue(config().editor);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+});

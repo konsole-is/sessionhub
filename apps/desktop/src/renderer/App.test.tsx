@@ -351,6 +351,63 @@ describe('App session actions', () => {
     await user.click(screen.getByRole('menuitem', { name: /Settings/ }));
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
   });
+
+  it('opens Settings from the gear button and from the empty screen with no session open', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    const user = userEvent.setup();
+    const gear = await screen.findByRole('button', { name: 'Settings' });
+    expect(gear).toHaveAttribute('title', 'Settings (Ctrl ,)');
+    await user.click(gear);
+    expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Open Settings' }));
+    expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+  });
+
+  it('ends the sessions list at the gear button', async () => {
+    setup([session({ id: 's1', title: 'Add retries' })], {
+      'restart.status': () => ({
+        safe: true,
+        midTurn: [],
+        background: [],
+        live: [],
+        needsReopen: [],
+      }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await screen.findByText('Safe to restart');
+    const sessions = screen.getByRole('navigation', { name: 'Sessions' });
+    act(() =>
+      within(sessions)
+        .getByRole('button', { name: /Add retries/ })
+        .focus(),
+    );
+    press({ code: 'ArrowDown', key: 'ArrowDown' });
+    press({ code: 'ArrowDown', key: 'ArrowDown' });
+    const gear = screen.getByRole('button', { name: 'Settings' });
+    expect(gear).toHaveFocus();
+    press({ code: 'ArrowDown', key: 'ArrowDown' });
+    expect(gear).toHaveFocus();
+  });
+
+  it('gives the keys pressed while Settings records a shortcut to the recording only', async () => {
+    const { saveConfig } = setup(
+      [session({ id: 's1', title: 'Add retries' }), session({ id: 's2', title: 'Fix login' })],
+      { 'config.get': () => defaultConfig() },
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Shortcuts' }));
+    const table = screen.getByRole('table', { name: /terminal does not get/ });
+    const rename = within(table).getByRole('row', { name: /^Rename the session/ });
+    await user.click(within(rename).getByRole('button', { name: 'Change' }));
+    press({ code: 'ArrowDown', key: 'ArrowDown', altKey: true });
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    expect(rename).toHaveTextContent('is the key of Next session');
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
 });
 
 const prUrl = 'https://github.com/acme/widgets-api/pull/7';

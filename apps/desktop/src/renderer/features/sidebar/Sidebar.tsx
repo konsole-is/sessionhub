@@ -19,6 +19,7 @@ interface SidebarProps {
   onSelect: (sessionId: string) => void;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
+  onOpenSettings: () => void;
   width: number;
 }
 
@@ -70,13 +71,15 @@ export function Sidebar({
   onSelect,
   onOpenLauncher,
   onOpenRestart,
+  onOpenSettings,
   width,
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
-  const list = useRef<HTMLDivElement>(null);
-  useFocusZone({ kind: 'sessions' }, list);
+  // The zone holds the rows and the buttons below them, so the gear button ends the list.
+  const zone = useRef<HTMLDivElement>(null);
+  useFocusZone({ kind: 'sessions' }, zone);
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const shown = [
@@ -116,58 +119,72 @@ export function Sidebar({
       </button>
       <InstallNotice />
       <VersionNotice />
-      <div
-        ref={list}
-        className={styles.list}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
-        }}
-      >
-        <div className={styles.section}>Active</div>
-        {grouped.active.length === 0 && (
-          <p className={styles.empty}>No sessions. Open a repo to start one.</p>
-        )}
-        {grouped.active.map(({ session, children }) => (
-          <div key={session.id}>
-            <SessionLink {...row(session)} />
-            {children.map((child) => (
-              <SessionLink key={child.id} child {...row(child)} />
-            ))}
-          </div>
-        ))}
-        {grouped.ended.length > 0 && (
-          <>
+      <div ref={zone} className={styles.zone}>
+        <div
+          className={styles.list}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
+          }}
+        >
+          <div className={styles.section}>Active</div>
+          {grouped.active.length === 0 && (
+            <p className={styles.empty}>No sessions. Open a repo to start one.</p>
+          )}
+          {grouped.active.map(({ session, children }) => (
+            <div key={session.id}>
+              <SessionLink {...row(session)} />
+              {children.map((child) => (
+                <SessionLink key={child.id} child {...row(child)} />
+              ))}
+            </div>
+          ))}
+          {grouped.ended.length > 0 && (
+            <>
+              <button
+                type="button"
+                className={styles.section}
+                aria-expanded={showEnded}
+                onClick={() => setShowEnded(!showEnded)}
+              >
+                Ended <span className={styles.count}>{grouped.ended.length}</span>
+              </button>
+              {showEnded &&
+                grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
+            </>
+          )}
+        </div>
+        <div className={styles.footer}>
+          {restart && (
             <button
               type="button"
-              className={styles.section}
-              aria-expanded={showEnded}
-              onClick={() => setShowEnded(!showEnded)}
+              className={styles.restart}
+              data-safe={restart.safe}
+              title="Whether a restart of the daemon or the computer cuts work off"
+              onClick={onOpenRestart}
             >
-              Ended <span className={styles.count}>{grouped.ended.length}</span>
+              <Icon name="restart" />
+              <span>
+                {restart.needsReopen.length > 0
+                  ? `${restart.needsReopen.length} to reopen after a restart`
+                  : restart.safe
+                    ? 'Safe to restart'
+                    : `Not safe to restart: ${notSafeReason(restart)}`}
+              </span>
             </button>
-            {showEnded &&
-              grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
-          </>
-        )}
+          )}
+          <button
+            type="button"
+            className={styles.gear}
+            aria-label="Settings"
+            title={
+              shortcuts.label('settings') ? `Settings (${shortcuts.label('settings')})` : 'Settings'
+            }
+            onClick={onOpenSettings}
+          >
+            <Icon name="gear" />
+          </button>
+        </div>
       </div>
-      {restart && (
-        <button
-          type="button"
-          className={styles.restart}
-          data-safe={restart.safe}
-          title="Whether a restart of the daemon or the computer cuts work off"
-          onClick={onOpenRestart}
-        >
-          <Icon name="restart" />
-          <span>
-            {restart.needsReopen.length > 0
-              ? `${restart.needsReopen.length} to reopen after a restart`
-              : restart.safe
-                ? 'Safe to restart'
-                : `Not safe to restart: ${notSafeReason(restart)}`}
-          </span>
-        </button>
-      )}
     </nav>
   );
 }

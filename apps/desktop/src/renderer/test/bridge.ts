@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
-import type { MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
-import type { Bridge } from '../../shared/bridge.ts';
+import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
+import type { Bridge, SaveConfigResult } from '../../shared/bridge.ts';
 
 type Handlers = { [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>> };
 
@@ -29,6 +29,11 @@ export function installBridge(handlers: Handlers = {}) {
     },
   };
   const openMain = vi.fn(async () => {});
+  /** Saves every configuration, as the main process does when no command changed. */
+  const saveConfig = vi.fn(async (config: Config): Promise<SaveConfigResult> => ({
+    saved: true,
+    config,
+  }));
   const bridge = {
     platform: 'linux',
     request,
@@ -46,9 +51,10 @@ export function installBridge(handlers: Handlers = {}) {
     openPanel: async () => {},
     openMain,
     appWindow,
+    saveConfig,
     showSession: async () => {},
     onShowSession: () => () => {},
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request, appWindow, openMain, setMaximized };
+  return { request, appWindow, openMain, setMaximized, saveConfig };
 }
