@@ -365,6 +365,18 @@ describe('App session actions', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
   });
 
+  it('keeps Settings open when Escape closes a dialog over it', async () => {
+    setup([session()]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    press({ code: 'Space', key: ' ', ctrlKey: true });
+    const user = userEvent.setup();
+    expect(await screen.findByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Open a repo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+  });
+
   it('ends the sessions list at the gear button', async () => {
     setup([session({ id: 's1', title: 'Add retries' })], {
       'restart.status': () => ({

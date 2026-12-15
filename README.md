@@ -97,7 +97,7 @@ Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path,
 | Alt+A                        | Control+Option+A                   | Archive the session, when not in a text field. It always asks first, as the Archive item of the More menu and the single key A do. |
 | Ctrl+Shift+W                 | Command+Shift+W                    | Close the shell that has the focus. The focus goes to another tab of its column.                                                   |
 | Ctrl+Page Down, Ctrl+Page Up | Command+Page Down, Command+Page Up | Open the next or previous shell tab in the column that has the focus. The agent terminal keeps these keys.                         |
-| Ctrl+,                       | Command+,                          | Open Settings. For now this page only points to `config.json`.                                                                     |
+| Ctrl+,                       | Command+,                          | Open Settings. See [Settings](#settings).                                                                                          |
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
@@ -110,6 +110,25 @@ When you close a shell, its tab goes away and the next tab of its column opens, 
 A handle sits between the agent terminal and the first shell column, and between two shell columns. Drag a handle to change the width of the columns on its two sides. You can also put the focus on a handle with Tab and press Left or Right. Right moves the handle to the right, so the column on its left gets wider. Hold Shift for a larger step. A double click on a handle gives the agent terminal and every shell column the same width. No column gets narrower than 160 pixels. The app keeps the widths for the next start, for each number of columns.
 
 The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the single key and the shortcut of each. In the open menu, Up and Down move, Enter or the single key of an item runs the item, and Escape closes the menu.
+
+### Settings
+
+The Settings page changes the configuration and the shortcuts. To open it, do one of these:
+
+- Click the gear button at the bottom of the sidebar.
+- Press Ctrl+, (Command+, on macOS).
+- Click Settings, the last item of the More menu of a session.
+- When no session is open, click Open Settings on the empty screen.
+
+The page replaces the session view. Click a section on the left, or press Up and Down there, to show it: General, Agents, Terminal, Windows, GitHub or Shortcuts. Press Escape or click Back to go back to the session view. In a text field that holds an edit that is not saved yet, the first Escape takes the edit back.
+
+A change saves when you make it. A text or number field saves when you press Enter or leave the field. Most changes apply at once, also in other windows of the app. Open terminals start again with a new font size or scroll-back length. The XWayland switch applies when the app starts again. If the configuration refuses a value, such as a font size of 40 (the font size goes from 8 to 32), the page shows the reason next to the field and saves nothing.
+
+The agent commands, the editor command and the external terminal command are programs that sessionhub runs. When you change one of them, the app shows a system dialog that names each old and new command. The change saves only when you click Save. Cancel saves nothing. The page itself cannot change the configuration without this check.
+
+In the Shortcuts section, click Change next to an action and press the new keys. Escape cancels. The page refuses a key that another action already has, and names that action. It also refuses a key that the rules in [Shortcuts](#shortcuts) do not allow, and says why. Turn off removes the shortcut, Reset gives the action its default key again, and Reset all does that for every action. A new key works at once.
+
+You can still edit `config.json` by hand. The page shows the change within a few seconds.
 
 ### Move with the keyboard
 
@@ -180,7 +199,7 @@ To comment on code, open the Changes tab and click a line number. Shift+click ex
 
 ## Configuration
 
-The configuration file is `~/.config/sessionhub/config.json`. Every key is optional. The daemon reads the file again within a few seconds of a change, so you do not need to restart anything. The one exception is `floatingPanelX11`, which applies when the app starts. The app reads `panelOnMinimize` itself, at each minimize. This example changes the most common keys:
+The configuration file is `~/.config/sessionhub/config.json`. You can change every key on the [Settings](#settings) page or in the file. Every key is optional. The daemon reads the file again within a few seconds of a change, so you do not need to restart anything. The one exception is `floatingPanelX11`, which applies when the app starts. The app reads `panelOnMinimize` itself, at each minimize. This example changes the most common keys:
 
 ```json
 {
@@ -227,7 +246,7 @@ The `shortcuts` key maps an action to a key. An action that is not in the map ke
 }
 ```
 
-A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. A move is the exception: it needs at least one modifier, and Shift alone is enough. A single key can be any key. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. A move is the exception: it needs at least one modifier, and Shift alone is enough. A single key can be any key except `Enter`, `Tab` and an arrow without a modifier, which act on the focused item. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs. The Settings page refuses a key that another action has.
 
 | Action           | Default                         |
 | ---------------- | ------------------------------- |
