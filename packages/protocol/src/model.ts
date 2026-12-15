@@ -105,6 +105,40 @@ export interface PullRequestStatus {
   baseRefName: string | null;
   /** The branch of the pull request. Null in data from before 0.2. */
   headRefName: string | null;
+  /** The last commit of that branch. Missing in data from before 0.3. */
+  headRefOid?: string | null | undefined;
+}
+
+/**
+ * What can happen to a worktree, in the order of the checks: a process works in it, it
+ * holds work that is on no remote, its pull request is open, its pull request is merged
+ * or closed and nothing else holds it, or it has no pull request.
+ */
+export type WorktreeState = 'in_use' | 'unsaved' | 'pr_open' | 'safe' | 'no_pr';
+
+/** A linked git worktree that a session made or works in. */
+export interface Worktree {
+  path: string;
+  /** The name of its folder. */
+  name: string;
+  branch: string | null;
+  /** The name of the folder of the repository's main checkout. */
+  repo: string;
+  /** The session that made it or works in it. */
+  sessionId: string;
+  /** When git made it, in ms. 0 when unknown. */
+  createdAt: number;
+  state: WorktreeState;
+  /** Why it has that state, such as "3 uncommitted files". */
+  reason: string;
+  pullRequest: { url: string; number: number; state: PullRequestStatus['state'] } | null;
+}
+
+/** What `worktrees.remove` did besides removing the folder and its local branch. */
+export interface WorktreeRemoval {
+  remoteDeleted: boolean;
+  /** Why the remote branch stayed, when sessionhub tried to delete it and could not. */
+  message: string | null;
 }
 
 export interface Artifact {

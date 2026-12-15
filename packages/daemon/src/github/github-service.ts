@@ -145,7 +145,10 @@ export class GithubService {
             now - missing >= this.config().github.idleIntervalMinutes * MINUTE
           );
         }
-        if (entry.pr.state === 'merged' || entry.pr.state === 'closed') return false;
+        // A pull request from before headRefOid was stored is fetched once more for it: the
+        // Worktrees tab matches a worktree to its pull request by that commit.
+        if (entry.pr.state === 'merged' || entry.pr.state === 'closed')
+          return entry.pr.headRefOid === undefined;
         const session = this.store.getSession(entry.sessionId);
         const live = session && session.state !== 'ended';
         const minutes =

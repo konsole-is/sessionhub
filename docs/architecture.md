@@ -87,6 +87,22 @@ Each script in the folder runs the repository's own hook of the same name. It fi
 
 When `git worktree add` checks out a new worktree, the `post-checkout` script also writes the file `sessionhub-session`, with the session id, into the worktree's private git folder (`<git dir>/worktrees/<name>/`). The file is not part of the worktree's files, and git deletes it with the worktree.
 
+### The worktree list
+
+`worktrees.list` gives the linked worktrees of a session and the sessions that it started. The daemon reads `git worktree list` in each repository of their folders. A worktree belongs to a session when its marker names the session, when the session runs in it, or when the session declared a folder in it. A worktree with a marker also becomes a declared folder of its session, so the Changes tab shows it. Other worktrees of the repository are not listed.
+
+Each worktree gets the first state that applies:
+
+1. In use: a process works in it (from `/proc` on Linux, or from `lsof`), or git locked it.
+2. Unsaved work: it has uncommitted files, or commits that no remote branch holds and that are not the last commit of its pull request.
+3. Pull request open: its pull request is open or a draft.
+4. Safe to remove: its pull request is merged or closed.
+5. No pull request.
+
+The pull request of a worktree is a pull request of the session whose head branch has the worktree's branch name and whose last commit is in the worktree's history. An open one wins over a merged one. When the session has none, the daemon asks GitHub for the pull requests of the branch, at most once per idle interval of the GitHub configuration, and adds the match to the session as a pull request artifact.
+
+`worktrees.remove` checks the state again and removes only a worktree that is safe to remove. It runs `git worktree remove` without `--force`, then deletes the local branch. When the pull request merged, it deletes the remote branch through the GitHub API, but only when the remote branch still points at the last commit of the pull request. `worktrees.openInEditor` runs the editor command of the configuration with the worktree folder as `{file}` and `{dir}`.
+
 ## The changes view
 
 For each folder of a session, the daemon diffs the working tree against a base commit, and adds untracked files. The base is the merge base of HEAD with the branch that the session's pull request merges into, so a stacked pull request shows only its own work. The daemon picks the pull request of the session whose branch is the branch of the folder, an open one before a merged one. Without such a pull request, or with GitHub polling off, the base is the merge base with the default branch. After each poll of a pull request, the daemon fetches its base branch, without prompts, so that a merge shows up without a manual fetch.

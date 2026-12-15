@@ -8,6 +8,7 @@ import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../t
 import { ChangesService } from '../changes/changes-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { ghGraphql, GithubService } from './github-service.ts';
+import { toSnapshot, type PullRequestNode } from './pull-requests.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
 
@@ -155,6 +156,18 @@ describe('GithubService.poll', () => {
     const { store, github, queries } = setup(() => ({ pr0: null }));
     store.addArtifact('s', { kind: 'pr', title: 'gone', url: PR_URL });
     await github.poll(false);
+    await github.poll(false);
+    expect(queries).toHaveLength(1);
+  });
+
+  it('fetches a merged pull request once more when its last commit is not stored, then never again', async () => {
+    const merged = { ...pullRequest(), state: 'MERGED', headRefOid: 'c1' };
+    const { store, github, queries } = setup(() => ({ pr0: { pullRequest: merged } }));
+    const { id } = store.addArtifact('s', { kind: 'pr', title: 'old', url: PR_URL });
+    const { headRefOid: _, ...old } = toSnapshot(merged as PullRequestNode, 1).status;
+    store.setPullRequest(id, 'old', { ...old, state: 'merged' });
+    await github.poll(false);
+    expect(store.trackedPullRequests()[0]!.pr).toMatchObject({ headRefOid: 'c1' });
     await github.poll(false);
     expect(queries).toHaveLength(1);
   });

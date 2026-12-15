@@ -881,6 +881,36 @@ describe('daemon over its socket', () => {
     expect(readFileSync(join(home, 'shell.env'), 'utf8')).not.toContain('git-hooks');
   });
 
+  it('lists the worktree that an agent made, and refuses to remove it while it holds work', async () => {
+    const wrapper = join(home, 'agent-wrapper.sh');
+    const worktree = join(home, 'listed-worktree');
+    writeFileSync(
+      wrapper,
+      `git worktree add -q ${worktree} -b feat/listed\n` +
+        `exec ${process.execPath} ${fakeAgent} "$@"\n`,
+    );
+    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    const { session } = await startSession();
+    const marker = join(repo, '.git', 'worktrees', 'listed-worktree', 'sessionhub-session');
+    await waitFor(() => existsSync(marker));
+    writeFileSync(join(worktree, 'draft.txt'), 'draft\n');
+    const list = await client.request('worktrees.list', { sessionId: session.id });
+    expect(list).toEqual([
+      expect.objectContaining({
+        // The daemon gives real paths, and the temporary folder can be behind a link, as on macOS.
+        path: realpathSync(worktree),
+        name: 'listed-worktree',
+        branch: 'feat/listed',
+        sessionId: session.id,
+        state: 'unsaved',
+      }),
+    ]);
+    await expect(
+      client.request('worktrees.remove', { sessionId: session.id, path: worktree }),
+    ).rejects.toThrow('listed-worktree is not safe to remove');
+    expect(existsSync(worktree)).toBe(true);
+  });
+
   it('takes the new id of a clear from the spool while it runs', async () => {
     await restartDaemon(() => {}, { spoolDrainMs: 100 });
     const { session } = await startSession();

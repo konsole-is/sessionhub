@@ -1,0 +1,387 @@
+import { realpathSync } from 'node:fs';
+import { basename } from 'node:path';
+import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
+import { RpcError } from '@sessionhub/protocol';
+import { fillTemplate } from '../config.ts';
+import { git, githubSlug, uncommittedFiles } from '../git/git.ts';
+import type { GraphqlRunner } from '../github/pull-requests.ts';
+import { parsePullRequestUrl } from '../github/pull-requests.ts';
+import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { spawnDetached } from '../sessions/child-process.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import {
+  findPullRequests,
+  pickPullRequest,
+  queryKey,
+  type BranchQuery,
+  type PullRequestCandidate,
+} from './detect-pull-requests.ts';
+import { isWithin, processFolders } from './folders-in-use.ts';
+import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
+
+export interface WorktreeServiceOptions {
+  store: Store;
+  notifier: Notifier;
+  config: () => Config;
+  /** Runs GitHub GraphQL queries. Null: no pull request is looked up or deleted. */
+  graphql: GraphqlRunner | null;
+  env: NodeJS.ProcessEnv;
+  /** Fetches the state of the session's new pull request artifacts. */
+  pollPullRequests: (sessionId: string) => void;
+  /** Lists the current folder of each process. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
+}
+
+/** A pull request as the Worktrees tab matches it to a worktree. */
+interface FoundPullRequest {
+  url: string;
+  number: number;
+  state: PullRequestStatus['state'];
+  headRefOid: string | null;
+}
+
+interface Claimed {
+  worktree: LinkedWorktree;
+  main: string;
+  sessionId: string;
+}
+
+const MINUTE = 60_000;
+
+/**
+ * The worktrees that a session and the sessions it started made or work in, with what
+ * can happen to each (WorktreeState), and the removal of the ones that are safe to remove.
+ */
+export class WorktreeService {
+  private readonly store: Store;
+  private readonly notifier: Notifier;
+  private readonly config: () => Config;
+  private readonly graphql: GraphqlRunner | null;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly pollPullRequests: (sessionId: string) => void;
+  private readonly processFolders: () => Promise<string[]>;
+  /** When GitHub was last asked for the pull requests of a branch, by queryKey. */
+  private readonly askedAt = new Map<string, number>();
+
+  constructor(options: WorktreeServiceOptions) {
+    this.store = options.store;
+    this.notifier = options.notifier;
+    this.config = options.config;
+    this.graphql = options.graphql;
+    this.env = options.env;
+    this.pollPullRequests = options.pollPullRequests;
+    this.processFolders = options.processFolders ?? processFolders;
+  }
+
+  async list(session: SessionRecord): Promise<Worktree[]> {
+    const claimed = await this.claimed(session);
+    await this.detect(claimed);
+    const folders = await this.processFolders();
+    return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
+  }
+
+  async openInEditor(session: SessionRecord, path: string): Promise<void> {
+    const { worktree } = await this.find(session, path);
+    const [command, ...args] = fillTemplate(this.config().editor, {
+      file: worktree.path,
+      line: '1',
+      dir: worktree.path,
+    });
+    if (!command) throw new RpcError('the editor command is empty', 'invalid');
+    await spawnDetached(command, args, worktree.path, this.env);
+  }
+
+  async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
+    const entry = await this.find(session, path);
+    const described = await this.describe(entry, await this.processFolders());
+    if (described.state !== 'safe')
+      throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
+    const { worktree, main } = entry;
+    const pr = await this.matchedPullRequest(entry);
+    await git(main, ['worktree', 'remove', worktree.path]);
+    if (worktree.branch) await git(main, ['branch', '-D', '--', worktree.branch]);
+    let removal: WorktreeRemoval = { remoteDeleted: false, message: null };
+    if (pr?.state === 'merged' && pr.headRefOid && worktree.branch)
+      removal = await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid);
+    for (const id of [entry.sessionId, ...this.store.ancestorsOf(entry.sessionId)])
+      this.notifier.changed('worktrees', id);
+    changesChanged(this.notifier, this.store, entry.sessionId);
+    return removal;
+  }
+
+  /** The worktree at `path` among the session's, or an error. */
+  private async find(session: SessionRecord, path: string): Promise<Claimed> {
+    let real: string;
+    try {
+      real = realpathSync(path);
+    } catch {
+      throw new RpcError(`${path} is not a worktree of this session`, 'invalid');
+    }
+    const entry = (await this.claimed(session)).find((item) => item.worktree.path === real);
+    if (!entry) throw new RpcError(`${path} is not a worktree of this session`, 'invalid');
+    return entry;
+  }
+
+  /**
+   * The linked worktrees of the repositories of the session and the sessions it started,
+   * that one of them made (its marker), runs in (its folder) or declared. A worktree that
+   * a marker claims also becomes a declared folder of that session.
+   */
+  private async claimed(session: SessionRecord): Promise<Claimed[]> {
+    const sessions = [session, ...this.store.descendantsOf(session.id)];
+    const ids = new Set(sessions.map((owner) => owner.id));
+    const folders = sessions.flatMap((owner) =>
+      [owner.cwd, ...owner.workspaces].flatMap((dir) => {
+        try {
+          return [{ sessionId: owner.id, path: realpathSync(dir) }];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    const seen = new Set<string>();
+    const claimed: Claimed[] = [];
+    for (const folder of folders) {
+      const found = await linkedWorktrees(folder.path);
+      if (!found || seen.has(found.main)) continue;
+      seen.add(found.main);
+      for (const worktree of found.worktrees) {
+        const owner =
+          (worktree.madeBy && ids.has(worktree.madeBy) ? worktree.madeBy : null) ??
+          folders.find((item) => isWithin(worktree.path, item.path))?.sessionId;
+        if (!owner) continue;
+        claimed.push({ worktree, main: found.main, sessionId: owner });
+        if (worktree.madeBy === owner) this.addFolder(owner, worktree.path);
+      }
+    }
+    return claimed.sort((a, b) => b.worktree.createdAt - a.worktree.createdAt);
+  }
+
+  /** Adds `path` to the declared folders of the session, so the Changes tab shows it. */
+  private addFolder(sessionId: string, path: string): void {
+    const owner = this.store.getSession(sessionId);
+    if (!owner || owner.workspaces.includes(path)) return;
+    this.store.updateSession(sessionId, { workspaces: [...owner.workspaces, path] });
+    this.store.addActivity(sessionId, `Made the worktree ${path}`);
+    changesChanged(this.notifier, this.store, sessionId);
+  }
+
+  private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
+    const { worktree, main, sessionId } = entry;
+    const pr = await this.matchedPullRequest(entry);
+    const base = {
+      path: worktree.path,
+      name: basename(worktree.path),
+      branch: worktree.branch,
+      repo: basename(main),
+      sessionId,
+      createdAt: worktree.createdAt,
+      pullRequest: pr ? { url: pr.url, number: pr.number, state: pr.state } : null,
+    };
+    const user = folders.filter((folder) => isWithin(worktree.path, folder)).length;
+    if (user > 0)
+      return {
+        ...base,
+        state: 'in_use',
+        reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
+      };
+    const unsaved = await this.unsavedWork(worktree, pr);
+    if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
+    if (worktree.locked)
+      return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
+    if (pr.state === 'open' || pr.state === 'draft')
+      return { ...base, state: 'pr_open', reason: `Pull request #${pr.number} is ${pr.state}.` };
+    return {
+      ...base,
+      state: 'safe',
+      reason: `Pull request #${pr.number} is ${pr.state}, and all work is on GitHub.`,
+    };
+  }
+
+  /** Why the worktree holds work that is nowhere else, or null when it holds none. */
+  private async unsavedWork(
+    worktree: LinkedWorktree,
+    pr: FoundPullRequest | null,
+  ): Promise<string | null> {
+    const files = (await uncommittedFiles(worktree.path)).length;
+    if (files > 0) return `${files} uncommitted ${files === 1 ? 'file' : 'files'}.`;
+    if (!worktree.head) return null;
+    if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
+    let count: number;
+    try {
+      count = Number(
+        (await git(worktree.path, ['rev-list', '--count', 'HEAD', '--not', '--remotes'])).trim(),
+      );
+    } catch {
+      return 'Git could not tell whether the commits are on a remote.';
+    }
+    if (count === 0) return null;
+    return `${count} ${count === 1 ? 'commit is' : 'commits are'} on no remote branch.`;
+  }
+
+  /** The pull request of the worktree's branch that the session tracks, or null. */
+  private async matchedPullRequest(entry: Claimed): Promise<FoundPullRequest | null> {
+    const tracked = this.trackedPullRequest(entry);
+    if (!tracked) return null;
+    if (tracked.headRefOid && !(await this.inHistory(entry.worktree.path, tracked.headRefOid)))
+      return null;
+    return tracked;
+  }
+
+  /** The newest pull request among the session's artifacts with the worktree's branch. */
+  private trackedPullRequest(entry: Claimed): FoundPullRequest | null {
+    const { branch } = entry.worktree;
+    if (!branch) return null;
+    const ids = new Set([entry.sessionId, ...this.store.ancestorsOf(entry.sessionId)]);
+    const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
+    const found = this.store
+      .trackedPullRequests()
+      .filter((item) => ids.has(item.sessionId) && item.pr?.headRefName === branch)
+      .sort((a, b) => rank(a.pr!.state) - rank(b.pr!.state) || b.id - a.id)[0];
+    const ref = found ? parsePullRequestUrl(found.url) : null;
+    return found && ref
+      ? {
+          url: found.url,
+          number: ref.number,
+          state: found.pr!.state,
+          headRefOid: found.pr!.headRefOid ?? null,
+        }
+      : null;
+  }
+
+  /**
+   * Asks GitHub for the pull request of each worktree branch that has none yet, at most
+   * once per idle interval per branch, and adds each match as an artifact of its session.
+   */
+  private async detect(claimed: Claimed[]): Promise<void> {
+    const config = this.config();
+    if (!config.github.enabled || !this.graphql) return;
+    const now = Date.now();
+    const wanted: Array<{ entry: Claimed; queries: BranchQuery[]; owner: string | null }> = [];
+    for (const entry of claimed) {
+      const { branch } = entry.worktree;
+      if (!branch || this.trackedPullRequest(entry)) continue;
+      const remotes = await githubRemotes(entry.main);
+      const queries = [...new Set(remotes.values())].map((slug) => ({ slug, branch }));
+      const due = queries.filter(
+        (query) =>
+          now - (this.askedAt.get(queryKey(query)) ?? 0) >=
+          config.github.idleIntervalMinutes * MINUTE,
+      );
+      if (due.length === 0) continue;
+      const pushRemote = await pushRemoteOf(entry.worktree.path, branch);
+      const owner = remotes.get(pushRemote)?.split('/')[0] ?? null;
+      wanted.push({ entry, queries: due, owner });
+    }
+    if (wanted.length === 0) return;
+    let found: Map<string, PullRequestCandidate[]>;
+    try {
+      found = await findPullRequests(
+        this.graphql,
+        wanted.flatMap((item) => item.queries),
+      );
+    } catch (error) {
+      process.stderr.write(`pull request search failed: ${(error as Error).message}\n`);
+      return;
+    }
+    for (const { entry, queries, owner } of wanted) {
+      for (const query of queries) this.askedAt.set(queryKey(query), now);
+      const candidates = queries.flatMap((query) => found.get(queryKey(query)) ?? []);
+      const pick = await pickPullRequest(candidates, owner, (commit) =>
+        this.inHistory(entry.worktree.path, commit),
+      );
+      if (!pick) continue;
+      const added = this.store.addArtifact(entry.sessionId, {
+        kind: 'pr',
+        title: `#${pick.number}`,
+        url: pick.url,
+      });
+      if (added.created) {
+        this.store.addActivity(
+          entry.sessionId,
+          `Found pull request #${pick.number} of ${entry.worktree.branch}`,
+        );
+        overviewChanged(this.notifier, this.store, entry.sessionId);
+        this.pollPullRequests(entry.sessionId);
+      }
+    }
+  }
+
+  /** Whether `commit` is HEAD of the worktree or in its history. */
+  private async inHistory(path: string, commit: string): Promise<boolean> {
+    try {
+      await git(path, ['merge-base', '--is-ancestor', commit, 'HEAD']);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Deletes the remote branch of a merged pull request through the GitHub API, only when
+   * it still points at the pull request's last commit. The API runs no program of the
+   * repository's configuration, as a `git push` would.
+   */
+  private async deleteRemoteBranch(
+    url: string,
+    branch: string,
+    headRefOid: string,
+  ): Promise<WorktreeRemoval> {
+    const ref = parsePullRequestUrl(url);
+    if (!ref || !this.graphql || !this.config().github.enabled)
+      return { remoteDeleted: false, message: null };
+    try {
+      const data = (await this.graphql(
+        `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ref(qualifiedName: ${JSON.stringify(`refs/heads/${branch}`)}) { id target { oid } } } }`,
+      )) as { repository: { ref: { id: string; target: { oid: string } } | null } | null };
+      const remote = data.repository?.ref;
+      if (!remote) return { remoteDeleted: false, message: null };
+      if (remote.target.oid !== headRefOid)
+        return {
+          remoteDeleted: false,
+          message: `The remote branch ${branch} has commits that the pull request does not, so it stays.`,
+        };
+      await this.graphql(
+        `mutation { deleteRef(input: { refId: ${JSON.stringify(remote.id)} }) { clientMutationId } }`,
+      );
+      return { remoteDeleted: true, message: null };
+    } catch (error) {
+      return {
+        remoteDeleted: false,
+        message: `GitHub did not delete the remote branch ${branch}: ${(error as Error).message}`,
+      };
+    }
+  }
+}
+
+/** The GitHub repository ("owner/repo", lower case) of each remote of the repository, by name. */
+async function githubRemotes(root: string): Promise<Map<string, string>> {
+  const remotes = new Map<string, string>();
+  let out: string;
+  try {
+    out = await git(root, ['config', '-z', '--get-regexp', '^remote\\..*\\.url$']);
+  } catch {
+    return remotes;
+  }
+  for (const entry of out.split('\0')) {
+    const newline = entry.indexOf('\n');
+    if (newline === -1) continue;
+    const key = entry.slice(0, newline);
+    const slug = githubSlug(entry.slice(newline + 1));
+    if (slug) remotes.set(key.slice('remote.'.length, -'.url'.length), slug);
+  }
+  return remotes;
+}
+
+/** The remote that `branch` pushes to, or "origin" when git names none. */
+async function pushRemoteOf(path: string, branch: string): Promise<string> {
+  try {
+    const name = (
+      await git(path, ['for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`])
+    ).trim();
+    return name || 'origin';
+  } catch {
+    return 'origin';
+  }
+}

@@ -8,6 +8,8 @@ import type {
   Session,
   Terminal,
   Thread,
+  Worktree,
+  WorktreeRemoval,
 } from './model.ts';
 
 /** What a hook process sends for each agent hook event. */
@@ -95,6 +97,14 @@ export interface Methods {
   'terminals.openExternal': { params: { sessionId: string }; result: null };
   /** Runs the editor command with the session folder as `{file}` and `{dir}`, and 1 as `{line}`. */
   'sessions.openInEditor': { params: { sessionId: string }; result: null };
+  'worktrees.list': { params: { sessionId: string }; result: Worktree[] };
+  /** Runs the editor command with the worktree's folder as `{file}` and `{dir}`. */
+  'worktrees.openInEditor': { params: { sessionId: string; path: string }; result: null };
+  /**
+   * Removes a worktree that is safe to remove, and its local branch, and its remote branch
+   * when its pull request merged. Refuses any other worktree.
+   */
+  'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
   'files.read': { params: ReadFileParams; result: { content: string } };
@@ -131,7 +141,7 @@ export type ParamsOf<M extends MethodName> = Methods[M]['params'];
 export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
-export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals';
+export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
