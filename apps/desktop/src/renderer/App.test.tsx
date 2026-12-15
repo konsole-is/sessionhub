@@ -1191,6 +1191,77 @@ describe('App focus zones', () => {
   });
 });
 
+describe('App session switcher', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const threeSessions = [
+    session({ id: 's1', state: 'idle' }),
+    session({ id: 's2', title: 'Fix login', state: 'idle' }),
+    session({ id: 's3', title: 'Ship docs', state: 'idle' }),
+  ];
+  const row = (name: RegExp) =>
+    within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', { name });
+
+  it('marks a session while Ctrl is held, and opens it when Ctrl is released', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Tab}');
+    expect(row(/Fix login/)).toHaveAttribute('data-switch-target', 'true');
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    await user.keyboard('{Tab}');
+    expect(row(/Ship docs/)).toHaveAttribute('data-switch-target', 'true');
+    expect(row(/Fix login/)).not.toHaveAttribute('data-switch-target');
+    await user.keyboard('{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    expect(row(/Ship docs/)).not.toHaveAttribute('data-switch-target');
+  });
+
+  it('goes back to the session that was open before with one Ctrl+Tab', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Tab}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('steps back with Ctrl+Shift+Tab', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Shift>}{Tab}{/Shift}');
+    expect(row(/Ship docs/)).toHaveAttribute('data-switch-target', 'true');
+    await user.keyboard('{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+  });
+
+  it('opens nothing after Escape', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Tab}{Escape}{/Control}');
+    expect(row(/Fix login/)).not.toHaveAttribute('data-switch-target');
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('does nothing with one active session', async () => {
+    setup([session({ id: 's1', state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Tab}');
+    expect(row(/Add retries/)).not.toHaveAttribute('data-switch-target');
+    await user.keyboard('{/Control}');
+  });
+});
+
 describe('App thread focus', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
