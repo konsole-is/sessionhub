@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -7,7 +7,8 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
 import { clock, plural } from '../../components/format.ts';
-import { shortcutLabels } from '../../platform.ts';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
+import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 import styles from './Session.module.css';
 
 function ArchiveDialog({
@@ -29,7 +30,9 @@ function ArchiveDialog({
       ? 'Archiving stops this session and every session it started, and archives them all.'
       : active
         ? 'Archiving stops this session and archives it.'
-        : 'Archiving also stops and archives every session that this session started.';
+        : childCount > 0
+          ? 'Archiving also stops and archives every session that this session started.'
+          : 'This session ended.';
   return (
     <Dialog
       label="Archive this session?"
@@ -76,18 +79,40 @@ export interface ShellControl {
   open: () => void;
 }
 
+/**
+ * The actions of the session header, for the shortcuts. Each shows its error in the header.
+ * askArchive always asks before it archives. stopOrReopen does nothing for a session that runs
+ * outside sessionhub. closeMenu gives the focus to the More button when the menu was open, so
+ * call it before an action that moves the focus.
+ */
+export interface SessionActions {
+  openEditor(): void;
+  openExternal(): void;
+  startRename(): void;
+  askArchive(): void;
+  stopOrReopen(): void;
+  closeMenu(): void;
+}
+
 /** The title of a session, which a click renames, with its actions. */
 export function SessionHeader({
   session,
   childCount,
   shell,
+  actions,
+  onOpenSettings,
 }: {
   session: Session;
   childCount: number;
   shell: ShellControl;
+  actions?: Ref<SessionActions>;
+  onOpenSettings: () => void;
 }) {
+  const shortcuts = useShortcuts();
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const action = useAction();
   const rename = useAction();
   // The title that the owner typed, shown until the session reports a new title, and kept after a failure.
@@ -105,6 +130,76 @@ export function SessionHeader({
     setActionName(name);
     void action.run(perform);
   };
+  const sessionActions: SessionActions = {
+    openEditor: () => run('Open in editor', () => request('sessions.openInEditor', id)),
+    openExternal: () => run('External terminal', () => request('terminals.openExternal', id)),
+    startRename: () => !rename.busy && setEditing(true),
+    askArchive: () => !action.busy && setConfirmArchive(true),
+    stopOrReopen: () => {
+      if (session.outside) return;
+      if (active) run('Stop', () => request('sessions.stop', id));
+      else run('Reopen', () => request('sessions.reopen', id));
+    },
+    closeMenu: () => {
+      if (!menuOpen) return;
+      setMenuOpen(false);
+      moreButton.current?.focus();
+    },
+  };
+  const archiveFromMenu = () => {
+    if (action.busy) return;
+    if (active || childCount > 0) setConfirmArchive(true);
+    else run('Archive', () => request('sessions.archive', id));
+  };
+  useImperativeHandle(actions, () => sessionActions);
+  const menuItems: MenuItem[] = [
+    {
+      id: 'editor',
+      label: 'Open in editor',
+      keys: shortcuts.label('editor'),
+      onSelect: sessionActions.openEditor,
+      disabled: action.busy,
+    },
+    {
+      id: 'external',
+      label: 'External terminal',
+      keys: shortcuts.label('external'),
+      onSelect: sessionActions.openExternal,
+      disabled: action.busy,
+    },
+    {
+      id: 'rename',
+      label: 'Rename',
+      keys: shortcuts.label('rename'),
+      onSelect: sessionActions.startRename,
+      disabled: rename.busy,
+    },
+    ...(session.outside
+      ? []
+      : [
+          {
+            id: 'stopOrReopen',
+            label: active ? 'Stop' : 'Reopen',
+            keys: '',
+            onSelect: sessionActions.stopOrReopen,
+            disabled: action.busy,
+          },
+        ]),
+    {
+      id: 'archive',
+      label: 'Archive',
+      keys: shortcuts.label('archive'),
+      onSelect: archiveFromMenu,
+      disabled: action.busy,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      keys: shortcuts.label('settings'),
+      onSelect: onOpenSettings,
+      dividerBefore: true,
+    },
+  ];
   const meta = [
     childCount > 0 ? `Orchestrates ${plural(childCount, 'session')}` : null,
     session.agent,
@@ -174,45 +269,20 @@ export function SessionHeader({
       </div>
       <div className={styles.actions}>
         {active && !session.outside && (
-          <Button shortcut={shortcutLabels().shell} aria-disabled={shell.busy} onClick={shell.open}>
+          <Button
+            shortcut={shortcuts.label('shell')}
+            aria-disabled={shell.busy}
+            onClick={shell.open}
+          >
             Shell
           </Button>
         )}
-        <Button
-          variant="ghost"
-          aria-disabled={action.busy}
-          onClick={() => run('External terminal', () => request('terminals.openExternal', id))}
-        >
-          External terminal
-        </Button>
-        {!active && !session.outside && (
-          <Button
-            aria-disabled={action.busy}
-            onClick={() => run('Reopen', () => request('sessions.reopen', id))}
-          >
-            Reopen
-          </Button>
-        )}
-        {active && !session.outside && (
-          <Button
-            variant="ghost"
-            aria-disabled={action.busy}
-            onClick={() => run('Stop', () => request('sessions.stop', id))}
-          >
-            Stop
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          aria-disabled={action.busy}
-          onClick={() => {
-            if (action.busy) return;
-            if (active || childCount > 0) setConfirmArchive(true);
-            else run('Archive', () => request('sessions.archive', id));
-          }}
-        >
-          Archive
-        </Button>
+        <MoreMenu
+          items={menuItems}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          buttonRef={moreButton}
+        />
       </div>
       {confirmArchive && (
         <ArchiveDialog

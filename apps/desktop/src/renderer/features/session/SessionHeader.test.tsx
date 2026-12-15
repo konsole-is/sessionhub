@@ -1,30 +1,49 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
 import { session } from '../../test/fixtures.ts';
 import { SessionHeader } from './SessionHeader.tsx';
 
 const shell = () => ({ busy: false, error: null, open: vi.fn() });
 
+/** Opens the More menu and clicks the item whose label starts with the given text. */
+const choose = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
+  await user.click(screen.getByRole('button', { name: 'More' }));
+  await user.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }));
+};
+
 describe('SessionHeader', () => {
   it('asks before it archives a live session', async () => {
     const { request } = installBridge({ 'sessions.archive': () => null });
-    render(
-      <SessionHeader session={session({ state: 'working' })} childCount={0} shell={shell()} />,
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'working' })}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    await choose(user, 'Archive');
     const dialog = screen.getByRole('dialog', { name: 'Archive this session?' });
-    expect(request).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
     await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
   });
 
   it('names the sessions that archiving also stops', async () => {
     installBridge();
-    render(<SessionHeader session={session({ state: 'ended' })} childCount={2} shell={shell()} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Archive' }));
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'ended' })}
+        childCount={2}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'Archiving also stops and archives every session that this session started.',
     );
@@ -32,20 +51,29 @@ describe('SessionHeader', () => {
 
   it('archives an ended session without children at once', async () => {
     const { request } = installBridge({ 'sessions.archive': () => null });
-    render(<SessionHeader session={session({ state: 'ended' })} childCount={0} shell={shell()} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Archive' }));
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'ended' })}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
   });
 
   it('renames from the keyboard, and Escape cancels the rename', async () => {
     const { request } = installBridge({ 'sessions.rename': () => null });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
     const user = userEvent.setup();
     screen.getByRole('button', { name: /Add retries/ }).focus();
     await user.keyboard('{Enter}');
     await user.keyboard('{Control>}a{/Control}Other title{Escape}');
-    expect(request).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalledWith('sessions.rename', expect.anything());
     expect(screen.getByRole('button', { name: /Add retries/ })).toHaveFocus();
 
     await user.keyboard('{Enter}');
@@ -62,8 +90,10 @@ describe('SessionHeader', () => {
         throw new Error('The daemon stopped');
       },
     });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Stop' }));
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
+    await choose(userEvent.setup(), 'Stop');
     expect(await screen.findByRole('alert')).toHaveTextContent('Stop: The daemon stopped');
   });
 
@@ -72,9 +102,11 @@ describe('SessionHeader', () => {
       'sessions.stop': () => new Promise(() => {}),
       'sessions.rename': () => null,
     });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    await choose(user, 'Stop');
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     await user.keyboard('{Control>}a{/Control}Retry restores{Enter}');
     expect(request).toHaveBeenCalledWith('sessions.rename', {
@@ -89,7 +121,9 @@ describe('SessionHeader', () => {
         throw new Error('The title is too long');
       },
     });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     await user.keyboard('{Control>}a{/Control}Retry restores{Enter}');
@@ -99,25 +133,94 @@ describe('SessionHeader', () => {
 
   it('names the title button as a rename', () => {
     installBridge();
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
     expect(screen.getByRole('button', { name: 'Rename Add retries' })).toBeInTheDocument();
   });
 
-  it('keeps the focus on an action button while its request runs', async () => {
+  it('gives the focus back to the More button, and disables the item, while its request runs', async () => {
     installBridge({ 'sessions.stop': () => new Promise(() => {}) });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
-    const stop = screen.getByRole('button', { name: 'Stop' });
-    await userEvent.setup().click(stop);
-    expect(stop).toHaveFocus();
-    expect(stop).toHaveAttribute('aria-disabled', 'true');
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Stop');
+    const more = screen.getByRole('button', { name: 'More' });
+    expect(more).toHaveFocus();
+    await user.click(more);
+    expect(screen.getByRole('menuitem', { name: /^Stop/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('opens the editor and the external terminal from the More menu', async () => {
+    const { request } = installBridge({
+      'sessions.openInEditor': () => null,
+      'terminals.openExternal': () => null,
+    });
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Open in editor');
+    expect(request).toHaveBeenCalledWith('sessions.openInEditor', { sessionId: 's1' });
+    await choose(user, 'External terminal');
+    expect(request).toHaveBeenCalledWith('terminals.openExternal', { sessionId: 's1' });
+  });
+
+  it('starts the rename from the More menu', async () => {
+    installBridge();
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
+    await choose(userEvent.setup(), 'Rename');
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
+  it('offers neither Stop nor Reopen for a session outside sessionhub', async () => {
+    installBridge();
+    renderWithQueries(
+      <SessionHeader
+        session={session({ outside: true })}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.queryByRole('menuitem', { name: /^Stop/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /^Reopen/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Shell/ })).not.toBeInTheDocument();
+  });
+
+  it('opens Settings from the last item of the More menu', async () => {
+    installBridge();
+    const onOpenSettings = vi.fn();
+    renderWithQueries(
+      <SessionHeader
+        session={session()}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getAllByRole('menuitem').at(-1)).toHaveAccessibleName(/^Settings/);
+    await user.click(screen.getByRole('menuitem', { name: /^Settings/ }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
   it('opens no Archive confirmation while another action runs', async () => {
     installBridge({ 'sessions.stop': () => new Promise(() => {}) });
-    render(<SessionHeader session={session()} childCount={0} shell={shell()} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
+    );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Stop' }));
-    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    await choose(user, 'Stop');
+    await choose(user, 'Archive');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -126,11 +229,16 @@ describe('SessionHeader', () => {
     installBridge({
       'sessions.archive': () => new Promise((_, reject) => (fail = reject)),
     });
-    render(
-      <SessionHeader session={session({ state: 'working' })} childCount={0} shell={shell()} />,
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'working' })}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    await choose(user, 'Archive');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }));
     await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -143,7 +251,9 @@ describe('SessionHeader', () => {
   it('opens the shared shell request from the Shell button and shows its error', async () => {
     installBridge();
     const control = { busy: false, error: 'No shell is configured', open: vi.fn() };
-    render(<SessionHeader session={session()} childCount={0} shell={control} />);
+    renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={control} onOpenSettings={vi.fn()} />,
+    );
     await userEvent.setup().click(screen.getByRole('button', { name: /Shell/ }));
     expect(control.open).toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Shell: No shell is configured');
@@ -151,8 +261,8 @@ describe('SessionHeader', () => {
 
   it('shows the typed title until the session reports it', async () => {
     installBridge({ 'sessions.rename': () => null });
-    const { rerender } = render(
-      <SessionHeader session={session()} childCount={0} shell={shell()} />,
+    const { rerender } = renderWithQueries(
+      <SessionHeader session={session()} childCount={0} shell={shell()} onOpenSettings={vi.fn()} />,
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
@@ -164,6 +274,7 @@ describe('SessionHeader', () => {
         session={session({ title: 'Retry restores' })}
         childCount={0}
         shell={shell()}
+        onOpenSettings={vi.fn()}
       />,
     );
     expect(screen.getByRole('heading')).toHaveTextContent('Retry restores');
@@ -172,6 +283,7 @@ describe('SessionHeader', () => {
         session={session({ title: 'Renamed elsewhere' })}
         childCount={0}
         shell={shell()}
+        onOpenSettings={vi.fn()}
       />,
     );
     expect(screen.getByRole('heading')).toHaveTextContent('Renamed elsewhere');
@@ -179,10 +291,15 @@ describe('SessionHeader', () => {
 
   it('describes the Archive dialog with what archiving does', async () => {
     installBridge();
-    render(
-      <SessionHeader session={session({ state: 'working' })} childCount={0} shell={shell()} />,
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'working' })}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
     );
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Archive' }));
+    await choose(userEvent.setup(), 'Archive');
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/stops this session/);
   });
 });

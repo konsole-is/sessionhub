@@ -24,6 +24,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'terminals.write',
   'terminals.resize',
   'terminals.openExternal',
+  'sessions.openInEditor',
   'overview.get',
   'changes.get',
   'files.read',

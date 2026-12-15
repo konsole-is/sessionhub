@@ -63,6 +63,14 @@ export const configSchema = z.object({
   remindToReport: z.boolean().default(true),
   /** Minimizing the main window shows the floating panel. */
   panelOnMinimize: z.boolean().default(true),
+  /**
+   * The keys of the app's shortcuts, by action name, such as `"rename": "Alt+R"`. `Mod` is Ctrl
+   * on Linux and Command on macOS. `null` turns a shortcut off, and a missing action keeps its
+   * default. The daemon does not read it. The app ignores an unknown action name, a key that
+   * it cannot read, and a value that is neither a string nor null, so such a value never makes
+   * the file invalid.
+   */
+  shortcuts: z.record(z.string(), z.unknown()).default({}),
 });
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
+import { buildShortcutMap } from './keys/shortcuts-map.ts';
+import { appShortcut as appShortcutWith, isTextField, stepSession } from './shortcuts.ts';
+import type { Platform } from './platform.ts';
+
+const appShortcut = (input: Parameters<typeof appShortcutWith>[0], platform: Platform = 'other') =>
+  appShortcutWith(input, buildShortcutMap({}, platform));
 
 const key = (patch: {
   key?: string;
@@ -22,53 +27,43 @@ const key = (patch: {
 
 describe('appShortcut on macOS', () => {
   it('opens the launcher on Command+K, not on Ctrl+Space', () => {
-    expect(appShortcut(key({ code: 'KeyK', metaKey: true }), 'mac')).toEqual({ kind: 'launcher' });
+    expect(appShortcut(key({ code: 'KeyK', metaKey: true }), 'mac')).toBe('launcher');
     expect(appShortcut(key({ code: 'Space', ctrlKey: true }), 'mac')).toBeNull();
   });
 
   it('switches tabs on Command+1 to Command+3', () => {
-    expect(appShortcut(key({ code: 'Digit2', metaKey: true }), 'mac')).toEqual({
-      kind: 'tab',
-      tab: 'overview',
-    });
+    expect(appShortcut(key({ code: 'Digit2', metaKey: true }), 'mac')).toBe('tab2');
     expect(appShortcut(key({ code: 'Digit2', ctrlKey: true }), 'mac')).toBeNull();
   });
 
   it('opens a shell on Ctrl+`, because macOS keeps Command+` for its windows', () => {
-    expect(appShortcut(key({ code: 'Backquote', ctrlKey: true }), 'mac')).toEqual({
-      kind: 'shell',
-    });
+    expect(appShortcut(key({ code: 'Backquote', ctrlKey: true }), 'mac')).toBe('shell');
   });
 
   it('moves between sessions on Option+Up and Option+Down', () => {
-    expect(appShortcut(key({ key: 'ArrowUp', altKey: true }), 'mac')).toEqual({
-      kind: 'session',
-      step: -1,
-    });
+    expect(appShortcut(key({ key: 'ArrowUp', code: 'ArrowUp', altKey: true }), 'mac')).toBe(
+      'prevSession',
+    );
   });
 });
 
 describe('appShortcut', () => {
   it('opens the launcher on Ctrl+Space', () => {
-    expect(appShortcut(key({ code: 'Space', ctrlKey: true }))).toEqual({ kind: 'launcher' });
+    expect(appShortcut(key({ code: 'Space', ctrlKey: true }))).toBe('launcher');
   });
 
   it('switches tabs on Ctrl+1 to Ctrl+3, by key position', () => {
-    expect(appShortcut(key({ code: 'Digit3', key: '3', ctrlKey: true }))).toEqual({
-      kind: 'tab',
-      tab: 'changes',
-    });
+    expect(appShortcut(key({ code: 'Digit3', key: '3', ctrlKey: true }))).toBe('tab3');
   });
 
   it('opens a shell on Ctrl+`', () => {
-    expect(appShortcut(key({ code: 'Backquote', ctrlKey: true }))).toEqual({ kind: 'shell' });
+    expect(appShortcut(key({ code: 'Backquote', ctrlKey: true }))).toBe('shell');
   });
 
   it('moves between sessions on Alt+Up and Alt+Down', () => {
-    expect(appShortcut(key({ key: 'ArrowDown', altKey: true }))).toEqual({
-      kind: 'session',
-      step: 1,
-    });
+    expect(appShortcut(key({ key: 'ArrowDown', code: 'ArrowDown', altKey: true }))).toBe(
+      'nextSession',
+    );
   });
 
   it('leaves terminal shortcuts such as Ctrl+C and Ctrl+Shift+V alone', () => {
@@ -95,15 +90,18 @@ describe('appShortcut and text input', () => {
   });
 
   it('leaves Alt+Up and Alt+Down to a text field on Linux', () => {
-    expect(appShortcut(key({ key: 'ArrowDown', altKey: true, inTextField: true }))).toBeNull();
+    expect(
+      appShortcut(key({ key: 'ArrowDown', code: 'ArrowDown', altKey: true, inTextField: true })),
+    ).toBeNull();
   });
 
   it('leaves Option+Up and Option+Down to a text field on macOS', () => {
-    expect(appShortcut(key({ key: 'ArrowUp', altKey: true, inTextField: true }), 'mac')).toBeNull();
-    expect(appShortcut(key({ key: 'ArrowUp', altKey: true }), 'mac')).toEqual({
-      kind: 'session',
-      step: -1,
-    });
+    expect(
+      appShortcut(key({ key: 'ArrowUp', code: 'ArrowUp', altKey: true, inTextField: true }), 'mac'),
+    ).toBeNull();
+    expect(appShortcut(key({ key: 'ArrowUp', code: 'ArrowUp', altKey: true }), 'mac')).toBe(
+      'prevSession',
+    );
   });
 
   it('counts the fields of the app as text fields, and the terminal not', () => {
@@ -121,5 +119,50 @@ describe('appShortcut and text input', () => {
     expect(isTextField(input('checkbox'))).toBe(false);
     expect(isTextField(input('radio'))).toBe(false);
     expect(isTextField(input('button'))).toBe(false);
+  });
+});
+
+describe('appShortcut and the configured map', () => {
+  it('archives on Control+Option+A on macOS, and leaves Option+A to the terminal', () => {
+    expect(appShortcut(key({ code: 'KeyA', key: 'å', altKey: true }), 'mac')).toBeNull();
+    expect(appShortcut(key({ code: 'KeyA', altKey: true, ctrlKey: true }), 'mac')).toBe('archive');
+  });
+
+  it('runs the new session actions', () => {
+    expect(appShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true }))).toBe('editor');
+    expect(appShortcut(key({ code: 'KeyX', ctrlKey: true, shiftKey: true }))).toBe('external');
+    expect(appShortcut(key({ code: 'KeyR', altKey: true }))).toBe('rename');
+    expect(appShortcut(key({ code: 'KeyA', altKey: true }))).toBe('archive');
+    expect(appShortcut(key({ code: 'KeyW', ctrlKey: true, shiftKey: true }))).toBe('closeShell');
+    expect(appShortcut(key({ code: 'Comma', ctrlKey: true }))).toBe('settings');
+  });
+
+  it('runs an action on the key that the configuration gives it', () => {
+    const map = buildShortcutMap({ rename: 'Alt+N', archive: null }, 'other');
+    expect(appShortcutWith(key({ code: 'KeyN', altKey: true }), map)).toBe('rename');
+    expect(appShortcutWith(key({ code: 'KeyA', altKey: true }), map)).toBeNull();
+  });
+
+  it('leaves the moves, the shell tab keys and the single letters to the terminal for now', () => {
+    expect(appShortcut(key({ code: 'ArrowLeft', shiftKey: true }))).toBeNull();
+    expect(appShortcut(key({ code: 'PageDown', ctrlKey: true }))).toBeNull();
+    expect(appShortcut(key({ code: 'KeyT', key: 't' }))).toBeNull();
+  });
+
+  it('leaves the macOS rename and archive keys, Control+Option, to a text field', () => {
+    const renameKey = { code: 'KeyR', altKey: true, ctrlKey: true };
+    expect(appShortcut(key({ ...renameKey, inTextField: true }), 'mac')).toBeNull();
+    expect(
+      appShortcut(key({ code: 'KeyA', altKey: true, ctrlKey: true, inTextField: true }), 'mac'),
+    ).toBeNull();
+    expect(appShortcut(key(renameKey), 'mac')).toBe('rename');
+  });
+
+  it('leaves every Alt shortcut to a text field, so Option still types characters on macOS', () => {
+    expect(appShortcut(key({ code: 'KeyR', altKey: true, inTextField: true }))).toBeNull();
+    expect(appShortcut(key({ code: 'KeyR', altKey: true, inTextField: true }), 'mac')).toBeNull();
+    expect(
+      appShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true, inTextField: true })),
+    ).toBe('editor');
   });
 });

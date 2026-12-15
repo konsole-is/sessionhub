@@ -93,6 +93,8 @@ export interface Methods {
   'terminals.write': { params: { terminalId: string; data: string }; result: null };
   'terminals.resize': { params: { terminalId: string; cols: number; rows: number }; result: null };
   'terminals.openExternal': { params: { sessionId: string }; result: null };
+  /** Runs the editor command with the session folder as `{file}` and `{dir}`, and 1 as `{line}`. */
+  'sessions.openInEditor': { params: { sessionId: string }; result: null };
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
   'files.read': { params: ReadFileParams; result: { content: string } };

@@ -14,7 +14,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
-import { expandHome, fillTemplate, saveConfig } from './config.ts';
+import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+
+describe('loadConfig', () => {
+  it('loads a file whose shortcuts hold a value of the wrong type', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    writeFileSync(file, JSON.stringify({ editor: 'zed {file}', shortcuts: { archive: false } }));
+    expect(loadConfig(file)).toMatchObject({ editor: 'zed {file}', shortcuts: { archive: false } });
+  });
+});
 
 describe('fillTemplate', () => {
   it('fills placeholders and splits the command into words', () => {

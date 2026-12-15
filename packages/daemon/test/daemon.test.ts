@@ -453,6 +453,26 @@ describe('daemon over its socket', () => {
     expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
   });
 
+  it('opens the folder of a session in the editor, at line 1', async () => {
+    await setConfig({ editor: 'sh -c "echo {file} {line} {dir} > {dir}/editor.out"' });
+    const session = await client.request('sessions.create', { cwd: repo });
+    expect(await client.request('sessions.openInEditor', { sessionId: session.id })).toBeNull();
+    const out = join(repo, 'editor.out');
+    await waitFor(() => existsSync(out) && readFileSync(out, 'utf8').includes('\n'));
+    expect(readFileSync(out, 'utf8')).toBe(`${session.cwd} 1 ${session.cwd}\n`);
+  });
+
+  it('refuses to open the editor for a session whose folder is gone', async () => {
+    await setConfig({ editor: 'sh -c "echo opened > {dir}/editor.out"' });
+    const folder = join(home, 'gone');
+    mkdirSync(folder);
+    const session = await client.request('sessions.create', { cwd: folder });
+    rmSync(folder, { recursive: true });
+    await expect(
+      client.request('sessions.openInEditor', { sessionId: session.id }),
+    ).rejects.toMatchObject({ code: 'invalid', message: `${session.cwd} is not a folder` });
+  });
+
   it('passes the prompt to the agent as one argument that the shell never reads', async () => {
     const marker = join(home, 'marker');
     const prompt = `please review\x15touch ${marker}\r\x03touch ${marker}\n'"$HOME`;

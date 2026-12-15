@@ -348,12 +348,29 @@ export class SessionService {
   }
 
   async openExternal(sessionId: string): Promise<void> {
-    const session = this.get(sessionId);
-    if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
-      throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
+    const session = this.folderSession(sessionId);
     const [command, ...args] = fillTemplate(this.config().externalTerminal, { dir: session.cwd });
     if (!command) throw new RpcError('the external terminal command is empty', 'invalid');
     await spawnDetached(command, args, session.cwd, this.env);
+  }
+
+  async openInEditor(sessionId: string): Promise<void> {
+    const session = this.folderSession(sessionId);
+    const [command, ...args] = fillTemplate(this.config().editor, {
+      file: session.cwd,
+      line: '1',
+      dir: session.cwd,
+    });
+    if (!command) throw new RpcError('the editor command is empty', 'invalid');
+    await spawnDetached(command, args, session.cwd, this.env);
+  }
+
+  /** The session, after a check that its folder still exists, so a program can start in it. */
+  private folderSession(sessionId: string): SessionRecord {
+    const session = this.get(sessionId);
+    if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
+      throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
+    return session;
   }
 
   agentTerminal(sessionId: string): TerminalRecord | null {
