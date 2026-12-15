@@ -30,22 +30,26 @@ const zone = <K extends Zone['kind']>(kind: K) => ({ kind }) as Extract<Zone, { 
  * The zone that a move goes to, or null when the move goes nowhere. Nothing wraps around. In
  * the sessions list, the header buttons and the tab row, a move along `itemStep` steps through
  * the items first: nextZone gives where it goes past the last item in that direction, such as
- * the session name after the first header button.
+ * the session name after the first header button. Shift Left reaches the sessions list from
+ * every zone at the left edge of the session view: the name, the tab row, the open tab and
+ * the agent terminal.
  */
 export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
   switch (from.kind) {
     case 'sessions':
       return move === 'right' ? zone('agent') : null;
     case 'name':
+      if (move === 'left') return zone('sessions');
       return move === 'right' ? zone('buttons') : move === 'down' ? zone('tabs') : null;
     case 'buttons':
       return move === 'left' ? zone('name') : move === 'down' ? zone('tabs') : null;
     case 'tabs':
+      if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('name');
       if (move === 'down') return layout.tab === 'terminal' ? zone('agent') : zone('panel');
       return null;
     case 'panel':
-      return move === 'up' ? zone('tabs') : null;
+      return move === 'up' ? zone('tabs') : move === 'left' ? zone('sessions') : null;
     case 'agent':
       if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('tabs');

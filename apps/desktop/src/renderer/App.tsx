@@ -143,6 +143,8 @@ export function App() {
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
+      // The arrows stay in the tab row, as in any tab list. Shift and an arrow leave it.
+      if (plain && zone.kind === 'tabs') return true;
       const target = nextZone(zone, move, {
         shellRows: zones.shellRowCount(),
         tab,

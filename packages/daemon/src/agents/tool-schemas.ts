@@ -128,6 +128,13 @@ export const toolSchemas = {
     path: z.string().describe('Another folder this session changes.'),
     purpose: z.string().optional(),
   }),
+  name_session: z.object({
+    title: z
+      .string()
+      .min(1)
+      .max(80)
+      .describe('A few words that name the task of the session, such as "Retry failed restores".'),
+  }),
 } as const;
 
 export type ToolName = keyof typeof toolSchemas;
@@ -146,6 +153,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   spawn_session:
     'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
+  name_session:
+    'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
 };
 
 export const serverInstructions = [
@@ -155,4 +164,5 @@ export const serverInstructions = [
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
+  '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
 ].join('\n');

@@ -142,6 +142,24 @@ describe('Store', () => {
 });
 
 describe('openDatabase', () => {
+  it('marks the title of an older session as the folder name only when it is one', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    store.insertSession(sessionRecord({ id: 'folder', title: 'widgets', cwd: '/work/widgets' }));
+    store.insertSession(sessionRecord({ id: 'typed', title: 'Fix login', cwd: '/work/widgets' }));
+    const version = (store.db.prepare('PRAGMA user_version').get() as { user_version: number })
+      .user_version;
+    // The database as the version before title_by left it.
+    store.db.exec(
+      `ALTER TABLE sessions DROP COLUMN title_by; PRAGMA user_version = ${version - 1}`,
+    );
+    store.db.close();
+    const reopened = new Store(openDatabase(file));
+    expect(reopened.getSession('folder')!.titleBy).toBe('folder');
+    expect(reopened.getSession('typed')!.titleBy).toBe('owner');
+    reopened.db.close();
+  });
+
   it('refuses a database that a newer sessionhub wrote', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const db = openDatabase(file);
