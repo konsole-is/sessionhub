@@ -408,4 +408,42 @@ describe('McpTools read_status', () => {
       }),
     ).rejects.toThrow(/50/);
   });
+
+  it('keeps the done work that a report leaves out, and tells the agent', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await tools.call(caller, 'report_status', { summary: 'One', phases });
+    const reply = await tools.call(caller, 'report_status', {
+      summary: 'Two',
+      phases: [{ title: 'Fix the flaky tests', state: 'done' }],
+    });
+    expect(store.getStatus('a')!.phases).toEqual([
+      {
+        title: 'Fix the flaky tests',
+        state: 'done',
+        items: [{ title: 'Hook timing', state: 'done' }],
+      },
+    ]);
+    expect(reply).toContain(
+      'Kept from the earlier report, because this one left them out: the step "Hook timing" of "Fix the flaky tests".',
+    );
+  });
+
+  it('names the pull requests of the session that no phase or step links', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const url = (n: number) => `https://github.com/acme/widgets/pull/${n}`;
+    store.addArtifact('a', { kind: 'pr', title: 'Linked', url: url(1) });
+    store.addArtifact('a', { kind: 'pr', title: 'Not linked', url: url(2) });
+    const reply = await tools.call(caller, 'report_status', {
+      summary: 'One',
+      phases: [{ title: 'Build', state: 'doing', pull_request: url(1) }],
+    });
+    expect(reply).toContain(
+      `No phase or step links these pull requests of the session: ${url(2)}.`,
+    );
+    expect(reply).not.toContain(url(1));
+    const later = await tools.call(caller, 'report_status', { summary: 'Two', phases: [] });
+    expect(later).toBe('Status recorded.');
+  });
 });

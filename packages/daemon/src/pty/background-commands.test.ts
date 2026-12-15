@@ -61,8 +61,11 @@ describe('readProcesses', () => {
     try {
       await vi.waitFor(
         async () => {
+          // Right after the fork, the child is still in the group of its parent, until it
+          // starts a group of its own. Wait for that, as ps can see it in between.
           sleep = (await readProcesses()).find((row) => row.ppid === shell.pid);
           expect(sleep).toBeDefined();
+          expect(sleep!.pgid).toBe(sleep!.pid);
         },
         { timeout: 10_000 },
       );

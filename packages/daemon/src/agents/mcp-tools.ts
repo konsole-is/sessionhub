@@ -13,6 +13,7 @@ import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { keepPhaseHistory } from './phase-history.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
 export interface McpToolsOptions {
@@ -158,13 +159,42 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
-    const phases = (args.phases ?? []).map((phase) => ({
+    const reported = (args.phases ?? []).map((phase) => ({
       ...modelStep(phase),
       ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
     }));
+    const previous = this.store.getStatus(session.id);
+    const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
-    return 'Status recorded.';
+    const linked = new Set(
+      phases.flatMap((phase) => [phase, ...(phase.items ?? [])]).map((step) => step.pullRequest),
+    );
+    const unlinked = this.store
+      .artifactsOf([session.id])
+      // Only those added since the last report, so that the note comes once, when the
+      // pull request is new, and not in each reply of a long session.
+      .filter(
+        (artifact) =>
+          artifact.kind === 'pr' &&
+          artifact.url &&
+          !linked.has(artifact.url) &&
+          (previous === null || artifact.createdAt > previous.at),
+      )
+      .map((artifact) => artifact.url);
+    return [
+      'Status recorded.',
+      ...(kept.length > 0
+        ? [
+            `Kept from the earlier report, because this one left them out: ${kept.join('; ')}. Send them in your next report.`,
+          ]
+        : []),
+      ...(unlinked.length > 0
+        ? [
+            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Give the phase or step that holds the work its pull_request.`,
+          ]
+        : []),
+    ].join('\n');
   }
 
   private async explainChanges(

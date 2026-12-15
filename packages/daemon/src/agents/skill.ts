@@ -33,7 +33,9 @@ takes, and the time of that report. Change that report. Do not write it again fr
 - \`phases\`: for work with more than two steps. Keep the titles that read_status
   returns, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
   Use \`waiting\` only when the owner must act. Add a phase when new work starts that
-  does not fit an existing one.
+  does not fit an existing one. Keep done phases and steps: they are the record of the
+  session. If a report leaves out a done phase or step, or a pull request link, sessionhub
+  keeps it and says so in its reply.
 - \`items\` of a phase: its steps, each with a title, a state and an optional note.
   The overview shows them collapsed under the phase. Add a step when the work of the
   phase grows, and move steps into a new phase when a group of them becomes its own
