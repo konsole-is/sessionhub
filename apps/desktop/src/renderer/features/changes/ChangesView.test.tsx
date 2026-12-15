@@ -1,4 +1,4 @@
-import { act, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
@@ -52,6 +52,40 @@ describe('ChangesView', () => {
   });
   afterEach(() => {
     scrollIntoView.mockReset();
+  });
+
+  describe('the width of the file list', () => {
+    afterEach(() => localStorage.clear());
+    const show = async () => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      const rendered = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      await screen.findByRole('separator', { name: 'File list width' });
+      return rendered;
+    };
+    const handle = () => screen.getByRole('separator', { name: 'File list width' });
+    const columns = () =>
+      (handle().parentElement as HTMLElement).style.gridTemplateColumns.split(' ')[0];
+
+    it('follows a drag of the handle between the file list and the file', async () => {
+      await show();
+      expect(columns()).toBe('300px');
+      fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+      fireEvent.pointerMove(handle(), { clientX: 420, pointerId: 1 });
+      fireEvent.pointerUp(handle(), { pointerId: 1 });
+      expect(handle()).toHaveAttribute('aria-valuenow', '420');
+      expect(columns()).toBe('420px');
+    });
+
+    it('keeps the width for the next time the view opens', async () => {
+      const first = await show();
+      fireEvent.keyDown(handle(), { key: 'ArrowRight' });
+      first.unmount();
+      await show();
+      expect(handle()).toHaveAttribute('aria-valuenow', '316');
+    });
   });
 
   it('scrolls to a requested thread once, and not again on a data update', async () => {
