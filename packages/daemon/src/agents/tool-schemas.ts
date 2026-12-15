@@ -145,7 +145,7 @@ export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
   '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
-  '- When you add or change tests, call link_tests with one plain line per test.',
+  '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
 ].join('\n');

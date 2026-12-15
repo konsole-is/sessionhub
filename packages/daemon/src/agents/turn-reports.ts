@@ -8,6 +8,9 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 /** The most file paths that a reminder names. */
 const NAMED_FILES = 5;
 
+/** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
+const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|_test\.(go|py))$|(^|\/)test_[^/]*\.py$/;
+
 /** What one turn of a session did, from its prompt to its stop. */
 interface Turn {
   startedAt: number;
@@ -17,6 +20,8 @@ interface Turn {
   edited: Set<string>;
   /** The sessionhub tools that the agent called. */
   calls: Set<string>;
+  /** Whether the agent sent a coverage report, with a test link or alone. */
+  coverage: boolean;
   /** Pull requests that the agent opened. */
   pullRequests: Set<string>;
 }
@@ -52,7 +57,8 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
 /**
  * Follows each turn of the sessions, to remind an agent at the end of a turn when it
  * changed files that no explanation covers, opened a pull request without explaining it,
- * or changed files without a status report.
+ * changed or linked tests without a coverage report, or changed files without a status
+ * report.
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
@@ -80,6 +86,7 @@ export class TurnReports {
       roots,
       edited: new Set(),
       calls: new Set(),
+      coverage: false,
       pullRequests: new Set(),
     });
     return roots.then(
@@ -106,9 +113,14 @@ export class TurnReports {
     this.turns.get(sessionId)?.pullRequests.add(url);
   }
 
-  /** Notes a sessionhub tool that the agent called. */
-  noteCall(sessionId: string, tool: string): void {
-    this.turns.get(sessionId)?.calls.add(tool);
+  /** Notes a sessionhub tool that the agent called, with its arguments. */
+  noteCall(sessionId: string, tool: string, args?: unknown): void {
+    const turn = this.turns.get(sessionId);
+    if (!turn) return;
+    turn.calls.add(tool);
+    const file = (args ?? {}) as { coverage_file?: unknown };
+    if (tool === 'report_coverage' || (tool === 'link_tests' && file.coverage_file))
+      turn.coverage = true;
   }
 
   /**
@@ -122,6 +134,7 @@ export class TurnReports {
     if (!turn || again) return null;
     const missing: string[] = [];
     let changed = false;
+    let testsChanged = false;
     const roots = await turn.roots.catch(() => new Map<string, RootStart>());
     for (const [root, start] of roots) {
       // A file counts when the turn changed it: its uncommitted state is new or has a
@@ -138,6 +151,7 @@ export class TurnReports {
         for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
           files.add(rel);
       if (files.size > 0) changed = true;
+      if ([...files].some((rel) => TEST_FILE.test(rel))) testsChanged = true;
       const covered = this.options.covered(sessionId, root);
       for (const rel of files) if (!covered.has(rel)) missing.push(rel);
     }
@@ -153,6 +167,10 @@ export class TurnReports {
         `This turn opened ${[...turn.pullRequests].join(', ')} but did not call explain_changes. If its files are in a folder outside this session, call declare_workspace for that folder first.`,
       );
     }
+    if ((testsChanged || turn.calls.has('link_tests')) && !turn.coverage)
+      reasons.push(
+        'This turn changed or linked tests but sent no coverage. Run those tests with coverage and pass the report as coverage_file to link_tests, or call report_coverage after a run of the full suite.',
+      );
     if ((changed || turn.pullRequests.size > 0) && !turn.calls.has('report_status'))
       reasons.push('Call report_status with a recap of the session.');
     if (reasons.length === 0) return null;
