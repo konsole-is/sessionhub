@@ -92,10 +92,10 @@ Moonshine's work grows with the length of the audio, and pieces are at most 20 s
 
 ### Models
 
-| Setting value        | Model                              | Use                                     |
-| -------------------- | ---------------------------------- | --------------------------------------- |
-| `moonshine-base`     | Moonshine base, English, int8      | Default. Small and fast.                |
-| `parakeet-tdt-0.6b`  | Parakeet TDT 0.6B v2, English, int8 | Higher accuracy, more CPU and download. |
+| Setting value       | Model                               | Use                                     |
+| ------------------- | ----------------------------------- | --------------------------------------- |
+| `moonshine-base`    | Moonshine base, English, int8       | Default. Small and fast.                |
+| `parakeet-tdt-0.6b` | Parakeet TDT 0.6B v2, English, int8 | Higher accuracy, more CPU and download. |
 
 The silero VAD model is downloaded with either one.
 

@@ -2,7 +2,7 @@
 feature: speech-to-text-prompts
 spec: docs/superpowers/specs/2026-12-15-speech-to-text-prompts-design.md
 plan: docs/superpowers/plans/2026-12-15-speech-to-text-prompts-plan.md
-tracking_issue: "#64"
+tracking_issue: '#64'
 feature_branch: feat/speech-to-text-prompts
 feature_worktree: .claude/worktrees/speech-to-text-prompts
 sub_pr_approval: autonomous
@@ -22,20 +22,20 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (to base) | Status |
-| --- | --- | --- | --- | --- |
-| #66 | feat/speech-to-text-prompts--shared-types | .claude/worktrees/speech-to-text-prompts--shared-types | to feat/speech-to-text-prompts | not-started |
-| #67 | feat/speech-to-text-prompts--engine | .claude/worktrees/speech-to-text-prompts--engine | to feat/speech-to-text-prompts | not-started |
-| #68 | feat/speech-to-text-prompts--ui | .claude/worktrees/speech-to-text-prompts--ui | to feat/speech-to-text-prompts | not-started |
+| Issue | Branch                                    | Worktree path                                          | PR (to base)                   | Status      |
+| ----- | ----------------------------------------- | ------------------------------------------------------ | ------------------------------ | ----------- |
+| #66   | feat/speech-to-text-prompts--shared-types | .claude/worktrees/speech-to-text-prompts--shared-types | to feat/speech-to-text-prompts | not-started |
+| #67   | feat/speech-to-text-prompts--engine       | .claude/worktrees/speech-to-text-prompts--engine       | to feat/speech-to-text-prompts | not-started |
+| #68   | feat/speech-to-text-prompts--ui           | .claude/worktrees/speech-to-text-prompts--ui           | to feat/speech-to-text-prompts | not-started |
 
 ## Contracts
 
-| Name | Realization | Realized in | Status |
-| --- | --- | --- | --- |
-| `speech-bridge` | pre-merge stub PR | #66 | pending |
-| `speech-config` | pre-merge stub PR | #66 | pending |
-| `push-to-talk-shortcut` | pre-merge stub PR | #66 | pending |
-| `speech-models-dir` | data-only | n/a | locked |
+| Name                    | Realization       | Realized in | Status  |
+| ----------------------- | ----------------- | ----------- | ------- |
+| `speech-bridge`         | pre-merge stub PR | #66         | pending |
+| `speech-config`         | pre-merge stub PR | #66         | pending |
+| `push-to-talk-shortcut` | pre-merge stub PR | #66         | pending |
+| `speech-models-dir`     | data-only         | n/a         | locked  |
 
 ## Bubble-up log
 

@@ -34,12 +34,12 @@
 
 ## Contracts
 
-| Name | Producer (issue) | Consumer (issue) | Shape | Realization |
-| --- | --- | --- | --- | --- |
-| `speech-bridge` | #67 | #68 | `Bridge['speech']` and `SpeechEvent` in `apps/desktop/src/shared/bridge.ts`, below | pre-merge stub PR (#66) |
-| `speech-config` | #66 | #67, #68 | `config.speech.model: SpeechModelId`, `SpeechModelId = 'moonshine-base' \| 'parakeet-tdt-0.6b'` exported from `@sessionhub/protocol` | pre-merge stub PR (#66) |
-| `push-to-talk-shortcut` | #66 | #68 | `ShortcutId` includes `'pushToTalk'`, default `'Alt+Space'` | pre-merge stub PR (#66) |
-| `speech-models-dir` | #67 | #68 (Settings text only) | `<app.getPath('userData')>/speech-models/<SpeechModelId>/` | data-only |
+| Name                    | Producer (issue) | Consumer (issue)         | Shape                                                                                                                                | Realization             |
+| ----------------------- | ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `speech-bridge`         | #67              | #68                      | `Bridge['speech']` and `SpeechEvent` in `apps/desktop/src/shared/bridge.ts`, below                                                   | pre-merge stub PR (#66) |
+| `speech-config`         | #66              | #67, #68                 | `config.speech.model: SpeechModelId`, `SpeechModelId = 'moonshine-base' \| 'parakeet-tdt-0.6b'` exported from `@sessionhub/protocol` | pre-merge stub PR (#66) |
+| `push-to-talk-shortcut` | #66              | #68                      | `ShortcutId` includes `'pushToTalk'`, default `'Alt+Space'`                                                                          | pre-merge stub PR (#66) |
+| `speech-models-dir`     | #67              | #68 (Settings text only) | `<app.getPath('userData')>/speech-models/<SpeechModelId>/`                                                                           | data-only               |
 
 The `speech-bridge` shape, exactly:
 
@@ -103,11 +103,13 @@ speech: {
 ### Task 1: Speech setting and push-to-talk shortcut (PR 1)
 
 **Files:**
+
 - Modify: `packages/protocol/src/config.ts`, `packages/protocol/src/index.ts` (export `SpeechModelId`, `speechModelIds`)
 - Modify: `apps/desktop/src/renderer/keys/shortcuts-map.ts`, `apps/desktop/src/renderer/features/settings/ShortcutsSection.tsx`
 - Test: `packages/protocol/src/config.test.ts`, `apps/desktop/src/renderer/shortcuts.test.ts`
 
 **Interfaces:**
+
 - Produces: `export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b'] as const; export type SpeechModelId = (typeof speechModelIds)[number];` and `configSchema` key `speech: z.object({ model: z.enum(speechModelIds).default('moonshine-base') }).default({ model: 'moonshine-base' })`. `ActionId` gains `'pushToTalk'`, default `'Alt+Space'`, label `'Push to talk (hold)'`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -134,10 +136,12 @@ it('holds Alt+Space for push to talk on every platform', () => {
 ### Task 2: The speech bridge contract with a preload stub (PR 1)
 
 **Files:**
+
 - Modify: `apps/desktop/src/shared/bridge.ts`, `apps/desktop/src/preload/index.ts`
 - Test: none beyond the type check. The stub has no behavior worth a test.
 
 **Interfaces:**
+
 - Produces: the `speech-bridge` contract above, verbatim, and `channels` entries `speechStart: 'sessionhub:speech-start'`, `speechStop`, `speechCancel`, `speechEvent`, `speechListModels`, `speechDeleteModel`, `speechRequestMicrophone`, `speechPort: 'sessionhub:speech-port'`.
 
 - [ ] **Step 1: Add the types and channels to `bridge.ts`.**
@@ -148,10 +152,12 @@ it('holds Alt+Space for push to talk on every platform', () => {
 ### Task 3: Model catalog (PR 2)
 
 **Files:**
+
 - Create: `apps/desktop/src/main/speech/models.ts`
 - Test: `apps/desktop/src/main/speech/models.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `interface ModelFile { name: string; url: string; sha256: string; bytes: number }`
   - `const VAD_FILE: ModelFile`
@@ -161,18 +167,18 @@ it('holds Alt+Space for push to talk on every platform', () => {
 
 Pinned files. Hugging Face URLs use `https://huggingface.co/csukuangfj/<repo>/resolve/<revision>/<name>`.
 
-| Model | Repo and revision | File | Bytes | SHA-256 |
-| --- | --- | --- | --- | --- |
-| moonshine-base | `sherpa-onnx-moonshine-base-en-int8` @ `052b0798ad1bf046a140fdd4efcd9426530fa3f5` | `preprocess.onnx` | 14077290 | `ffa630d395c5ccf76f5d4954be5b882df76aaf6491519ec01fd82ea7a3819fb2` |
-| | | `encode.int8.onnx` | 50311494 | `7e38770f776f2e5583a53b052936005df2ba5c833d7e09c2a5fd796b94bf73e2` |
-| | | `uncached_decode.int8.onnx` | 122120451 | `c01f4b35093bcac20d352d23a75a539e772964579f9d024a90e5e6f09cae9987` |
-| | | `cached_decode.int8.onnx` | 99983837 | `2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03` |
-| | | `tokens.txt` | 436688 | `1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea` |
-| parakeet-tdt-0.6b | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` @ `84b478d541cdbf0c296a7ab5f1e20a6f8f998114` | `encoder.int8.onnx` | 652282309 | `92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b` |
-| | | `decoder.int8.onnx` | 7257753 | `4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41` |
-| | | `joiner.int8.onnx` | 1739080 | `77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428` |
-| | | `tokens.txt` | 9384 | `ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d` |
-| VAD | `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx` | `silero_vad.onnx` | 643854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
+| Model             | Repo and revision                                                                         | File                        | Bytes     | SHA-256                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------- | --------------------------- | --------- | ------------------------------------------------------------------ |
+| moonshine-base    | `sherpa-onnx-moonshine-base-en-int8` @ `052b0798ad1bf046a140fdd4efcd9426530fa3f5`         | `preprocess.onnx`           | 14077290  | `ffa630d395c5ccf76f5d4954be5b882df76aaf6491519ec01fd82ea7a3819fb2` |
+|                   |                                                                                           | `encode.int8.onnx`          | 50311494  | `7e38770f776f2e5583a53b052936005df2ba5c833d7e09c2a5fd796b94bf73e2` |
+|                   |                                                                                           | `uncached_decode.int8.onnx` | 122120451 | `c01f4b35093bcac20d352d23a75a539e772964579f9d024a90e5e6f09cae9987` |
+|                   |                                                                                           | `cached_decode.int8.onnx`   | 99983837  | `2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03` |
+|                   |                                                                                           | `tokens.txt`                | 436688    | `1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea` |
+| parakeet-tdt-0.6b | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` @ `84b478d541cdbf0c296a7ab5f1e20a6f8f998114` | `encoder.int8.onnx`         | 652282309 | `92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b` |
+|                   |                                                                                           | `decoder.int8.onnx`         | 7257753   | `4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41` |
+|                   |                                                                                           | `joiner.int8.onnx`          | 1739080   | `77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428` |
+|                   |                                                                                           | `tokens.txt`                | 9384      | `ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d` |
+| VAD               | `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx`      | `silero_vad.onnx`           | 643854    | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
 
 Recognizer config: Moonshine uses `modelConfig.moonshine = { preprocessor, encoder, uncachedDecoder, cachedDecoder }`. Parakeet uses `modelConfig.transducer = { encoder, decoder, joiner }` with `modelConfig.modelType = 'nemo_transducer'`. Both set `modelConfig.tokens`.
 
@@ -185,10 +191,12 @@ Recognizer config: Moonshine uses `modelConfig.moonshine = { preprocessor, encod
 ### Task 4: Model download, listing and deletion (PR 2)
 
 **Files:**
+
 - Create: `apps/desktop/src/main/speech/download.ts`
 - Test: `apps/desktop/src/main/speech/download.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 3.
 - Produces:
   - `async function ensureModel(options: { userData: string; model: SpeechModelId; fetch?: typeof fetch; onProgress?: (received: number, total: number) => void; signal?: AbortSignal }): Promise<string>` returns the model folder.
@@ -214,10 +222,12 @@ Behavior: when complete, return at once with no request. Otherwise download ever
 ### Task 5: Transcriber with the decode schedule (PR 2)
 
 **Files:**
+
 - Create: `apps/desktop/src/speech/transcriber.ts`
 - Test: `apps/desktop/src/speech/transcriber.test.ts`
 
 **Interfaces:**
+
 - Produces:
 
 ```ts
@@ -235,7 +245,12 @@ export interface Segmenter {
   reset(): void;
 }
 export class Transcriber {
-  constructor(deps: { recognizer: Recognizer; segmenter: Segmenter; now: () => number; onPartial: (text: string) => void });
+  constructor(deps: {
+    recognizer: Recognizer;
+    segmenter: Segmenter;
+    now: () => number;
+    onPartial: (text: string) => void;
+  });
   push(samples: Float32Array): void;
   /** Decodes the rest and resolves with the final text. */
   stop(): Promise<string>;
@@ -258,11 +273,13 @@ Schedule: closed pieces go into a queue and are decoded in order, each once. A p
 ### Task 6: The speech process and its service in main (PR 2)
 
 **Files:**
+
 - Create: `apps/desktop/src/speech/sherpa.ts` (the sherpa-onnx `Recognizer` and `Segmenter`), `apps/desktop/src/speech/worker.ts` (utility process entry), `apps/desktop/src/main/speech/speech-service.ts`
 - Modify: `apps/desktop/electron.vite.config.ts` (main input `speech: src/speech/worker.ts`), `apps/desktop/package.json` (`sherpa-onnx-node: 2.0.4` in `dependencies`), `apps/desktop/src/main/index.ts` (register the handlers), `apps/desktop/src/preload/index.ts` (replace the stub)
 - Test: `apps/desktop/src/main/speech/speech-service.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 3 to 5, the `speech-bridge` contract.
 - Produces: `class SpeechService { constructor(deps: { userData: string; fork: () => SpeechChild; ensureModel: typeof ensureModel }); start(sender: WebContents-like, model): Promise<void>; stop(): Promise<void>; cancel(): Promise<void> }` with `SpeechChild` the subset of `UtilityProcess` it uses (`postMessage`, `on('message' | 'exit')`, `kill`).
 
@@ -286,11 +303,13 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 7: Microphone permission (PR 2)
 
 **Files:**
+
 - Create: `apps/desktop/src/main/speech/permissions.ts`
 - Modify: `apps/desktop/src/main/index.ts:296-300`, `apps/desktop/electron-builder.yml` (`mac.extendInfo.NSMicrophoneUsageDescription: 'sessionhub turns your speech into text for a prompt, on this computer.'`)
 - Test: `apps/desktop/src/main/speech/permissions.test.ts`
 
 **Interfaces:**
+
 - Produces: `function allowRequest(permission: string, details: { mediaTypes?: string[]; requestingUrl?: string }, isAppPage: (url: string) => boolean): boolean` and `function allowCheck(permission: string, details: { mediaType?: string; requestingUrl?: string }, isAppPage): boolean`.
 - `requestMicrophone` handler: on macOS `systemPreferences.askForMediaAccess('microphone')`, else `true`.
 
@@ -303,6 +322,7 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 8: Packaging and benchmark (PR 2)
 
 **Files:**
+
 - Modify: `apps/desktop/electron-builder.yml` and `pnpm-workspace.yaml` as needed so the packaged app holds `sherpa-onnx-node` and the platform package of its target (`sherpa-onnx-linux-x64`, `sherpa-onnx-darwin-arm64`, `sherpa-onnx-darwin-x64`).
 - Create: `scripts/speech-benchmark.ts`
 - Modify: `docs/architecture.md` (a "Speech to text" section), `README.md` (the `speech.model` setting and the shortcut)
@@ -316,10 +336,12 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 9: Text cleaning (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/speech/clean-text.ts`
 - Test: `apps/desktop/src/renderer/features/speech/clean-text.test.ts`
 
 **Interfaces:**
+
 - Produces: `function cleanDictation(text: string): string` and `function dictationInput(text: string): string | null` (cleaned text plus one trailing space, or null when the cleaned text is empty).
 
 - [ ] **Step 1: Write the tests:** `'a\nb\r\nc\td'` → `'a b c d'`; `'x\x1b[31my\x07'` → `'x[31my'`; `'\x7f\x85a'` → `'a'`; `'  a   b  '` → `'a b'`; `dictationInput('hi')` → `'hi '`; `dictationInput(' \n ')` → `null`; no result ever contains `\r` or `\n`.
@@ -329,11 +351,13 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 10: Push-to-talk state (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/speech/push-to-talk.ts`
 - Modify: `apps/desktop/src/renderer/App.tsx` (keydown and keyup capture listeners, `blur` on window)
 - Test: `apps/desktop/src/renderer/features/speech/push-to-talk.test.ts`, `apps/desktop/src/renderer/App.test.tsx`
 
 **Interfaces:**
+
 - Produces: `type TalkInput = { kind: 'keydown'; repeat: boolean } | { kind: 'keyup' } | { kind: 'blur' } | { kind: 'click' }` and `function nextTalk(holding: 'key' | 'click' | null, input: TalkInput): { holding: 'key' | 'click' | null; command: 'start' | 'stop' | null }`.
 - Consumes: `pushToTalk` from the shortcut map. A keyup matches when its `code` is the shortcut's code, or it is the release of one of its modifiers.
 
@@ -344,10 +368,12 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 11: Recorder (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/speech/recorder.ts`, `apps/desktop/src/renderer/features/speech/recorder-worklet.ts` (loaded with `audioContext.audioWorklet.addModule(new URL('./recorder-worklet.ts', import.meta.url))`)
 - Test: `apps/desktop/src/renderer/features/speech/recorder.test.ts`
 
 **Interfaces:**
+
 - Produces: `async function openRecorder(onSamples: (samples: Float32Array) => void, onLevel: (level: number) => void, media?: Pick<MediaDevices, 'getUserMedia'>): Promise<{ close(): void }>`. It uses `new AudioContext({ sampleRate: 16000 })`, posts ~1600-sample mono buffers from the worklet, and `close()` stops every track and closes the context. Errors from `getUserMedia` pass through unchanged.
 
 - [ ] **Step 1: Write the tests** with a fake `getUserMedia` and a stubbed `AudioContext`: `close()` stops every track; a `NotFoundError` from `getUserMedia` rejects with the same `name`.
@@ -357,11 +383,13 @@ Rules: one run at a time per app. A `start` from a second window while a run is 
 ### Task 12: Speech controller (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/speech/useSpeech.tsx` (a `SpeechProvider` and `useSpeech()` hook), `apps/desktop/src/renderer/features/speech/errors.ts`
 - Modify: `apps/desktop/src/renderer/App.tsx` (wrap in `SpeechProvider`, pass the shown session)
 - Test: `apps/desktop/src/renderer/features/speech/useSpeech.test.tsx`, `apps/desktop/src/renderer/features/speech/errors.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 9 to 11, `Bridge['speech']`, `config.speech.model`.
 - Produces: `type SpeechView = { phase: 'idle' } | { phase: 'downloading'; received: number; total: number } | { phase: 'listening'; text: string; level: number } | { phase: 'transcribing'; text: string } | { phase: 'error'; message: string }` and `useSpeech(): { view: SpeechView; sessionId: string | null; toggle(): void; hold(): void; release(): void; dismiss(): void }`.
 - `errors.ts`: `function speechErrorMessage(error: unknown, platform: Platform): string` with the exact copy from the spec, section "The microphone permission".
@@ -381,11 +409,13 @@ Flow: `hold`/`toggle` records the shown session id and agent terminal id, calls 
 ### Task 13: Microphone button and overlay (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/speech/MicButton.tsx`, `apps/desktop/src/renderer/features/speech/SpeechOverlay.tsx`, `apps/desktop/src/renderer/features/speech/Speech.module.css`
 - Modify: `apps/desktop/src/renderer/features/terminal/TerminalView.tsx` (render both over the agent pane only), `apps/desktop/src/renderer/components/Icon.tsx` (a `mic` icon)
 - Test: `apps/desktop/src/renderer/features/speech/SpeechOverlay.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `useSpeech()`.
 - Button: `aria-label` "Start listening" / "Stop listening", `aria-pressed` while listening, title with the shortcut label. Overlay text: "Downloading the speech model" with a percentage, "Listening", "Transcribing", or the error with a Dismiss button. Use design tokens from `styles/tokens.css`. The overlay shows only for the session in `useSpeech().sessionId`.
 
@@ -396,11 +426,13 @@ Flow: `hold`/`toggle` records the shown session id and agent terminal id, calls 
 ### Task 14: Speech section in Settings (PR 3)
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/settings/SpeechSection.tsx`
 - Modify: `apps/desktop/src/renderer/features/settings/SettingsView.tsx`
 - Test: `apps/desktop/src/renderer/features/settings/SpeechSection.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `config.speech.model`, `speech.listModels`, `speech.deleteModel`.
 - Shows a model choice ("Moonshine base: small and fast, about 290 MB" and "Parakeet TDT 0.6B: more accurate, more CPU, about 660 MB"), and each downloaded model with its size in MB and a Delete button. The download itself happens on first use, in the overlay.
 
