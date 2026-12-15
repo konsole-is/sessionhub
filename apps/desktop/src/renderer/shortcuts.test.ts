@@ -4,6 +4,7 @@ import {
   appShortcut as appShortcutWith,
   focusKey as focusKeyWith,
   isTextField,
+  shellTabStep,
   stepSession,
 } from './shortcuts.ts';
 import type { Platform } from './platform.ts';
@@ -216,5 +217,30 @@ describe('focusKey', () => {
     });
     expect(focusKey(key({ code: 'KeyN' }), overrides)).toEqual({ letter: 'letterRename' });
     expect(focusKey(key({ code: 'KeyA' }), overrides)).toBeNull();
+  });
+});
+
+describe('shellTabStep', () => {
+  const map = buildShortcutMap({}, 'other');
+
+  it('steps to the next tab on Ctrl+Page Down and the previous one on Ctrl+Page Up', () => {
+    expect(shellTabStep(key({ code: 'PageDown', ctrlKey: true }), map)).toBe(1);
+    expect(shellTabStep(key({ code: 'PageUp', ctrlKey: true }), map)).toBe(-1);
+  });
+
+  it('steps also from a terminal, and on the keys of the configuration', () => {
+    const configured = buildShortcutMap({ nextShellTab: 'Alt+]' }, 'other');
+    expect(
+      shellTabStep(key({ code: 'BracketRight', altKey: true, inTerminal: true }), configured),
+    ).toBe(1);
+    expect(shellTabStep(key({ code: 'PageDown', ctrlKey: true }), configured)).toBeNull();
+  });
+
+  it('is no step for another key, a key that is composing, or a key in a text field', () => {
+    expect(shellTabStep(key({ code: 'PageDown' }), map)).toBeNull();
+    expect(
+      shellTabStep(key({ code: 'PageDown', ctrlKey: true, isComposing: true }), map),
+    ).toBeNull();
+    expect(shellTabStep(key({ code: 'PageUp', ctrlKey: true, inTextField: true }), map)).toBeNull();
   });
 });

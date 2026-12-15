@@ -3,6 +3,7 @@ import type { Session } from '@sessionhub/protocol';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
+import type { Placement } from '../terminal/placement.ts';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
 import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
@@ -31,6 +32,9 @@ interface SessionViewProps {
   shell: ShellControl;
   actions?: Ref<SessionActions>;
   onOpenSettings: () => void;
+  /** Where the shells of the session show, kept while the view closes. */
+  shellPlacement: Placement;
+  onShellPlacement: (placement: Placement) => void;
 }
 
 /** One session: its header, and its terminal, overview and changes as tabs. */
@@ -47,6 +51,8 @@ export function SessionView({
   shell,
   actions,
   onOpenSettings,
+  shellPlacement,
+  onShellPlacement,
 }: SessionViewProps) {
   const prefix = useId();
   const shortcuts = useShortcuts();
@@ -118,7 +124,12 @@ export function SessionView({
       <div className={styles.content}>
         {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
         <div {...panel('terminal')}>
-          <TerminalView session={session} connectionEpoch={connectionEpoch} />
+          <TerminalView
+            session={session}
+            connectionEpoch={connectionEpoch}
+            placement={shellPlacement}
+            onPlacement={onShellPlacement}
+          />
         </div>
         <div {...panel('overview')} ref={tab === 'overview' ? openPanel : undefined}>
           {tab === 'overview' && (

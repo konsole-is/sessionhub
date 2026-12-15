@@ -509,6 +509,73 @@ describe('App focus zones', () => {
     expect(agent).toHaveFocus();
   });
 
+  const numberedShells = (open: number[]) => () => [
+    terminal({ id: 'agent' }),
+    ...open.map((number) =>
+      terminal({ id: `sh${number}`, kind: 'shell', title: `Shell ${number}` }),
+    ),
+  ];
+  const visibleTextareaOf = (region: HTMLElement) =>
+    [...region.querySelectorAll<HTMLElement>('.xterm-helper-textarea')].find(
+      (textarea) => !textarea.closest('[hidden]'),
+    )!;
+
+  it('moves between the shell columns, not between the shells in tabs', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': numberedShells([1, 2, 3]),
+    });
+    await screen.findByRole('tab', { name: 'Shell 3' });
+    const [first, second] = screen.getAllByRole('region', { name: 'Shell' });
+    act(() => visibleTextareaOf(screen.getByRole('region', { name: 'Agent terminal' })).focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(visibleTextareaOf(first!)).toHaveFocus();
+    expect(within(first!).getByRole('tab', { name: 'Shell 3' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{/Shift}');
+    expect(visibleTextareaOf(second!)).toHaveFocus();
+  });
+
+  it('closes the open shell of the focused column on Ctrl+Shift+W, and focuses the next tab', async () => {
+    let open = [1, 2, 3];
+    const { request, client } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => numberedShells(open)(),
+      'terminals.close': ({ terminalId }) => {
+        open = open.filter((number) => `sh${number}` !== terminalId);
+        return null;
+      },
+    });
+    await screen.findByRole('tab', { name: 'Shell 3' });
+    const [first] = screen.getAllByRole('region', { name: 'Shell' });
+    act(() => visibleTextareaOf(first!).focus());
+    press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
+    expect(callsOf(request, 'terminals.close')).toEqual([
+      ['terminals.close', { terminalId: 'sh3' }],
+    ]);
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(within(first!).queryByRole('tab')).toBeNull());
+    expect(within(first!).getByText('Shell 1')).toBeInTheDocument();
+    expect(visibleTextareaOf(first!)).toHaveFocus();
+  });
+
+  it('keeps the open shell tab of a session across a visit to another session', async () => {
+    setup(twoSessions, { ...liveTerminals(), 'terminals.list': numberedShells([1, 2, 3]) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Shell 1' }));
+    const sessions = screen.getByRole('navigation', { name: 'Sessions' });
+    await user.click(within(sessions).getByRole('button', { name: /Fix login/ }));
+    await screen.findByRole('heading', { name: 'Fix login' });
+    await user.click(within(sessions).getByRole('button', { name: /Add retries/ }));
+    expect(await screen.findByRole('tab', { name: 'Shell 1' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
   it('keeps Shift and an arrow from the terminal also when the move goes nowhere', async () => {
     setup([session({ state: 'idle' })], liveTerminals());
     const textarea = await agentTextarea();

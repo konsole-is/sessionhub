@@ -52,8 +52,10 @@ export const configSchema = z.object({
       /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
       rightClick: z.enum(['paste', 'menu']).default('paste'),
       scrollback: z.number().int().min(1000).max(200000).default(10000),
+      /** The most shell columns beside the agent terminal. More shells open as tabs in them. */
+      shellColumns: z.number().int().min(1).max(4).default(2),
     })
-    .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000 }),
+    .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000, shellColumns: 2 }),
   /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
   floatingPanelX11: z.boolean().default(true),
   /**

@@ -13,6 +13,7 @@ import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
+import type { Placement } from './features/terminal/placement.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
@@ -30,6 +31,7 @@ import styles from './App.module.css';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
+const noPlacement: Placement = [];
 const agentZone: Zone = { kind: 'agent' };
 const panelZone: Zone = { kind: 'panel' };
 
@@ -67,6 +69,13 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
+  // The shell placement of each session, so a session that opens again keeps its tabs.
+  const [placements, setPlacements] = useState<Record<string, Placement>>({});
+  const placeShellsOf = useCallback(
+    (sessionId: string) => (placement: Placement) =>
+      setPlacements((all) => ({ ...all, [sessionId]: placement })),
+    [],
+  );
   const shortcuts = useShortcuts();
   const shortcutMap = shortcuts.map;
   const shell = useKeyedAction();
@@ -286,6 +295,8 @@ export function App() {
               shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
               actions={sessionActions}
               onOpenSettings={() => setView('settings')}
+              shellPlacement={placements[selected.id] ?? noPlacement}
+              onShellPlacement={placeShellsOf(selected.id)}
             />
           ) : (
             <div className={styles.empty}>

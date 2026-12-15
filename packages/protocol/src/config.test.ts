@@ -22,3 +22,19 @@ describe('configSchema shortcuts', () => {
     expect(configSchema.parse({ shortcuts }).shortcuts).toEqual(shortcuts);
   });
 });
+
+describe('configSchema terminal.shellColumns', () => {
+  it('opens at most two shell columns by default, also when the file sets other terminal settings', () => {
+    expect(configSchema.parse({}).terminal.shellColumns).toBe(2);
+    expect(configSchema.parse({ terminal: { fontSize: 15 } }).terminal.shellColumns).toBe(2);
+  });
+
+  it('takes a whole number from 1 to 4, and refuses any other', () => {
+    for (const shellColumns of [1, 4])
+      expect(configSchema.parse({ terminal: { shellColumns } }).terminal.shellColumns).toBe(
+        shellColumns,
+      );
+    for (const shellColumns of [0, 5, 2.5])
+      expect(configSchema.safeParse({ terminal: { shellColumns } }).success).toBe(false);
+  });
+});

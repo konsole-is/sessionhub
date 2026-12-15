@@ -20,6 +20,8 @@ const view = (tab: Tab, onTab = vi.fn()) => (
     onShowSession={vi.fn()}
     onOpenThreads={vi.fn()}
     connectionEpoch={1}
+    shellPlacement={[]}
+    onShellPlacement={vi.fn()}
   />
 );
 

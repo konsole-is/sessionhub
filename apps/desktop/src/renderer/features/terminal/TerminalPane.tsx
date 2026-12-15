@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { useEffect, useRef } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
@@ -10,16 +10,23 @@ import { token } from '../../styles/tokens.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import styles from './Terminal.module.css';
 
-interface TerminalPaneProps {
+export interface TerminalPaneProps {
   terminalId: string;
   fontSize: number;
   scrollback: number;
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
+  /** Focuses the terminal when it opens, and when it opens again on a new setting. */
   autoFocus?: boolean;
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
+  ref?: Ref<TerminalHandle>;
+}
+
+/** What a parent can do with a terminal pane. */
+export interface TerminalHandle {
+  focus(): void;
 }
 
 /** One terminal of the daemon, shown with xterm.js. */
@@ -31,12 +38,19 @@ export function TerminalPane({
   connectionEpoch,
   autoFocus = false,
   zone,
+  ref,
 }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
+  useImperativeHandle(ref, () => ({ focus: () => terminal.current?.focus() }), []);
+  // Read through a ref, so that a shell tab that hides or shows keeps its terminal.
+  const focusOnOpen = useRef(autoFocus);
+  useEffect(() => {
+    focusOnOpen.current = autoFocus;
+  }, [autoFocus]);
   // Read through a ref, so that a new setting does not rebuild the terminal.
   const rightClickSetting = useRef(rightClick);
   useEffect(() => {
@@ -154,7 +168,7 @@ export function TerminalPane({
     });
     observer.observe(element);
     fit.fit();
-    if (autoFocus) term.focus();
+    if (focusOnOpen.current) term.focus();
 
     return () => {
       disposed = true;
@@ -167,7 +181,7 @@ export function TerminalPane({
       terminal.current = null;
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, connectionEpoch, autoFocus]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch]);
 
   return (
     <div ref={pane} className={styles.pane}>
