@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Activity, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useOverview } from '../../api/queries.ts';
+import { useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -13,6 +13,7 @@ import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Phases, type PullRequestStates } from './Phases.tsx';
+import { Worktrees } from './Worktrees.tsx';
 import styles from './Overview.module.css';
 
 interface OverviewProps {
@@ -70,28 +71,34 @@ function ActivityList({ activity }: { activity: Activity[] }) {
   );
 }
 
-type SideTab = 'artifacts' | 'activity';
+type SideTab = 'artifacts' | 'activity' | 'worktrees';
+
+const SIDE_TABS: SideTab[] = ['artifacts', 'activity', 'worktrees'];
 
 /** Remembers the tab of the side panel, for every session and the next start. */
 const SIDE_TAB = 'sessionhub.overviewSideTab';
 
 function readSideTab(): SideTab {
-  return localStorage.getItem(SIDE_TAB) === 'activity' ? 'activity' : 'artifacts';
+  const stored = localStorage.getItem(SIDE_TAB);
+  return SIDE_TABS.find((tab) => tab === stored) ?? 'artifacts';
 }
 
 /**
- * The full-height panel beside the summary: the artifacts or the activity of the
- * session, one at a time, in a list that scrolls on its own.
+ * The full-height panel beside the summary: the artifacts, the activity or the
+ * worktrees of the session, one at a time, in a list that scrolls on its own.
  */
 function SidePanel({
+  sessionId,
   artifacts,
   activity,
   onOpenThreads,
 }: {
+  sessionId: string;
   artifacts: Artifact[];
   activity: Activity[];
   onOpenThreads: (prUrl: string) => void;
 }) {
+  const { data: worktrees, error: worktreesError } = useWorktrees(sessionId);
   const [tab, setTab] = useState<SideTab>(readSideTab);
   const choose = (next: SideTab) => {
     setTab(next);
@@ -100,10 +107,15 @@ function SidePanel({
   const tabs: Array<{ id: SideTab; label: string; count: number }> = [
     { id: 'artifacts', label: 'Artifacts', count: artifacts.length },
     { id: 'activity', label: 'Activity', count: activity.length },
+    { id: 'worktrees', label: 'Worktrees', count: worktrees?.length ?? 0 },
   ];
   return (
     <aside className={styles.side}>
-      <div className={styles.sideTabs} role="tablist" aria-label="Artifacts and activity">
+      <div
+        className={styles.sideTabs}
+        role="tablist"
+        aria-label="Artifacts, activity and worktrees"
+      >
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -133,6 +145,12 @@ function SidePanel({
       >
         {tab === 'artifacts' ? (
           <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+        ) : tab === 'worktrees' ? (
+          worktreesError ? (
+            <p className={styles.empty}>{worktreesError.message}</p>
+          ) : (
+            <Worktrees sessionId={sessionId} worktrees={worktrees ?? []} />
+          )
         ) : activity.length === 0 ? (
           <p className={styles.empty}>What the session does appears here.</p>
         ) : (
@@ -206,7 +224,12 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
           </section>
         )}
       </div>
-      <SidePanel artifacts={artifacts} activity={activity} onOpenThreads={onOpenThreads} />
+      <SidePanel
+        sessionId={sessionId}
+        artifacts={artifacts}
+        activity={activity}
+        onOpenThreads={onOpenThreads}
+      />
     </div>
   );
 }

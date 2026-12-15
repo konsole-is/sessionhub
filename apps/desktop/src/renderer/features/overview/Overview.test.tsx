@@ -174,5 +174,28 @@ describe('Overview', () => {
       show();
       expect(await screen.findByText('You asked: fix it')).toBeInTheDocument();
     });
+
+    it('shows the worktrees of the session on their tab, with their number', async () => {
+      installBridge({
+        'overview.get': () => withLists(),
+        'worktrees.list': ({ sessionId }) => [
+          {
+            path: '/w/feat-a',
+            name: 'feat-a',
+            branch: 'feat/a',
+            repo: 'widgets',
+            sessionId,
+            createdAt: 1,
+            state: 'no_pr',
+            reason: 'No pull request has this branch.',
+            pullRequest: null,
+          },
+        ],
+      });
+      show();
+      await userEvent.setup().click(await screen.findByRole('tab', { name: 'Worktrees 1' }));
+      expect(screen.getByText('No pull request has this branch.')).toBeInTheDocument();
+      expect(screen.queryByText('Fix the restore')).not.toBeInTheDocument();
+    });
   });
 });
