@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
-import type { McpCaller } from '@sessionhub/protocol';
+import type { McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
@@ -142,7 +142,10 @@ export class McpTools {
     return JSON.stringify(
       {
         summary: status.summary,
-        phases: status.phases,
+        phases: status.phases.map((phase) => ({
+          ...toolStep(phase),
+          ...(phase.items ? { items: phase.items.map(toolStep) } : {}),
+        })),
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
         reportedAt: new Date(status.at).toISOString(),
       },
@@ -155,7 +158,11 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
-    this.store.setStatus(session.id, args.summary, args.phases ?? [], args.diagram ?? null);
+    const phases = (args.phases ?? []).map((phase) => ({
+      ...modelStep(phase),
+      ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
+    }));
+    this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
     return 'Status recorded.';
   }
@@ -298,4 +305,31 @@ export class McpTools {
     changesChanged(this.notifier, this.store, session.id);
     return `Recorded ${path}.`;
   }
+}
+
+type ToolStep = {
+  title: string;
+  state: PhaseState;
+  note?: string | undefined;
+  pull_request?: string | undefined;
+};
+
+/** A phase or step as report_status takes it, without its steps. */
+function toolStep({ title, state, note, pullRequest }: PhaseItem): ToolStep {
+  return {
+    title,
+    state,
+    ...(note === undefined ? {} : { note }),
+    ...(pullRequest === undefined ? {} : { pull_request: pullRequest }),
+  };
+}
+
+/** A phase or step as the store keeps it, without its steps. */
+function modelStep({ title, state, note, pull_request }: ToolStep): PhaseItem {
+  return {
+    title,
+    state,
+    ...(note === undefined ? {} : { note }),
+    ...(pull_request === undefined ? {} : { pullRequest: pull_request }),
+  };
 }

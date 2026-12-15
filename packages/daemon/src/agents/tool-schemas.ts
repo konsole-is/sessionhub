@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PULL_REQUEST_URL } from '../github/pull-requests.ts';
 
 /**
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
@@ -8,6 +9,11 @@ const phaseState = z.enum(['done', 'doing', 'waiting', 'next']);
 /** A title of a phase or a step, and a note: short text, so that a report stays readable. */
 const title = z.string().min(1).max(200);
 const note = z.string().max(1000).optional();
+const pullRequest = z
+  .string()
+  .regex(new RegExp(`^${PULL_REQUEST_URL.source}$`), 'a GitHub pull request URL')
+  .optional()
+  .describe('The URL of the GitHub pull request that this is tied to, if any.');
 
 export const toolSchemas = {
   read_status: z.object({}),
@@ -25,8 +31,9 @@ export const toolSchemas = {
           title,
           state: phaseState,
           note,
+          pull_request: pullRequest,
           items: z
-            .array(z.object({ title, state: phaseState, note }))
+            .array(z.object({ title, state: phaseState, note, pull_request: pullRequest }))
             .max(50)
             .optional()
             .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
@@ -143,7 +150,7 @@ export const toolDescriptions: Record<ToolName, string> = {
 
 export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
-  '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them.',
+  '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',

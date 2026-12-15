@@ -183,6 +183,29 @@
   content: '▾';
 }
 
+.phasePullRequest {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+
+.phasePullRequest:hover {
+  text-decoration: underline;
+}
+
+.phasePullRequest[data-pr-state='open'] {
+  color: var(--done);
+}
+
+.phasePullRequest[data-pr-state='merged'] {
+  color: var(--accent);
+}
+
+.phasePullRequest[data-pr-state='closed'] {
+  color: var(--danger);
+}
+
 .phaseItems {
   margin: var(--space-1) 0 0;
   padding: 0;

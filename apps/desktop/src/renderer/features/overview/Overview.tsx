@@ -12,7 +12,7 @@ import { useNow } from '../../components/useNow.ts';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
-import { Phases } from './Phases.tsx';
+import { Phases, type PullRequestStates } from './Phases.tsx';
 import styles from './Overview.module.css';
 
 interface OverviewProps {
@@ -180,7 +180,7 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
         {status && status.phases.length > 0 && (
           <section className={styles.card} aria-label="Phases">
             <h2 className={styles.heading}>Phases</h2>
-            <Phases phases={status.phases} />
+            <Phases phases={status.phases} pullRequests={pullRequestStates(artifacts)} />
           </section>
         )}
         {children.length > 0 && (
@@ -208,5 +208,14 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
       </div>
       <SidePanel artifacts={artifacts} activity={activity} onOpenThreads={onOpenThreads} />
     </div>
+  );
+}
+
+/** The state of each pull request among the artifacts, by its URL. */
+function pullRequestStates(artifacts: Artifact[]): PullRequestStates {
+  return new Map(
+    artifacts.flatMap((artifact) =>
+      artifact.url && artifact.pr ? [[artifact.url, artifact.pr.state] as const] : [],
+    ),
   );
 }

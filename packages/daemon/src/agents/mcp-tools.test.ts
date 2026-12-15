@@ -357,6 +357,46 @@ describe('McpTools read_status', () => {
     });
   });
 
+  it('keeps the pull request of a phase and of a step, and returns it as report_status takes it', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const linked = [
+      {
+        title: 'Fix the flaky tests',
+        state: 'doing',
+        pull_request: 'https://github.com/acme/widgets/pull/7',
+        items: [
+          {
+            title: 'Hook timing',
+            state: 'done',
+            pull_request: 'https://github.com/acme/widgets/pull/8',
+          },
+        ],
+      },
+    ];
+    await tools.call(caller, 'report_status', { summary: 'Fixing tests.', phases: linked });
+    expect(store.getStatus('a')!.phases).toMatchObject([
+      {
+        pullRequest: 'https://github.com/acme/widgets/pull/7',
+        items: [{ pullRequest: 'https://github.com/acme/widgets/pull/8' }],
+      },
+    ]);
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.phases).toEqual(linked);
+  });
+
+  it('refuses a pull request link that is not a GitHub pull request', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await expect(
+      tools.call(caller, 'report_status', {
+        summary: 'x',
+        phases: [{ title: 'A', state: 'done', pull_request: 'https://example.com/pull/7' }],
+      }),
+    ).rejects.toThrow();
+    expect(store.getStatus('a')).toBeNull();
+  });
+
   it('refuses a phase with more than 50 steps', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
