@@ -27,6 +27,12 @@ const paths = {
   comment: <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />,
   send: <path d="M4 3l9 5-9 5z" fill="currentColor" />,
   plus: <path d="M8 3v10M3 8h10" />,
+  gear: (
+    <>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" />
+    </>
+  ),
   minimize: <path d="M4 8h8" />,
   maximize: <rect x="4" y="4" width="8" height="8" rx="1" />,
   restore: (

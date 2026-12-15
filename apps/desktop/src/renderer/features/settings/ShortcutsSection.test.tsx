@@ -1,0 +1,101 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { SettingsView } from './SettingsView.tsx';
+
+const setup = async (shortcuts: Config['shortcuts'] = {}) => {
+  const bridge = installBridge({ 'config.get': () => ({ ...defaultConfig(), shortcuts }) });
+  renderWithQueries(<SettingsView onClose={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('tab', { name: 'Shortcuts' }));
+  return { ...bridge, user };
+};
+
+/** A row of the table of the actions with modifiers, which works in the terminal too. */
+const row = (name: string) =>
+  within(screen.getByRole('table', { name: /terminal does not get/ })).getByRole('row', {
+    name: new RegExp(`^${name}`),
+  });
+const press = (patch: { code: string; key?: string; altKey?: boolean; ctrlKey?: boolean }) =>
+  fireEvent.keyDown(document.activeElement!, { key: '', ...patch });
+
+describe('ShortcutsSection', () => {
+  it('lists every action with its key, single keys apart', async () => {
+    await setup({ archive: null });
+    expect(row('Rename the session')).toHaveTextContent('Alt R');
+    expect(row('Open settings')).toHaveTextContent('Ctrl ,');
+    expect(row('Archive the session')).toHaveTextContent('Off');
+    const letters = screen.getByRole('table', { name: /Single keys/ });
+    expect(
+      within(letters).getByRole('row', { name: /^Back to the agent terminal/ }),
+    ).toHaveTextContent('T');
+  });
+
+  it('warns that the terminal does not get the keys of the actions', async () => {
+    await setup();
+    expect(screen.getByRole('table', { name: /terminal does not get/ })).toBeInTheDocument();
+  });
+
+  it('saves a key recorded for an action', async () => {
+    const { user, saveConfig } = await setup();
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+    press({ code: 'ShiftLeft', key: 'Shift' });
+    press({ code: 'KeyN', key: 'т', altKey: true });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalled());
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({ rename: 'Alt+N' });
+  });
+
+  it('refuses a key that another action uses, and names that action', async () => {
+    const { user, saveConfig } = await setup();
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+    press({ code: 'KeyA', key: 'a', altKey: true });
+    expect(row('Rename the session')).toHaveTextContent('Alt A is the key of Archive the session');
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key without a modifier for an action, and says why', async () => {
+    const { user, saveConfig } = await setup();
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+    press({ code: 'KeyN', key: 'n' });
+    expect(row('Rename the session')).toHaveTextContent(/needs Ctrl or Alt/);
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('cancels a recording on Escape and keeps the key', async () => {
+    const { user, saveConfig } = await setup();
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+    press({ code: 'Escape', key: 'Escape' });
+    expect(row('Rename the session')).toHaveTextContent('Alt R');
+    expect(within(row('Rename the session')).getByRole('button', { name: 'Change' })).toHaveFocus();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('turns a shortcut off', async () => {
+    const { user, saveConfig } = await setup();
+    await user.click(within(row('Archive the session')).getByRole('button', { name: 'Turn off' }));
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({ archive: null });
+  });
+
+  it('resets one changed shortcut to its default', async () => {
+    const { user, saveConfig } = await setup({ rename: 'Alt+N', archive: null });
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Reset' }));
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({ archive: null });
+  });
+
+  it('keeps no entry for a key recorded back to its default', async () => {
+    const { user, saveConfig } = await setup({ rename: 'Alt+N' });
+    await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+    press({ code: 'KeyR', key: 'r', altKey: true });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalled());
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({});
+  });
+
+  it('resets every shortcut with Reset all', async () => {
+    const { user, saveConfig } = await setup({ rename: 'Alt+N', archive: null });
+    await user.click(screen.getByRole('button', { name: 'Reset all' }));
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({});
+  });
+});

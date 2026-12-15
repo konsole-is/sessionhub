@@ -382,6 +382,12 @@ describe('daemon over its socket', () => {
     expect((await client.request('config.get', {})).editor).toBe('zed {file}:{line}');
   });
 
+  it('tells every window at once that a saved configuration changed', async () => {
+    const changed = vi.spyOn(daemon.notifier, 'changed');
+    await setConfig({ scanDepth: 4 });
+    expect(changed).toHaveBeenCalledWith('sessions');
+  });
+
   it('keeps the configuration when the file does not parse', async () => {
     writeFileSync(paths.config, '{ not json');
     daemon.reloadConfig();

@@ -1,0 +1,212 @@
+import { useMemo, useState, type KeyboardEvent } from 'react';
+import { Button } from '../../components/Button.tsx';
+import { Kbd } from '../../components/Kbd.tsx';
+import {
+  buildShortcutMap,
+  checkShortcut,
+  defaultShortcuts,
+  keyFromEvent,
+  keyLabel,
+  keyParts,
+  type ActionId,
+  type KeyRefusal,
+  type LetterId,
+  type ShortcutId,
+} from '../../keys/shortcuts-map.ts';
+import { platform } from '../../platform.ts';
+import type { SaveOutcome } from './fields.tsx';
+import styles from './Settings.module.css';
+
+const actionLabels: Record<ActionId, string> = {
+  launcher: 'Open the launcher',
+  tab1: 'Terminal tab',
+  tab2: 'Overview tab',
+  tab3: 'Changes tab',
+  shell: 'Open a shell',
+  closeShell: 'Close the focused shell',
+  nextShellTab: 'Next shell tab in a column',
+  prevShellTab: 'Previous shell tab in a column',
+  prevSession: 'Previous session',
+  nextSession: 'Next session',
+  editor: 'Open the session in the editor',
+  external: 'Open the session in an external terminal',
+  rename: 'Rename the session',
+  archive: 'Archive the session',
+  settings: 'Open settings',
+  moveLeft: 'Move the focus left',
+  moveRight: 'Move the focus right',
+  moveUp: 'Move the focus up',
+  moveDown: 'Move the focus down',
+};
+
+const letterLabels: Record<LetterId, string> = {
+  letterTerminal: 'Back to the agent terminal',
+  letterEditor: 'Open the session in the editor',
+  letterExternal: 'Open the session in an external terminal',
+  letterRename: 'Rename the session',
+  letterArchive: 'Archive the session',
+};
+
+const isLetter = (id: ShortcutId): id is LetterId => id.startsWith('letter');
+const labelOf = (id: ShortcutId) => (isLetter(id) ? letterLabels[id] : actionLabels[id]);
+
+const mac = platform === 'mac';
+const refusals: Record<KeyRefusal, string> = {
+  unreadable: 'sessionhub cannot use this key.',
+  escape: 'Esc stays with the terminal and the dialogs.',
+  reserved: 'Enter, Tab and the arrows act on the focused item, so a single key cannot use them.',
+  moveModifier: mac
+    ? 'A move needs Control, Option, Shift or Command.'
+    : 'A move needs Ctrl, Alt or Shift.',
+  modifier: mac
+    ? 'This action needs Control, Option or Command, because the terminal needs the other keys.'
+    : 'This action needs Ctrl or Alt, because the terminal needs the other keys.',
+};
+
+// A modifier alone does not end a recording.
+const modifierCode = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$/;
+
+/**
+ * Every shortcut with its keys. Change records the next key press: a key that the app cannot
+ * use, or that another action has, is refused with the reason, and Escape cancels. Reset gives
+ * an action its default key, and Reset all every action. A key equal to the default is saved
+ * as no entry, so `config.shortcuts` holds only what the owner changed.
+ */
+export function ShortcutsSection({
+  shortcuts,
+  onSave,
+  error,
+}: {
+  shortcuts: Record<string, unknown>;
+  onSave: (shortcuts: Record<string, unknown>) => Promise<SaveOutcome>;
+  error?: string;
+}) {
+  const map = useMemo(() => buildShortcutMap(shortcuts, platform), [shortcuts]);
+  const defaults = useMemo(() => defaultShortcuts(platform), []);
+  const [recording, setRecording] = useState<ShortcutId | null>(null);
+  const [problem, setProblem] = useState<{ id: ShortcutId; text: string } | null>(null);
+
+  const without = (id: ShortcutId) =>
+    Object.fromEntries(Object.entries(shortcuts).filter(([name]) => name !== id));
+
+  const record = (id: ShortcutId, event: KeyboardEvent<HTMLButtonElement>) => {
+    // The app and the page must not act on the key that the owner records.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || modifierCode.test(event.code)) return;
+    if (event.key === 'Escape' || event.code === 'Escape') {
+      setRecording(null);
+      return;
+    }
+    const text = keyFromEvent(event, platform);
+    const check = text
+      ? checkShortcut(shortcuts, id, text, platform)
+      : { refused: 'unreadable' as const };
+    setRecording(null);
+    if (check && 'refused' in check) {
+      setProblem({ id, text: refusals[check.refused] });
+      return;
+    }
+    if (check) {
+      const kind = isLetter(check.taken) ? 'single key' : 'key';
+      setProblem({
+        id,
+        text: `${keyLabel(text!, platform)} is the ${kind} of ${labelOf(check.taken)}.`,
+      });
+      return;
+    }
+    setProblem(null);
+    void onSave(text === defaults[id] ? without(id) : { ...without(id), [id]: text });
+  };
+
+  const row = (id: ShortcutId) => {
+    const current = map.get(id)?.text;
+    const changed = Object.hasOwn(shortcuts, id);
+    return (
+      <tr key={id}>
+        <th scope="row" className={styles.action}>
+          {labelOf(id)}
+          {problem?.id === id && (
+            <span className={styles.error} role="alert">
+              {' '}
+              {problem.text}
+            </span>
+          )}
+        </th>
+        <td className={styles.keys}>
+          {recording === id ? (
+            <span className={styles.hint}>Press the new keys. Esc cancels.</span>
+          ) : current ? (
+            keyParts(current, platform).map((part, index) => (
+              <span key={part}>
+                {index > 0 && ' '}
+                <Kbd>{part}</Kbd>
+              </span>
+            ))
+          ) : (
+            <span className={styles.hint}>Off</span>
+          )}
+        </td>
+        <td className={styles.rowButtons}>
+          <Button
+            size="sm"
+            data-key-recorder={recording === id ? '' : undefined}
+            aria-pressed={recording === id}
+            onClick={() => {
+              setProblem(null);
+              setRecording(recording === id ? null : id);
+            }}
+            onKeyDown={(event) => {
+              if (recording === id) record(id, event);
+            }}
+            onBlur={() => {
+              if (recording === id) setRecording(null);
+            }}
+          >
+            Change
+          </Button>
+          {current && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void onSave({ ...without(id), [id]: null })}
+            >
+              Turn off
+            </Button>
+          )}
+          {changed && (
+            <Button size="sm" variant="ghost" onClick={() => void onSave(without(id))}>
+              Reset
+            </Button>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <div className={styles.shortcuts}>
+      <div className={styles.shortcutsBar}>
+        <p className={styles.hint}>A change works at once.</p>
+        <Button size="sm" onClick={() => void onSave({})}>
+          Reset all
+        </Button>
+      </div>
+      {error && (
+        <span className={styles.error} role="alert">
+          {error}
+        </span>
+      )}
+      <table className={styles.table}>
+        <caption>
+          Shortcuts. The terminal does not get these keys, also when it has the focus.
+        </caption>
+        <tbody>{(Object.keys(actionLabels) as ActionId[]).map(row)}</tbody>
+      </table>
+      <table className={styles.table}>
+        <caption>Single keys. They work outside the terminal and outside text fields.</caption>
+        <tbody>{(Object.keys(letterLabels) as LetterId[]).map(row)}</tbody>
+      </table>
+    </div>
+  );
+}

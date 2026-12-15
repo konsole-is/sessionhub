@@ -4,13 +4,13 @@ import { bridge, request } from './api/bridge.ts';
 import { useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
-import { Button } from './components/Button.tsx';
 import { Kbd } from './components/Kbd.tsx';
 import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
+import { SettingsView } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import type { Placement } from './features/terminal/placement.ts';
@@ -149,8 +149,9 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // A dialog takes the keyboard while it is open.
+      // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
       if (dialogOpen()) return;
+      if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return;
       const input = {
         key: event.key,
         code: event.code,
@@ -238,10 +239,8 @@ export function App() {
     };
   }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab]);
 
-  const settingsHeading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (view === 'settings') settingsHeading.current?.focus();
-  }, [view]);
+  const openSettings = useCallback(() => setView('settings'), []);
+  const closeSettings = useCallback(() => setView('session'), []);
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
   return (
@@ -262,21 +261,15 @@ export function App() {
             onSelect={select}
             onOpenLauncher={() => setLauncherOpen(true)}
             onOpenRestart={() => setRestartOpen(true)}
+            onOpenSettings={openSettings}
             width={sidebarWidth}
           />
           <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
           {view === 'settings' ? (
-            <main className={styles.settings}>
-              <h1 ref={settingsHeading} tabIndex={-1}>
-                Settings
-              </h1>
-              <p>
-                The Settings page is not built yet. To change the configuration, edit config.json.
-              </p>
-              <Button onClick={() => setView('session')}>
-                {selected ? 'Back to the session' : 'Back'}
-              </Button>
-            </main>
+            <SettingsView
+              onClose={closeSettings}
+              backLabel={selected ? 'Back to the session' : 'Back'}
+            />
           ) : selected ? (
             <SessionView
               key={selected.id}
@@ -294,7 +287,7 @@ export function App() {
               connectionEpoch={connection.epoch}
               shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
               actions={sessionActions}
-              onOpenSettings={() => setView('settings')}
+              onOpenSettings={openSettings}
               shellPlacement={placements[selected.id] ?? noPlacement}
               onShellPlacement={placeShellsOf(selected.id)}
             />
@@ -312,6 +305,12 @@ export function App() {
               ) : (
                 <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
               )}
+              <p>
+                <button type="button" className={styles.link} onClick={openSettings}>
+                  Open Settings
+                </button>{' '}
+                to change the configuration and the shortcuts.
+              </p>
             </div>
           )}
         </div>

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildShortcutMap,
+  checkShortcut,
   defaultShortcuts,
+  keyFromEvent,
   keyLabel,
   keyParts,
   matchShortcut,
@@ -262,5 +264,85 @@ describe('keyLabel and keyParts', () => {
   it('gives no label for a key that does not parse', () => {
     expect(keyLabel('Alt+Banana', 'other')).toBe('');
     expect(keyParts('Alt+Banana', 'other')).toEqual([]);
+  });
+});
+
+describe('checkShortcut', () => {
+  it('accepts a free key', () => {
+    expect(checkShortcut({}, 'rename', 'Alt+N', 'other')).toBeNull();
+  });
+
+  it('refuses a key that another action uses, and names that action', () => {
+    expect(checkShortcut({}, 'rename', 'Alt+A', 'other')).toEqual({ taken: 'archive' });
+  });
+
+  it('counts Mod as Ctrl on Linux and as Command on macOS when it looks for a shared key', () => {
+    expect(checkShortcut({}, 'rename', 'Ctrl+Shift+E', 'other')).toEqual({ taken: 'editor' });
+    expect(checkShortcut({}, 'rename', 'Ctrl+Shift+E', 'mac')).toBeNull();
+  });
+
+  it('looks for a shared key among the keys that the overrides give, single keys included', () => {
+    expect(checkShortcut({ archive: 'Alt+Q' }, 'rename', 'Alt+A', 'other')).toBeNull();
+    expect(checkShortcut({ archive: 'Alt+Q' }, 'rename', 'Alt+Q', 'other')).toEqual({
+      taken: 'archive',
+    });
+    expect(checkShortcut({}, 'letterRename', 'E', 'other')).toEqual({ taken: 'letterEditor' });
+  });
+
+  it('accepts the key that the action has already', () => {
+    expect(checkShortcut({}, 'rename', 'Alt+R', 'other')).toBeNull();
+  });
+
+  it('refuses each key that buildShortcutMap ignores, with the reason', () => {
+    expect(checkShortcut({}, 'rename', 'Escape', 'other')).toEqual({ refused: 'escape' });
+    expect(checkShortcut({}, 'rename', 'N', 'other')).toEqual({ refused: 'modifier' });
+    expect(checkShortcut({}, 'rename', 'Shift+N', 'other')).toEqual({ refused: 'modifier' });
+    expect(checkShortcut({}, 'moveLeft', 'ArrowLeft', 'other')).toEqual({
+      refused: 'moveModifier',
+    });
+    expect(checkShortcut({}, 'rename', 'Alt+Hyper', 'other')).toEqual({ refused: 'unreadable' });
+  });
+
+  it('keeps Enter, Tab and the plain arrows from the single keys, which need them in a zone', () => {
+    expect(checkShortcut({}, 'letterRename', 'Enter', 'other')).toEqual({ refused: 'reserved' });
+    expect(checkShortcut({}, 'letterRename', 'Tab', 'other')).toEqual({ refused: 'reserved' });
+    expect(checkShortcut({}, 'letterRename', 'ArrowDown', 'other')).toEqual({
+      refused: 'reserved',
+    });
+    expect(checkShortcut({}, 'letterRename', 'Shift+ArrowDown', 'other')).toEqual({
+      taken: 'moveDown',
+    });
+    expect(buildShortcutMap({ letterRename: 'Enter' }, 'other').get('letterRename')?.text).toBe(
+      'R',
+    );
+  });
+
+  it('lets a single key be a key without modifiers, and a move be Shift and a key', () => {
+    expect(checkShortcut({}, 'letterRename', 'N', 'other')).toBeNull();
+    expect(checkShortcut({}, 'moveLeft', 'Shift+H', 'other')).toBeNull();
+  });
+});
+
+describe('keyFromEvent', () => {
+  it('writes the platform modifier as Mod, and the key by its physical position', () => {
+    expect(
+      keyFromEvent(key({ code: 'KeyN', key: 'т', ctrlKey: true, shiftKey: true }), 'other'),
+    ).toBe('Mod+Shift+N');
+    expect(keyFromEvent(key({ code: 'KeyN', key: 'n', metaKey: true }), 'mac')).toBe('Mod+N');
+    expect(keyFromEvent(key({ code: 'KeyN', key: 'n', ctrlKey: true }), 'mac')).toBe('Ctrl+N');
+  });
+
+  it('writes symbols, digits and named keys in the form that parseKey reads', () => {
+    expect(keyFromEvent(key({ code: 'Comma', altKey: true }), 'other')).toBe('Alt+,');
+    expect(keyFromEvent(key({ code: 'Digit4', altKey: true }), 'other')).toBe('Alt+4');
+    expect(keyFromEvent(key({ code: 'PageDown', ctrlKey: true }), 'other')).toBe('Mod+PageDown');
+    expect(keyFromEvent(key({ code: 'KeyE' }), 'other')).toBe('E');
+  });
+
+  it('gives null for a modifier alone, for a key that parseKey cannot read, and for Super on Linux', () => {
+    expect(keyFromEvent(key({ code: 'ShiftLeft', shiftKey: true }), 'other')).toBeNull();
+    expect(keyFromEvent(key({ code: 'AltRight', altKey: true }), 'other')).toBeNull();
+    expect(keyFromEvent(key({ code: 'Numpad5', altKey: true }), 'other')).toBeNull();
+    expect(keyFromEvent(key({ code: 'KeyN', metaKey: true }), 'other')).toBeNull();
   });
 });

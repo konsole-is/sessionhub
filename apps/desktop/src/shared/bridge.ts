@@ -1,4 +1,5 @@
 import type {
+  Config,
   MethodName,
   NotificationName,
   Notifications,
@@ -12,6 +13,17 @@ export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 export interface DaemonInfo {
   app: string;
   daemon: string | null;
+}
+
+/**
+ * What a save of the configuration did. `config` is the configuration in force afterwards, or
+ * null when the daemon did not answer. `error` says why a value was refused or the write
+ * failed. A result without `saved` and without `error` is a save that the owner cancelled.
+ */
+export interface SaveConfigResult {
+  saved: boolean;
+  config: Config | null;
+  error?: string;
 }
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
@@ -51,6 +63,11 @@ export interface Bridge {
     /** Calls the listener now with whether the window is maximized, and again on each change. */
     onMaximized(listener: (maximized: boolean) => void): () => void;
   };
+  /**
+   * Saves the whole configuration. The window cannot call `config.set`: this goes through the
+   * main process, which asks the owner in a native dialog first when a command setting changed.
+   */
+  saveConfig(config: Config): Promise<SaveConfigResult>;
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
@@ -77,6 +94,7 @@ export const channels = {
   windowIsMaximized: 'sessionhub:window-is-maximized',
   /** The main process tells a window that it was maximized (true) or restored (false). */
   windowMaximized: 'sessionhub:window-maximized',
+  saveConfig: 'sessionhub:save-config',
   /** The renderer asks the main process to show a session. */
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */

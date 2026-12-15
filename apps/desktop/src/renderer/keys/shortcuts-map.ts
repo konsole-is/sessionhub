@@ -166,21 +166,31 @@ function isShortcutId(name: string): name is ShortcutId {
 
 const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
 
+/** Why a key cannot be the key of an action. */
+export type KeyRefusal = 'unreadable' | 'escape' | 'reserved' | 'moveModifier' | 'modifier';
+
+const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
 // The terminal needs Escape. A single key never fires in a terminal. Every other action can, so
-// a move needs a modifier and the rest need Ctrl, Mod or Alt.
-function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
-  if (key.code === 'Escape') return false;
-  if (id.startsWith('letter')) return true;
-  if (moves.has(id)) return key.ctrl || key.mod || key.alt || key.shift;
-  return key.ctrl || key.mod || key.alt;
+// a move needs a modifier and the rest need Ctrl, Mod or Alt. Outside the terminal, Enter, Tab
+// and the plain arrows act on the focused item, so no single key can take them.
+function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
+  if (key.code === 'Escape') return 'escape';
+  if (id.startsWith('letter')) {
+    const plain = !key.mod && !key.ctrl && !key.alt && !key.shift;
+    return plain && reservedCodes.has(key.code) ? 'reserved' : null;
+  }
+  if (moves.has(id)) return key.ctrl || key.mod || key.alt || key.shift ? null : 'moveModifier';
+  return key.ctrl || key.mod || key.alt ? null : 'modifier';
 }
 
 /**
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
  * entry given as overrides. An override of null turns that shortcut off. The map ignores an
  * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
- * read, Escape, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for
- * an action other than a single key or a move. That action keeps its default.
+ * read, Escape, Enter, Tab or a plain arrow for a single key, a key without any modifier for a
+ * move, and a key without Ctrl, Mod or Alt for an action other than a single key or a move.
+ * That action keeps its default.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,
@@ -192,7 +202,7 @@ export function buildShortcutMap(
     if (text === null) texts[name] = null;
     else if (typeof text === 'string') {
       const key = parseKey(text);
-      if (key && allowedKey(name, key)) texts[name] = text;
+      if (key && !keyRefusal(name, key)) texts[name] = text;
     }
   }
   const map = new Map<ShortcutId, { text: string; key: ParsedKey }>();
@@ -201,6 +211,72 @@ export function buildShortcutMap(
     if (text !== null && key) map.set(id, { text, key: platformKey(key, platform) });
   }
   return map;
+}
+
+/**
+ * Whether the action called id can take the key given in its text form, with the shortcuts
+ * that the overrides give for the other actions. Null when it can. A refusal names a key that
+ * buildShortcutMap would ignore: `unreadable` for text that parseKey cannot read, `escape`,
+ * `reserved` for Enter, Tab or a plain arrow as a single key, `moveModifier` for a move without any modifier, and `modifier` for an action other than a
+ * single key or a move without Ctrl, Mod or Alt. `taken` names the action that already has the
+ * key, matched as matchShortcut matches, so `Mod` is Ctrl outside macOS.
+ */
+export function checkShortcut(
+  overrides: Record<string, unknown>,
+  id: ShortcutId,
+  text: string,
+  platform: Platform,
+): { refused: KeyRefusal } | { taken: ShortcutId } | null {
+  const parsed = parseKey(text);
+  if (!parsed) return { refused: 'unreadable' };
+  const refusal = keyRefusal(id, parsed);
+  if (refusal) return { refused: refusal };
+  const key = platformKey(parsed, platform);
+  for (const [other, entry] of buildShortcutMap(overrides, platform))
+    if (other !== id && sameParsedKey(entry.key, key)) return { taken: other };
+  return null;
+}
+
+function sameParsedKey(a: ParsedKey, b: ParsedKey): boolean {
+  return (
+    a.code === b.code &&
+    a.ctrl === b.ctrl &&
+    a.mod === b.mod &&
+    a.alt === b.alt &&
+    a.shift === b.shift
+  );
+}
+
+/**
+ * The text form of a pressed key, as `config.shortcuts` holds it, such as `Mod+Shift+N`. The
+ * platform modifier becomes `Mod`, and the key is named by its physical position, so the text
+ * is the same on every keyboard layout. Null for a modifier pressed alone, for a key that
+ * parseKey cannot read, and for the Super key outside macOS, which no shortcut can use.
+ */
+export function keyFromEvent(input: KeyInput, platform: Platform): string | null {
+  const mac = platform === 'mac';
+  if (!mac && input.metaKey) return null;
+  const token = tokenOf(input.code);
+  if (!token) return null;
+  const parts = [
+    (mac ? input.metaKey : input.ctrlKey) && 'Mod',
+    mac && input.ctrlKey && 'Ctrl',
+    input.altKey && 'Alt',
+    input.shiftKey && 'Shift',
+    token,
+  ];
+  return parts.filter((part): part is string => !!part).join('+');
+}
+
+// The token that codeOf reads back as the code.
+function tokenOf(code: string): string | null {
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter) return letter[1]!;
+  const digit = /^Digit([0-9])$/.exec(code);
+  if (digit) return digit[1]!;
+  const symbol = Object.keys(symbolCodes).find((token) => symbolCodes[token] === code);
+  if (symbol) return symbol;
+  return namedCodes.get(code.toLowerCase()) === code ? code : null;
 }
 
 /** Turns `mod` into Ctrl or Command, so a key is matched by the modifiers that are pressed. */

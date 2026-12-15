@@ -153,11 +153,26 @@ button.section {
   white-space: nowrap;
 }
 
+.zone {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.footer {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  margin: var(--space-2);
+}
+
 .restart {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-2);
-  margin: var(--space-2);
+  min-width: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--attention-line);
   border-radius: var(--radius);
@@ -172,6 +187,25 @@ button.section {
   border-color: var(--border);
   background: transparent;
   color: var(--text-dim);
+}
+
+.gear {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.gear:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 /* Sits on the border of the sidebar, so the border is the place to grab. */
