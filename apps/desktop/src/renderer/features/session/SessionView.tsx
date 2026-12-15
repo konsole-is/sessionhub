@@ -5,15 +5,16 @@ import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type ShellControl } from './SessionHeader.tsx';
-import { shortcutLabels } from '../../platform.ts';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
+import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
 
 export type Tab = 'terminal' | 'overview' | 'changes';
 
-export const tabs: Array<{ id: Tab; label: string; shortcut: string }> = [
-  { id: 'terminal', label: 'Terminal', shortcut: shortcutLabels().tab(1) },
-  { id: 'overview', label: 'Overview', shortcut: shortcutLabels().tab(2) },
-  { id: 'changes', label: 'Changes', shortcut: shortcutLabels().tab(3) },
+export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
+  { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
+  { id: 'overview', label: 'Overview', shortcut: 'tab2' },
+  { id: 'changes', label: 'Changes', shortcut: 'tab3' },
 ];
 
 interface SessionViewProps {
@@ -43,6 +44,7 @@ export function SessionView({
   shell,
 }: SessionViewProps) {
   const prefix = useId();
+  const shortcuts = useShortcuts();
   const tabId = (id: Tab) => `${prefix}-tab-${id}`;
   const panelId = (id: Tab) => `${prefix}-panel-${id}`;
   // Changes loads on its first visit, then stays mounted like the terminal.
@@ -89,7 +91,7 @@ export function SessionView({
             aria-selected={tab === item.id}
             aria-controls={panelId(item.id)}
             tabIndex={tab === item.id ? 0 : -1}
-            title={item.shortcut}
+            title={shortcuts.label(item.shortcut) || undefined}
             onClick={() => onTab(item.id)}
             onKeyDown={onTabKeyDown}
           >

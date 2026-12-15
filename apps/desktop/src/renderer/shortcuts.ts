@@ -1,53 +1,47 @@
-import type { Tab } from './features/session/SessionView.tsx';
-import type { Platform } from './platform.ts';
-
-export type AppAction =
-  | { kind: 'launcher' }
-  | { kind: 'tab'; tab: Tab }
-  | { kind: 'shell' }
-  | { kind: 'session'; step: 1 | -1 };
-
-interface KeyInput {
-  key: string;
-  code: string;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-  metaKey: boolean;
-  isComposing?: boolean;
-  /** True when the key goes to a text field of the app. The terminal does not count. */
-  inTextField?: boolean;
-}
-
-const tabByDigit: Record<string, Tab> = {
-  Digit1: 'terminal',
-  Digit2: 'overview',
-  Digit3: 'changes',
-};
+import {
+  matchShortcut,
+  type ActionId,
+  type KeyInput,
+  type ShortcutMap,
+} from './keys/shortcuts-map.ts';
 
 /**
- * The app's own shortcuts, which win over the terminal. On Linux, Ctrl+Space opens the launcher
- * and Ctrl+1 to Ctrl+3 switch tabs. On macOS, Command+K and Command+1 to Command+3 do that,
- * because macOS keeps Ctrl+Space for the input source. Ctrl+` opens a shell, and Alt+Up and
- * Alt+Down (Option on macOS) move between sessions, on both. A text field keeps
- * Alt+Up and Alt+Down.
+ * The actions that the app runs from any focus. The moves, the shell tab keys and the single
+ * letters are not in it, so the terminal keeps those keys.
  */
-export function appShortcut(input: KeyInput, platform: Platform = 'other'): AppAction | null {
+const appActions = new Set<ActionId>([
+  'launcher',
+  'tab1',
+  'tab2',
+  'tab3',
+  'shell',
+  'closeShell',
+  'prevSession',
+  'nextSession',
+  'editor',
+  'external',
+  'rename',
+  'archive',
+  'settings',
+]);
+
+/**
+ * The app's own shortcut that a key event is, or null. These win over the terminal. A key
+ * that an input method is composing is never a shortcut. A text field keeps the shortcuts
+ * whose only modifier is Alt, such as Alt+Up, because Option types characters on macOS.
+ */
+export function appShortcut(
+  input: KeyInput & {
+    isComposing?: boolean;
+    /** True when the key goes to a text field of the app. The terminal does not count. */
+    inTextField?: boolean;
+  },
+  map: ShortcutMap,
+): ActionId | null {
   if (input.isComposing) return null;
-  const mac = platform === 'mac';
-  const only = (ctrl: boolean, meta: boolean, alt: boolean) =>
-    input.ctrlKey === ctrl && input.metaKey === meta && input.altKey === alt && !input.shiftKey;
-  if (only(!mac, mac, false)) {
-    if (input.code === (mac ? 'KeyK' : 'Space')) return { kind: 'launcher' };
-    const tab = tabByDigit[input.code];
-    if (tab) return { kind: 'tab', tab };
-  }
-  if (only(true, false, false) && input.code === 'Backquote') return { kind: 'shell' };
-  if (only(false, false, true) && !input.inTextField) {
-    if (input.key === 'ArrowUp') return { kind: 'session', step: -1 };
-    if (input.key === 'ArrowDown') return { kind: 'session', step: 1 };
-  }
-  return null;
+  if (input.inTextField && input.altKey && !input.ctrlKey && !input.metaKey) return null;
+  const id = matchShortcut(map, input);
+  return id && appActions.has(id as ActionId) ? (id as ActionId) : null;
 }
 
 const textInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);

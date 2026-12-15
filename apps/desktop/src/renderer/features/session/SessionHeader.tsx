@@ -7,7 +7,7 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
 import { clock, plural } from '../../components/format.ts';
-import { shortcutLabels } from '../../platform.ts';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import styles from './Session.module.css';
 
 function ArchiveDialog({
@@ -86,6 +86,7 @@ export function SessionHeader({
   childCount: number;
   shell: ShellControl;
 }) {
+  const shortcuts = useShortcuts();
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const action = useAction();
@@ -174,7 +175,11 @@ export function SessionHeader({
       </div>
       <div className={styles.actions}>
         {active && !session.outside && (
-          <Button shortcut={shortcutLabels().shell} aria-disabled={shell.busy} onClick={shell.open}>
+          <Button
+            shortcut={shortcuts.label('shell')}
+            aria-disabled={shell.busy}
+            onClick={shell.open}
+          >
             Shell
           </Button>
         )}

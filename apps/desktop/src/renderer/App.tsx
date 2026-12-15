@@ -13,7 +13,9 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
-import { platform, shortcutLabels } from './platform.ts';
+import { keyParts } from './keys/shortcuts-map.ts';
+import { useShortcuts } from './keys/useShortcuts.ts';
+import { platform } from './platform.ts';
 import { appShortcut, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
 
@@ -34,6 +36,8 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
+  const shortcuts = useShortcuts();
+  const shortcutMap = shortcuts.map;
   const shell = useKeyedAction();
   const runShell = shell.run;
   const openShell = useCallback(
@@ -74,24 +78,27 @@ export function App() {
           isComposing: event.isComposing,
           inTextField: isTextField(event.target),
         },
-        platform,
+        shortcutMap,
       );
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      if (action.kind === 'launcher') setLauncherOpen(true);
-      else if (action.kind === 'tab') setTab(action.tab);
-      else if (action.kind === 'shell' && selected && !selected.outside && isLive(selected)) {
+      if (action === 'launcher') setLauncherOpen(true);
+      else if (action === 'tab1') setTab('terminal');
+      else if (action === 'tab2') setTab('overview');
+      else if (action === 'tab3') setTab('changes');
+      else if (action === 'shell' && selected && !selected.outside && isLive(selected)) {
         openShell(selected.id);
-      } else if (action.kind === 'session') {
-        const next = stepSession(navigationOrder(grouped), selected?.id ?? null, action.step);
+      } else if (action === 'prevSession' || action === 'nextSession') {
+        const step = action === 'nextSession' ? 1 : -1;
+        const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
         if (next) select(next);
       }
     };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [grouped, selected, openShell]);
+  }, [grouped, selected, openShell, shortcutMap]);
 
   return (
     <div className={styles.app}>
@@ -134,11 +141,9 @@ export function App() {
             <p>No session is open.</p>
             <p>
               Press{' '}
-              {shortcutLabels()
-                .launcher.split(' ')
-                .map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
-                ))}{' '}
+              {keyParts(shortcutMap.get('launcher')?.text ?? '', platform).map((key) => (
+                <Kbd key={key}>{key}</Kbd>
+              ))}{' '}
               to open a repo and start an agent in it.
             </p>
           </div>

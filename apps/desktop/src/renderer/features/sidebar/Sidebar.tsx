@@ -8,7 +8,7 @@ import { statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { GroupedSessions } from './grouping.ts';
-import { shortcutLabels } from '../../platform.ts';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import styles from './Sidebar.module.css';
 
@@ -66,6 +66,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
   const restart = useRestartStatus().data;
+  const shortcuts = useShortcuts();
 
   return (
     <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
@@ -85,7 +86,9 @@ export function Sidebar({
       <button type="button" className={styles.launch} onClick={onOpenLauncher}>
         <Icon name="search" size={15} />
         Open a repo
-        <span className={styles.shortcut}>{shortcutLabels().launcher}</span>
+        {shortcuts.label('launcher') && (
+          <span className={styles.shortcut}>{shortcuts.label('launcher')}</span>
+        )}
       </button>
       <InstallNotice />
       <VersionNotice />
