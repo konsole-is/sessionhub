@@ -503,6 +503,37 @@ describe('App focus zones', () => {
     expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
   });
 
+  it('reaches the sessions list with Shift Left from the session name and the tab row', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    const sessionsList = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowLeft}{/Shift}');
+    expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
+  });
+
+  it('reaches the sessions list with Shift Left from the Overview summary', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+      'worktrees.list': () => [],
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('region', { name: 'Summary' });
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    ).toHaveFocus();
+  });
+
   it('opens the Overview tab from the agent terminal with Shift Up, Shift Right and Enter', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
