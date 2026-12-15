@@ -1,4 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import type { ThemedToken } from 'shiki';
 import type { DiffLineKind, LineNote, Thread } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
@@ -59,7 +69,17 @@ interface CodeLineProps {
   focusedThread: number | null;
   composer: ReactNode;
   onSelectLine: (line: number, extend: boolean) => void;
+  onPressLine: (line: number, extend: boolean) => void;
+  onEnterLine: (line: number) => void;
 }
+
+/** A press of the main button, which starts a drag. The others keep their own meaning. */
+const isMainPress = (event: PointerEvent | MouseEvent) => event.button === 0;
+
+/** Keeps the browser from selecting text while the press drags over lines. */
+const keepTextUnselected = (event: MouseEvent) => {
+  if (isMainPress(event)) event.preventDefault();
+};
 
 /** One line with its note, its threads and the new-comment form. A line without threads takes only values, so a data update that leaves it as it was does not re-render it. */
 const CodeLine = memo(function CodeLine({
@@ -75,6 +95,8 @@ const CodeLine = memo(function CodeLine({
   focusedThread,
   composer,
   onSelectLine,
+  onPressLine,
+  onEnterLine,
 }: CodeLineProps) {
   const line = type === 'del' ? null : newNo;
   const classes = [
@@ -87,7 +109,7 @@ const CodeLine = memo(function CodeLine({
     .join(' ');
   return (
     <>
-      <tr className={classes}>
+      <tr className={classes} onPointerEnter={line !== null ? () => onEnterLine(line) : undefined}>
         <td className={styles.number}>{oldNo ?? ''}</td>
         <td className={styles.number}>
           {line !== null ? (
@@ -95,13 +117,33 @@ const CodeLine = memo(function CodeLine({
               type="button"
               aria-label={`Select line ${line}`}
               aria-pressed={selected}
-              onClick={(event) => onSelectLine(line, event.shiftKey)}
+              onPointerDown={(event) => {
+                if (isMainPress(event)) onPressLine(line, event.shiftKey);
+              }}
+              onMouseDown={keepTextUnselected}
+              // A click from the mouse is a press and a release, which the drag already
+              // handles. A click with no pointer behind it comes from Enter or Space.
+              onClick={(event) => {
+                if (event.detail === 0) onSelectLine(line, event.shiftKey);
+              }}
             >
               {line}
             </button>
           ) : null}
         </td>
-        <td className={styles.marker}>{type === 'add' ? '+' : type === 'del' ? '-' : ''}</td>
+        <td
+          className={styles.marker}
+          onPointerDown={
+            line !== null
+              ? (event) => {
+                  if (isMainPress(event)) onPressLine(line, event.shiftKey);
+                }
+              : undefined
+          }
+          onMouseDown={line !== null ? keepTextUnselected : undefined}
+        >
+          {type === 'add' ? '+' : type === 'del' ? '-' : ''}
+        </td>
         <td className={styles.text}>
           <Code text={text} tokens={tokens} />
         </td>
@@ -132,7 +174,11 @@ const CodeLine = memo(function CodeLine({
   );
 });
 
-/** Lines of code with line numbers. A click on a line number selects lines to comment on, Shift extends the selection. */
+/**
+ * Lines of code with line numbers. A click on a line number selects lines to comment on, Shift
+ * extends the selection, and a drag down the numbers or the plus and minus column selects every
+ * line it passes. The comment form shows under the last line once the drag ends.
+ */
 export function CodeView({
   rows,
   tokens,
@@ -168,8 +214,47 @@ export function CodeView({
     else onSelect({ from: line, to: line });
   }, []);
 
+  // The line where a drag started, and whether it reached another line. A drag that stays on
+  // its line is a click.
+  const drag = useRef<{ anchor: number; extend: boolean; moved: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const press = useCallback((line: number, extend: boolean) => {
+    drag.current = { anchor: line, extend, moved: false };
+    setDragging(true);
+  }, []);
+  const enter = useCallback((line: number) => {
+    const active = drag.current;
+    if (!active || (!active.moved && line === active.anchor)) return;
+    active.moved = true;
+    current.current.onSelect({
+      from: Math.min(active.anchor, line),
+      to: Math.max(active.anchor, line),
+    });
+  }, []);
+  useEffect(() => {
+    if (!dragging) return;
+    const end = () => {
+      const active = drag.current;
+      drag.current = null;
+      setDragging(false);
+      return active;
+    };
+    const release = () => {
+      const active = end();
+      if (active && !active.moved) select(active.anchor, active.extend);
+    };
+    // A cancelled press is no click, so it keeps the lines that the drag selected so far.
+    const cancel = () => void end();
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', cancel);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', cancel);
+    };
+  }, [dragging, select]);
+
   return (
-    <table className={styles.code}>
+    <table className={dragging ? `${styles.code} ${styles.dragging}` : styles.code}>
       {/* A fixed table takes its column widths from the first row, which can be a gap row
           that spans every column. The columns set them instead. */}
       <colgroup>
@@ -221,8 +306,10 @@ export function CodeView({
               note={row.newNo !== null ? notesAt.get(row.newNo) : undefined}
               threads={lineThreads}
               focusedThread={lineThreads.length > 0 ? focusedThread : null}
-              composer={selection && line === selection.to ? composer : null}
+              composer={!dragging && selection && line === selection.to ? composer : null}
               onSelectLine={select}
+              onPressLine={press}
+              onEnterLine={enter}
             />
           );
         })}
