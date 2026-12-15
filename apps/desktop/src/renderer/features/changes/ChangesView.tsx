@@ -9,6 +9,7 @@ import type {
 } from '@sessionhub/protocol';
 import { keys, useChanges } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
@@ -60,6 +61,11 @@ function testOwner(
   return null;
 }
 
+const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
+
+/** Remembers the width of the file list for the next time the view opens. */
+const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
+
 /** What the session changed, grouped as it explained it, with comments and tests. */
 export function ChangesView({
   sessionId,
@@ -76,6 +82,7 @@ export function ChangesView({
 }) {
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
+  const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
   const [selected, setSelected] = useState<FileRef | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -202,15 +209,33 @@ export function ChangesView({
     main = <p className={styles.empty}>The session has not changed any files yet.</p>;
   }
 
+  // An empty file list has nothing to make room for, and its handle would take the focus
+  // that the keys give the empty view.
+  const resizable = view.workspaces.length > 0;
   return (
     <ViewerContext value={sessionId}>
-      <div className={styles.layout}>
+      <div
+        className={styles.layout}
+        style={{
+          gridTemplateColumns: resizable
+            ? `${fileListWidth}px auto minmax(0, 1fr)`
+            : `${fileListWidth}px minmax(0, 1fr)`,
+        }}
+      >
         <FileNav
           workspaces={view.workspaces}
           threads={view.threads}
           selected={located ? { root: located.workspace.root, path: located.file.path } : null}
           onSelect={select}
         />
+        {resizable && (
+          <WidthResizer
+            label="File list width"
+            width={fileListWidth}
+            bounds={FILE_LIST_WIDTH}
+            onWidth={setFileListWidth}
+          />
+        )}
         {/* A click in the file view focuses it, so the keys that scroll start there. */}
         <div className={styles.main} tabIndex={-1} data-main-scroller>
           <ErrorText error={error?.message ?? null} />

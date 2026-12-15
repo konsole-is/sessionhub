@@ -1,6 +1,5 @@
 .layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
   height: 100%;
 }
 
@@ -442,6 +441,12 @@ section > .navBranch {
   width: 16px;
   color: var(--text-faint);
   user-select: none;
+  cursor: pointer;
+}
+
+.dragging {
+  user-select: none;
+  cursor: pointer;
 }
 
 .text {

@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { changedLine, fileContent, thread } from '../../test/changes.ts';
-import { CodeView } from './CodeView.tsx';
+import { CodeView, type LineRange } from './CodeView.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { diffRows, fileRows, gapKey, splitLines } from './rows.ts';
 
@@ -72,5 +73,134 @@ describe('CodeView', () => {
     await userEvent.setup().type(screen.getByRole('textbox'), 'Name the constant');
     rerender(withRows(fileRows(lines)));
     expect(screen.getByRole('textbox')).toHaveValue('Name the constant');
+  });
+
+  describe('selecting lines with the mouse', () => {
+    function Selectable() {
+      const [selection, setSelection] = useState<LineRange | null>(null);
+      return (
+        <CodeView
+          rows={fileRows(lines.slice(0, 12))}
+          tokens={null}
+          threads={[]}
+          selection={selection}
+          onSelect={setSelection}
+          composer={<span>composer</span>}
+          focusedThread={null}
+        />
+      );
+    }
+    const number = (line: number) => screen.getByRole('button', { name: `Select line ${line}` });
+    const pressed = () =>
+      screen
+        .getAllByRole('button', { name: /^Select line/ })
+        .filter((button) => button.getAttribute('aria-pressed') === 'true')
+        .map((button) => Number(button.textContent));
+    const rowOf = (line: number) => number(line).closest('tr')!;
+
+    it('selects every line between the press and the release of a drag down the numbers', async () => {
+      render(<Selectable />);
+      await userEvent
+        .setup()
+        .pointer([
+          { keys: '[MouseLeft>]', target: number(3) },
+          { target: number(4) },
+          { target: number(6) },
+          { keys: '[/MouseLeft]', target: number(6) },
+        ]);
+      expect(pressed()).toEqual([3, 4, 5, 6]);
+    });
+
+    it('selects the same lines when the drag goes up', async () => {
+      render(<Selectable />);
+      await userEvent
+        .setup()
+        .pointer([
+          { keys: '[MouseLeft>]', target: number(8) },
+          { target: number(5) },
+          { keys: '[/MouseLeft]', target: number(5) },
+        ]);
+      expect(pressed()).toEqual([5, 6, 7, 8]);
+    });
+
+    it('extends the drag over the code of a line, not only over its number', async () => {
+      render(<Selectable />);
+      await userEvent
+        .setup()
+        .pointer([
+          { keys: '[MouseLeft>]', target: number(2) },
+          { target: rowOf(4).lastElementChild! },
+          { keys: '[/MouseLeft]', target: rowOf(4).lastElementChild! },
+        ]);
+      expect(pressed()).toEqual([2, 3, 4]);
+    });
+
+    it('starts a drag from the plus and minus column too', async () => {
+      render(<Selectable />);
+      await userEvent
+        .setup()
+        .pointer([
+          { keys: '[MouseLeft>]', target: rowOf(6).children[2]! },
+          { target: number(7) },
+          { keys: '[/MouseLeft]', target: number(7) },
+        ]);
+      expect(pressed()).toEqual([6, 7]);
+    });
+
+    it('shows the comment form under the last line only after the release', async () => {
+      render(<Selectable />);
+      const user = userEvent.setup();
+      await user.pointer([{ keys: '[MouseLeft>]', target: number(3) }, { target: number(5) }]);
+      expect(screen.queryByText('composer')).not.toBeInTheDocument();
+      await user.pointer({ keys: '[/MouseLeft]', target: number(5) });
+      expect(rowOf(5).nextElementSibling).toHaveTextContent('composer');
+    });
+
+    it('stops extending once the button is up', async () => {
+      render(<Selectable />);
+      const user = userEvent.setup();
+      await user.pointer([
+        { keys: '[MouseLeft>]', target: number(3) },
+        { target: number(4) },
+        { keys: '[/MouseLeft]', target: number(4) },
+      ]);
+      await user.pointer({ target: number(9) });
+      expect(pressed()).toEqual([3, 4]);
+    });
+
+    it('selects nothing when the press is cancelled before it moves', async () => {
+      render(<Selectable />);
+      await userEvent.setup().pointer({ keys: '[MouseLeft>]', target: number(3) });
+      fireEvent.pointerCancel(window);
+      await userEvent.setup().pointer({ target: number(6) });
+      expect(pressed()).toEqual([]);
+    });
+
+    it('selects one line on a click and clears it on a second click', async () => {
+      render(<Selectable />);
+      const user = userEvent.setup();
+      await user.click(number(4));
+      expect(pressed()).toEqual([4]);
+      await user.click(number(4));
+      expect(pressed()).toEqual([]);
+    });
+
+    it('extends the selection with a Shift-click', async () => {
+      render(<Selectable />);
+      const user = userEvent.setup();
+      await user.click(number(4));
+      await user.keyboard('{Shift>}');
+      await user.click(number(7));
+      await user.keyboard('{/Shift}');
+      expect(pressed()).toEqual([4, 5, 6, 7]);
+    });
+
+    it('selects a line from the keyboard', async () => {
+      render(<Selectable />);
+      const user = userEvent.setup();
+      number(4).focus();
+      await user.keyboard('{Enter}');
+      expect(pressed()).toEqual([4]);
+    });
   });
 });
