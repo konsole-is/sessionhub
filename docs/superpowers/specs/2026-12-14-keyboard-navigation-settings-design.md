@@ -68,7 +68,7 @@ A key that the table does not list does nothing: the focus stays where it is, an
 
 Outside the terminal, plain arrows also move inside a zone. Enter acts on the focused item: it opens a session, opens a tab, renames from the session name, presses a button, or opens the More menu.
 
-When the Overview or Changes tab is open, Shift ↓ from the tab row goes to the first selected or focusable control of that tab, and Shift ↑ from any control in the tab goes back to the tab row.
+When the Overview or Changes tab is open, Shift ↓ from the tab row goes to the first focusable control of that tab, and Shift ↑ from any control in the tab goes back to the tab row.
 
 ## Shell columns and shell tabs
 

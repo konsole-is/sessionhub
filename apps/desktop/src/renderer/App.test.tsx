@@ -398,6 +398,14 @@ const overviewOf = (patch: Partial<Overview> = {}): Overview => ({
   ...patch,
 });
 
+const selectText = (element: HTMLElement) =>
+  act(() => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+
 describe('App focus zones', () => {
   beforeEach(() => {
     localStorage.setItem('sessionhub.lastSession', 's1');
@@ -528,26 +536,35 @@ describe('App focus zones', () => {
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
   });
 
-  it('moves the focus with the tab shortcuts, so a letter acts and does not reach the hidden terminal', async () => {
+  it('moves the focus with the tab shortcuts to the main scroller of the tab, so a letter acts there', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
-      'changes.get': () => changesView(),
-      'files.read': () => ({ content: fileContent }),
+      'changes.get': () => changesView({ workspaces: [] }),
     });
     const textarea = await agentTextarea();
     const user = userEvent.setup();
     await user.keyboard('{Control>}2{/Control}');
-    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toHaveFocus();
+    await waitFor(() =>
+      expect(document.activeElement).toContainElement(
+        screen.getByRole('region', { name: 'Summary' }),
+      ),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Overview' }));
     await user.keyboard('{Control>}3{/Control}');
-    expect(screen.getByRole('tabpanel', { name: 'Changes' })).toHaveFocus();
+    await waitFor(() =>
+      expect(document.activeElement).toContainElement(
+        screen.getByText('The session has not changed any files yet.'),
+      ),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
     await user.keyboard('{Control>}1{/Control}');
     expect(textarea).toHaveFocus();
     await user.keyboard('{Control>}2{/Control}r');
     expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
   });
 
-  it('makes the open tab the focused zone after a click inside it, so Shift Up goes to the tab row', async () => {
+  it('gives the focus to the scroller that a click lands in, and Shift Up still goes to the tab row', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
@@ -555,12 +572,64 @@ describe('App focus zones', () => {
     await agentTextarea();
     const user = userEvent.setup();
     await user.keyboard('{Control>}2{/Control}');
-    await screen.findByRole('button', { name: '1 unresolved thread' });
+    const text = await screen.findByText('The session reports a summary here when a turn ends.');
     const panel = screen.getByRole('tabpanel', { name: 'Overview' });
-    await user.click(panel);
-    expect(panel).toHaveFocus();
+    expect(panel).not.toHaveAttribute('tabindex');
+    await user.click(text);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused).toContainElement(text);
+    expect(focused).not.toBe(panel);
+    expect(panel).toContainElement(focused);
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+  });
+
+  it('goes to the main scroller of an open tab that has no control to focus', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'changes.get': () => changesView({ workspaces: [] }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}3{/Control}');
+    const empty = await screen.findByText('The session has not changed any files yet.');
+    act(() => screen.getByRole('tab', { name: 'Changes' }).focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(document.activeElement).toContainElement(empty);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
+  });
+
+  it('moves from the sessions list while a selection in the session header stays', async () => {
+    setup(
+      [
+        session({ id: 's1', state: 'idle' }),
+        session({ id: 's2', title: 'Fix login', state: 'idle' }),
+      ],
+      liveTerminals(),
+    );
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Fix login/,
+      }),
+    ).toHaveFocus();
+    act(() => window.getSelection()!.removeAllRanges());
+  });
+
+  it('moves from a terminal while a selection exists, and keeps the key from the program', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
+    act(() => textarea.focus());
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })).toBe(
+      false,
+    );
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    act(() => window.getSelection()!.removeAllRanges());
   });
 
   it('starts a move with no focused control from the open Overview tab, not the hidden terminal', async () => {
@@ -582,13 +651,7 @@ describe('App focus zones', () => {
     setup([session({ state: 'idle' })], liveTerminals());
     const textarea = await agentTextarea();
     act(() => textarea.blur());
-    const meta = screen.getByRole('heading', { name: 'Add retries' });
-    act(() => {
-      const range = document.createRange();
-      range.selectNodeContents(meta);
-      window.getSelection()!.removeAllRanges();
-      window.getSelection()!.addRange(range);
-    });
+    selectText(screen.getByRole('heading', { name: 'Add retries' }));
     expect(
       fireEvent.keyDown(document.body, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }),
     ).toBe(true);

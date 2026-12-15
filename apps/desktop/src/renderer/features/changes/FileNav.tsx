@@ -149,7 +149,7 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
     [workspaces],
   );
   return (
-    <nav className={styles.nav} aria-label="Changed files">
+    <nav className={styles.nav} aria-label="Changed files" tabIndex={-1}>
       {workspaces.map((workspace) => (
         <section key={workspace.root}>
           {workspaces.length > 1 && <h3 className={styles.navWorkspace}>{workspace.name}</h3>}

@@ -17,7 +17,11 @@ import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
-import { FocusZonesProvider, useZoneRegistry } from './keys/FocusZones.tsx';
+import {
+  FocusZonesProvider,
+  focusMainScrollerWhenReady,
+  useZoneRegistry,
+} from './keys/FocusZones.tsx';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
@@ -28,6 +32,14 @@ const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
 const agentZone: Zone = { kind: 'agent' };
 const panelZone: Zone = { kind: 'panel' };
+
+// A selection where the key goes, such as one made with the mouse in a tab, keeps Shift and the
+// arrows to extend it. A selection left elsewhere does not.
+function selectionAt(target: Element): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode) return false;
+  return target === document.body || target.contains(selection.anchorNode);
+}
 
 const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
@@ -89,7 +101,7 @@ export function App() {
   useEffect(() => {
     const zone = pendingZone.current;
     if (!zone) return;
-    if (zone.kind === 'panel') zones.focusContainer(zone);
+    if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
     else zones.focusZone(zone);
     pendingZone.current = null;
   }, [tab, zones]);
@@ -121,8 +133,7 @@ export function App() {
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
       const target = nextZone(zone, move, { shellColumns: zones.shellCount(), tab });
-      if (target) goToZone(target);
-      return !!target || plain;
+      return (!!target && goToZone(target)) || plain;
     },
     [goToZone, tab, zones],
   );
@@ -151,8 +162,7 @@ export function App() {
         const key = focusKey(input, shortcutMap);
         if (!key) return;
         if ('move' in key) {
-          // Shift and an arrow extend a text selection, such as one made with the mouse.
-          if (!key.plain && !input.inTerminal && window.getSelection()?.toString()) return;
+          if (!key.plain && !input.inTerminal && selectionAt(target)) return;
           // From a terminal, a move never reaches the program, also when it goes nowhere.
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
         } else if (view !== 'session' || !header) return;
@@ -191,7 +201,7 @@ export function App() {
         if (!goToZone(agentZone)) setTab('terminal');
       } else if (action === 'tab2' || action === 'tab3') {
         const next = action === 'tab2' ? 'overview' : 'changes';
-        if (next === tab) zones.focusContainer(panelZone);
+        if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
         else {
           pendingZone.current = panelZone;
           setTab(next);

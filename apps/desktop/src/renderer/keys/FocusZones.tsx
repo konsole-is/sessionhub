@@ -3,23 +3,18 @@ import type { Zone } from './focus-map.ts';
 
 interface Entry {
   ref: RefObject<HTMLElement | null>;
-  focus: RefObject<(() => void) | undefined>;
+  focus: RefObject<(() => boolean | void) | undefined>;
 }
 
 /** The zones on the screen, for the keys that move the focus between them. */
 export interface ZoneRegistry {
   register(zone: Zone, entry: Entry): () => void;
-  /**
-   * Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus.
-   */
+  /** Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus. */
   focusZone(zone: Zone): boolean;
   /** Whether a zone is on the screen, also in a hidden tab. */
   has(zone: Zone): boolean;
-  /**
-   * Puts the focus on the element of a zone itself, which needs a tabIndex. False when the zone
-   * is not on the screen.
-   */
-  focusContainer(zone: Zone): boolean;
+  /** The element of a zone, or null when the zone is not on the screen. */
+  elementOf(zone: Zone): HTMLElement | null;
   /** The innermost zone that holds an element, or null. */
   zoneOf(element: Element | null): Zone | null;
   /**
@@ -53,14 +48,46 @@ function focusFirst(element: HTMLElement): boolean {
 }
 
 /**
- * Focuses the first control of an element, in the order of the page, that is selected or
- * focusable.
+ * Focuses the first focusable control of an element, in the order of the page. False when it
+ * has none.
  */
-export function focusFirstInOrder(element: HTMLElement | null) {
-  const selector = `[aria-current="true"], [aria-selected="true"], ${focusable}`;
-  [...(element?.querySelectorAll<HTMLElement>(selector) ?? [])]
-    .find((item) => !item.closest('[hidden]'))
-    ?.focus();
+export function focusFirstInOrder(element: HTMLElement | null): boolean {
+  const target = [...(element?.querySelectorAll<HTMLElement>(focusable) ?? [])].find(
+    (item) => !item.closest('[hidden]'),
+  );
+  target?.focus();
+  return !!target;
+}
+
+/**
+ * Focuses the main scroller of a tab, the element inside it with `data-main-scroller`, so the
+ * keys that scroll start there. False when it has none.
+ */
+export function focusMainScroller(element: HTMLElement | null): boolean {
+  const scroller = element?.querySelector<HTMLElement>('[data-main-scroller]');
+  scroller?.focus();
+  return !!scroller;
+}
+
+let waitingForScroller: MutationObserver | null = null;
+
+/**
+ * Focuses the main scroller of a tab, or, while the tab still loads, takes the focus off the
+ * control that has it and focuses the scroller once it shows. The wait ends when the focus
+ * moves elsewhere, and on the next call.
+ */
+export function focusMainScrollerWhenReady(element: HTMLElement | null) {
+  waitingForScroller?.disconnect();
+  waitingForScroller = null;
+  if (!element || focusMainScroller(element)) return;
+  // The control with the focus can be a terminal in a tab that is now hidden.
+  (document.activeElement as HTMLElement | null)?.blur();
+  const observer = new MutationObserver(() => {
+    if (document.activeElement === document.body && !focusMainScroller(element)) return;
+    observer.disconnect();
+  });
+  observer.observe(element, { childList: true, subtree: true });
+  waitingForScroller = observer;
 }
 
 const items = (element: HTMLElement) =>
@@ -99,15 +126,10 @@ export function useZoneRegistry(): ZoneRegistry {
         const element = entry?.ref.current;
         if (!entry || !element) return false;
         if (!entry.focus.current) return focusFirst(element);
-        entry.focus.current();
-        return true;
+        return entry.focus.current() !== false;
       },
       has: (zone) => !!entries.current.get(keyOf(zone))?.entry.ref.current,
-      focusContainer(zone) {
-        const element = entries.current.get(keyOf(zone))?.entry.ref.current;
-        element?.focus();
-        return !!element;
-      },
+      elementOf: (zone) => entries.current.get(keyOf(zone))?.entry.ref.current ?? null,
       zoneOf: (element) => matching(element)?.zone ?? null,
       stepItem(zone, step) {
         const element = entries.current.get(keyOf(zone))?.entry.ref.current;
@@ -152,13 +174,13 @@ export function useZoneRegistry(): ZoneRegistry {
 
 /**
  * Makes the element of ref the zone given, while the component is mounted. A zone that is null
- * registers nothing. A terminal passes focus, which focuses it through xterm.js; any other zone
+ * registers nothing. A focus that returns false found nothing to focus. A zone without focus
  * focuses its selected item, else its first control.
  */
 export function useFocusZone(
   zone: Zone | null,
   ref: RefObject<HTMLElement | null>,
-  focus?: () => void,
+  focus?: () => boolean | void,
 ) {
   const registry = useZones();
   const focusRef = useRef(focus);
