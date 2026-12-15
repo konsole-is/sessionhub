@@ -52,12 +52,16 @@ export interface PhaseItem {
   title: string;
   state: PhaseState;
   note?: string | undefined;
+  /** The URL of the GitHub pull request that the step is tied to. */
+  pullRequest?: string | undefined;
 }
 
 export interface Phase {
   title: string;
   state: PhaseState;
   note?: string | undefined;
+  /** The URL of the GitHub pull request that the phase is tied to. */
+  pullRequest?: string | undefined;
   /** The steps of the phase, in order. Missing from reports without steps. */
   items?: PhaseItem[] | undefined;
 }

@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Phase } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
 import { itemCount, Phases } from './Phases.tsx';
 
 const tests: Phase = {
@@ -98,5 +99,56 @@ describe('itemCount', () => {
   it('counts the steps, and the done ones when there are any', () => {
     expect(itemCount([{ title: 'a', state: 'next' }])).toBe('1 step');
     expect(itemCount(frames.items!)).toBe('3 steps, 1 done');
+  });
+});
+
+describe('Phases with pull requests', () => {
+  const linked: Phase = {
+    title: 'Landed files',
+    state: 'doing',
+    pullRequest: 'https://github.com/acme/widgets/pull/48',
+    items: [
+      {
+        title: 'Count files main had',
+        state: 'done',
+        pullRequest: 'https://github.com/acme/widgets/pull/49',
+      },
+      { title: 'Merge', state: 'waiting' },
+    ],
+  };
+
+  it('shows the number of the pull request of a phase and of a step, as links', () => {
+    render(<Phases phases={[linked]} />);
+    expect(screen.getByRole('link', { name: '#48' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/widgets/pull/48',
+    );
+    expect(screen.getByText('Count files main had').closest('li')).toContainElement(
+      screen.getByRole('link', { name: '#49' }),
+    );
+    expect(screen.getByText('Merge').closest('li')!.querySelector('a')).toBeNull();
+  });
+
+  it('opens the pull request in the browser on a click, and does not toggle the phase', async () => {
+    installBridge({});
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    render(<Phases phases={[linked]} />);
+    await userEvent.setup().click(screen.getByRole('link', { name: '#48' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/48');
+    expect(screen.getByRole('button', { name: /Landed files/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('marks the link with the state of the pull request when the session tracks it', () => {
+    render(
+      <Phases
+        phases={[linked]}
+        pullRequests={new Map([['https://github.com/acme/widgets/pull/48', 'merged']])}
+      />,
+    );
+    expect(screen.getByRole('link', { name: '#48' })).toHaveAttribute('data-pr-state', 'merged');
+    expect(screen.getByRole('link', { name: '#49' })).not.toHaveAttribute('data-pr-state');
   });
 });
