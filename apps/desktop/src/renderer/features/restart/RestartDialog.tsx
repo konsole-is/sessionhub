@@ -50,6 +50,10 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog label="Restart" onClose={onClose} busy={reopen.busy} width={520}>
       <div className={styles.body}>
+        <p className={styles.muted}>
+          Closing sessionhub never stops a session. Only a restart of the daemon or the computer
+          does.
+        </p>
         {status.needsReopen.length > 0 ? (
           <>
             <h2 className={styles.title}>Reopen after the restart</h2>
@@ -70,7 +74,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : status.safe ? (
           <>
-            <h2 className={styles.title}>Safe to restart</h2>
+            <h2 className={styles.title}>Safe to restart the daemon</h2>
             <p>
               No session is in the middle of a turn or runs commands, so you can restart the daemon
               or the computer now. A restart stops the terminals of every session, and a restart of
@@ -81,7 +85,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <h2 className={styles.title}>Not safe to restart</h2>
+            <h2 className={styles.title}>The daemon is busy</h2>
             {status.midTurn.length > 0 && (
               <>
                 <p>These sessions are in the middle of a turn. A restart now cuts them off.</p>
