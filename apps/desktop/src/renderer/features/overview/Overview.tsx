@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Activity, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useOverview, useWorktrees } from '../../api/queries.ts';
@@ -9,6 +9,7 @@ import { stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
+import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
 import { Artifacts } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -124,7 +125,17 @@ function SidePanel({
             role="tab"
             aria-selected={tab === item.id}
             aria-controls="overview-side-panel"
+            tabIndex={tab === item.id ? 0 : -1}
             onClick={() => choose(item.id)}
+            onKeyDown={(event) => {
+              if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+              const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              const next = step && tabs[tabs.indexOf(item) + step];
+              if (!next) return;
+              event.preventDefault();
+              choose(next.id);
+              document.getElementById(`overview-${next.id}-tab`)?.focus();
+            }}
           >
             {item.label}
             {item.count > 0 && (
@@ -161,6 +172,39 @@ function SidePanel({
   );
 }
 
+/**
+ * The summary column and the side panel. Shift and an arrow move between them: right from the
+ * summary to the open tab of the side panel, down from the tabs into the list, and back.
+ */
+function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
+  const grid = useRef<HTMLDivElement>(null);
+  useOwnMoves(grid, (move, target) => {
+    const root = grid.current;
+    const column = root?.querySelector<HTMLElement>('[data-main-scroller]');
+    const tabs = root?.querySelector<HTMLElement>('[role="tablist"]');
+    const list = root?.querySelector<HTMLElement>('[role="tabpanel"]');
+    if (!column || !tabs || !list) return false;
+    const openTab = () => tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    if (column.contains(target)) {
+      if (move !== 'right') return false;
+      openTab();
+      return true;
+    }
+    if (move === 'left') column.focus();
+    else if (tabs.contains(target) && move === 'down') {
+      if (!focusFirstInOrder(list)) list.focus();
+    } else if (list.contains(target) && move === 'up') openTab();
+    else return false;
+    return true;
+  });
+  return (
+    <div ref={grid} className={styles.grid}>
+      {main}
+      {side}
+    </div>
+  );
+}
+
 /** What the session did, what comes next, and what it produced. */
 export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
@@ -170,67 +214,72 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
   const { session, status, lastMessage, children, artifacts, activity } = overview;
 
   return (
-    <div className={styles.grid}>
-      {/* A click in a column focuses it, so the keys that scroll start there. */}
-      <div className={styles.main} tabIndex={-1} data-main-scroller>
-        {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
-        <Attention
-          key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
-          session={session}
-        />
-        <section className={styles.card} aria-label="Summary">
-          <h2 className={styles.heading}>
-            Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
-          </h2>
-          {status ? (
-            <Markdown className={styles.summary} text={status.summary} />
-          ) : lastMessage ? (
-            <>
-              <Markdown className={styles.summary} text={lastMessage} />
-              <p className={styles.muted}>
-                The last message of the session. It has not reported a summary yet.
-              </p>
-            </>
-          ) : (
-            <p className={styles.empty}>The session reports a summary here when a turn ends.</p>
+    <Columns
+      main={
+        /* A click in a column focuses it, so the keys that scroll start there. */
+        <div className={styles.main} tabIndex={-1} data-main-scroller>
+          {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
+          <Attention
+            key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
+            session={session}
+          />
+          <section className={styles.card} aria-label="Summary">
+            <h2 className={styles.heading}>
+              Summary{' '}
+              {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
+            </h2>
+            {status ? (
+              <Markdown className={styles.summary} text={status.summary} />
+            ) : lastMessage ? (
+              <>
+                <Markdown className={styles.summary} text={lastMessage} />
+                <p className={styles.muted}>
+                  The last message of the session. It has not reported a summary yet.
+                </p>
+              </>
+            ) : (
+              <p className={styles.empty}>The session reports a summary here when a turn ends.</p>
+            )}
+          </section>
+          {status && status.phases.length > 0 && (
+            <section className={styles.card} aria-label="Phases">
+              <h2 className={styles.heading}>Phases</h2>
+              <Phases phases={status.phases} pullRequests={pullRequestStates(artifacts)} />
+            </section>
           )}
-        </section>
-        {status && status.phases.length > 0 && (
-          <section className={styles.card} aria-label="Phases">
-            <h2 className={styles.heading}>Phases</h2>
-            <Phases phases={status.phases} pullRequests={pullRequestStates(artifacts)} />
-          </section>
-        )}
-        {children.length > 0 && (
-          <section className={styles.card} aria-label="Sessions">
-            <h2 className={styles.heading}>Sessions it started</h2>
-            <ul className={styles.children}>
-              {children.map((child) => (
-                <li key={child.id}>
-                  <button type="button" onClick={() => onShowSession(child.id)}>
-                    <StateDot state={child.state} />
-                    <span>{child.title}</span>
-                    <span className={styles.muted}>{stateLabel[child.state]}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {status?.diagram && (
-          <section className={styles.card} aria-label="Diagram">
-            <h2 className={styles.heading}>Diagram</h2>
-            <Diagram source={status.diagram} />
-          </section>
-        )}
-      </div>
-      <SidePanel
-        sessionId={sessionId}
-        artifacts={artifacts}
-        activity={activity}
-        onOpenThreads={onOpenThreads}
-      />
-    </div>
+          {children.length > 0 && (
+            <section className={styles.card} aria-label="Sessions">
+              <h2 className={styles.heading}>Sessions it started</h2>
+              <ul className={styles.children}>
+                {children.map((child) => (
+                  <li key={child.id}>
+                    <button type="button" onClick={() => onShowSession(child.id)}>
+                      <StateDot state={child.state} />
+                      <span>{child.title}</span>
+                      <span className={styles.muted}>{stateLabel[child.state]}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {status?.diagram && (
+            <section className={styles.card} aria-label="Diagram">
+              <h2 className={styles.heading}>Diagram</h2>
+              <Diagram source={status.diagram} />
+            </section>
+          )}
+        </div>
+      }
+      side={
+        <SidePanel
+          sessionId={sessionId}
+          artifacts={artifacts}
+          activity={activity}
+          onOpenThreads={onOpenThreads}
+        />
+      }
+    />
   );
 }
 
