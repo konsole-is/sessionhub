@@ -28,8 +28,8 @@ The PRs run one after the other. Each one merges into main before the next start
 | ----- | --------------------------------- | ---------------------------------------------- | ----------- | ----------- |
 | #35   | feat/keyboard-navigation-settings | .claude/worktrees/keyboard-navigation-settings | #39 → main  | merged      |
 | #36   | feat/focus-zones                  | .claude/worktrees/focus-zones                  | #40 → main  | merged      |
-| #37   | feat/shell-columns-tabs           | .claude/worktrees/shell-columns-tabs           | → main      | in-progress |
-| #38   | feat/settings-page                | .claude/worktrees/settings-page                | → main      | not-started |
+| #37   | feat/shell-columns-tabs           | .claude/worktrees/shell-columns-tabs           | #41 → main  | merged      |
+| #38   | feat/settings-page                | .claude/worktrees/settings-page                | → main      | in-progress |
 
 ## Contracts
 
