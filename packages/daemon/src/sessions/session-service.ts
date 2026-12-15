@@ -22,7 +22,7 @@ import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
-import { ANY_CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
+import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -89,6 +89,9 @@ export function publicSession(record: SessionRecord): Session {
   const { ancestors: _ancestors, ...session } = record;
   return session;
 }
+
+/** How long sendToAgent waits after the text before it presses Enter. */
+export const SUBMIT_DELAY_MS = 300;
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
@@ -447,7 +450,13 @@ export class SessionService {
       this.noteUnreadableGroups(sessionId);
       return false;
     }
-    this.host.write(this.agentTerminal(sessionId)!.id, toSubmittedInput(text));
+    const id = this.agentTerminal(sessionId)!.id;
+    this.host.write(id, toInputText(text));
+    // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
+    // submit it. A separate write a moment later is a key press.
+    setTimeout(() => {
+      if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
+    }, SUBMIT_DELAY_MS).unref();
     return true;
   }
 

@@ -5,7 +5,7 @@ import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubService } from '../github/github-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
-import { SessionService } from './session-service.ts';
+import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
@@ -216,6 +216,38 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     expect(authorsIn('A')).toEqual(['github']);
     expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
     expect(thread!.id).toBe(copyOf['A']);
+  });
+
+  it('types a reply and presses Enter in a later write, so an agent does not take the Enter as part of a paste', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
+      reopen('A');
+      const [thread] = await view('A');
+      await threads.reply(thread!.id, 'Fix it', 'A');
+      expect(host.written).toHaveLength(1);
+      expect(host.written[0]![1]).toContain('Fix it');
+      expect(host.written[0]![1].endsWith('Fix it')).toBe(true);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(host.written).toEqual([host.written[0], ['term-A', '\r']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('presses no Enter when the agent exits before the delay ends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { threads, reopen, view, host } = setup([{ id: 'A' }], ['A']);
+      reopen('A');
+      const [thread] = await view('A');
+      await threads.reply(thread!.id, 'Fix it', 'A');
+      host.exit('term-A');
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(host.written).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('picks the copy when the reply arrives, not when the view was read', async () => {
