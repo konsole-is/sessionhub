@@ -1,0 +1,114 @@
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * The file in the private git folder of a worktree (`<common git dir>/worktrees/<name>/`)
+ * that names the session that made the worktree.
+ */
+export const MARKER_FILE = 'sessionhub-session';
+
+/**
+ * The hooks that git documents in githooks(5) and runs from `core.hooksPath`, less
+ * push-to-checkout: when that file exists, git runs it in place of its own update of the
+ * working tree, so a forwarder would change what a push does to a repository without it.
+ */
+export const GIT_HOOK_NAMES = [
+  'applypatch-msg',
+  'pre-applypatch',
+  'post-applypatch',
+  'pre-commit',
+  'pre-merge-commit',
+  'prepare-commit-msg',
+  'commit-msg',
+  'post-commit',
+  'pre-rebase',
+  'post-checkout',
+  'post-merge',
+  'pre-push',
+  'pre-receive',
+  'update',
+  'proc-receive',
+  'post-receive',
+  'post-update',
+  'reference-transaction',
+  'pre-auto-gc',
+  'post-rewrite',
+  'sendemail-validate',
+  'p4-changelist',
+  'p4-prepare-changelist',
+  'p4-post-changelist',
+  'p4-pre-submit',
+  'post-index-change',
+] as const;
+
+/*
+ * One script, installed under every hook name. It finds the hooks folder that git would
+ * use without sessionhub's entry by running git with only the configuration entries that
+ * came before it, and hands the call on to the hook of that name there. In post-checkout,
+ * after `git worktree add`, it first writes the marker.
+ */
+const SCRIPT = `#!/bin/sh
+# Written by sessionhub. It runs the repository's own hook of this name.
+name=\${0##*/}
+if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; then
+  case "$1" in
+    *[!0]*) ;;
+    *)
+      gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null)
+      common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+      if [ -n "$gitdir" ] && [ -n "$common" ] && [ "$(cd "$gitdir" && pwd -P)" != "$common" ]; then
+        printf '%s\\n' "$SESSIONHUB_SESSION" > "$gitdir/${MARKER_FILE}" 2>/dev/null || :
+      fi
+      ;;
+  esac
+fi
+index=\${SESSIONHUB_GIT_CONFIG_INDEX:-\${GIT_CONFIG_COUNT:-1}}
+case "$index" in ''|*[!0-9]*) index=0 ;; esac
+own=$(GIT_CONFIG_COUNT=$index git rev-parse --git-path hooks 2>/dev/null) || exit 0
+case "$own" in /*) ;; *) own="$(pwd -P)/$own" ;; esac
+here=$(cd "\${0%/*}" && pwd -P)
+[ "$(cd "$own" 2>/dev/null && pwd -P)" = "$here" ] && exit 0
+[ -x "$own/$name" ] || exit 0
+exec "$own/$name" "$@"
+`;
+
+/**
+ * Writes sessionhub's hooks folder `dir`: one executable script for each name in
+ * GIT_HOOK_NAMES. Safe to call again; a script that git runs meanwhile sees the old file
+ * or the new one, never a part of one.
+ */
+export function installGitHooks(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const name of GIT_HOOK_NAMES) {
+    const path = join(dir, name);
+    let current: string | null = null;
+    try {
+      current = readFileSync(path, 'utf8');
+    } catch {
+      // Not written yet.
+    }
+    if (current !== SCRIPT) {
+      const temporary = `${path}.${process.pid}.tmp`;
+      writeFileSync(temporary, SCRIPT, { mode: 0o755 });
+      renameSync(temporary, path);
+    }
+    chmodSync(path, 0o755);
+  }
+}
+
+/**
+ * `env` with sessionhub's hooks folder `hooksDir` as `core.hooksPath`, added after the git
+ * configuration entries that `env` already has. SESSIONHUB_GIT_CONFIG_INDEX holds the
+ * number of those entries, which the hooks use to find the repository's own hooks.
+ */
+export function hookEnv(env: Record<string, string>, hooksDir: string): Record<string, string> {
+  const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10);
+  const index = Number.isInteger(count) && count > 0 ? count : 0;
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: 'core.hooksPath',
+    [`GIT_CONFIG_VALUE_${index}`]: hooksDir,
+    SESSIONHUB_GIT_CONFIG_INDEX: String(index),
+  };
+}

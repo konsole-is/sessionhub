@@ -851,6 +851,36 @@ describe('daemon over its socket', () => {
     await waitFor(() => !daemon.sessions.agentRunning(session.id));
   });
 
+  it('marks a worktree that the agent makes with its session, and leaves shell tabs alone', async () => {
+    const wrapper = join(home, 'agent-wrapper.sh');
+    const worktree = join(home, 'made-by-agent');
+    writeFileSync(
+      wrapper,
+      `git worktree add -q ${worktree} -b feat/made\n` +
+        `env > ${join(home, 'agent.env')}\n` +
+        `exec ${process.execPath} ${fakeAgent} "$@"\n`,
+    );
+    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    const { session } = await startSession();
+    const marker = join(repo, '.git', 'worktrees', 'made-by-agent', 'sessionhub-session');
+    await waitFor(() => existsSync(marker));
+    expect(readFileSync(marker, 'utf8')).toBe(`${session.id}\n`);
+    expect(readFileSync(join(home, 'agent.env'), 'utf8')).toContain(
+      `=${join(paths.stateDir, 'git-hooks')}\n`,
+    );
+    const shell = await client.request('terminals.openShell', { sessionId: session.id });
+    await client.request('terminals.write', {
+      terminalId: shell.id,
+      data: `env > ${join(home, 'shell.env')}\r`,
+    });
+    await waitFor(
+      () =>
+        existsSync(join(home, 'shell.env')) &&
+        readFileSync(join(home, 'shell.env'), 'utf8').includes('PATH='),
+    );
+    expect(readFileSync(join(home, 'shell.env'), 'utf8')).not.toContain('git-hooks');
+  });
+
   it('takes the new id of a clear from the spool while it runs', async () => {
     await restartDaemon(() => {}, { spoolDrainMs: 100 });
     const { session } = await startSession();
