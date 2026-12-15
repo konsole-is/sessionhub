@@ -253,6 +253,7 @@ describe('WorktreeService.remove', () => {
     head = pushCommit();
     trackPr({ state: 'merged', headRefOid: head });
     expect(await service.remove(session(), worktree)).toEqual({
+      movedSessions: [],
       remoteDeleted: true,
       message: null,
     });
@@ -272,11 +273,37 @@ describe('WorktreeService.remove', () => {
     });
     trackPr({ state: 'merged', headRefOid: pushCommit() });
     expect(await service.remove(session(), worktree)).toEqual({
+      movedSessions: [],
       remoteDeleted: false,
       message: 'The remote branch feat/a has commits that the pull request does not, so it stays.',
     });
     expect(existsSync(worktree)).toBe(false);
     expect(queries.some((query) => query.startsWith('mutation'))).toBe(false);
+  });
+
+  it('moves the sessions rooted in a removed worktree to the main checkout', async () => {
+    const { dir, worktree, pushCommit, trackPr, store, service, session } = setup();
+    trackPr({ state: 'merged', headRefOid: pushCommit() });
+    store.insertSession(
+      sessionRecord({ id: 'rooted', title: 'Fix the panel', cwd: worktree, state: 'ended' }),
+    );
+    store.insertSession(
+      sessionRecord({ id: 'old', title: 'Old', cwd: join(worktree, 'sub'), state: 'archived' }),
+    );
+    expect((await service.list(session()))[0]).toMatchObject({
+      state: 'safe',
+      mainCheckout: dir,
+      rootOf: [{ id: 'rooted', title: 'Fix the panel' }],
+    });
+    expect(session().workspaces).toEqual([worktree]);
+    const removal = await service.remove(session(), worktree);
+    expect(removal.movedSessions).toEqual([{ id: 'rooted', title: 'Fix the panel' }]);
+    expect(store.getSession('rooted')!.cwd).toBe(dir);
+    expect(store.getSession('old')!.cwd).toBe(dir);
+    expect(session().workspaces).toEqual([]);
+    expect(store.activityOf(['rooted']).map((item) => item.text)).toContain(
+      `Moved to ${dir}, because its worktree feat-a was removed`,
+    );
   });
 
   it('tells the views of the owner and the sessions above it of a removal', async () => {
@@ -305,6 +332,7 @@ describe('WorktreeService.remove', () => {
     const { worktree, pushCommit, trackPr, service, session, graphql } = setup();
     trackPr({ state: 'closed', headRefOid: pushCommit() });
     expect(await service.remove(session(), worktree)).toEqual({
+      movedSessions: [],
       remoteDeleted: false,
       message: null,
     });

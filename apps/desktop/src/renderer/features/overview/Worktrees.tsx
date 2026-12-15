@@ -25,7 +25,29 @@ function removalEffect(worktree: Worktree): string {
     worktree.pullRequest?.state === 'merged' && worktree.branch
       ? ` The remote branch goes too, if it still has only the commits of pull request #${worktree.pullRequest.number}.`
       : '';
-  return `This deletes the folder ${worktree.path}${branch}.${remote}`;
+  const moved =
+    worktree.rootOf.length > 0
+      ? ` ${sessionNames(worktree.rootOf)} ${worktree.rootOf.length === 1 ? 'works' : 'work'} in this folder and will continue in ${worktree.mainCheckout}.`
+      : '';
+  return `This deletes the folder ${worktree.path}${branch}.${remote}${moved}`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function sessionNames(sessions: Array<{ title: string }>): string {
+  const titles = sessions.map((session) => session.title);
+  return titles.length <= 1
+    ? (titles[0] ?? '')
+    : `${titles.slice(0, -1).join(', ')} and ${titles.at(-1)}`;
+}
+
+/** What the removal did, for the line under the tab. */
+function removalNotice(worktree: Worktree, removal: WorktreeRemoval): string {
+  const removed =
+    removal.message ??
+    `Removed ${worktree.name}${removal.remoteDeleted ? ' and its remote branch' : ''}.`;
+  return removal.movedSessions.length > 0
+    ? `${removed} ${sessionNames(removal.movedSessions)} now ${removal.movedSessions.length === 1 ? 'works' : 'work'} in ${worktree.mainCheckout}.`
+    : removed;
 }
 
 function RemoveDialog({
@@ -180,10 +202,7 @@ export function Worktrees({ sessionId, worktrees }: { sessionId: string; worktre
           worktree={removing}
           onClose={() => setRemoving(null)}
           onRemoved={(removal) => {
-            setNotice(
-              removal.message ??
-                `Removed ${removing.name}${removal.remoteDeleted ? ' and its remote branch' : ''}.`,
-            );
+            setNotice(removalNotice(removing, removal));
             setRemoving(null);
           }}
         />

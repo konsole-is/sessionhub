@@ -3,9 +3,16 @@ import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-/** The environment of git in the worktree tests: no global or system configuration. */
+/**
+ * The environment of git in the worktree tests: no global or system configuration, and none
+ * of the variables of a sessionhub agent terminal, whose hooks would mark the test worktrees.
+ */
 export const gitTestEnv = {
-  ...process.env,
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('SESSIONHUB_') && !key.startsWith('GIT_CONFIG_'),
+    ),
+  ),
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_AUTHOR_NAME: 'Test',
