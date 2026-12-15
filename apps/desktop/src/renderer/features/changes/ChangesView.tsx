@@ -234,7 +234,7 @@ export function ChangesView({
       </article>
     );
   } else {
-    main = <p className={styles.empty}>The session has not changed any files yet.</p>;
+    main = <p className={styles.empty}>The session has no changes to show right now.</p>;
   }
 
   // An empty file list has nothing to make room for, and its handle would take the focus

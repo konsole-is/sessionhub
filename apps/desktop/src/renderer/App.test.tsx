@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
@@ -519,6 +519,24 @@ describe('App focus zones', () => {
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('moves from the Overview summary to the tabs of its side panel with Shift Right', async () => {
+    // The tab it opens is remembered, and the other tests expect the Artifacts tab.
+    onTestFinished(() => localStorage.removeItem('sessionhub.overviewSideTab'));
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+      'worktrees.list': () => [],
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('region', { name: 'Summary' });
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('tab', { name: /Artifacts/ })).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: /Activity/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('starts a rename from the agent terminal with Shift Up twice and Enter', async () => {
     setup([session({ state: 'idle' })], liveTerminals());
     expect(await agentTextarea()).toHaveFocus();
@@ -705,7 +723,7 @@ describe('App focus zones', () => {
     await user.keyboard('{Control>}3{/Control}');
     await waitFor(() =>
       expect(document.activeElement).toContainElement(
-        screen.getByText('The session has not changed any files yet.'),
+        screen.getByText('The session has no changes to show right now.'),
       ),
     );
     expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
@@ -743,7 +761,7 @@ describe('App focus zones', () => {
     await agentTextarea();
     const user = userEvent.setup();
     await user.keyboard('{Control>}3{/Control}');
-    const empty = await screen.findByText('The session has not changed any files yet.');
+    const empty = await screen.findByText('The session has no changes to show right now.');
     act(() => screen.getByRole('tab', { name: 'Changes' }).focus());
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(document.activeElement).toContainElement(empty);

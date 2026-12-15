@@ -25,7 +25,18 @@ function open(artifact: Artifact): void {
   else if (artifact.path) void bridge().openPath(artifact.path);
 }
 
-/** Pull requests, issues, documents and other results of the session, with filters. */
+/** Remembers the chosen filter, for every session and the next start. */
+const FILTER = 'sessionhub.artifactFilter';
+
+function readFilter(): ArtifactFilter {
+  const stored = localStorage.getItem(FILTER);
+  return stored && stored in filterLabels ? (stored as ArtifactFilter) : 'all';
+}
+
+/**
+ * Pull requests, issues, documents and other results of the session, with filters. A session
+ * without the kind of the chosen filter shows all, and keeps the choice for the next one.
+ */
 export function Artifacts({
   artifacts,
   onOpenThreads,
@@ -33,9 +44,14 @@ export function Artifacts({
   artifacts: Artifact[];
   onOpenThreads: (prUrl: string) => void;
 }) {
-  const [filter, setFilter] = useState<ArtifactFilter>('all');
+  const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
+  const choose = (next: ArtifactFilter) => {
+    setFilter(next);
+    localStorage.setItem(FILTER, next);
+  };
   const filters = availableFilters(artifacts);
-  const shown = filterArtifacts(artifacts, filters.includes(filter) ? filter : 'all');
+  const active = filters.includes(filter) ? filter : 'all';
+  const shown = filterArtifacts(artifacts, active);
 
   return (
     <>
@@ -48,7 +64,7 @@ export function Artifacts({
           {filters.length > 2 && (
             <div className={styles.chips}>
               {filters.map((item) => (
-                <Chip key={item} pressed={item === filter} onClick={() => setFilter(item)}>
+                <Chip key={item} pressed={item === active} onClick={() => choose(item)}>
                   {filterLabels[item]}
                 </Chip>
               ))}

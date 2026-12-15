@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -152,6 +153,67 @@ describe('Overview', () => {
         ],
         activity: [{ id: 1, sessionId: 's1', at: 1000, text: 'You asked: fix it', tone: 'info' }],
       });
+
+    describe('the keyboard', () => {
+      const move = (step: 'up' | 'down' | 'left' | 'right') => {
+        let claimed = false;
+        act(() => {
+          claimed = claimMove(document.activeElement!, step);
+        });
+        return claimed;
+      };
+      const tab = (name: RegExp) => screen.getByRole('tab', { name });
+      const summary = () =>
+        screen.getByRole('region', { name: 'Summary' }).parentElement as HTMLElement;
+      const ready = async () => {
+        installBridge({ 'overview.get': () => withLists(), 'worktrees.list': () => [] });
+        show();
+        await screen.findByText('Fix the restore');
+      };
+
+      it('moves from the summary to the open tab of the side panel and back with Shift and an arrow', async () => {
+        await ready();
+        act(() => summary().focus());
+        expect(move('right')).toBe(true);
+        expect(tab(/Artifacts/)).toHaveFocus();
+        expect(move('left')).toBe(true);
+        expect(summary()).toHaveFocus();
+      });
+
+      it('opens the tab next to it with the left and right arrows', async () => {
+        await ready();
+        act(() => tab(/Artifacts/).focus());
+        const user = userEvent.setup();
+        await user.keyboard('{ArrowRight}');
+        expect(tab(/Activity/)).toHaveFocus();
+        expect(tab(/Activity/)).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByText('You asked: fix it')).toBeInTheDocument();
+        await user.keyboard('{ArrowRight}{ArrowRight}');
+        expect(tab(/Worktrees/)).toHaveFocus();
+        await user.keyboard('{ArrowLeft}');
+        expect(tab(/Activity/)).toHaveAttribute('aria-selected', 'true');
+      });
+
+      it('moves from the tabs into the list and back with Shift and an arrow, and leaves the rest to the window', async () => {
+        await ready();
+        act(() => tab(/Artifacts/).focus());
+        expect(move('down')).toBe(true);
+        expect(screen.getByRole('tabpanel')).toContainElement(
+          document.activeElement as HTMLElement,
+        );
+        expect(move('down')).toBe(false);
+        expect(move('up')).toBe(true);
+        expect(tab(/Artifacts/)).toHaveFocus();
+        expect(move('up')).toBe(false);
+        expect(move('right')).toBe(false);
+      });
+
+      it('lets only the open tab take the Tab key, so Tab goes from it into the list', async () => {
+        await ready();
+        expect(tab(/Artifacts/)).toHaveAttribute('tabindex', '0');
+        expect(tab(/Activity/)).toHaveAttribute('tabindex', '-1');
+      });
+    });
 
     it('shows the artifacts first, with the size of each list on its tab', async () => {
       installBridge({ 'overview.get': () => withLists() });

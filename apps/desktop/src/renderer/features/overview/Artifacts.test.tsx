@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Artifact } from '@sessionhub/protocol';
 import { Artifacts } from './Artifacts.tsx';
 
@@ -55,6 +55,42 @@ describe('Artifacts', () => {
     expect(screen.getByText('plan.md')).toBeInTheDocument();
     expect(screen.queryByText('#7 · Add restore')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Files' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  describe('the chosen filter', () => {
+    afterEach(() => localStorage.clear());
+
+    it('stays chosen the next time the list shows, for this and other sessions', async () => {
+      const first = render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Issues' }));
+      first.unmount();
+      render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+      expect(screen.getByRole('button', { name: 'Issues' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(screen.queryByText('plan.md')).not.toBeInTheDocument();
+    });
+
+    it('shows all for a session without that kind, and comes back for one that has it', async () => {
+      const first = render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Issues' }));
+      first.unmount();
+      const other = render(
+        <Artifacts
+          artifacts={artifacts.filter((item) => item.kind !== 'issue')}
+          onOpenThreads={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('plan.md')).toBeInTheDocument();
+      other.unmount();
+      render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+      expect(screen.getByRole('button', { name: 'Issues' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
   });
 
   it('shows the status of a pull request and opens its unresolved threads', async () => {
