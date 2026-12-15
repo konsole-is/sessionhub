@@ -1,0 +1,53 @@
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sunken);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+/* The traffic lights of a hiddenInset window sit over the left end of a bar this high. */
+.mac {
+  height: 38px;
+  padding-left: 80px;
+}
+
+.name {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.buttons {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+
+.button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.close:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}

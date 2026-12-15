@@ -39,6 +39,18 @@ export interface Bridge {
   /** Opens a plain document, data file or folder with its default app. Any other path is shown in its folder. */
   openPath(path: string): Promise<void>;
   openPanel(): Promise<void>;
+  /** Brings the main window forward, and opens it when it is closed. */
+  openMain(): Promise<void>;
+  /** The window of the page that calls it, for the title bar that the app draws. */
+  appWindow: {
+    /** Minimizes the window, as the system button does, so the floating panel can follow. */
+    minimize(): Promise<void>;
+    /** Restores a maximized window, and maximizes any other. */
+    toggleMaximize(): Promise<void>;
+    close(): Promise<void>;
+    /** Calls the listener now with whether the window is maximized, and again on each change. */
+    onMaximized(listener: (maximized: boolean) => void): () => void;
+  };
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
@@ -58,6 +70,13 @@ export const channels = {
   openUrl: 'sessionhub:open-url',
   openPath: 'sessionhub:open-path',
   openPanel: 'sessionhub:open-panel',
+  openMain: 'sessionhub:open-main',
+  windowMinimize: 'sessionhub:window-minimize',
+  windowToggleMaximize: 'sessionhub:window-toggle-maximize',
+  windowClose: 'sessionhub:window-close',
+  windowIsMaximized: 'sessionhub:window-is-maximized',
+  /** The main process tells a window that it was maximized (true) or restored (false). */
+  windowMaximized: 'sessionhub:window-maximized',
   /** The renderer asks the main process to show a session. */
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */

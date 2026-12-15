@@ -11,6 +11,24 @@ export function installBridge(handlers: Handlers = {}) {
     if (!handler) throw new Error(`no handler for ${method}`);
     return handler(params);
   });
+  let maximized = false;
+  const maximizedListeners = new Set<(maximized: boolean) => void>();
+  /** Reports a maximize (true) or a restore (false), as the main process does. */
+  const setMaximized = (value: boolean) => {
+    maximized = value;
+    for (const listener of maximizedListeners) listener(value);
+  };
+  const appWindow = {
+    minimize: vi.fn(async () => {}),
+    toggleMaximize: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+    onMaximized: (listener: (maximized: boolean) => void) => {
+      maximizedListeners.add(listener);
+      listener(maximized);
+      return () => void maximizedListeners.delete(listener);
+    },
+  };
+  const openMain = vi.fn(async () => {});
   const bridge = {
     platform: 'linux',
     request,
@@ -26,9 +44,11 @@ export function installBridge(handlers: Handlers = {}) {
     openUrl: async () => {},
     openPath: async () => {},
     openPanel: async () => {},
+    openMain,
+    appWindow,
     showSession: async () => {},
     onShowSession: () => () => {},
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request };
+  return { request, appWindow, openMain, setMaximized };
 }

@@ -23,6 +23,7 @@ import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
 import { readSetting } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
@@ -220,6 +221,21 @@ function registerIpc(connection: DaemonConnection): void {
     if (panel.isMinimized()) panel.restore();
     panel.show();
   });
+  handle(channels.openMain, () => void showMain());
+  // The minimize and the maximize of the title bar go through the window, so the
+  // floating panel follows them as it follows the system buttons.
+  handle(channels.windowMinimize, (event) =>
+    BrowserWindow.fromWebContents(event.sender)?.minimize(),
+  );
+  handle(channels.windowToggleMaximize, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (window) toggleMaximize(window);
+  });
+  handle(channels.windowClose, (event) => BrowserWindow.fromWebContents(event.sender)?.close());
+  handle(
+    channels.windowIsMaximized,
+    (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
+  );
   handle(channels.requestShowSession, (_event, sessionId: string) => {
     showMain().webContents.send(channels.showSession, sessionId);
   });

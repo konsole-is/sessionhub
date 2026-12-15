@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -23,5 +23,19 @@ describe('Panel', () => {
     renderWithQueries(<Panel />);
     expect(await screen.findByText('Check the links')).toBeInTheDocument();
     expect(screen.getByText('1 need you')).toBeInTheDocument();
+  });
+
+  it('hides itself through a minimize of its window', () => {
+    const { appWindow } = installBridge({ 'sessions.list': () => [] });
+    renderWithQueries(<Panel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the panel' }));
+    expect(appWindow.minimize).toHaveBeenCalledOnce();
+  });
+
+  it('opens the main window', () => {
+    const { openMain } = installBridge({ 'sessions.list': () => [] });
+    renderWithQueries(<Panel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the main window' }));
+    expect(openMain).toHaveBeenCalledOnce();
   });
 });

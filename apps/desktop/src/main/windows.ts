@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, shell } from 'electron';
+import { channels } from '../shared/bridge.ts';
 import { isPageUrl } from './page-url.ts';
+import { mainFrame, panelFrame } from './window-frame.ts';
 
 const preload = join(import.meta.dirname, '../preload/index.cjs');
 const page = join(import.meta.dirname, '../renderer/index.html');
@@ -40,8 +42,12 @@ export function createMainWindow(): BrowserWindow {
     backgroundColor: '#0e0e10',
     title: 'sessionhub',
     autoHideMenuBar: true,
+    ...mainFrame(process.platform),
     webPreferences,
   });
+  // The title bar of the page shows a maximize or a restore button.
+  window.on('maximize', () => window.webContents.send(channels.windowMaximized, true));
+  window.on('unmaximize', () => window.webContents.send(channels.windowMaximized, false));
   guard(window);
   load(window, 'main');
   return window;
@@ -55,13 +61,13 @@ export function createPanelWindow(position: { x: number; y: number }): BrowserWi
     height: 420,
     minWidth: 260,
     minHeight: 160,
-    backgroundColor: '#0e0e10',
+    ...panelFrame,
     title: 'sessionhub panel',
     alwaysOnTop: true,
     autoHideMenuBar: true,
     skipTaskbar: true,
-    // On macOS the green button then zooms the panel, which opens the main window, and
-    // does not move the panel into a full-screen space of its own.
+    // On macOS a zoom from the Window menu then opens the main window, and does not move
+    // the panel into a full-screen space of its own.
     fullscreenable: false,
     webPreferences,
   });
