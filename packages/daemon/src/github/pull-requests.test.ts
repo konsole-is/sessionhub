@@ -74,6 +74,7 @@ describe('toSnapshot', () => {
         isDraft: true,
         baseRefName: 'main',
         headRefName: 'feat/restore',
+        headRefOid: 'c9',
         reviewDecision: 'CHANGES_REQUESTED',
         commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
         reviewThreads: {
@@ -109,6 +110,7 @@ describe('toSnapshot', () => {
       fetchedAt: 99,
       baseRefName: 'main',
       headRefName: 'feat/restore',
+      headRefOid: 'c9',
     });
     expect(snapshot!.threads[0]).toMatchObject({ id: 'T1', path: 'a.go', startLine: 36, line: 38 });
     expect(snapshot!.threads[0]!.comments[0]).toMatchObject({ author: 'octocat', body: 'Why?' });

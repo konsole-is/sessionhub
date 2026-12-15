@@ -72,7 +72,7 @@ const threadFields = `id isResolved isOutdated path line startLine
   comments(first: 50) { ${page} nodes { ${commentFields} } }`;
 
 const fields = `
-  id title state isDraft reviewDecision baseRefName headRefName
+  id title state isDraft reviewDecision baseRefName headRefName headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion }
@@ -128,6 +128,7 @@ export interface PullRequestNode {
   isDraft: boolean;
   baseRefName: string;
   headRefName: string;
+  headRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
     nodes: Array<{ commit: { statusCheckRollup: { contexts: { nodes: CheckNode[] } } | null } }>;
@@ -246,6 +247,7 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
       fetchedAt,
       baseRefName: node.baseRefName,
       headRefName: node.headRefName,
+      headRefOid: node.headRefOid ?? null,
     },
     threads,
   };

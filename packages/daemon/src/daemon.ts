@@ -12,7 +12,8 @@ import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
-import { GithubService, type GraphqlRunner } from './github/github-service.ts';
+import { ghGraphql, GithubService, type GraphqlRunner } from './github/github-service.ts';
+import { WorktreeService } from './worktrees/worktree-service.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier } from './notifier.ts';
@@ -59,6 +60,7 @@ export class Daemon {
   readonly threads: ThreadService;
   readonly changes: ChangesService;
   readonly github: GithubService;
+  readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
   private readonly turns: TurnReports;
@@ -113,6 +115,14 @@ export class Daemon {
       sessions: this.sessions,
       github: this.github,
       notifier: this.notifier,
+    });
+    this.worktrees = new WorktreeService({
+      store: this.store,
+      notifier: this.notifier,
+      config,
+      graphql: options.graphql ?? (this.pollGithub ? ghGraphql : null),
+      env: this.env,
+      pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
     });
     this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id), mirrors);
     this.mcp = new McpTools({
@@ -322,6 +332,13 @@ export class Daemon {
         null
       ),
       'overview.get': ({ sessionId }) => this.overview(sessionId),
+      'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
+      'worktrees.openInEditor': async ({ sessionId, path }) => (
+        await this.worktrees.openInEditor(this.sessions.get(sessionId), path),
+        null
+      ),
+      'worktrees.remove': ({ sessionId, path }) =>
+        this.worktrees.remove(this.sessions.get(sessionId), path),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
