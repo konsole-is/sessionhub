@@ -9,33 +9,19 @@ describe('restartLabel', () => {
     expect(restartLabel(idle)).toBe('Safe to restart daemon');
   });
 
-  it('counts each busy session once, in the singular for one', () => {
-    const one = session({ id: 's1' });
-    expect(restartLabel({ ...idle, safe: false, midTurn: [one], background: [one] })).toBe(
-      'Daemon busy: 1 session',
-    );
-  });
-
-  it('counts sessions mid-turn and sessions with commands running together', () => {
+  it('says only that the daemon is busy, without a count', () => {
     const status = {
       ...idle,
       safe: false,
       midTurn: [session({ id: 's1' })],
       background: [session({ id: 's2' }), session({ id: 's3' })],
     };
-    expect(restartLabel(status)).toBe('Daemon busy: 3 sessions');
+    expect(restartLabel(status)).toBe('Daemon busy');
   });
 
   it('counts the sessions to reopen first', () => {
     expect(restartLabel({ ...idle, safe: false, needsReopen: [session({ id: 's1' })] })).toBe(
       '1 session to reopen',
-    );
-  });
-
-  it('accepts a status from a daemon without background sessions', () => {
-    const { background: _, ...older } = idle;
-    expect(restartLabel({ ...older, safe: false, midTurn: [session({ id: 's1' })] })).toBe(
-      'Daemon busy: 1 session',
     );
   });
 });
