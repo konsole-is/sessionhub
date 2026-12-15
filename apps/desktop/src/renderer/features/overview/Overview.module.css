@@ -340,6 +340,8 @@
 
 .time {
   flex: none;
+  /* Fits "Tue 08:37 PM", so that the text of most rows starts in one column. */
+  min-width: 12ch;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: var(--text-xs);

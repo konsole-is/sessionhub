@@ -6,7 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
-import { clock, plural } from '../../components/format.ts';
+import { when, plural } from '../../components/format.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import type { LetterId } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
@@ -210,7 +210,7 @@ export function SessionHeader({
     childCount > 0 ? `Orchestrates ${plural(childCount, 'session')}` : null,
     session.agent,
     session.cwd,
-    `since ${clock(session.createdAt)}`,
+    `since ${when(session.createdAt)}`,
   ].filter(Boolean);
 
   useEffect(() => {
