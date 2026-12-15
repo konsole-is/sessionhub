@@ -165,6 +165,18 @@ describe('the base of the Changes view', () => {
       ['landed', 'Already on main', ['a.txt']],
     ]);
   });
+
+  it('keeps a squash-merged file in that group after a later pull request changes it again', async () => {
+    const { git, commit, store, pr, status, view } = setup();
+    git('switch', '-q', '-c', 'feat/b');
+    commit('a.txt', 'from the merged pull request\n');
+    git('switch', '-q', 'main');
+    commit('a.txt', 'from the merged pull request\n', 'Squash of the earlier pull request');
+    commit('a.txt', 'a later pull request\n', 'A later pull request');
+    git('switch', '-q', 'feat/b');
+    store.setPullRequest(pr, '#2 · B', status({}));
+    expect(titles(await view())).toEqual([['landed', 'Already on main', ['a.txt']]]);
+  });
 });
 
 describe('the base of the Changes view, from the mirror of the repository', () => {
