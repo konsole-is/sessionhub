@@ -55,9 +55,42 @@ describe('RestartDialog', () => {
     installBridge({
       'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
     });
-    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    const onClose = vi.fn();
+    renderWithQueries(<RestartDialog onClose={onClose} />);
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Restart daemon' }));
     expect(window.sessionhub!.restartDaemon).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it('stays open when the owner declines the restart', async () => {
+    installBridge({
+      'restart.status': () => ({
+        safe: false,
+        midTurn: [session()],
+        live: [session()],
+        needsReopen: [],
+      }),
+    });
+    vi.mocked(window.sessionhub!.restartDaemon).mockResolvedValueOnce(false);
+    const onClose = vi.fn();
+    renderWithQueries(<RestartDialog onClose={onClose} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restart anyway' }));
+    await vi.waitFor(() => expect(window.sessionhub!.restartDaemon).toHaveBeenCalledOnce());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('stays open and shows why when the restart fails', async () => {
+    installBridge({
+      'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
+    });
+    vi.mocked(window.sessionhub!.restartDaemon).mockRejectedValueOnce(
+      new Error('The daemon did not start again'),
+    );
+    const onClose = vi.fn();
+    renderWithQueries(<RestartDialog onClose={onClose} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restart daemon' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The daemon did not start again');
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('offers a restart anyway when it is not safe', async () => {

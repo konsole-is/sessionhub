@@ -22,7 +22,8 @@ function List({ sessions }: { sessions: Session[] }) {
 
 /**
  * Whether the daemon or the computer can restart without cutting work off, a button that
- * restarts the daemon, and the sessions to reopen after a restart.
+ * restarts the daemon, and the sessions to reopen after a restart. It closes when the daemon
+ * restarts.
  */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   const status = useRestartStatus().data;
@@ -34,7 +35,12 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
       <Button
         variant={variant}
         aria-disabled={restart.busy}
-        onClick={() => void restart.run(() => bridge().restartDaemon())}
+        onClick={() =>
+          void restart.run(async () => {
+            // False when the owner declined the restart, so the dialog stays.
+            if (await bridge().restartDaemon()) onClose();
+          })
+        }
       >
         {label}
       </Button>
