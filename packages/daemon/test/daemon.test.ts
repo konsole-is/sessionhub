@@ -542,6 +542,19 @@ describe('daemon over its socket', () => {
     expect(changed).toHaveBeenCalledWith('changes', parent.id);
   });
 
+  it('tells the Worktrees tab of a session and its parent when a shell starts or ends', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+    const changed = vi.spyOn(daemon.notifier, 'changed');
+    const shell = await client.request('terminals.openShell', { sessionId: child.id });
+    expect(changed).toHaveBeenCalledWith('worktrees', child.id);
+    expect(changed).toHaveBeenCalledWith('worktrees', parent.id);
+    changed.mockClear();
+    await client.request('terminals.close', { terminalId: shell.id });
+    expect(changed).toHaveBeenCalledWith('worktrees', child.id);
+    expect(changed).toHaveBeenCalledWith('worktrees', parent.id);
+  });
+
   it('archives every descendant and shows their artifacts in the overview', async () => {
     const parent = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });

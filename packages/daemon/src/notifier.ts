@@ -47,3 +47,26 @@ export function overviewChanged(
 ): void {
   for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('overview', id);
 }
+
+/**
+ * Tells the Terminals view of a session that its terminals changed, and the Worktrees tab
+ * of the session and of each session above it, because a terminal that starts or ends
+ * changes which worktrees are in use.
+ */
+export function terminalsChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+): void {
+  notifier.changed('terminals', sessionId);
+  worktreesChanged(notifier, store, sessionId);
+}
+
+/** Tells the Worktrees tab of a session and of each session above it, which lists its worktrees. */
+export function worktreesChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+): void {
+  for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('worktrees', id);
+}

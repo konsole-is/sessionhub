@@ -6,7 +6,7 @@ import { fillTemplate } from '../config.ts';
 import { git, githubSlug, uncommittedFiles } from '../git/git.ts';
 import type { GraphqlRunner } from '../github/pull-requests.ts';
 import { parsePullRequestUrl } from '../github/pull-requests.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import {
@@ -107,8 +107,7 @@ export class WorktreeService {
         movedSessions,
         ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
       };
-    for (const id of [entry.sessionId, ...this.store.ancestorsOf(entry.sessionId)])
-      this.notifier.changed('worktrees', id);
+    worktreesChanged(this.notifier, this.store, entry.sessionId);
     changesChanged(this.notifier, this.store, entry.sessionId);
     return removal;
   }
