@@ -17,6 +17,8 @@ import type { Placement } from './features/terminal/placement.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
+import { markOpened } from './features/switcher/switch-order.ts';
+import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
 import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
@@ -102,6 +104,19 @@ export function App() {
     setSelectedId(sessionId);
     localStorage.setItem(LAST_SESSION, sessionId);
   };
+
+  // The sessions from the most recently open, for Ctrl+Tab. It follows the open session
+  // during render, so it is never a step behind.
+  const [recent, setRecent] = useState<string[]>([]);
+  const openId = selected?.id ?? null;
+  if (openId && recent[0] !== openId) setRecent(markOpened(recent, openId));
+  const switchTarget = useSessionSwitcher({
+    active: navigationOrder(grouped),
+    recent,
+    current: openId,
+    enabled: () => !dialogOpen(),
+    onOpen: select,
+  });
 
   useEffect(() => bridge().onShowSession(select), []);
 
@@ -275,6 +290,7 @@ export function App() {
           <Sidebar
             grouped={grouped}
             selectedId={selected?.id ?? null}
+            switchTargetId={switchTarget}
             onSelect={select}
             onOpenLauncher={() => setLauncherOpen(true)}
             onOpenRestart={() => setRestartOpen(true)}

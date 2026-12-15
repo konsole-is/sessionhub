@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '@sessionhub/protocol';
-import { describeRange, formatComment, SOFT_NEWLINE, toSubmittedInput } from './terminal-input.ts';
+import { describeRange, formatComment, SOFT_NEWLINE, toInputText } from './terminal-input.ts';
 
 const thread: Thread = {
   id: 12,
@@ -15,16 +15,14 @@ const thread: Thread = {
   messages: [],
 };
 
-describe('toSubmittedInput', () => {
-  it('turns line breaks into soft new lines and submits once at the end', () => {
-    expect(toSubmittedInput('one\ntwo\r\nthree')).toBe(
-      `one${SOFT_NEWLINE}two${SOFT_NEWLINE}three\r`,
-    );
+describe('toInputText', () => {
+  it('turns line breaks into soft new lines and does not submit', () => {
+    expect(toInputText('one\ntwo\r\nthree')).toBe(`one${SOFT_NEWLINE}two${SOFT_NEWLINE}three`);
   });
 
   it('drops control characters and turns tabs into spaces, so the text cannot press keys', () => {
-    expect(toSubmittedInput('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe(
-      `a[201~bc${SOFT_NEWLINE}def    g\r`,
+    expect(toInputText('a\x1b[201~b\x03c\rd\x7fe\x9bf\tg\x00')).toBe(
+      `a[201~bc${SOFT_NEWLINE}def    g`,
     );
   });
 });
