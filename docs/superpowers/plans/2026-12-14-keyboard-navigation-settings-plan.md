@@ -149,7 +149,8 @@ Branch `feat/shell-columns-tabs` from `origin/main` after PR 2 merges. PR body: 
   - `placeShells(previous: Placement, openShellIds: string[], maxColumns: number): Placement`. New shells fill empty columns first, then go to the columns in turn. A closed shell leaves its tab; an empty column goes away; other shells do not move. A lower maximum moves the shells of removed columns into the remaining columns in turn.
 - [ ] **Step 1:** Write tests: open three shells with max 2 gives `[[s1, s3], [s2]]`; a fourth gives `[[s1, s3], [s2, s4]]`; closing `s2` and `s4` removes the second column and keeps `s1, s3`; lowering max from 3 to 1 merges in turn; the active tab of a column stays when another tab closes; Ctrl Page Down and Page Up switch the active tab of the focused column; Ctrl Shift W closes the active shell of the focused column.
 - [ ] **Step 2:** Run them and see them fail.
-- [ ] **Step 3:** Implement. Keep the placement in the session view state, keyed by session id. Hidden tabs keep their terminals mounted, so their screens are not lost.
+- [ ] **Step 1b:** Write tests for resizing: a drag handle between the agent terminal and the shells and between two shell columns; dragging it, or Left and Right while it has the focus, changes both widths; a double-click shares the width equally; no column gets narrower than the minimum; the widths stay after a remount (stored like the sidebar width, see `SidebarResizer.tsx`).
+- [ ] **Step 3:** Implement. Reuse the pattern of `SidebarResizer.tsx` for the handles. Keep the placement in the session view state, keyed by session id. Hidden tabs keep their terminals mounted, so their screens are not lost.
 - [ ] **Step 4:** Run the tests, typecheck and lint.
 - [ ] **Step 5:** Commit `feat(desktop): open shells as tabs once the shell columns are full (#37)`.
 
