@@ -8,6 +8,7 @@ import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { basename } from '../../components/format.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { useTokens } from './highlight.ts';
@@ -227,6 +228,8 @@ interface FileViewProps {
   focusedThread: number | null;
   onOpenTest: (testPath: string) => void;
   visible?: boolean;
+  /** Set when the file is a test of a changed code file: the agent's notes and the way back. */
+  testOf?: { codePath: string; notes: LineNote[]; onBack: () => void };
 }
 
 const roleLabel = {
@@ -247,6 +250,7 @@ export function FileView({
   focusedThread,
   onOpenTest,
   visible = true,
+  testOf,
 }: FileViewProps) {
   const diff = workspace.diff.find((candidate) => candidate.path === file.path);
   const deleted = diff?.status === 'deleted';
@@ -306,6 +310,11 @@ export function FileView({
         )}
       </header>
       <div className={styles.fileHeader}>
+        {testOf && (
+          <Button size="sm" variant="ghost" onClick={testOf.onBack}>
+            <Icon name="back" size={13} /> Back to {basename(testOf.codePath)}
+          </Button>
+        )}
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
         {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
@@ -351,6 +360,7 @@ export function FileView({
           selection={selection}
           onSelectionChange={setSelection}
           uncovered={file.uncovered}
+          {...(testOf ? { notes: testOf.notes } : {})}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
           {...(deleted ? {} : { onShowWholeFile: () => onModeChange('file') })}
         />

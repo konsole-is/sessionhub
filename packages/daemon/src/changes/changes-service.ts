@@ -376,7 +376,10 @@ export class ChangesService {
     };
 
     const claimed = new Set<string>();
-    const changes: Change[] = [];
+    const explained: Array<{
+      explanation: ReturnType<Store['explanationsOf']>[number];
+      files: ChangeFile[];
+    }> = [];
     for (const explanation of this.store.explanationsOf(ref.sessionId, ref.root)) {
       const changeFiles: ChangeFile[] = [];
       for (const entry of explanation.files) {
@@ -385,22 +388,43 @@ export class ChangesService {
         claimed.add(file.path);
         changeFiles.push(describe(file, entry));
       }
-      if (changeFiles.length === 0) continue;
-      changes.push({
+      if (changeFiles.length > 0) explained.push({ explanation, files: changeFiles });
+    }
+    // A changed test file that no change claims joins the group of the code file that it tests,
+    // so that it is reviewed with that code. Every explanation claims its files first.
+    const withTests = (groupFiles: ChangeFile[]) => {
+      for (const file of [...groupFiles]) {
+        for (const link of linksByCode.get(file.path) ?? []) {
+          const test = byPath.get(link.testPath);
+          if (!test || claimed.has(test.path) || landed.has(test.path)) continue;
+          claimed.add(test.path);
+          groupFiles.push(describe(test));
+        }
+      }
+      return groupFiles;
+    };
+    const changes = explained.map(({ explanation, files: groupFiles }): Change => {
+      const changeFiles = withTests(groupFiles);
+      return {
         id: `explained-${explanation.id}`,
         title: explanation.title,
         summary: explanation.summary,
         kind: 'explained',
         tooBig: changeFiles.filter((file) => file.role === 'core').length > TOO_BIG,
         files: sortFiles(changeFiles),
-      });
-    }
+      };
+    });
 
-    const unexplained = files
-      .filter(
-        (file) => !claimed.has(file.path) && !testPaths.has(file.path) && !landed.has(file.path),
-      )
-      .map((file) => describe(file));
+    const unexplained = withTests(
+      files
+        .filter(
+          (file) => !claimed.has(file.path) && !testPaths.has(file.path) && !landed.has(file.path),
+        )
+        .map((file) => {
+          claimed.add(file.path);
+          return describe(file);
+        }),
+    );
     // Files that no change claims come first, so the reviewer does not miss them.
     if (unexplained.length > 0) {
       changes.unshift({

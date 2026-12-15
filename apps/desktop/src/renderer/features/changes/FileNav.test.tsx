@@ -271,6 +271,60 @@ describe('FileNav', () => {
     expect(fileButton('a\\.go')).toBeInTheDocument();
   });
 
+  describe('test files', () => {
+    const tested = (path: string, testPath: string): ChangeFile => ({
+      ...file(path),
+      tests: [{ testPath, notes: [], check: 'unchecked', checkedAt: null }],
+    });
+    const groups = () => [
+      workspace([
+        group('c1', 'Retry restores', [
+          tested('retry.go', 'retry_test.go'),
+          file('retry_test.go'),
+          file('clock.go'),
+        ]),
+      ]),
+    ];
+
+    it('hides the test of a code file until that code file is open, and names how many it has', async () => {
+      render(<Selecting workspaces={groups()} />);
+      expect(fileButton('retry_test\\.go')).not.toBeInTheDocument();
+      expect(fileButton('retry\\.go')).toHaveTextContent('1 test');
+      await userEvent.setup().click(fileButton('retry\\.go')!);
+      const test = fileButton('retry_test\\.go')!;
+      expect(test).toBeInTheDocument();
+      expect(test.closest('ul')!.closest('li')).toContainElement(fileButton('retry\\.go'));
+    });
+
+    it('keeps the test shown while the test itself is open, and hides it when another file opens', async () => {
+      render(<Selecting workspaces={groups()} />);
+      const user = userEvent.setup();
+      await user.click(fileButton('retry\\.go')!);
+      await user.click(fileButton('retry_test\\.go')!);
+      expect(fileButton('retry_test\\.go')).toHaveAttribute('aria-current', 'true');
+      await user.click(fileButton('clock\\.go')!);
+      expect(fileButton('retry_test\\.go')).not.toBeInTheDocument();
+    });
+
+    it('shows a test as a normal row when its code file is not in the group', () => {
+      render(
+        <FileNav
+          workspaces={[
+            workspace([
+              group('c1', 'Retry restores', [tested('retry.go', 'retry_test.go')]),
+              group('c2', 'Tests', [file('retry_test.go')]),
+            ]),
+          ]}
+          threads={[]}
+          selected={null}
+          onSelect={vi.fn()}
+        />,
+      );
+      expect(fileButton('retry_test\\.go')).toBeInTheDocument();
+      expect(fileButton('retry\\.go')).not.toHaveTextContent('1 test');
+    });
+  });
+
   it('counts the open threads and shows the line counts of each file', () => {
     const threads = [
       thread({ id: 1 }),
