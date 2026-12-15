@@ -22,6 +22,12 @@ describe('loadConfig', () => {
     writeFileSync(file, JSON.stringify({ editor: 'zed {file}', shortcuts: { archive: false } }));
     expect(loadConfig(file)).toMatchObject({ editor: 'zed {file}', shortcuts: { archive: false } });
   });
+
+  it('reads the old terminal.shellColumns setting of a file as terminal.shellRows', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    writeFileSync(file, JSON.stringify({ terminal: { shellColumns: 3 } }));
+    expect(loadConfig(file).terminal.shellRows).toBe(3);
+  });
 });
 
 describe('fillTemplate', () => {
