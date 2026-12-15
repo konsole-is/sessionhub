@@ -136,6 +136,10 @@ export class TurnReports {
     let changed = false;
     let testsChanged = false;
     const roots = await turn.roots.catch(() => new Map<string, RootStart>());
+    // A repository that joined the session in this turn, such as a worktree that the agent
+    // made, holds only changes of this turn.
+    for (const root of await this.options.roots(sessionId).catch(() => []))
+      if (!roots.has(root)) roots.set(root, { head: null, uncommitted: new Map() });
     for (const [root, start] of roots) {
       // A file counts when the turn changed it: its uncommitted state is new or has a
       // new modification time, or a commit of the turn holds it. A pull, a rebase or a
@@ -147,7 +151,7 @@ export class TurnReports {
           files.add(rel);
       }
       const now = await headCommit(root);
-      if (start.head && now && now !== start.head)
+      if (now && now !== start.head)
         for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
           files.add(rel);
       if (files.size > 0) changed = true;
