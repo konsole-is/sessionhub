@@ -32,6 +32,7 @@ import { MinimizeToPanel } from './minimize-to-panel.ts';
 import { readSetting } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
+import { allowCheck, allowRequest } from './speech/permissions.ts';
 import { SpeechService } from './speech/speech-service.ts';
 
 /** Starts the app again with X11_SWITCH and ends this process once that one ends. */
@@ -346,10 +347,12 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
   void app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
-      callback(false),
+    session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+      callback(allowRequest(permission, details, isAppPage)),
     );
-    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.setPermissionCheckHandler((_contents, permission, _origin, details) =>
+      allowCheck(permission, details, isAppPage),
+    );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
     registerIpc(connection);
