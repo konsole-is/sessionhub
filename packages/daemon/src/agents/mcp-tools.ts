@@ -1,3 +1,4 @@
+import { keepPhaseHistory } from './phase-history.ts';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
@@ -158,13 +159,36 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
-    const phases = (args.phases ?? []).map((phase) => ({
+    const reported = (args.phases ?? []).map((phase) => ({
       ...modelStep(phase),
       ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
     }));
+    const { phases, kept } = keepPhaseHistory(
+      this.store.getStatus(session.id)?.phases ?? [],
+      reported,
+    );
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
-    return 'Status recorded.';
+    const linked = new Set(
+      phases.flatMap((phase) => [phase, ...(phase.items ?? [])]).map((step) => step.pullRequest),
+    );
+    const unlinked = this.store
+      .artifactsOf([session.id])
+      .filter((artifact) => artifact.kind === 'pr' && artifact.url && !linked.has(artifact.url))
+      .map((artifact) => artifact.url);
+    return [
+      'Status recorded.',
+      ...(kept.length > 0
+        ? [
+            `Kept from the earlier report, because this one left them out: ${kept.join('; ')}. Send them in your next report.`,
+          ]
+        : []),
+      ...(unlinked.length > 0
+        ? [
+            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Give the phase or step that holds the work its pull_request.`,
+          ]
+        : []),
+    ].join('\n');
   }
 
   private async explainChanges(

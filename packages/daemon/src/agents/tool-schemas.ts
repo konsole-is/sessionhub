@@ -42,7 +42,7 @@ export const toolSchemas = {
       .max(30)
       .optional()
       .describe(
-        'Optional phases of the work, in order. Call read_status first and change the phases it returns.',
+        'Optional phases of the work, in order. Call read_status first and change the phases it returns. A done phase or step, or a pull request link, that this report leaves out is kept.',
       ),
     diagram: z
       .string()
