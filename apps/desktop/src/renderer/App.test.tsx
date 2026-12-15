@@ -388,7 +388,7 @@ describe('App session actions', () => {
       }),
     });
     await screen.findByRole('heading', { name: 'Add retries' });
-    await screen.findByText('Safe to restart');
+    await screen.findByText('Safe to restart daemon');
     const sessions = screen.getByRole('navigation', { name: 'Sessions' });
     act(() =>
       within(sessions)

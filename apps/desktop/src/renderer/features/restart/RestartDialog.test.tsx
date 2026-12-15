@@ -7,6 +7,16 @@ import { renderWithQueries } from '../../test/render.tsx';
 import { RestartDialog } from './RestartDialog.tsx';
 
 describe('RestartDialog', () => {
+  it('says that closing the app stops no session', async () => {
+    installBridge({
+      'restart.status': () => ({ safe: true, midTurn: [], live: [], needsReopen: [] }),
+    });
+    renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    expect(
+      await screen.findByText(/Closing sessionhub never stops a session\./),
+    ).toBeInTheDocument();
+  });
+
   it('counts one live session in the singular', async () => {
     installBridge({
       'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
@@ -45,7 +55,7 @@ describe('RestartDialog', () => {
       }),
     });
     renderWithQueries(<RestartDialog onClose={vi.fn()} />);
-    expect(await screen.findByText('Not safe to restart')).toBeInTheDocument();
+    expect(await screen.findByText('The daemon is busy')).toBeInTheDocument();
     expect(screen.getByText(/still run commands that their agent started/)).toBeInTheDocument();
     expect(screen.getByText(/Backup guide/)).toBeInTheDocument();
     expect(screen.queryByText(/in the middle of a turn/)).not.toBeInTheDocument();

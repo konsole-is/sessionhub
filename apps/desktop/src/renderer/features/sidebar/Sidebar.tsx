@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import type { RestartStatus, Session } from '@sessionhub/protocol';
+import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
+import { restartLabel } from '../restart/label.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { statusText } from '../../components/sessionState.ts';
@@ -159,17 +160,11 @@ export function Sidebar({
               type="button"
               className={styles.restart}
               data-safe={restart.safe}
-              title="Whether a restart of the daemon or the computer cuts work off"
+              title="Whether a restart of the daemon cuts work off. Closing the app is always safe."
               onClick={onOpenRestart}
             >
               <Icon name="restart" />
-              <span>
-                {restart.needsReopen.length > 0
-                  ? `${restart.needsReopen.length} to reopen after a restart`
-                  : restart.safe
-                    ? 'Safe to restart'
-                    : `Not safe to restart: ${notSafeReason(restart)}`}
-              </span>
+              <span>{restartLabel(restart)}</span>
             </button>
           )}
           <button
@@ -187,13 +182,4 @@ export function Sidebar({
       </div>
     </nav>
   );
-}
-
-/** Why a restart now cuts work off, such as "1 mid-turn, 2 with commands running". */
-function notSafeReason(restart: RestartStatus): string {
-  const parts: string[] = [];
-  if (restart.midTurn.length > 0) parts.push(`${restart.midTurn.length} mid-turn`);
-  const background = restart.background?.length ?? 0;
-  if (background > 0) parts.push(`${background} with commands running`);
-  return parts.join(', ');
 }
