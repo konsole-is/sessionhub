@@ -2,38 +2,44 @@ import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 import styles from './Terminal.module.css';
 
 /**
- * The handle between two terminal columns. Drag it, or use Left and Right when it has the
- * focus, to move it: onMove gets how many pixels it moved since the drag or the key started,
- * and the widths at that start. A double click calls onReset.
+ * The handle between two terminal panes. A vertical handle sits between two panes side by
+ * side, and moves with a drag along x or with Left and Right while it has the focus. A
+ * horizontal handle sits between two stacked panes, and moves with a drag along y or with Up
+ * and Down. onMove gets how many pixels it moved since the drag or the key started, and the
+ * sizes at that start. A double click calls onReset.
  */
-export function ColumnResizer({
+export function PaneResizer({
+  orientation,
   label,
-  widths,
+  sizes,
   value,
   onMove,
   onReset,
 }: {
+  orientation: 'vertical' | 'horizontal';
   label: string;
-  /** The widths of all columns, as onMove receives them back. */
-  widths: number[];
-  /** The width of the column on its left, in percent of the row. */
+  /** The sizes of all panes along the handle's axis, as onMove receives them back. */
+  sizes: number[];
+  /** The size of the pane before the handle, in percent of the whole. */
   value: number;
   onMove: (start: number[], delta: number) => void;
   onReset: () => void;
 }) {
-  const [drag, setDrag] = useState<{ x: number; widths: number[] } | null>(null);
+  const vertical = orientation === 'vertical';
+  const [drag, setDrag] = useState<{ at: number; sizes: number[] } | null>(null);
+  const position = (event: PointerEvent) => (vertical ? event.clientX : event.clientY);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    setDrag({ x: event.clientX, widths });
+    setDrag({ at: position(event), sizes });
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag) onMove(drag.widths, event.clientX - drag.x);
+    if (drag) onMove(drag.sizes, position(event) - drag.at);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 64 : 16;
-    if (event.key === 'ArrowLeft') onMove(widths, -step);
-    else if (event.key === 'ArrowRight') onMove(widths, step);
+    if (event.key === (vertical ? 'ArrowLeft' : 'ArrowUp')) onMove(sizes, -step);
+    else if (event.key === (vertical ? 'ArrowRight' : 'ArrowDown')) onMove(sizes, step);
     else return;
     event.preventDefault();
   };
@@ -42,7 +48,7 @@ export function ColumnResizer({
     <div
       className={styles.resizer}
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}

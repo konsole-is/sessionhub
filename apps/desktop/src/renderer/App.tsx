@@ -141,7 +141,11 @@ export function App() {
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
-      const target = nextZone(zone, move, { shellColumns: zones.shellCount(), tab });
+      const target = nextZone(zone, move, {
+        shellRows: zones.shellRowCount(),
+        tab,
+        lastShellRow: zones.lastShellRow(),
+      });
       return (!!target && goToZone(target)) || plain;
     },
     [goToZone, tab, zones],

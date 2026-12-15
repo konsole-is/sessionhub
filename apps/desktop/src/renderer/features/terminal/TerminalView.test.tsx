@@ -67,9 +67,9 @@ function Harness() {
   );
 }
 
-function setup(shells: number, shellColumns?: number) {
+function setup(shells: number, shellRows?: number) {
   const config = defaultConfig();
-  if (shellColumns) config.terminal.shellColumns = shellColumns;
+  if (shellRows) config.terminal.shellRows = shellRows;
   const bridge = installBridge({
     'config.get': () => config,
     'terminals.list': () => [
@@ -84,13 +84,31 @@ function setup(shells: number, shellColumns?: number) {
   return { ...bridge, ...renderWithQueries(<Harness />) };
 }
 
-const columns = () => screen.findAllByRole('region', { name: 'Shell' });
-const tabNames = (column: HTMLElement) =>
-  within(column)
+/** Renders the view with the shells given open, and closes a shell on terminals.close. */
+function setupClosable(shells: number[]) {
+  let open = shells;
+  installBridge({
+    'config.get': () => defaultConfig(),
+    'terminals.list': () => [terminal({}), ...open.map(shell)],
+    'terminals.attach': () => ({ buffer: '', end: 0 }),
+    'terminals.detach': () => null,
+    'terminals.resize': () => null,
+    'terminals.close': ({ terminalId }) => {
+      open = open.filter((number) => `sh${number}` !== terminalId);
+      return null;
+    },
+  });
+  const rendered = renderWithQueries(<Harness />);
+  return { ...rendered, isOpen: (number: number) => open.includes(number) };
+}
+
+const rows = () => screen.findAllByRole('region', { name: 'Shell' });
+const tabNames = (row: HTMLElement) =>
+  within(row)
     .queryAllByRole('tab')
     .map((tab) => tab.textContent);
-const selectedTab = (column: HTMLElement) =>
-  within(column)
+const selectedTab = (row: HTMLElement) =>
+  within(row)
     .getAllByRole('tab')
     .find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
 const visibleTextarea = (region: HTMLElement) =>
@@ -99,68 +117,89 @@ const visibleTextarea = (region: HTMLElement) =>
   )!;
 const pressTabKey = (target: HTMLElement, code: 'PageDown' | 'PageUp') =>
   fireEvent.keyDown(target, { key: code, code, ctrlKey: true });
+const agentRegion = () => screen.getByRole('region', { name: 'Agent terminal' });
 
-describe('TerminalView shell columns', () => {
-  beforeEach(() => {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    localStorage.clear();
+beforeEach(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe('TerminalView shell rows', () => {
+  it('stacks the shell rows, top to bottom, in one strip to the right of the agent terminal', async () => {
+    setup(2);
+    const [top, bottom] = await rows();
+    const strip = screen.getByRole('group', { name: 'Shells' });
+    expect([...strip.querySelectorAll('[data-shell]')]).toEqual([top, bottom]);
+    expect(strip.contains(agentRegion())).toBe(false);
+    expect(
+      agentRegion().compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it('opens a third shell as the second tab of the first column, with the default of two columns', async () => {
+  it('gives the agent terminal the full width when no shell is open', async () => {
+    setup(0);
+    await screen.findByRole('region', { name: 'Agent terminal' });
+    expect(screen.queryByRole('group', { name: 'Shells' })).toBeNull();
+    expect(agentRegion().style.flexGrow).toBe('1');
+  });
+
+  it('opens a third shell as the second tab of the top row, with the default of two rows', async () => {
     setup(3);
-    const [first, second] = await columns();
-    expect(await screen.findAllByRole('region', { name: 'Shell' })).toHaveLength(2);
-    expect(tabNames(first!)).toEqual(['Shell 1', 'Shell 3']);
-    expect(selectedTab(first!)).toBe('Shell 3');
-    expect(tabNames(second!)).toEqual([]);
-    expect(within(second!).getByText('Shell 2')).toBeInTheDocument();
+    await screen.findByRole('tab', { name: 'Shell 3' });
+    const [top, bottom] = await rows();
+    expect(await rows()).toHaveLength(2);
+    expect(tabNames(top!)).toEqual(['Shell 1', 'Shell 3']);
+    expect(selectedTab(top!)).toBe('Shell 3');
+    expect(tabNames(bottom!)).toEqual([]);
+    expect(within(bottom!).getByText('Shell 2')).toBeInTheDocument();
   });
 
-  it('keeps to the most columns that the configuration gives', async () => {
+  it('keeps to the most rows that the configuration gives', async () => {
     setup(3, 1);
     expect(await screen.findByRole('tab', { name: 'Shell 3' })).toBeInTheDocument();
-    const found = await columns();
+    const found = await rows();
     expect(found).toHaveLength(1);
     expect(tabNames(found[0]!)).toEqual(['Shell 1', 'Shell 2', 'Shell 3']);
   });
 
-  it('switches tabs in the focused column on Ctrl+Page Down and Up, and moves the focus with them', async () => {
+  it('switches tabs in the focused row on Ctrl+Page Down and Up, and moves the focus with them', async () => {
     setup(5);
     await screen.findByRole('tab', { name: 'Shell 5' });
-    const [first] = await columns();
-    act(() => visibleTextarea(first!).focus());
-    expect(pressTabKey(visibleTextarea(first!), 'PageUp')).toBe(false);
-    expect(selectedTab(first!)).toBe('Shell 3');
-    expect(visibleTextarea(first!)).toHaveFocus();
-    pressTabKey(visibleTextarea(first!), 'PageUp');
-    pressTabKey(visibleTextarea(first!), 'PageUp');
-    expect(selectedTab(first!)).toBe('Shell 1');
-    pressTabKey(visibleTextarea(first!), 'PageDown');
-    expect(selectedTab(first!)).toBe('Shell 3');
-    expect(visibleTextarea(first!)).toHaveFocus();
+    const [top] = await rows();
+    act(() => visibleTextarea(top!).focus());
+    expect(pressTabKey(visibleTextarea(top!), 'PageUp')).toBe(false);
+    expect(selectedTab(top!)).toBe('Shell 3');
+    expect(visibleTextarea(top!)).toHaveFocus();
+    pressTabKey(visibleTextarea(top!), 'PageUp');
+    pressTabKey(visibleTextarea(top!), 'PageUp');
+    expect(selectedTab(top!)).toBe('Shell 1');
+    pressTabKey(visibleTextarea(top!), 'PageDown');
+    expect(selectedTab(top!)).toBe('Shell 3');
+    expect(visibleTextarea(top!)).toHaveFocus();
   });
 
-  it('switches no tab of another column', async () => {
+  it('switches no tab of another row', async () => {
     setup(4);
     await screen.findByRole('tab', { name: 'Shell 4' });
-    const [first, second] = await columns();
-    act(() => visibleTextarea(second!).focus());
-    pressTabKey(visibleTextarea(second!), 'PageUp');
-    expect(selectedTab(second!)).toBe('Shell 2');
-    expect(selectedTab(first!)).toBe('Shell 3');
+    const [top, bottom] = await rows();
+    act(() => visibleTextarea(bottom!).focus());
+    pressTabKey(visibleTextarea(bottom!), 'PageUp');
+    expect(selectedTab(bottom!)).toBe('Shell 2');
+    expect(selectedTab(top!)).toBe('Shell 3');
   });
 
   it('leaves Ctrl+Page Down to the agent terminal', async () => {
     setup(3);
     await screen.findByRole('tab', { name: 'Shell 3' });
-    const agent = visibleTextarea(screen.getByRole('region', { name: 'Agent terminal' }));
+    const agent = visibleTextarea(agentRegion());
     act(() => agent.focus());
     expect(pressTabKey(agent, 'PageDown')).toBe(true);
   });
@@ -169,62 +208,68 @@ describe('TerminalView shell columns', () => {
     const { request } = setup(3);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Shell 1' }));
-    const [first] = await columns();
-    expect(selectedTab(first!)).toBe('Shell 1');
+    const [top] = await rows();
+    expect(selectedTab(top!)).toBe('Shell 1');
     await user.click(screen.getByRole('tab', { name: 'Shell 3' }));
     expect(request.mock.calls.filter(([method]) => method === 'terminals.detach')).toEqual([]);
     expect(request.mock.calls.filter(([method]) => method === 'terminals.attach')).toHaveLength(4);
   });
 
-  it('closes the shell of the open tab, and puts the focus on the next tab of its column', async () => {
-    let open = [1, 2, 3, 4, 5];
-    installBridge({
-      'config.get': () => defaultConfig(),
-      'terminals.list': () => [terminal({}), ...open.map(shell)],
-      'terminals.attach': () => ({ buffer: '', end: 0 }),
-      'terminals.detach': () => null,
-      'terminals.resize': () => null,
-      'terminals.close': ({ terminalId }) => {
-        open = open.filter((number) => `sh${number}` !== terminalId);
-        return null;
-      },
-    });
-    const { client } = renderWithQueries(<Harness />);
+  it('closes the shell of the open tab, and puts the focus on the next tab of its row', async () => {
+    const { client, isOpen } = setupClosable([1, 2, 3, 4, 5]);
     await screen.findByRole('tab', { name: 'Shell 5' });
-    const [first] = await columns();
+    const [top] = await rows();
     const user = userEvent.setup();
     await user.click(screen.getByRole('tab', { name: 'Shell 3' }));
-    act(() => visibleTextarea(first!).focus());
+    act(() => visibleTextarea(top!).focus());
     // As Ctrl+Shift+W does, the click leaves the focus in the terminal.
-    act(() => within(first!).getByRole('button', { name: 'Close shell' }).click());
-    await waitFor(() => expect(open).not.toContain(3));
+    act(() => within(top!).getByRole('button', { name: 'Close shell' }).click());
+    await waitFor(() => expect(isOpen(3)).toBe(false));
     await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
-    await waitFor(() => expect(tabNames(first!)).toEqual(['Shell 1', 'Shell 5']));
-    expect(selectedTab(first!)).toBe('Shell 5');
-    expect(visibleTextarea(first!)).toHaveFocus();
+    await waitFor(() => expect(tabNames(top!)).toEqual(['Shell 1', 'Shell 5']));
+    expect(selectedTab(top!)).toBe('Shell 5');
+    expect(visibleTextarea(top!)).toHaveFocus();
+  });
+
+  it('puts the focus on the row above when the row of the closed shell goes away', async () => {
+    const { client, isOpen } = setupClosable([1, 2]);
+    const [top, bottom] = await rows();
+    act(() => visibleTextarea(bottom!).focus());
+    act(() => within(bottom!).getByRole('button', { name: 'Close shell' }).click());
+    await waitFor(() => expect(isOpen(2)).toBe(false));
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(async () => expect(await rows()).toHaveLength(1));
+    expect(visibleTextarea(top!)).toHaveFocus();
+  });
+
+  it('puts the focus on the agent terminal when the last shell closes', async () => {
+    const { client, isOpen } = setupClosable([1]);
+    const [top] = await rows();
+    act(() => visibleTextarea(top!).focus());
+    act(() => within(top!).getByRole('button', { name: 'Close shell' }).click());
+    await waitFor(() => expect(isOpen(1)).toBe(false));
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Shell' })).toBeNull());
+    expect(visibleTextarea(agentRegion())).toHaveFocus();
   });
 });
 
-describe('TerminalView column widths', () => {
-  beforeEach(() => {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    localStorage.clear();
-  });
-
+describe('TerminalView sizes', () => {
   const handle = (name: string) => screen.getByRole('separator', { name });
+  const drag = (target: HTMLElement, from: { x?: number; y?: number }, by: number) => {
+    const axis = from.x !== undefined ? 'clientX' : 'clientY';
+    const start = from.x ?? from.y!;
+    fireEvent.pointerDown(target, { [axis]: start, pointerId: 1 });
+    fireEvent.pointerMove(target, { [axis]: start + by, pointerId: 1 });
+    fireEvent.pointerUp(target, { pointerId: 1 });
+  };
 
-  it('shows a handle between the agent terminal and the shells, and between two shell columns', async () => {
-    setup(2);
-    await screen.findByRole('separator', { name: 'Shell column 1 width' });
-    expect(handle('Agent terminal width')).toBeInTheDocument();
-    expect(screen.getAllByRole('separator')).toHaveLength(2);
+  it('shows a width handle beside the strip, and a height handle between two rows', async () => {
+    setup(3, 3);
+    await screen.findByRole('separator', { name: 'Shell row 2 height' });
+    expect(handle('Agent terminal width')).toHaveAttribute('aria-orientation', 'vertical');
+    expect(handle('Shell row 1 height')).toHaveAttribute('aria-orientation', 'horizontal');
+    expect(screen.getAllByRole('separator')).toHaveLength(3);
   });
 
   it('shows no handle without a shell', async () => {
@@ -233,16 +278,19 @@ describe('TerminalView column widths', () => {
     expect(screen.queryByRole('separator')).toBeNull();
   });
 
-  it('follows a drag, and keeps the width after a remount', async () => {
-    const first = setup(1);
+  it('shows only the width handle with one row', async () => {
+    setup(1);
     await screen.findByRole('separator', { name: 'Agent terminal width' });
-    expect(handle('Agent terminal width')).toHaveAttribute('aria-valuenow', '60');
-    fireEvent.pointerDown(handle('Agent terminal width'), { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(handle('Agent terminal width'), { clientX: 700, pointerId: 1 });
-    fireEvent.pointerUp(handle('Agent terminal width'), { pointerId: 1 });
-    expect(handle('Agent terminal width')).toHaveAttribute('aria-valuenow', '70');
-    const [column] = await columns();
-    expect(column!.style.flexGrow).toBe('0.3');
+    expect(screen.getAllByRole('separator')).toHaveLength(1);
+  });
+
+  it('follows a drag of the width handle, and keeps the width after a remount', async () => {
+    const first = setup(1);
+    const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    expect(width).toHaveAttribute('aria-valuenow', '60');
+    drag(width, { x: 600 }, 100);
+    expect(width).toHaveAttribute('aria-valuenow', '70');
+    expect(screen.getByRole('group', { name: 'Shells' }).style.flexGrow).toBe('0.3');
     first.unmount();
     setup(1);
     expect(await screen.findByRole('separator', { name: 'Agent terminal width' })).toHaveAttribute(
@@ -251,33 +299,90 @@ describe('TerminalView column widths', () => {
     );
   });
 
-  it('moves with Left and Right while it has the focus, between two shell columns too', async () => {
+  it('follows a drag of a row handle, and keeps the heights after a remount', async () => {
+    const first = setup(2);
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
+    expect(between).toHaveAttribute('aria-valuenow', '50');
+    drag(between, { y: 500 }, 100);
+    expect(between).toHaveAttribute('aria-valuenow', '60');
+    const [top, bottom] = await rows();
+    expect(top!.style.flexGrow).toBe('0.6');
+    expect(bottom!.style.flexGrow).toBe('0.4');
+    expect(handle('Agent terminal width')).toHaveAttribute('aria-valuenow', '60');
+    first.unmount();
     setup(2);
-    const between = await screen.findByRole('separator', { name: 'Shell column 1 width' });
-    expect(between).toHaveAttribute('aria-valuenow', '25');
-    act(() => between.focus());
-    fireEvent.keyDown(between, { key: 'ArrowRight', code: 'ArrowRight' });
-    expect(between).toHaveAttribute('aria-valuenow', '27');
-    fireEvent.keyDown(between, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true });
-    expect(between).toHaveAttribute('aria-valuenow', '20');
-    expect(handle('Agent terminal width')).toHaveAttribute('aria-valuenow', '50');
+    expect(await screen.findByRole('separator', { name: 'Shell row 1 height' })).toHaveAttribute(
+      'aria-valuenow',
+      '60',
+    );
   });
 
-  it('gives no column less than the smallest width', async () => {
+  it('moves the width handle with Left and Right while it has the focus, and not with Up and Down', async () => {
     setup(1);
-    const agent = await screen.findByRole('separator', { name: 'Agent terminal width' });
-    fireEvent.pointerDown(agent, { clientX: 600, pointerId: 1 });
-    fireEvent.pointerMove(agent, { clientX: 5000, pointerId: 1 });
-    expect(agent).toHaveAttribute('aria-valuenow', '84');
-    fireEvent.pointerMove(agent, { clientX: -5000, pointerId: 1 });
-    expect(agent).toHaveAttribute('aria-valuenow', '16');
+    const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    act(() => width.focus());
+    fireEvent.keyDown(width, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(width).toHaveAttribute('aria-valuenow', '62');
+    fireEvent.keyDown(width, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true });
+    expect(width).toHaveAttribute('aria-valuenow', '55');
+    fireEvent.keyDown(width, { key: 'ArrowDown', code: 'ArrowDown' });
+    expect(width).toHaveAttribute('aria-valuenow', '55');
   });
 
-  it('shares the width equally on a double click', async () => {
+  it('moves a row handle with Up and Down while it has the focus, and not with Left and Right', async () => {
     setup(2);
-    const agent = await screen.findByRole('separator', { name: 'Agent terminal width' });
-    fireEvent.doubleClick(agent);
-    expect(agent).toHaveAttribute('aria-valuenow', '33');
-    expect(handle('Shell column 1 width')).toHaveAttribute('aria-valuenow', '33');
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
+    act(() => between.focus());
+    fireEvent.keyDown(between, { key: 'ArrowDown', code: 'ArrowDown' });
+    expect(between).toHaveAttribute('aria-valuenow', '52');
+    fireEvent.keyDown(between, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true });
+    expect(between).toHaveAttribute('aria-valuenow', '45');
+    fireEvent.keyDown(between, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(between).toHaveAttribute('aria-valuenow', '45');
+  });
+
+  it('gives the agent terminal and the strip no less than the smallest width', async () => {
+    setup(1);
+    const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    fireEvent.pointerDown(width, { clientX: 600, pointerId: 1 });
+    fireEvent.pointerMove(width, { clientX: 5000, pointerId: 1 });
+    expect(width).toHaveAttribute('aria-valuenow', '84');
+    fireEvent.pointerMove(width, { clientX: -5000, pointerId: 1 });
+    expect(width).toHaveAttribute('aria-valuenow', '16');
+  });
+
+  it('gives no row less than the smallest height', async () => {
+    setup(2);
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
+    fireEvent.pointerDown(between, { clientY: 500, pointerId: 1 });
+    fireEvent.pointerMove(between, { clientY: 5000, pointerId: 1 });
+    expect(between).toHaveAttribute('aria-valuenow', '90');
+    fireEvent.pointerMove(between, { clientY: -5000, pointerId: 1 });
+    expect(between).toHaveAttribute('aria-valuenow', '10');
+  });
+
+  it('shares the width equally on a double click of the width handle', async () => {
+    setup(1);
+    const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    fireEvent.doubleClick(width);
+    expect(width).toHaveAttribute('aria-valuenow', '50');
+  });
+
+  it('shares the height equally on a double click of a row handle', async () => {
+    setup(3, 3);
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
+    drag(between, { y: 333 }, 100);
+    fireEvent.doubleClick(handle('Shell row 2 height'));
+    expect(between).toHaveAttribute('aria-valuenow', '33');
+    expect(handle('Shell row 2 height')).toHaveAttribute('aria-valuenow', '33');
+  });
+
+  it('does not use the column widths that the app saved before the rows', async () => {
+    localStorage.setItem('sessionhub.terminalWidths', JSON.stringify({ 2: [0.3, 0.7] }));
+    setup(1);
+    expect(await screen.findByRole('separator', { name: 'Agent terminal width' })).toHaveAttribute(
+      'aria-valuenow',
+      '60',
+    );
   });
 });

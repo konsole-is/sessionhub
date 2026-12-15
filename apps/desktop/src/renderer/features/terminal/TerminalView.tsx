@@ -9,10 +9,10 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
-import { ColumnResizer } from './ColumnResizer.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
+import { PaneResizer } from './PaneResizer.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
-import { equalWidths, moveHandle, usePaneWidths } from './widths.ts';
+import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
 import styles from './Terminal.module.css';
 
 type Settings = Pick<
@@ -20,29 +20,42 @@ type Settings = Pick<
   'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch'
 >;
 
+/** The smallest width, in pixels, that a drag or a key leaves to the agent terminal or the strip. */
+const MIN_PANE_WIDTH = 160;
+/** The smallest height, in pixels, that a drag or a key leaves to a shell row. */
+const MIN_ROW_HEIGHT = 100;
 /**
- * One column of shells, with a tab strip when it holds more than one. Ctrl+Page Down and
- * Ctrl+Page Up, from anywhere in the column, open the next and the previous tab and focus its
+ * Where the widths of the agent terminal and the strip are saved. Not
+ * `sessionhub.terminalWidths`, which holds the widths of the shell columns of older versions.
+ */
+const WIDTHS_KEY = 'sessionhub.shellStripWidths';
+/** The saved heights of the shell rows, by the number of rows. */
+const HEIGHTS_KEY = 'sessionhub.shellRowHeights';
+const DEFAULT_WIDTHS = [0.6, 0.4];
+
+/**
+ * One row of shells, with a tab strip when it holds more than one. Ctrl+Page Down and
+ * Ctrl+Page Up, from anywhere in the row, open the next and the previous tab and focus its
  * terminal.
  */
-function ShellColumn({
-  column,
+function ShellRow({
+  row,
   index,
   titles,
-  width,
+  height,
   settings,
   onSelect,
 }: {
-  column: Placement[number];
+  row: Placement[number];
   index: number;
   titles: ReadonlyMap<string, string>;
-  width: number;
+  height: number;
   settings: Settings;
   onSelect: (shellId: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
   const activePane = useRef<TerminalHandle>(null);
-  useFocusZone({ kind: 'shell', column: index }, section, () => activePane.current?.focus());
+  useFocusZone({ kind: 'shell', row: index }, section, () => activePane.current?.focus());
   const shortcuts = useShortcuts();
   const close = useAction();
   // A tab that a key opened takes the focus, so it does not stay in the tab that hid.
@@ -51,11 +64,11 @@ function ShellColumn({
     if (!focusOpenedTab.current) return;
     focusOpenedTab.current = false;
     activePane.current?.focus();
-  }, [column.active]);
+  }, [row.active]);
   const strip = useRef<HTMLDivElement>(null);
-  const tabs = column.shells.length > 1;
+  const tabs = row.shells.length > 1;
 
-  const step = (by: 1 | -1) => column.shells[column.shells.indexOf(column.active) + by];
+  const step = (by: 1 | -1) => row.shells[row.shells.indexOf(row.active) + by];
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     const by = shellTabStep(
       {
@@ -93,8 +106,8 @@ function ShellColumn({
   return (
     <section
       ref={section}
-      className={styles.column}
-      style={{ flexGrow: width }}
+      className={styles.row}
+      style={{ flexGrow: height }}
       aria-label="Shell"
       data-shell
       onKeyDownCapture={onKeyDownCapture}
@@ -108,14 +121,14 @@ function ShellColumn({
             aria-label="Shells"
             onKeyDown={onStripKeyDown}
           >
-            {column.shells.map((id) => (
+            {row.shells.map((id) => (
               <button
                 key={id}
                 type="button"
                 role="tab"
                 data-shell-tab={id}
-                aria-selected={id === column.active}
-                tabIndex={id === column.active ? 0 : -1}
+                aria-selected={id === row.active}
+                tabIndex={id === row.active ? 0 : -1}
                 onClick={() => onSelect(id)}
               >
                 {titles.get(id)}
@@ -123,7 +136,7 @@ function ShellColumn({
             ))}
           </div>
         ) : (
-          <span>{titles.get(column.active)}</span>
+          <span>{titles.get(row.active)}</span>
         )}
         <ErrorText error={close.error} />
         <IconButton
@@ -131,19 +144,19 @@ function ShellColumn({
           data-close-shell
           aria-disabled={close.busy}
           onClick={() =>
-            void close.run(() => request('terminals.close', { terminalId: column.active }))
+            void close.run(() => request('terminals.close', { terminalId: row.active }))
           }
         >
           <Icon name="close" size={14} />
         </IconButton>
       </header>
       {/* A hidden tab keeps its terminal, so its screen stays. */}
-      {column.shells.map((id) => (
-        <div key={id} className={styles.slot} hidden={id !== column.active}>
+      {row.shells.map((id) => (
+        <div key={id} className={styles.slot} hidden={id !== row.active}>
           <TerminalPane
-            ref={id === column.active ? activePane : undefined}
+            ref={id === row.active ? activePane : undefined}
             terminalId={id}
-            autoFocus={id === column.active}
+            autoFocus={id === row.active}
             {...settings}
           />
         </div>
@@ -155,7 +168,7 @@ function ShellColumn({
 const noPlacement: Placement = [];
 
 /**
- * The agent terminal of a session, with its shells in columns beside it. The placement of the
+ * The agent terminal of a session, with its shells in rows, stacked in one strip to its right. The placement of the
  * shells is kept by the parent, so it stays when the session view closes; onPlacement gets
  * each new one.
  */
@@ -185,7 +198,7 @@ export function TerminalView({
     ? placeShells(
         placement,
         shells.map((shell) => shell.id),
-        config?.terminal.shellColumns ?? 2,
+        config?.terminal.shellRows ?? 2,
       )
     : noPlacement;
   useEffect(() => {
@@ -194,39 +207,35 @@ export function TerminalView({
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
-  // next tab of its column, else to the column on its left, else to the agent terminal.
+  // next tab of its row, else to the row above, else to the agent terminal.
   const zones = useZones();
   const shownBefore = useRef(shown);
   useEffect(() => {
     const before = shownBefore.current;
     shownBefore.current = shown;
     if (document.activeElement && document.activeElement !== document.body) return;
-    const open = new Set(shown.flatMap((column) => column.shells));
-    const closed = before.findIndex((column) => column.shells.some((id) => !open.has(id)));
+    const open = new Set(shown.flatMap((row) => row.shells));
+    const closed = before.findIndex((row) => row.shells.some((id) => !open.has(id)));
     if (closed === -1) return;
     for (let index = closed; index >= 0; index--) {
-      const column = shown.findIndex(({ id }) => id === before[index]!.id);
-      if (column !== -1) return void zones?.focusZone({ kind: 'shell', column });
+      const row = shown.findIndex(({ id }) => id === before[index]!.id);
+      if (row !== -1) return void zones?.focusZone({ kind: 'shell', row });
     }
     zones?.focusZone({ kind: 'agent' });
   }, [shown, zones]);
 
   const layout = useRef<HTMLDivElement>(null);
-  const [widths, setWidths] = usePaneWidths(shown.length + 1);
-  const moveHandleBy = (handle: number) => (start: number[], delta: number) => {
+  const strip = useRef<HTMLDivElement>(null);
+  const [widths, setWidths] = useSavedSizes(WIDTHS_KEY, 2, DEFAULT_WIDTHS);
+  const [heights, setHeights] = useSavedSizes(HEIGHTS_KEY, shown.length, equalSizes(shown.length));
+  const moveWidth = (start: number[], delta: number) => {
     const total = layout.current?.clientWidth ?? 0;
-    if (total > 0) setWidths(moveHandle(start, handle, delta, total));
+    if (total > 0) setWidths(moveHandle(start, 0, delta, total, MIN_PANE_WIDTH));
   };
-  const resetWidths = () => setWidths(equalWidths(shown.length + 1));
-  const resizer = (handle: number) => (
-    <ColumnResizer
-      label={handle === 0 ? 'Agent terminal width' : `Shell column ${handle} width`}
-      widths={widths}
-      value={widths[handle]! * 100}
-      onMove={moveHandleBy(handle)}
-      onReset={resetWidths}
-    />
-  );
+  const moveHeight = (handle: number) => (start: number[], delta: number) => {
+    const total = strip.current?.clientHeight ?? 0;
+    if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
+  };
 
   const settings: Settings = {
     fontSize: config?.terminal.fontSize ?? 13,
@@ -299,19 +308,48 @@ export function TerminalView({
           </div>
         )}
       </section>
-      {shown.map((column, index) => (
-        <Fragment key={column.id}>
-          {resizer(index)}
-          <ShellColumn
-            column={column}
-            index={index}
-            titles={titles}
-            width={widths[index + 1]!}
-            settings={settings}
-            onSelect={(shellId) => onPlacement(selectShell(shown, shellId))}
+      {shown.length > 0 && (
+        <>
+          <PaneResizer
+            orientation="vertical"
+            label="Agent terminal width"
+            sizes={widths}
+            value={widths[0]! * 100}
+            onMove={moveWidth}
+            onReset={() => setWidths(equalSizes(2))}
           />
-        </Fragment>
-      ))}
+          <div
+            ref={strip}
+            className={styles.strip}
+            style={{ flexGrow: widths[1] }}
+            role="group"
+            aria-label="Shells"
+          >
+            {shown.map((row, index) => (
+              <Fragment key={row.id}>
+                {index > 0 && (
+                  <PaneResizer
+                    orientation="horizontal"
+                    label={`Shell row ${index} height`}
+                    sizes={heights}
+                    value={heights[index - 1]! * 100}
+                    onMove={moveHeight(index - 1)}
+                    onReset={() => setHeights(equalSizes(shown.length))}
+                  />
+                )}
+                <ShellRow
+                  row={row}
+                  index={index}
+                  titles={titles}
+                  height={heights[index]!}
+                  settings={settings}
+                  onSelect={(shellId) => onPlacement(selectShell(shown, shellId))}
+                />
+              </Fragment>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
