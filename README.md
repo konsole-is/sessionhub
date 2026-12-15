@@ -98,6 +98,7 @@ Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path,
 | Ctrl+Shift+W                 | Command+Shift+W                    | Close the shell that has the focus. The focus goes to another tab of its row.                                                      |
 | Ctrl+Page Down, Ctrl+Page Up | Command+Page Down, Command+Page Up | Open the next or previous shell tab in the row that has the focus. The agent terminal keeps these keys.                            |
 | Ctrl+,                       | Command+,                          | Open Settings. See [Settings](#settings).                                                                                          |
+| Alt+Space (hold)             | Option+Space (hold)                | Speak a prompt into the agent terminal. See [Speech to text](#speech-to-text).                                                     |
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
@@ -111,6 +112,21 @@ A vertical handle sits between the agent terminal and the strip. Drag it to chan
 
 The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the single key and the shortcut of each. In the open menu, Up and Down move, Enter or the single key of an item runs the item, and Escape closes the menu.
 
+### Speech to text
+
+You can speak a prompt instead of typing it. The speech becomes text on this computer. No audio and no text leave it.
+
+1. Hold Alt+Space (Option+Space on macOS) and speak. You can also click the microphone button at the top right of the agent terminal, speak, and click it again.
+2. While you speak, a box at the bottom of the agent terminal shows "Listening", the level of the microphone, and the words so far.
+3. Let go of the keys. The box shows "Transcribing" until the text is ready.
+4. The text goes into the input of the agent, followed by one space. It is not sent. Read it, correct it if necessary, and press Enter.
+
+The text goes to the session that showed when you started to speak, also if you move to another session before it is ready. If the agent of that session no longer runs, the text is not sent, and the box says so. Newlines and other control characters are removed from the text, so it cannot send a prompt by itself.
+
+The first time you speak, the app downloads the speech model, about 290 MB for the default model. The box shows the progress, and listening starts when the download is complete. If you let go of the keys during the download, the download goes on, and nothing is recorded.
+
+The Speech section of Settings selects the model and lists the downloaded models, each with its size and a Delete button. A deleted model downloads again the next time you speak. Some Linux desktops open the window menu on Alt+Space. If yours does, turn that off in the desktop settings, or select another key for Push to talk in the Shortcuts section.
+
 ### Settings
 
 The Settings page changes the configuration and the shortcuts. To open it, do one of these:
@@ -120,7 +136,7 @@ The Settings page changes the configuration and the shortcuts. To open it, do on
 - Click Settings, the last item of the More menu of a session.
 - When no session is open, click Open Settings on the empty screen.
 
-The page replaces the session view. Click a section on the left, or press Up and Down there, to show it: General, Agents, Terminal, Windows, GitHub or Shortcuts. Press Escape or click Back to go back to the session view. In a text field that holds an edit that is not saved yet, the first Escape takes the edit back.
+The page replaces the session view. Click a section on the left, or press Up and Down there, to show it: General, Agents, Terminal, Speech, Windows, GitHub or Shortcuts. Press Escape or click Back to go back to the session view. In a text field that holds an edit that is not saved yet, the first Escape takes the edit back.
 
 A change saves when you make it. A text or number field saves when you press Enter or leave the field. Most changes apply at once, also in other windows of the app. Open terminals start again with a new font size or scroll-back length. The XWayland switch applies when the app starts again. If the configuration refuses a value, such as a font size of 40 (the font size goes from 8 to 32), the page shows the reason next to the field and saves nothing.
 
@@ -270,6 +286,7 @@ A key is zero or more modifiers and one key, joined by `+`. The modifiers are `M
 | `moveDown`       | `Shift+ArrowDown`               |
 | `nextShellTab`   | `Mod+PageDown`                  |
 | `prevShellTab`   | `Mod+PageUp`                    |
+| `pushToTalk`     | `Alt+Space`                     |
 | `letterTerminal` | `T`                             |
 | `letterRename`   | `R`                             |
 | `letterArchive`  | `A`                             |

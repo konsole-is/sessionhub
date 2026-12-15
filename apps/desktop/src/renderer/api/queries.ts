@@ -14,6 +14,7 @@ export const keys = {
   install: ['install'] as const,
   config: ['config'] as const,
   launcher: (query: string) => ['launcher', query] as const,
+  speechModels: ['speechModels'] as const,
 };
 
 export const useSessions = () =>
