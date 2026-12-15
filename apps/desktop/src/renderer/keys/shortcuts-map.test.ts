@@ -44,6 +44,7 @@ describe('defaultShortcuts', () => {
       moveDown: 'Shift+ArrowDown',
       nextShellTab: 'Mod+PageDown',
       prevShellTab: 'Mod+PageUp',
+      pushToTalk: 'Alt+Space',
       letterTerminal: 'T',
       letterRename: 'R',
       letterArchive: 'A',
