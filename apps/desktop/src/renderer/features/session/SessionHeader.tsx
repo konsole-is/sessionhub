@@ -37,14 +37,14 @@ function ArchiveDialog({
           : 'This session ended.';
   return (
     <Dialog
-      label="Archive this session?"
+      label={`Archive ${session.title}?`}
       describedBy={effectId}
       onClose={onClose}
       busy={archive.busy}
       width={440}
     >
       <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>Archive this session?</h2>
+        <h2 className={styles.confirmTitle}>Archive {session.title}?</h2>
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>
@@ -153,11 +153,6 @@ export function SessionHeader({
       moreButton.current?.focus();
     },
   };
-  const archiveFromMenu = () => {
-    if (action.busy) return;
-    if (active || childCount > 0) setConfirmArchive(true);
-    else run('Archive', () => request('sessions.archive', id));
-  };
   useImperativeHandle(actions, () => sessionActions);
   const menuItems: MenuItem[] = [
     {
@@ -200,7 +195,7 @@ export function SessionHeader({
       label: 'Archive',
       keys: shortcuts.label('archive'),
       letter: letter('letterArchive'),
-      onSelect: archiveFromMenu,
+      onSelect: sessionActions.askArchive,
       disabled: action.busy,
     },
     {

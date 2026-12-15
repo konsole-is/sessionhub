@@ -77,7 +77,7 @@ export function Sidebar({
   const shortcuts = useShortcuts();
   const list = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'sessions' }, list);
-  // The row that Tab reaches: the one that last had the focus, else the selected one, else the first.
+  // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const shown = [
     ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
@@ -116,7 +116,13 @@ export function Sidebar({
       </button>
       <InstallNotice />
       <VersionNotice />
-      <div ref={list} className={styles.list}>
+      <div
+        ref={list}
+        className={styles.list}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
+        }}
+      >
         <div className={styles.section}>Active</div>
         {grouped.active.length === 0 && (
           <p className={styles.empty}>No sessions. Open a repo to start one.</p>

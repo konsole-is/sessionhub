@@ -194,6 +194,18 @@ describe('buildShortcutMap and matchShortcut', () => {
     expect(map.get('letterRename')?.text).toBe('N');
   });
 
+  it('refuses for a move a key without any modifier, so a move never takes a plain key from the terminal', () => {
+    const map = buildShortcutMap({ moveLeft: 'H', moveRight: 'ArrowRight' }, 'other');
+    expect(map.get('moveLeft')?.text).toBe('Shift+ArrowLeft');
+    expect(map.get('moveRight')?.text).toBe('Shift+ArrowRight');
+  });
+
+  it('accepts for a move a key with Shift alone, or with another modifier', () => {
+    const map = buildShortcutMap({ moveLeft: 'Shift+H', moveRight: 'Alt+L' }, 'other');
+    expect(map.get('moveLeft')?.text).toBe('Shift+H');
+    expect(map.get('moveRight')?.text).toBe('Alt+L');
+  });
+
   it('refuses Escape for every action and single key, because the terminal needs it', () => {
     const map = buildShortcutMap(
       { settings: 'Ctrl+Escape', letterTerminal: 'Escape', moveLeft: 'Shift+Escape' },

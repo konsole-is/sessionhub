@@ -166,11 +166,13 @@ function isShortcutId(name: string): name is ShortcutId {
 
 const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
 
-// The terminal needs Escape. An action other than a single key or a move also fires from the
-// terminal, so a key without Ctrl, Mod or Alt would no longer reach the program there.
+// The terminal needs Escape. An action other than a single key or a shell tab key also fires
+// from the terminal, so a key without Ctrl, Mod or Alt, or for a move without any modifier,
+// would no longer reach the program there.
 function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
   if (key.code === 'Escape') return false;
-  if (id.startsWith('letter') || moves.has(id)) return true;
+  if (id.startsWith('letter')) return true;
+  if (moves.has(id)) return key.ctrl || key.mod || key.alt || key.shift;
   return key.ctrl || key.mod || key.alt;
 }
 
@@ -178,8 +180,8 @@ function allowedKey(id: ShortcutId, key: ParsedKey): boolean {
  * The shortcuts of the app: the defaults of the platform, changed by the `config.shortcuts`
  * entry given as overrides. An override of null turns that shortcut off. The map ignores an
  * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
- * read, Escape, and, for an action other than a single key or a move, a key without Ctrl, Mod
- * or Alt. That action keeps its default.
+ * read, Escape, a key without any modifier for a move, and a key without Ctrl, Mod or Alt for
+ * an action other than a single key or a move. That action keeps its default.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,

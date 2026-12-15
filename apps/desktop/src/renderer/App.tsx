@@ -90,12 +90,16 @@ export function App() {
     zones.focusZone(pendingZone.current);
     pendingZone.current = null;
   }, [tab, zones]);
+  // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
-    (zone: Zone) => {
+    (zone: Zone): boolean => {
       if ((zone.kind === 'agent' || zone.kind === 'shell') && tab !== 'terminal') {
+        if (!zones.has(zone)) return false;
         pendingZone.current = zone;
         setTab('terminal');
-      } else zones.focusZone(zone);
+        return true;
+      }
+      return zones.focusZone(zone);
     },
     [tab, zones],
   );
@@ -104,7 +108,8 @@ export function App() {
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
       const zone = zones.zoneOf(from);
-      if (!zone) return false;
+      // With the focus on no control, a move starts from the agent terminal.
+      if (!zone) return from === document.body && !plain && goToZone(agentZone);
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
@@ -142,6 +147,13 @@ export function App() {
           // From a terminal, a move never reaches the program, also when it goes nowhere.
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
         } else if (view !== 'session') return;
+        // A row of another session must not rename, archive or open the open session.
+        else if (
+          key.letter !== 'letterTerminal' &&
+          zones.zoneOf(target)?.kind === 'sessions' &&
+          target.getAttribute('aria-current') !== 'true'
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         if (!('letter' in key)) return;
@@ -180,9 +192,7 @@ export function App() {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       if (dialogOpen() || isTerminal(event.target) || isTextField(event.target)) return;
-      if (view !== 'session') return;
-      event.preventDefault();
-      goToZone(agentZone);
+      if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
@@ -191,7 +201,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keydown', onEscape);
     };
-  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus]);
+  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones]);
 
   const settingsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

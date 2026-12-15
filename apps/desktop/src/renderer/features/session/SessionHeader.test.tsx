@@ -27,7 +27,7 @@ describe('SessionHeader', () => {
     );
     const user = userEvent.setup();
     await choose(user, 'Archive');
-    const dialog = screen.getByRole('dialog', { name: 'Archive this session?' });
+    const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
     expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
     await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
@@ -49,7 +49,7 @@ describe('SessionHeader', () => {
     );
   });
 
-  it('archives an ended session without children at once', async () => {
+  it('asks also before it archives an ended session without children', async () => {
     const { request } = installBridge({ 'sessions.archive': () => null });
     renderWithQueries(
       <SessionHeader
@@ -60,8 +60,8 @@ describe('SessionHeader', () => {
       />,
     );
     await choose(userEvent.setup(), 'Archive');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
+    expect(screen.getByRole('dialog', { name: 'Archive Add retries?' })).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
   });
 
   it('renames from the keyboard, and Escape cancels the rename', async () => {

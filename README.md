@@ -85,18 +85,18 @@ After the install, Claude sessions that you start in another terminal also appea
 
 Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path, and press Enter. The launcher finds repositories below the folders in `roots`, and a path that starts with `/`, `~` or `.` lists the folders there. Before you press Enter, Tab cycles through the agents in your configuration, starting with `defaultAgent`. The footer of the launcher names the agent that Enter starts.
 
-| Linux                  | macOS                  | Action                                                                                                                                                                   |
-| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Ctrl+Space             | Command+K              | Open the launcher                                                                                                                                                        |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                                                                                                               |
-| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside"                                                                                             |
-| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                                                                                                             |
-| Ctrl+Shift+E           | Command+Shift+E        | Open the session folder in the editor                                                                                                                                    |
-| Ctrl+Shift+X           | Command+Shift+X        | Open the session folder in an external terminal                                                                                                                          |
-| Alt+R                  | Control+Option+R       | Rename the session, when not in a text field                                                                                                                             |
-| Alt+A                  | Control+Option+A       | Archive the session, when not in a text field. It always asks first. The Archive item of the More menu asks only for a session that runs or that started other sessions. |
-| Ctrl+Shift+W           | Command+Shift+W        | Close the shell that has the focus                                                                                                                                       |
-| Ctrl+,                 | Command+,              | Open Settings. For now this page only points to `config.json`.                                                                                                           |
+| Linux                  | macOS                  | Action                                                                                                                             |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Ctrl+Space             | Command+K              | Open the launcher                                                                                                                  |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Command+1, 2, 3        | Show the Terminal, Overview or Changes tab                                                                                         |
+| Ctrl+`                 | Ctrl+`                 | Open a shell in the folder of a running session that is not marked "outside"                                                       |
+| Alt+Up, Alt+Down       | Option+Up, Option+Down | Go to the previous or next session, when not in a text field                                                                       |
+| Ctrl+Shift+E           | Command+Shift+E        | Open the session folder in the editor                                                                                              |
+| Ctrl+Shift+X           | Command+Shift+X        | Open the session folder in an external terminal                                                                                    |
+| Alt+R                  | Control+Option+R       | Rename the session, when not in a text field                                                                                       |
+| Alt+A                  | Control+Option+A       | Archive the session, when not in a text field. It always asks first, as the Archive item of the More menu and the single key A do. |
+| Ctrl+Shift+W           | Command+Shift+W        | Close the shell that has the focus                                                                                                 |
+| Ctrl+,                 | Command+,              | Open Settings. For now this page only points to `config.json`.                                                                     |
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
@@ -106,33 +106,35 @@ The session header shows the Shell button and a More button. The More menu holds
 
 Shift and an arrow key move the focus between the parts of the window: the sessions list, the session name, the header buttons, the tab row, the agent terminal and each shell. A thin line marks the part that has the focus.
 
-| From                        | Key                  | To                                                                      |
-| --------------------------- | -------------------- | ----------------------------------------------------------------------- |
-| Agent terminal              | Shift+Left           | Sessions list                                                           |
-| Agent terminal              | Shift+Right          | First shell                                                             |
-| Shell                       | Shift+Right          | Next shell                                                              |
-| Shell                       | Shift+Left           | Previous shell, or the agent terminal from the first shell              |
-| Agent terminal or a shell   | Shift+Up             | The open tab in the tab row                                             |
-| Tab row                     | Shift+Right or Right | Next tab                                                                |
-| Tab row                     | Shift+Left or Left   | Previous tab                                                            |
-| Tab row                     | Shift+Up             | Session name                                                            |
-| Tab row                     | Shift+Down           | The agent terminal, or into the Overview or Changes tab when it is open |
-| Overview or Changes tab     | Shift+Up             | Tab row                                                                 |
-| Session name                | Shift+Right          | First header button                                                     |
-| Session name                | Shift+Down           | Tab row                                                                 |
-| Header buttons              | Shift+Right or Right | Next button. The last one is More.                                      |
-| Header buttons              | Shift+Left or Left   | Previous button, then the session name                                  |
-| Header buttons              | Shift+Down           | Tab row                                                                 |
-| Sessions list               | Shift+Down or Down   | Next session                                                            |
-| Sessions list               | Shift+Up or Up       | Previous session                                                        |
-| Sessions list               | Shift+Right          | Agent terminal                                                          |
-| Anywhere outside a terminal | Escape               | Agent terminal                                                          |
+| From                                       | Key                  | To                                                                                                            |
+| ------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Agent terminal                             | Shift+Left           | Sessions list                                                                                                 |
+| Agent terminal                             | Shift+Right          | First shell                                                                                                   |
+| Shell                                      | Shift+Right          | Next shell                                                                                                    |
+| Shell                                      | Shift+Left           | Previous shell, or the agent terminal from the first shell                                                    |
+| Agent terminal or a shell                  | Shift+Up             | The open tab in the tab row                                                                                   |
+| Tab row                                    | Shift+Right or Right | Next tab                                                                                                      |
+| Tab row                                    | Shift+Left or Left   | Previous tab                                                                                                  |
+| Tab row                                    | Shift+Up             | Session name                                                                                                  |
+| Tab row                                    | Shift+Down           | The agent terminal, or the first selected or focusable control of the Overview or Changes tab when it is open |
+| Any control in the Overview or Changes tab | Shift+Up             | Tab row                                                                                                       |
+| Session name                               | Shift+Right          | First header button                                                                                           |
+| Session name                               | Shift+Down           | Tab row                                                                                                       |
+| Header buttons                             | Shift+Right or Right | Next button. The last one is More.                                                                            |
+| Header buttons                             | Shift+Left or Left   | Previous button, then the session name                                                                        |
+| Header buttons                             | Shift+Down           | Tab row                                                                                                       |
+| Sessions list                              | Shift+Down or Down   | Next session                                                                                                  |
+| Sessions list                              | Shift+Up or Up       | Previous session                                                                                              |
+| Sessions list                              | Shift+Right          | Agent terminal                                                                                                |
+| Anywhere outside a terminal                | Escape               | Agent terminal                                                                                                |
 
-A key that the table does not list does nothing. For example, Shift+Right in the agent terminal does nothing when no shell is open. The focus does not wrap around at the end of a list. Enter acts on the item that has the focus: it opens a session or a tab, starts a rename from the session name, presses a button, or opens the More menu. A move to a tab puts the focus on it, and Enter opens it.
+A key that the table does not list does nothing. For example, Shift+Right in the agent terminal does nothing when no shell is open. The focus does not wrap around at the end of a list. Enter acts on the item that has the focus: it opens a session or a tab, starts a rename from the session name, presses a button, or opens the More menu. A move to a tab puts the focus on it, and Enter opens it. When the focus leaves the tab row or the sessions list, Tab comes back to the open tab or the open session.
+
+When no control has the focus, Shift and an arrow key go to the agent terminal. When a shell closes, the focus goes to the shell on its left, or to the agent terminal when no shell is left. When a session has no agent terminal, because it ended or runs outside sessionhub, a move to the agent terminal, Escape and T go to the Reopen or Take over button instead.
 
 Shift and the arrow keys work also in a terminal, so the program in the terminal does not get them. Escape always reaches the program in a terminal, because Claude Code and editors such as vim need it. In a text field, such as the rename field, every arrow and letter types or selects text as usual.
 
-When the focus is outside a terminal and outside a text field, and no dialog is open, these single keys act:
+These single keys act when the session view shows, the focus is outside a terminal and outside a text field, and no dialog is open. They do nothing on the Settings page. On a row of another session in the sessions list, only T acts, so that a key does not act on the open session by mistake.
 
 | Key | Action                                          |
 | --- | ----------------------------------------------- |
@@ -215,7 +217,7 @@ The `shortcuts` key maps an action to a key. An action that is not in the map ke
 }
 ```
 
-A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. The moves and the single keys are the exception: they can use any key. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
+A key is zero or more modifiers and one key, joined by `+`. The modifiers are `Mod`, `Ctrl`, `Alt` and `Shift`. `Mod` is Ctrl on Linux and Command on macOS. `Ctrl` is the Control key on both. The key is a letter, a digit, one of `` , . / ; ' [ ] \ - = ` ``, or one of `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` and `F1` to `F12`. Case does not matter. The app matches the position of the key, as on a US keyboard. So a shortcut also works on a layout without Latin letters, such as Cyrillic or Greek. On a layout such as AZERTY, you press the key that sits where the US key would be: `Alt+A` is the key that types Q on AZERTY. On macOS, Option and a letter types a character, so the defaults use Control+Option there. An action needs `Mod`, `Ctrl` or `Alt` in its key, because the shortcut also works in a terminal, and Shift alone does not count. A move is the exception: it needs at least one modifier, and Shift alone is enough. A single key can be any key. No action can use `Escape`, which the terminal needs. The app ignores an unknown action, a value that is not a string or `null`, and a key that breaks these rules, and uses the default for that action. Give each action its own key. When two actions have the same key, only one of them runs.
 
 | Action           | Default                         |
 | ---------------- | ------------------------------- |

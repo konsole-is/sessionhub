@@ -56,7 +56,7 @@ export function SessionView({
   const [changesOpened, setChangesOpened] = useState(tab === 'changes');
   if (tab === 'changes' && !changesOpened) setChangesOpened(true);
 
-  // The tab that Tab reaches in the tab row: the one that last had the focus, until the open tab changes.
+  // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
   const [rovingTab, setRovingTab] = useState(tab);
   const [shownTab, setShownTab] = useState(tab);
   if (shownTab !== tab) {
@@ -85,7 +85,15 @@ export function SessionView({
         actions={actions}
         onOpenSettings={onOpenSettings}
       />
-      <div ref={tabRow} className={styles.tabs} aria-label="Session views" role="tablist">
+      <div
+        ref={tabRow}
+        className={styles.tabs}
+        aria-label="Session views"
+        role="tablist"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
+        }}
+      >
         {tabs.map((item) => (
           <button
             key={item.id}

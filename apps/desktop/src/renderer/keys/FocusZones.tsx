@@ -9,8 +9,10 @@ interface Entry {
 /** The zones on the screen, for the keys that move the focus between them. */
 export interface ZoneRegistry {
   register(zone: Zone, entry: Entry): () => void;
-  /** Puts the focus in a zone. False when the zone is not on the screen. */
+  /** Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus. */
   focusZone(zone: Zone): boolean;
+  /** Whether a zone is on the screen, also in a hidden tab. */
+  has(zone: Zone): boolean;
   /** The innermost zone that holds an element, or null. */
   zoneOf(element: Element | null): Zone | null;
   /**
@@ -25,6 +27,9 @@ export interface ZoneRegistry {
 const ZoneContext = createContext<ZoneRegistry | null>(null);
 export const FocusZonesProvider = ZoneContext.Provider;
 
+/** The zones of the window, or null outside a FocusZonesProvider. */
+export const useZones = () => useContext(ZoneContext);
+
 const keyOf = (zone: Zone) => (zone.kind === 'shell' ? `shell:${zone.column}` : zone.kind);
 
 const focusable =
@@ -32,11 +37,12 @@ const focusable =
 
 // A zone without a focus function of its own focuses its current item: the selected session
 // or tab, else its first control.
-function focusFirst(element: HTMLElement) {
+function focusFirst(element: HTMLElement): boolean {
   const target =
     element.querySelector<HTMLElement>('[aria-current="true"], [aria-selected="true"]') ??
     [...element.querySelectorAll<HTMLElement>(focusable)].find((item) => !item.closest('[hidden]'));
   target?.focus();
+  return !!target;
 }
 
 const items = (element: HTMLElement) =>
@@ -74,10 +80,11 @@ export function useZoneRegistry(): ZoneRegistry {
         const entry = entries.current.get(keyOf(zone))?.entry;
         const element = entry?.ref.current;
         if (!entry || !element) return false;
-        if (entry.focus.current) entry.focus.current();
-        else focusFirst(element);
+        if (!entry.focus.current) return focusFirst(element);
+        entry.focus.current();
         return true;
       },
+      has: (zone) => !!entries.current.get(keyOf(zone))?.entry.ref.current,
       zoneOf: (element) => matching(element)?.zone ?? null,
       stepItem(zone, step) {
         const element = entries.current.get(keyOf(zone))?.entry.ref.current;
@@ -130,7 +137,7 @@ export function useFocusZone(
   ref: RefObject<HTMLElement | null>,
   focus?: () => void,
 ) {
-  const registry = useContext(ZoneContext);
+  const registry = useZones();
   const focusRef = useRef(focus);
   useEffect(() => {
     focusRef.current = focus;
