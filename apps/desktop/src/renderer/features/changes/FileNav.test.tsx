@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Change, ChangeFile, Workspace } from '@sessionhub/protocol';
 import { diffFile, thread, workspace as testWorkspace } from '../../test/changes.ts';
 import { installBridge } from '../../test/bridge.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { FileNav, type FileRef } from './FileNav.tsx';
 
 const file = (path: string): ChangeFile => ({
@@ -322,6 +323,111 @@ describe('FileNav', () => {
       );
       expect(fileButton('retry_test\\.go')).toBeInTheDocument();
       expect(fileButton('retry\\.go')).not.toHaveTextContent('1 test');
+    });
+  });
+
+  describe('the keyboard', () => {
+    const groups = () => [
+      workspace([
+        group('c1', 'Retry restores', [
+          {
+            ...file('retry.go'),
+            tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+          },
+          file('retry_test.go'),
+          file('clock.go'),
+        ]),
+        group('c2', 'Backoff', [reviewed('backoff.go'), file('jitter.go')]),
+        group('landed', 'On main already', [file('merged.go')], 'landed'),
+      ]),
+    ];
+    const name = (title: string) => screen.getByRole('button', { name: title });
+    const focusName = (title: string) => act(() => name(title).focus());
+    const move = (step: 'up' | 'down') => {
+      let claimed = false;
+      act(() => {
+        claimed = claimMove(document.activeElement!, step);
+      });
+      return claimed;
+    };
+
+    it('moves between the group names with Shift and an arrow, the files on main included', () => {
+      render(<Selecting workspaces={groups()} />);
+      focusName('Retry restores');
+      expect(move('down')).toBe(true);
+      expect(name('Backoff')).toHaveFocus();
+      expect(move('down')).toBe(true);
+      expect(name('On main already')).toHaveFocus();
+      expect(move('up')).toBe(true);
+      expect(name('Backoff')).toHaveFocus();
+    });
+
+    it('leaves Shift and an arrow to the window at the first and the last group', () => {
+      render(<Selecting workspaces={groups()} />);
+      focusName('On main already');
+      expect(move('down')).toBe(false);
+      focusName('Retry restores');
+      expect(move('up')).toBe(false);
+    });
+
+    it('moves to the next group from a file with Shift Down', async () => {
+      render(<Selecting workspaces={groups()} />);
+      await userEvent.setup().click(fileButton('clock\\.go')!);
+      expect(move('down')).toBe(true);
+      expect(name('Backoff')).toHaveFocus();
+    });
+
+    it('enters a group with Enter at its first file that is not reviewed, without folding it', async () => {
+      render(<Selecting workspaces={groups()} />);
+      focusName('Backoff');
+      await userEvent.setup().keyboard('{Enter}');
+      expect(fileButton('jitter\\.go')).toHaveFocus();
+      expect(fileButton('jitter\\.go')).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('enters a folded group with the right arrow', async () => {
+      render(<Selecting workspaces={groups()} />);
+      focusName('On main already');
+      await userEvent.setup().keyboard('{ArrowRight}');
+      expect(fileButton('merged\\.go')).toHaveFocus();
+    });
+
+    it('folds and unfolds a group with Space on its name', async () => {
+      render(<Selecting workspaces={groups()} />);
+      focusName('Backoff');
+      const user = userEvent.setup();
+      await user.keyboard(' ');
+      expect(fileButton('jitter\\.go')).not.toBeInTheDocument();
+      expect(name('Backoff')).toHaveFocus();
+      await user.keyboard(' ');
+      expect(fileButton('jitter\\.go')).toBeInTheDocument();
+    });
+
+    it('opens the next and the previous file with the arrows, the tests of the open code file included', async () => {
+      render(<Selecting workspaces={groups()} />);
+      const user = userEvent.setup();
+      await user.click(fileButton('retry\\.go')!);
+      await user.keyboard('{ArrowDown}');
+      expect(fileButton('retry_test\\.go')).toHaveFocus();
+      expect(fileButton('retry_test\\.go')).toHaveAttribute('aria-current', 'true');
+      await user.keyboard('{ArrowDown}');
+      expect(fileButton('clock\\.go')).toHaveFocus();
+      expect(fileButton('clock\\.go')).toHaveAttribute('aria-current', 'true');
+      await user.keyboard('{ArrowDown}');
+      expect(fileButton('clock\\.go')).toHaveFocus();
+      await user.keyboard('{ArrowUp}');
+      expect(fileButton('retry\\.go')).toHaveFocus();
+    });
+
+    it('goes back to the group name with Escape or the left arrow', async () => {
+      render(<Selecting workspaces={groups()} />);
+      const user = userEvent.setup();
+      await user.click(fileButton('clock\\.go')!);
+      await user.keyboard('{Escape}');
+      expect(name('Retry restores')).toHaveFocus();
+      await user.click(fileButton('clock\\.go')!);
+      await user.keyboard('{ArrowLeft}');
+      expect(name('Retry restores')).toHaveFocus();
     });
   });
 

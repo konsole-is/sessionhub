@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, type RefObject } from 'react';
-import type { Zone } from './focus-map.ts';
+import type { Move, Zone } from './focus-map.ts';
 
 interface Entry {
   ref: RefObject<HTMLElement | null>;
@@ -203,4 +203,44 @@ export function useFocusZone(
     // The key names the zone, so a new object for the same zone does not register again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registry, key, ref]);
+}
+
+const MOVE_EVENT = 'sessionhub:move';
+
+/**
+ * Offers a move of the focus, Shift and an arrow, to the part of the window that holds the
+ * focus, before the move goes to another zone. Returns true when a part took it.
+ */
+export function claimMove(target: Element, move: Move): boolean {
+  const event = new CustomEvent<Move>(MOVE_EVENT, {
+    detail: move,
+    bubbles: true,
+    cancelable: true,
+  });
+  return !target.dispatchEvent(event);
+}
+
+/**
+ * Lets the element of ref take the moves of the focus that start inside it. The handler returns
+ * true when it took the move; a move it leaves goes to the next zone.
+ */
+export function useOwnMoves(
+  ref: RefObject<HTMLElement | null>,
+  handler: (move: Move, target: HTMLElement) => boolean,
+) {
+  const handlerRef = useRef(handler);
+  useEffect(() => {
+    handlerRef.current = handler;
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const onMove = (event: Event) => {
+      const { detail } = event as CustomEvent<Move>;
+      if (event.target instanceof HTMLElement && handlerRef.current(detail, event.target))
+        event.preventDefault();
+    };
+    element.addEventListener(MOVE_EVENT, onMove);
+    return () => element.removeEventListener(MOVE_EVENT, onMove);
+  }, [ref]);
 }

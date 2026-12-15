@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
-import { changesView, fileContent, thread } from './test/changes.ts';
+import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { session } from './test/fixtures.ts';
 import { renderWithQueries } from './test/render.tsx';
 import {
@@ -1203,6 +1203,31 @@ describe('App thread focus', () => {
     expect(screen.queryByText(/The first shell failed/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();
+  });
+
+  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the tab row', async () => {
+    const two = changesView({
+      workspaces: [
+        workspace({
+          changes: [
+            change([changeFile()]),
+            { ...change([changeFile({ path: 'backoff.go' })]), id: 'c2', title: 'Backoff' },
+          ],
+        }),
+      ],
+    });
+    setup([session({ id: 's1' })], {
+      'changes.get': () => two,
+      'files.read': () => ({ content: fileContent }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: /Changes/ }));
+    act(() => screen.getByRole('button', { name: 'Retry restores' }).focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
   });
 
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {

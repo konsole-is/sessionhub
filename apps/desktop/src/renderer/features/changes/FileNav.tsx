@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
+import { useOwnMoves } from '../../keys/FocusZones.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { fileKey } from './threads.ts';
 import styles from './Changes.module.css';
@@ -43,6 +44,7 @@ const isMergedOnMain = (workspace: Workspace) =>
 const fileCount = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 function FileRow({
+  fileKey: key,
   file,
   diff,
   open,
@@ -52,6 +54,8 @@ function FileRow({
   hiddenTests = 0,
   children,
 }: {
+  /** Names the row for the keyboard: the folder and the path of the file. */
+  fileKey: string;
   file: ChangeFile;
   diff: DiffFile | undefined;
   /** How many unresolved threads the file has. */
@@ -70,6 +74,7 @@ function FileRow({
       <button
         type="button"
         className={styles.navFile}
+        data-file-key={key}
         aria-current={selected ? 'true' : undefined}
         onClick={onSelect}
         title={file.path}
@@ -165,6 +170,7 @@ function GroupHead({
   current,
   onToggle,
   onTitle,
+  onEnter,
   badge,
   count,
   children,
@@ -175,6 +181,8 @@ function GroupHead({
   current: boolean;
   onToggle: () => void;
   onTitle: () => void;
+  /** Opens the group at the file to read next, and moves the focus there. */
+  onEnter: () => void;
   badge?: ReactNode;
   count: string;
   children?: ReactNode;
@@ -191,7 +199,19 @@ function GroupHead({
         <Icon name="chevron" size={12} />
       </button>
       <div className={styles.navGroupText}>
-        <button type="button" className={styles.navChangeTitle} onClick={onTitle}>
+        <button
+          type="button"
+          className={styles.navChangeTitle}
+          data-group-title
+          onClick={onTitle}
+          onKeyDown={(event) => {
+            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.key === 'Enter' || event.key === 'ArrowRight') onEnter();
+            else if (event.key === ' ') onToggle();
+            else return;
+            event.preventDefault();
+          }}
+        >
           {title}
         </button>
         {badge}
@@ -209,6 +229,8 @@ interface GroupProps {
   openThreads: Map<string, number>;
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
+  /** Opens a file and moves the focus to its row. */
+  onEnter: (file: FileRef) => void;
 }
 
 /**
@@ -248,6 +270,7 @@ function rowsOf(
     return (
       <FileRow
         key={file.path}
+        fileKey={fileKey(workspace.root, file.path)}
         file={file}
         diff={diffs.get(file.path)}
         open={openThreads.get(fileKey(workspace.root, file.path)) ?? 0}
@@ -288,14 +311,20 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
     const next = firstToReview(change);
     if (next) onSelect({ root: workspace.root, path: next.path });
   };
+  const onEnter = () => {
+    setOpen(true);
+    const next = firstToReview(change);
+    if (next) props.onEnter({ root: workspace.root, path: next.path });
+  };
   return (
-    <li className={styles.navChange} data-kind={change.kind}>
+    <li className={styles.navChange} data-kind={change.kind} data-group>
       <GroupHead
         title={change.title}
         open={open}
         current={current}
         onToggle={() => setOpen(!open)}
         onTitle={onTitle}
+        onEnter={onEnter}
         badge={change.tooBig && <Badge tone="attention">too big to review well</Badge>}
         count={
           landed
@@ -340,14 +369,19 @@ function MergedGroup(props: GroupProps) {
     setOpen(true);
     if (files[0]) onSelect({ root: workspace.root, path: files[0].path });
   };
+  const onEnter = () => {
+    setOpen(true);
+    if (files[0]) props.onEnter({ root: workspace.root, path: files[0].path });
+  };
   return (
-    <li className={styles.navChange} data-kind="landed">
+    <li className={styles.navChange} data-kind="landed" data-group>
       <GroupHead
         title="Merged, nothing to review"
         open={open}
         current={current}
         onToggle={() => setOpen(!open)}
         onTitle={onTitle}
+        onEnter={onEnter}
         count={fileCount(files.length)}
       >
         <BranchLine workspace={workspace} showName={showName} />
@@ -379,8 +413,62 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
     [workspaces],
   );
   const showName = workspaces.length > 1;
+  const nav = useRef<HTMLElement>(null);
+  // The row to focus once it renders, after the keyboard opened a group at it.
+  const focusRow = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusRow.current === null) return;
+    const rows = nav.current?.querySelectorAll<HTMLElement>('[data-file-key]') ?? [];
+    const row = [...rows].find((candidate) => candidate.dataset.fileKey === focusRow.current);
+    if (!row) return;
+    row.focus();
+    focusRow.current = null;
+  });
+  const onEnter = (file: FileRef) => {
+    focusRow.current = fileKey(file.root, file.path);
+    onSelect(file);
+  };
+  // Shift and an arrow move to the nearest group name above or below; past the first or the
+  // last group, the move goes on to the next part of the window.
+  useOwnMoves(nav, (move, target) => {
+    if ((move !== 'up' && move !== 'down') || !nav.current) return false;
+    const titles = [...nav.current.querySelectorAll<HTMLElement>('[data-group-title]')];
+    const own = target.closest('[data-group]')?.querySelector<HTMLElement>('[data-group-title]');
+    if (!own) return false;
+    const index = titles.indexOf(own);
+    const onTitle = target === own;
+    const next = titles[move === 'down' ? index + 1 : onTitle ? index - 1 : index];
+    next?.focus();
+    return !!next;
+  });
+  // In a group, the arrows open the next or the previous file, and Escape or the left arrow
+  // goes back to the group name.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (!target.matches('[data-file-key]')) return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const group = target.closest('[data-group]');
+    if (!group) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const rows = [...group.querySelectorAll<HTMLElement>('[data-file-key]')];
+      const next = rows[rows.indexOf(target) + (event.key === 'ArrowDown' ? 1 : -1)];
+      if (next) {
+        next.focus();
+        next.click();
+      }
+    } else if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+      group.querySelector<HTMLElement>('[data-group-title]')?.focus();
+    } else return;
+    event.preventDefault();
+  };
   return (
-    <nav className={styles.nav} aria-label="Changed files" tabIndex={-1}>
+    <nav
+      ref={nav}
+      className={styles.nav}
+      aria-label="Changed files"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+    >
       {workspaces.map((workspace) => {
         const group: GroupProps = {
           workspace,
@@ -389,6 +477,7 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
           openThreads,
           selected,
           onSelect,
+          onEnter,
         };
         return (
           <section key={workspace.root}>
