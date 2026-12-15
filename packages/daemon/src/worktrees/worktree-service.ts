@@ -100,13 +100,54 @@ export class WorktreeService {
     const pr = await this.matchedPullRequest(entry);
     await git(main, ['worktree', 'remove', worktree.path]);
     if (worktree.branch) await git(main, ['branch', '-D', '--', worktree.branch]);
-    let removal: WorktreeRemoval = { remoteDeleted: false, message: null };
+    const movedSessions = this.moveSessionsOut(worktree.path, basename(worktree.path), main);
+    let removal: WorktreeRemoval = { movedSessions, remoteDeleted: false, message: null };
     if (pr?.state === 'merged' && pr.headRefOid && worktree.branch)
-      removal = await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid);
+      removal = {
+        movedSessions,
+        ...(await this.deleteRemoteBranch(pr.url, worktree.branch, pr.headRefOid)),
+      };
     for (const id of [entry.sessionId, ...this.store.ancestorsOf(entry.sessionId)])
       this.notifier.changed('worktrees', id);
     changesChanged(this.notifier, this.store, entry.sessionId);
     return removal;
+  }
+
+  /**
+   * Moves each session whose folder was in the removed worktree `path` to the main
+   * checkout `main`, so that it can still reopen, and drops the declared folders in it.
+   * Returns the moved sessions that are not archived.
+   */
+  private moveSessionsOut(
+    path: string,
+    name: string,
+    main: string,
+  ): Array<{ id: string; title: string }> {
+    const moved: Array<{ id: string; title: string }> = [];
+    for (const owner of this.store.listSessions()) {
+      const rooted = isWithin(path, realOrSame(owner.cwd));
+      const workspaces = owner.workspaces.filter((folder) => !isWithin(path, realOrSame(folder)));
+      if (!rooted && workspaces.length === owner.workspaces.length) continue;
+      this.store.updateSession(owner.id, { ...(rooted ? { cwd: main } : {}), workspaces });
+      if (rooted) {
+        this.store.addActivity(
+          owner.id,
+          `Moved to ${main}, because its worktree ${name} was removed`,
+        );
+        if (owner.state !== 'archived') moved.push({ id: owner.id, title: owner.title });
+      }
+      changesChanged(this.notifier, this.store, owner.id);
+    }
+    if (moved.length > 0) this.notifier.changed('sessions');
+    return moved;
+  }
+
+  /** The sessions, not archived, whose folder is in the worktree at `path`. */
+  private rootOf(path: string): Array<{ id: string; title: string }> {
+    return this.store
+      .listSessions()
+      .filter((owner) => owner.state !== 'archived' && isWithin(path, realOrSame(owner.cwd)))
+      .map((owner) => ({ id: owner.id, title: owner.title }));
   }
 
   /** The worktree at `path` among the session's, or an error. */
@@ -177,6 +218,8 @@ export class WorktreeService {
       sessionId,
       createdAt: worktree.createdAt,
       pullRequest: pr ? { url: pr.url, number: pr.number, state: pr.state } : null,
+      mainCheckout: main,
+      rootOf: this.rootOf(worktree.path),
     };
     const user = folders.filter((folder) => isWithin(worktree.path, folder)).length;
     if (user > 0)
@@ -327,7 +370,7 @@ export class WorktreeService {
     url: string,
     branch: string,
     headRefOid: string,
-  ): Promise<WorktreeRemoval> {
+  ): Promise<Omit<WorktreeRemoval, 'movedSessions'>> {
     const ref = parsePullRequestUrl(url);
     if (!ref || !this.graphql || !this.config().github.enabled)
       return { remoteDeleted: false, message: null };
@@ -383,5 +426,14 @@ async function pushRemoteOf(path: string, branch: string): Promise<string> {
     return name || 'origin';
   } catch {
     return 'origin';
+  }
+}
+
+/** The real path of `path`, or `path` itself when it is gone. */
+function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
   }
 }

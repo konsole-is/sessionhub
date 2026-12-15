@@ -189,6 +189,8 @@ describe('Overview', () => {
             state: 'no_pr',
             reason: 'No pull request has this branch.',
             pullRequest: null,
+            mainCheckout: '/w',
+            rootOf: [],
           },
         ],
       });

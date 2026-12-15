@@ -16,6 +16,8 @@ const worktree = (patch: Partial<Worktree> = {}): Worktree => ({
   state: 'safe',
   reason: 'Pull request #12 is merged, and all work is on GitHub.',
   pullRequest: { url: 'https://github.com/acme/widgets/pull/12', number: 12, state: 'merged' },
+  mainCheckout: '/home/test/widgets',
+  rootOf: [],
   ...patch,
 });
 
@@ -57,7 +59,10 @@ describe('Worktrees', () => {
   it('removes a worktree after a confirmation that says what goes', async () => {
     const calls: unknown[] = [];
     installBridge({
-      'worktrees.remove': (params) => (calls.push(params), { remoteDeleted: true, message: null }),
+      'worktrees.remove': (params) => (
+        calls.push(params),
+        { movedSessions: [], remoteDeleted: true, message: null }
+      ),
     });
     show([worktree()]);
     const user = userEvent.setup();
@@ -74,7 +79,11 @@ describe('Worktrees', () => {
 
   it('says why the remote branch stayed', async () => {
     installBridge({
-      'worktrees.remove': () => ({ remoteDeleted: false, message: 'The remote branch stays.' }),
+      'worktrees.remove': () => ({
+        movedSessions: [],
+        remoteDeleted: false,
+        message: 'The remote branch stays.',
+      }),
     });
     show([worktree({ pullRequest: { url: 'https://x/pull/3', number: 3, state: 'closed' } })]);
     const user = userEvent.setup();
@@ -82,6 +91,29 @@ describe('Worktrees', () => {
     expect(screen.getByRole('dialog')).not.toHaveTextContent('remote branch goes');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('The remote branch stays.')).toBeInTheDocument();
+  });
+
+  it('says which sessions move to the main checkout, before and after the removal', async () => {
+    const rootOf = [
+      { id: 's1', title: 'Fix the panel' },
+      { id: 's2', title: 'Review' },
+    ];
+    installBridge({
+      'worktrees.remove': () => ({ movedSessions: rootOf, remoteDeleted: false, message: null }),
+    });
+    show([worktree({ rootOf })]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      'Fix the panel and Review work in this folder and will continue in /home/test/widgets.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(
+      await screen.findByText(
+        'Removed feat-a. Fix the panel and Review now work in /home/test/widgets.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('keeps the dialog open with the reason when the daemon refuses the removal', async () => {

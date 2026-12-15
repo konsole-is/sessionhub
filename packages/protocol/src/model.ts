@@ -132,10 +132,19 @@ export interface Worktree {
   /** Why it has that state, such as "3 uncommitted files". */
   reason: string;
   pullRequest: { url: string; number: number; state: PullRequestStatus['state'] } | null;
+  /** The folder of the repository's main checkout. */
+  mainCheckout: string;
+  /**
+   * The sessions, not archived, whose folder is in the worktree. A removal moves them to
+   * the main checkout.
+   */
+  rootOf: Array<{ id: string; title: string }>;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */
 export interface WorktreeRemoval {
+  /** The sessions whose folder was in the worktree, which now work in the main checkout. */
+  movedSessions: Array<{ id: string; title: string }>;
   remoteDeleted: boolean;
   /** Why the remote branch stayed, when sessionhub tried to delete it and could not. */
   message: string | null;
