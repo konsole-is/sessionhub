@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -28,6 +28,19 @@ interface FileNavProps {
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
+
+/** The first file of a group that is not reviewed, or its first file when all are. */
+export function firstToReview(change: Change): ChangeFile | undefined {
+  return change.files.find((file) => !file.reviewed) ?? change.files[0];
+}
+
+/** A merged folder whose files main has: nothing in it waits for a review. */
+const isMergedOnMain = (workspace: Workspace) =>
+  workspace.pullRequest?.state === 'merged' &&
+  workspace.changes.length > 0 &&
+  workspace.changes.every((change) => change.kind === 'landed');
+
+const fileCount = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 function FileRow({
   file,
@@ -65,21 +78,122 @@ function FileRow({
   );
 }
 
-function ChangeGroup(props: {
+/**
+ * The small line under a group name: the folder when the view has several, its branch, and
+ * its pull request or the branch that it is compared against.
+ */
+function BranchLine({ workspace, showName }: { workspace: Workspace; showName: boolean }) {
+  const pr = workspace.pullRequest;
+  const parts: ReactNode[] = [];
+  if (showName) parts.push(workspace.name);
+  if (workspace.branch) parts.push(workspace.branch);
+  if (pr)
+    parts.push(
+      <>
+        <a
+          href={pr.url}
+          onClick={(event) => {
+            event.preventDefault();
+            void bridge().openUrl(pr.url);
+          }}
+        >
+          #{pr.number}
+        </a>{' '}
+        {prStateLabel[pr.state]}
+      </>,
+    );
+  else if (workspace.baseRef)
+    parts.push(
+      <span title={workspace.base ?? undefined}>
+        against {workspace.baseRef.replace(/^origin\//, '')}
+      </span>,
+    );
+  if (parts.length === 0) return null;
+  return (
+    <p className={styles.navBranch} data-pr-state={pr?.state}>
+      <Icon name="pullRequest" size={12} />
+      <span className={styles.navBranchText}>
+        {parts.map((part, index) => (
+          <span key={index}>
+            {index > 0 && ' · '}
+            {part}
+          </span>
+        ))}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * Whether a group is open. A group starts open unless it waits for nothing: the files that
+ * main already has, or a group whose files are all reviewed. It folds when its last file is
+ * marked reviewed, and opens when the selection moves into it.
+ */
+function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [seen, setSeen] = useState({ done, holdsSelection });
+  if (seen.done !== done || seen.holdsSelection !== holdsSelection) {
+    setSeen({ done, holdsSelection });
+    if (done && !seen.done) setOpen(null);
+    else if (holdsSelection && !seen.holdsSelection) setOpen(true);
+  }
+  return [open ?? (startsOpen && !done), setOpen] as const;
+}
+
+function GroupHead({
+  title,
+  open,
+  current,
+  onToggle,
+  onTitle,
+  badge,
+  count,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  /** The group holds the file on screen. */
+  current: boolean;
+  onToggle: () => void;
+  onTitle: () => void;
+  badge?: ReactNode;
+  count: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={styles.navGroupHead} data-group-head data-current={current ? '' : undefined}>
+      <button
+        type="button"
+        className={styles.navFold}
+        aria-expanded={open}
+        aria-label={`${open ? 'Fold' : 'Unfold'} ${title}`}
+        onClick={onToggle}
+      >
+        <Icon name="chevron" size={12} />
+      </button>
+      <div className={styles.navGroupText}>
+        <button type="button" className={styles.navChangeTitle} onClick={onTitle}>
+          {title}
+        </button>
+        {badge}
+        {children}
+      </div>
+      <span className={styles.navCount}>{count}</span>
+    </div>
+  );
+}
+
+interface GroupProps {
   workspace: Workspace;
-  change: Change;
+  showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
-}) {
-  const { workspace, change, diffs, openThreads, selected, onSelect } = props;
-  const [showFolded, setShowFolded] = useState(false);
-  // Files that the base branch already has are not this session's work: they start folded.
-  const [open, setOpen] = useState(change.kind !== 'landed');
-  const main = change.files.filter((file) => !folded(file));
-  const rest = change.files.filter(folded);
-  const row = (file: ChangeFile) => (
+}
+
+function rowOf({ workspace, diffs, openThreads, selected, onSelect }: GroupProps) {
+  return (file: ChangeFile) => (
     <FileRow
       key={file.path}
       file={file}
@@ -89,26 +203,53 @@ function ChangeGroup(props: {
       onSelect={() => onSelect({ root: workspace.root, path: file.path })}
     />
   );
+}
+
+/** Whether the file on screen is one of these files of the folder. */
+const holds = (selected: FileRef | null, workspace: Workspace, files: ChangeFile[]) =>
+  selected?.root === workspace.root && files.some((file) => file.path === selected.path);
+
+function ChangeGroup(props: GroupProps & { change: Change }) {
+  const { workspace, change, showName, selected, onSelect } = props;
+  const [showFolded, setShowFolded] = useState(false);
+  const landed = change.kind === 'landed';
+  const reviewedCount = change.files.filter((file) => file.reviewed).length;
+  const done = !landed && reviewedCount === change.files.length;
+  const current = holds(selected, workspace, change.files);
+  const [open, setOpen] = useGroupOpen(!landed, done, current);
+  const main = change.files.filter((file) => !folded(file));
+  const rest = change.files.filter(folded);
+  const row = rowOf(props);
+  // A click on the name of a folded group opens it at the file to read next.
+  const onTitle = () => {
+    if (open) return setOpen(false);
+    setOpen(true);
+    const next = firstToReview(change);
+    if (next) onSelect({ root: workspace.root, path: next.path });
+  };
   return (
     <li className={styles.navChange} data-kind={change.kind}>
-      {change.kind === 'landed' ? (
-        <button
-          type="button"
-          className={styles.navChangeTitle}
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          title={change.summary}
-        >
-          {change.title}
-          <Badge>{change.files.length}</Badge>
-        </button>
-      ) : (
-        <div className={styles.navChangeTitle}>
-          {change.title}
-          {change.tooBig && <Badge tone="attention">too big to review well</Badge>}
-        </div>
-      )}
-      {open && change.kind === 'landed' && <p className={styles.navNote}>{change.summary}</p>}
+      <GroupHead
+        title={change.title}
+        open={open}
+        current={current}
+        onToggle={() => setOpen(!open)}
+        onTitle={onTitle}
+        badge={change.tooBig && <Badge tone="attention">too big to review well</Badge>}
+        count={
+          landed
+            ? fileCount(change.files.length)
+            : done
+              ? 'reviewed'
+              : `${reviewedCount} of ${change.files.length}`
+        }
+      >
+        {landed ? (
+          <p className={styles.navNote}>{change.summary}</p>
+        ) : (
+          <BranchLine workspace={workspace} showName={showName} />
+        )}
+      </GroupHead>
       {open && <ul>{main.map(row)}</ul>}
       {open && rest.length > 0 && (
         <>
@@ -127,7 +268,35 @@ function ChangeGroup(props: {
   );
 }
 
-/** The changes of each folder of the session, each with its files. */
+/** A merged folder whose files main already has, as one folded group. */
+function MergedGroup(props: GroupProps) {
+  const { workspace, showName, selected, onSelect } = props;
+  const files = workspace.changes.flatMap((change) => change.files);
+  const current = holds(selected, workspace, files);
+  const [open, setOpen] = useGroupOpen(false, false, current);
+  const onTitle = () => {
+    if (open) return setOpen(false);
+    setOpen(true);
+    if (files[0]) onSelect({ root: workspace.root, path: files[0].path });
+  };
+  return (
+    <li className={styles.navChange} data-kind="landed">
+      <GroupHead
+        title="Merged, nothing to review"
+        open={open}
+        current={current}
+        onToggle={() => setOpen(!open)}
+        onTitle={onTitle}
+        count={fileCount(files.length)}
+      >
+        <BranchLine workspace={workspace} showName={showName} />
+      </GroupHead>
+      {open && <ul>{files.map(rowOf(props))}</ul>}
+    </li>
+  );
+}
+
+/** The changes of each folder of the session, each a group with its files. */
 export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProps) {
   const openThreads = useMemo(() => {
     const counts = new Map<string, number>();
@@ -148,56 +317,43 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
       ),
     [workspaces],
   );
+  const showName = workspaces.length > 1;
   return (
     <nav className={styles.nav} aria-label="Changed files" tabIndex={-1}>
-      {workspaces.map((workspace) => (
-        <section key={workspace.root}>
-          {workspaces.length > 1 && <h3 className={styles.navWorkspace}>{workspace.name}</h3>}
-          {(workspace.baseRef || workspace.pullRequest) && (
-            <p className={styles.navBase}>
-              {workspace.baseRef && (
-                <span title={workspace.base ?? undefined}>
-                  against {workspace.baseRef.replace(/^origin\//, '')}
-                </span>
-              )}
-              {workspace.pullRequest && (
-                <>
-                  {workspace.baseRef && ' · '}
-                  <a
-                    href={workspace.pullRequest.url}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void bridge().openUrl(workspace.pullRequest!.url);
-                    }}
-                  >
-                    #{workspace.pullRequest.number}
-                  </a>{' '}
-                  {prStateLabel[workspace.pullRequest.state]}
-                </>
-              )}
-            </p>
-          )}
-          {workspace.changes.length === 0 ? (
-            <p className={styles.muted}>
-              {workspace.isGit ? 'No changes against the base branch.' : 'Not a git repository.'}
-            </p>
-          ) : (
-            <ul>
-              {workspace.changes.map((change) => (
-                <ChangeGroup
-                  key={change.id}
-                  workspace={workspace}
-                  change={change}
-                  diffs={diffsByRoot.get(workspace.root)!}
-                  openThreads={openThreads}
-                  selected={selected}
-                  onSelect={onSelect}
-                />
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
+      {workspaces.map((workspace) => {
+        const group: GroupProps = {
+          workspace,
+          showName,
+          diffs: diffsByRoot.get(workspace.root)!,
+          openThreads,
+          selected,
+          onSelect,
+        };
+        return (
+          <section key={workspace.root}>
+            {workspace.changes.length === 0 ? (
+              <>
+                <BranchLine workspace={workspace} showName={showName} />
+                <p className={styles.muted}>
+                  {workspace.isGit
+                    ? 'No changes against the base branch.'
+                    : 'Not a git repository.'}
+                </p>
+              </>
+            ) : (
+              <ul>
+                {isMergedOnMain(workspace) ? (
+                  <MergedGroup {...group} />
+                ) : (
+                  workspace.changes.map((change) => (
+                    <ChangeGroup key={change.id} change={change} {...group} />
+                  ))
+                )}
+              </ul>
+            )}
+          </section>
+        );
+      })}
     </nav>
   );
 }

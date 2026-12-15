@@ -45,27 +45,72 @@
   list-style: none;
 }
 
-.navWorkspace {
-  margin: var(--space-3) var(--space-2) var(--space-1);
-  color: var(--text-dim);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+.navChange {
+  margin-bottom: var(--space-2);
 }
 
-.navChange {
-  margin-bottom: var(--space-3);
+.navGroupHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px var(--space-2) 4px 2px;
+}
+
+.navFold {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.navFold:hover {
+  background: var(--surface-hover);
+  color: var(--text-muted);
+}
+
+.navFold svg {
+  transition: transform 120ms;
+}
+
+.navFold[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.navGroupText {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
 }
 
 .navChangeTitle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 2px var(--space-2);
-  color: var(--text-soft);
-  font-weight: 500;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.navChangeTitle:hover {
+  color: var(--text);
+}
+
+/* The group of the file on screen. */
+.navGroupHead[data-current] .navChangeTitle {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .navChange[data-kind='unexplained'] .navChangeTitle {
@@ -73,21 +118,54 @@
 }
 
 .navChange[data-kind='landed'] .navChangeTitle {
-  width: 100%;
-  border: 0;
-  background: none;
   color: var(--text-dim);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+}
+
+.navCount {
+  flex: none;
+  padding-top: 2px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .navNote,
-.navBase {
+.navBranch {
+  flex-basis: 100%;
   margin: 0;
-  padding: 0 var(--space-2) var(--space-1);
   color: var(--text-faint);
   font-size: var(--text-xs);
+}
+
+.navBranch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.navBranch svg {
+  flex: none;
+}
+
+.navBranch[data-pr-state='open'] svg,
+.navBranch[data-pr-state='draft'] svg {
+  color: var(--done);
+}
+
+.navBranch[data-pr-state='merged'] svg {
+  color: var(--accent);
+}
+
+.navBranchText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The branch line of a folder with no changes sits on its own. */
+section > .navBranch {
+  padding: var(--space-1) var(--space-2);
 }
 
 .navFile {
@@ -170,6 +248,20 @@
   margin-bottom: var(--space-3);
 }
 
+.changeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.groupReview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
 .changeTitle {
   color: var(--text);
   font-size: var(--text-lg);
@@ -243,6 +335,55 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
   cursor: pointer;
+}
+
+/* A dark box in the style of the app, with a light check, or a dash when only part is reviewed. */
+.checkbox {
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+
+.checkbox:hover {
+  border-color: var(--text-faint);
+}
+
+.checkbox:checked,
+.checkbox:indeterminate {
+  border-color: var(--text-faint);
+  background-color: var(--surface-hover);
+}
+
+.checkbox::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: var(--text);
+  clip-path: polygon(12% 52%, 0 66%, 38% 100%, 100% 22%, 88% 9%, 37% 72%);
+  transform: scale(0);
+}
+
+.checkbox:checked::before {
+  transform: scale(1);
+}
+
+.checkbox:indeterminate::before {
+  height: 2px;
+  clip-path: none;
+  transform: scale(1);
+}
+
+.checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .fileActions {

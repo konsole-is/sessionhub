@@ -317,6 +317,7 @@ export class ChangesService {
         isGit: false,
         base: null,
         baseRef: null,
+        branch: null,
         diff: [],
         changes: [],
         coverageAt: null,
@@ -419,8 +420,8 @@ export class ChangesService {
       const branch = base.ref!.replace(/^origin\//, '');
       changes.push({
         id: 'landed',
-        title: `Already on ${branch}`,
-        summary: `${branch} has or had these files as they are here, for example after a squash merge of an earlier pull request. A later pull request can have changed them again. Rebase the branch on ${branch} to drop them from this view.`,
+        title: `On ${branch} already`,
+        summary: `${branch} has or had these files as they are here.`,
         kind: 'landed',
         tooBig: false,
         files: sortFiles(
@@ -436,6 +437,7 @@ export class ChangesService {
       isGit: true,
       base: base.commit,
       baseRef: base.ref,
+      branch: await currentBranch(ref.root),
       diff: files,
       changes,
       coverageAt: coverage?.at ?? null,

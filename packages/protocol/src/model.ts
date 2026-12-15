@@ -263,6 +263,8 @@ export interface Workspace {
   base: string | null;
   /** The branch that `base` comes from, such as "origin/main". Null when there is none. */
   baseRef: string | null;
+  /** The branch checked out in the folder. Null when HEAD is detached; missing from an older daemon. */
+  branch?: string | null;
   diff: DiffFile[];
   changes: Change[];
   coverageAt: number | null;

@@ -162,7 +162,7 @@ describe('the base of the Changes view', () => {
     ]);
     expect(titles(await view())).toEqual([
       ['explained', 'Both files', ['b.txt']],
-      ['landed', 'Already on main', ['a.txt']],
+      ['landed', 'On main already', ['a.txt']],
     ]);
   });
 
@@ -175,7 +175,7 @@ describe('the base of the Changes view', () => {
     commit('a.txt', 'a later pull request\n', 'A later pull request');
     git('switch', '-q', 'feat/b');
     store.setPullRequest(pr, '#2 · B', status({}));
-    expect(titles(await view())).toEqual([['landed', 'Already on main', ['a.txt']]]);
+    expect(titles(await view())).toEqual([['landed', 'On main already', ['a.txt']]]);
   });
 });
 
@@ -215,7 +215,7 @@ describe('the base of the Changes view, from the mirror of the repository', () =
     expect(workspace.base).toBe(git('rev-parse', 'main').trim());
     expect(titles(workspace)).toEqual([
       ['unexplained', 'Not explained', ['b.txt']],
-      ['landed', 'Already on main', ['a.txt']],
+      ['landed', 'On main already', ['a.txt']],
     ]);
   });
 });

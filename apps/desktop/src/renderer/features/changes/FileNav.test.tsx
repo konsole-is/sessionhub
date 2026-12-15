@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Change, ChangeFile, Workspace } from '@sessionhub/protocol';
 import { diffFile, thread, workspace as testWorkspace } from '../../test/changes.ts';
 import { installBridge } from '../../test/bridge.ts';
-import { FileNav } from './FileNav.tsx';
+import { FileNav, type FileRef } from './FileNav.tsx';
 
 const file = (path: string): ChangeFile => ({
   path,
@@ -18,57 +19,256 @@ const file = (path: string): ChangeFile => ({
   reviewed: false,
 });
 
-const workspace = (changes: Change[]): Workspace => ({
+const workspace = (changes: Change[], patch: Partial<Workspace> = {}): Workspace => ({
   sessionId: 's',
   root: '/repo',
   name: 'repo',
   isGit: true,
   base: 'abc123',
-  baseRef: 'origin/feat/a',
+  baseRef: 'origin/main',
+  branch: 'feat/retries',
   diff: [],
   changes,
   coverageAt: null,
   coverageStale: false,
+  ...patch,
 });
 
-function setup() {
-  const changes: Change[] = [
-    {
-      id: 'c1',
-      title: 'Retry restores',
-      summary: '',
-      kind: 'explained',
-      tooBig: false,
-      files: [file('retry.go')],
-    },
-    {
-      id: 'landed',
-      title: 'Already on main',
-      summary: 'main already has these files as they are here.',
-      kind: 'landed',
-      tooBig: false,
-      files: [file('merged.go')],
-    },
-  ];
-  render(
-    <FileNav workspaces={[workspace(changes)]} threads={[]} selected={null} onSelect={vi.fn()} />,
+const group = (
+  id: string,
+  title: string,
+  files: ChangeFile[],
+  kind: Change['kind'] = 'explained',
+): Change => ({
+  id,
+  title,
+  summary: kind === 'landed' ? 'main has or had these files as they are here.' : '',
+  kind,
+  tooBig: false,
+  files,
+});
+
+const reviewed = (path: string): ChangeFile => ({ ...file(path), reviewed: true });
+
+function Selecting({ workspaces }: { workspaces: Workspace[] }) {
+  const [selected, setSelected] = useState<FileRef | null>(null);
+  return (
+    <FileNav workspaces={workspaces} threads={[]} selected={selected} onSelect={setSelected} />
   );
-  return userEvent.setup();
 }
 
+const fileButton = (name: string) => screen.queryByRole('button', { name: new RegExp(name) });
+const head = (title: string) =>
+  screen.getByRole('button', { name: title }).closest<HTMLElement>('[data-group-head]')!;
+
 describe('FileNav', () => {
-  it('names the branch that the changes are compared against', () => {
-    setup();
-    expect(screen.getByText('against feat/a')).toBeInTheDocument();
+  it('names the branch and the pull request under each group', async () => {
+    installBridge({});
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    const url = 'https://github.com/test/widgets-api/pull/7';
+    render(
+      <FileNav
+        workspaces={[
+          workspace([group('c1', 'Retry restores', [file('retry.go')])], {
+            pullRequest: { number: 7, url, state: 'open' },
+          }),
+        ]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('Retry restores')).toHaveTextContent('feat/retries · #7 open');
+    await userEvent.setup().click(screen.getByRole('link', { name: '#7' }));
+    expect(openUrl).toHaveBeenCalledWith(url);
   });
 
-  it('folds the files that the base branch already has until the group is opened', async () => {
-    const user = setup();
-    expect(screen.getByRole('button', { name: /retry\.go/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /merged\.go/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Already on main/ }));
-    expect(screen.getByRole('button', { name: /merged\.go/ })).toBeInTheDocument();
-    expect(screen.getByText('main already has these files as they are here.')).toBeInTheDocument();
+  it('names the branch that the changes are compared against when there is no pull request', () => {
+    render(
+      <FileNav
+        workspaces={[workspace([group('c1', 'Retry restores', [file('retry.go')])])]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('Retry restores')).toHaveTextContent('feat/retries · against main');
+  });
+
+  it('adds the folder name to the line when the view shows several folders', () => {
+    render(
+      <FileNav
+        workspaces={[
+          workspace([group('c1', 'Retry restores', [file('retry.go')])]),
+          {
+            ...workspace([group('c2', 'Chart values', [file('values.yaml')])]),
+            root: '/charts',
+            name: 'charts',
+          },
+        ]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('Chart values')).toHaveTextContent('charts · feat/retries · against main');
+  });
+
+  it('opens a folded group at its first file that is not reviewed, and folds it on a second click', async () => {
+    render(
+      <Selecting
+        workspaces={[
+          workspace([
+            group('c1', 'Retry restores', [reviewed('a.go'), reviewed('b.go')]),
+            group('c2', 'Backoff', [reviewed('c.go'), file('d.go'), file('e.go')]),
+          ]),
+        ]}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Fold Backoff' }));
+    expect(fileButton('d\\.go')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Backoff' }));
+    expect(fileButton('d\\.go')).toHaveAttribute('aria-current', 'true');
+    await user.click(screen.getByRole('button', { name: 'Backoff' }));
+    expect(fileButton('d\\.go')).not.toBeInTheDocument();
+  });
+
+  it('folds and unfolds a group with its arrow without opening a file', async () => {
+    const onSelect = vi.fn();
+    render(
+      <FileNav
+        workspaces={[workspace([group('c1', 'Retry restores', [file('retry.go')])])]}
+        threads={[]}
+        selected={null}
+        onSelect={onSelect}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Fold Retry restores' }));
+    expect(fileButton('retry\\.go')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unfold Retry restores' }));
+    expect(fileButton('retry\\.go')).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('counts the reviewed files of a group, and starts a fully reviewed group folded', () => {
+    render(
+      <FileNav
+        workspaces={[
+          workspace([
+            group('c1', 'Retry restores', [reviewed('a.go'), file('b.go')]),
+            group('c2', 'Backoff', [reviewed('c.go')]),
+          ]),
+        ]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('Retry restores')).toHaveTextContent('1 of 2');
+    expect(head('Backoff')).toHaveTextContent('reviewed');
+    expect(fileButton('c\\.go')).not.toBeInTheDocument();
+  });
+
+  it('folds a group once its last file is marked reviewed', () => {
+    const view = (last: ChangeFile) => (
+      <FileNav
+        workspaces={[workspace([group('c1', 'Retry restores', [reviewed('a.go'), last])])]}
+        threads={[]}
+        selected={{ root: '/repo', path: 'b.go' }}
+        onSelect={vi.fn()}
+      />
+    );
+    const { rerender } = render(view(file('b.go')));
+    expect(fileButton('b\\.go')).toBeInTheDocument();
+    rerender(view(reviewed('b.go')));
+    expect(fileButton('b\\.go')).not.toBeInTheDocument();
+  });
+
+  it('opens a folded group when the file on screen moves into it', () => {
+    const view = (path: string | null) => (
+      <FileNav
+        workspaces={[
+          workspace([
+            group('c1', 'Retry restores', [file('a.go')]),
+            group('c2', 'Backoff', [reviewed('c.go')]),
+          ]),
+        ]}
+        threads={[]}
+        selected={path ? { root: '/repo', path } : null}
+        onSelect={vi.fn()}
+      />
+    );
+    const { rerender } = render(view('a.go'));
+    expect(fileButton('c\\.go')).not.toBeInTheDocument();
+    rerender(view('c.go'));
+    expect(fileButton('c\\.go')).toBeInTheDocument();
+  });
+
+  it('marks the group of the file on screen as the current one', () => {
+    render(
+      <FileNav
+        workspaces={[
+          workspace([
+            group('c1', 'Retry restores', [file('a.go')]),
+            group('c2', 'Backoff', [file('c.go')]),
+          ]),
+        ]}
+        threads={[]}
+        selected={{ root: '/repo', path: 'c.go' }}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('Backoff')).toHaveAttribute('data-current');
+    expect(head('Retry restores')).not.toHaveAttribute('data-current');
+  });
+
+  it('folds the files that main already has until the group is opened', async () => {
+    render(
+      <FileNav
+        workspaces={[
+          workspace([
+            group('c1', 'Retry restores', [file('retry.go')]),
+            group('landed', 'On main already', [file('merged.go')], 'landed'),
+          ]),
+        ]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(head('On main already')).toHaveTextContent(
+      'main has or had these files as they are here.',
+    );
+    expect(head('On main already')).toHaveTextContent('1 file');
+    expect(fileButton('merged\\.go')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Unfold On main already' }));
+    expect(fileButton('merged\\.go')).toBeInTheDocument();
+  });
+
+  it('shows a merged folder that main fully has as one folded line', async () => {
+    const url = 'https://github.com/test/widgets-api/pull/11';
+    render(
+      <FileNav
+        workspaces={[
+          workspace([group('landed', 'On main already', [file('a.go'), file('b.go')], 'landed')], {
+            pullRequest: { number: 11, url, state: 'merged' },
+          }),
+        ]}
+        threads={[]}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'On main already' })).not.toBeInTheDocument();
+    expect(head('Merged, nothing to review')).toHaveTextContent('feat/retries · #11 merged');
+    expect(head('Merged, nothing to review')).toHaveTextContent('2 files');
+    expect(fileButton('a\\.go')).not.toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Unfold Merged, nothing to review' }));
+    expect(fileButton('a\\.go')).toBeInTheDocument();
   });
 
   it('counts the open threads and shows the line counts of each file', () => {
@@ -87,24 +287,5 @@ describe('FileNav', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /retry\.go/ })).toHaveTextContent('retry.go2+3 -1');
-  });
-
-  it('links the pull request of a folder, with its state', async () => {
-    installBridge({});
-    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
-    const url = 'https://github.com/test/widgets-api/pull/7';
-    render(
-      <FileNav
-        workspaces={[{ ...workspace([]), pullRequest: { number: 7, url, state: 'merged' } }]}
-        threads={[]}
-        selected={null}
-        onSelect={vi.fn()}
-      />,
-    );
-    expect(screen.getByText(/against feat\/a/).closest('p')).toHaveTextContent(
-      'against feat/a · #7 merged',
-    );
-    await userEvent.setup().click(screen.getByRole('link', { name: '#7' }));
-    expect(openUrl).toHaveBeenCalledWith(url);
   });
 });
