@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { useRestartStatus } from '../../api/queries.ts';
@@ -17,6 +17,8 @@ import styles from './Sidebar.module.css';
 interface SidebarProps {
   grouped: GroupedSessions;
   selectedId: string | null;
+  /** The session that Ctrl+Tab marked, which opens when Ctrl is released. */
+  switchTargetId?: string | null;
   onSelect: (sessionId: string) => void;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
@@ -38,20 +40,29 @@ function SessionLink({
   child = false,
   tabStop,
   onFocus,
+  switchTarget = false,
 }: {
   session: Session;
   selected: boolean;
+  /** Whether Ctrl+Tab marked this row. */
+  switchTarget?: boolean;
   onSelect: () => void;
   child?: boolean;
   /** Whether Tab reaches this row. One row of the list is reachable at a time. */
   tabStop: boolean;
   onFocus: () => void;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (switchTarget) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [switchTarget]);
   return (
     <button
+      ref={ref}
       type="button"
       className={`${styles.session} ${child ? styles.child : ''}`}
       aria-current={selected ? 'true' : undefined}
+      data-switch-target={switchTarget ? 'true' : undefined}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
       onFocus={onFocus}
@@ -69,6 +80,7 @@ function SessionLink({
 export function Sidebar({
   grouped,
   selectedId,
+  switchTargetId = null,
   onSelect,
   onOpenLauncher,
   onOpenRestart,
@@ -94,6 +106,7 @@ export function Sidebar({
     onSelect: () => onSelect(session.id),
     tabStop: session.id === tabStopId,
     onFocus: () => setFocusedId(session.id),
+    switchTarget: session.id === switchTargetId,
   });
 
   return (
