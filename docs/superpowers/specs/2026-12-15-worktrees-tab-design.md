@@ -33,7 +33,7 @@ sessionhub already sets `SESSIONHUB_SESSION` in the environment of each agent te
 
 For agent terminals, sessionhub adds one git configuration entry through the environment: `core.hooksPath` points at a hooks folder that sessionhub owns, in its state folder. Git reads the entry from `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. sessionhub appends its entry after any entries that the environment already has. Nothing on disk changes outside sessionhub's own folder. Shell tabs do not get the entry.
 
-`core.hooksPath` replaces the repository's hooks folder, so each hook in sessionhub's folder forwards to the repository's real hook. The hook finds the real folder by asking git again with one entry fewer in `GIT_CONFIG_COUNT` (`git rev-parse --git-path hooks`). It then runs the real hook with the same arguments and the same input, and exits with its exit code. If the real folder is sessionhub's own folder, it runs nothing. sessionhub's folder holds one forwarding script for every hook name that git documents.
+`core.hooksPath` replaces the repository's hooks folder, so each hook in sessionhub's folder forwards to the repository's real hook. The hook finds its own entry among the `GIT_CONFIG_*` variables by its folder. It then finds the real folder by asking git again with only the entries before its own (`GIT_CONFIG_COUNT=<index> git rev-parse --git-path hooks`). It does not keep the index in a variable of its own, because a tool can pass on the `GIT_CONFIG_*` variables and drop the others. It then runs the real hook with the same arguments and the same input, and exits with its exit code. If the real folder is sessionhub's own folder, it runs nothing. sessionhub's folder holds one forwarding script for every hook name that git documents.
 
 Git runs `post-checkout` when `git worktree add` checks out the new worktree. The first argument is then the null commit, and the hook runs inside the new worktree. In that case, and only when the worktree's private git folder (`git rev-parse --git-dir`) differs from the common one, the hook writes a file `sessionhub-session` into the private git folder, with the value of `SESSIONHUB_SESSION`. A failure to write the marker does not change the hook's exit code.
 
@@ -75,7 +75,7 @@ An editor that has the folder open usually does not change its current folder to
 
 ### The Worktrees tab
 
-The Overview's side panel gets a third tab, Worktrees, next to Artifacts and Activity. The tab shows the number of worktrees that are safe to remove. Each row shows the folder name, the branch, the repository, the age, the state and its reason. Every row has "Open in editor", which runs the editor command from the configuration with the worktree's folder. Rows that are safe to remove also have "Remove". A button above the list removes all safe worktrees. Both ask for confirmation, and the confirmation says what is deleted.
+The Overview's side panel gets a third tab, Worktrees, next to Artifacts and Activity. The tab shows the number of worktrees, as the other tabs do. Each row shows the folder name, the branch, the repository, the age, the state, its reason and the pull request. Every row has "Open in editor", which runs the editor command from the configuration with the worktree's folder. Rows that are safe to remove also have "Remove", which asks for confirmation and says what is deleted. There is no button that removes all safe worktrees at once: each removal is a decision about one folder.
 
 ### Removing a worktree
 
@@ -93,7 +93,7 @@ The daemon checks the state again at the moment of removal and refuses unless it
 
 - A bug in the forwarding scripts breaks commits in agent sessions. Tests run real git commands against repositories with their own hooks, with `core.hooksPath` set in the repository, and with other `GIT_CONFIG_*` entries already in the environment.
 - Each hook call costs one extra shell and one `git rev-parse`. `reference-transaction` runs several times per commit, which adds a few milliseconds.
-- `lsof` on macOS is slow on machines with many processes. The process check runs only when the tab is shown, and its result is kept for a few seconds.
+- `lsof` on macOS is slow on machines with many processes. The list runs it once per refresh, every 30 seconds while the Overview is open. If that is too slow, a short cache is the next step.
 
 ## What is left to the builder
 

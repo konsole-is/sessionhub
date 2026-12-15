@@ -65,7 +65,6 @@ describe('hookEnv', () => {
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'core.hooksPath',
       GIT_CONFIG_VALUE_0: '/state/git-hooks',
-      SESSIONHUB_GIT_CONFIG_INDEX: '0',
     });
   });
 
@@ -79,7 +78,6 @@ describe('hookEnv', () => {
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_KEY_1: 'core.hooksPath',
       GIT_CONFIG_VALUE_1: '/h',
-      SESSIONHUB_GIT_CONFIG_INDEX: '1',
     });
   });
 });
@@ -170,5 +168,30 @@ describe('the hooks of the repository', () => {
     const result = agent(['commit', '-q', '-m', 'b'], before);
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('env hook ran');
+  });
+
+  it('still run when a tool passes on the git variables but drops the variables of sessionhub', () => {
+    const { top, dir, hooks } = setup();
+    hook(join(dir, '.git', 'hooks'), 'pre-commit', 'echo "own hook ran" >&2; exit 1');
+    writeFileSync(join(dir, 'b.txt'), 'b\n');
+    const env = hookEnv(
+      baseEnv({
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'test.kept',
+        GIT_CONFIG_VALUE_0: 'yes',
+      }),
+      // Another spelling of the same folder, as a tool that resolves paths can pass it on.
+      join(top, 'state', '.', 'git-hooks'),
+    );
+    const gitOnly = Object.fromEntries(
+      Object.entries(env).filter(([key]) => !key.startsWith('SESSIONHUB_')),
+    );
+    const run = (...args: string[]) =>
+      spawnSync('git', args, { cwd: dir, env: gitOnly, encoding: 'utf8' });
+    expect(hooks).toBe(join(top, 'state', 'git-hooks'));
+    run('add', '.');
+    const result = run('commit', '-q', '-m', 'b');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('own hook ran');
   });
 });

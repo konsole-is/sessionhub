@@ -83,7 +83,7 @@ At the end of a turn, the daemon can ask the agent of a session that sessionhub 
 
 The daemon writes a hooks folder, `git-hooks`, into its state folder. Agent terminals get it as `core.hooksPath` through the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), after any entries that the environment already has. Shell tabs do not get it. sessionhub writes nothing into a repository's configuration or hooks.
 
-Each script in the folder runs the repository's own hook of the same name. It finds that hook by asking git for its hooks folder with only the configuration entries that came before sessionhub's (`SESSIONHUB_GIT_CONFIG_INDEX`). The folder has no `push-to-checkout`, because git runs that hook in place of its own update of the working tree.
+Each script in the folder runs the repository's own hook of the same name. It finds that hook by asking git for its hooks folder with only the configuration entries that came before sessionhub's. It finds sessionhub's entry by its folder. The folder has no `push-to-checkout`, because git runs that hook in place of its own update of the working tree.
 
 When `git worktree add` checks out a new worktree, the `post-checkout` script also writes the file `sessionhub-session`, with the session id, into the worktree's private git folder (`<git dir>/worktrees/<name>/`). The file is not part of the worktree's files, and git deletes it with the worktree.
 

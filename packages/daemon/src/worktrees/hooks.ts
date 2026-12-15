@@ -44,8 +44,10 @@ export const GIT_HOOK_NAMES = [
 /*
  * One script, installed under every hook name. It finds the hooks folder that git would
  * use without sessionhub's entry by running git with only the configuration entries that
- * came before it, and hands the call on to the hook of that name there. In post-checkout,
- * after `git worktree add`, it first writes the marker.
+ * came before it, and hands the call on to the hook of that name there. It finds its
+ * entry by its folder, so it does not depend on a variable that a tool can drop while it
+ * passes on the GIT_CONFIG_* variables. In post-checkout, after `git worktree add`, it
+ * first writes the marker.
  */
 const SCRIPT = `#!/bin/sh
 # Written by sessionhub. It runs the repository's own hook of this name.
@@ -62,11 +64,22 @@ if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; 
       ;;
   esac
 fi
-index=\${SESSIONHUB_GIT_CONFIG_INDEX:-\${GIT_CONFIG_COUNT:-1}}
-case "$index" in ''|*[!0-9]*) index=0 ;; esac
+here=$(cd "\${0%/*}" && pwd -P)
+count=\${GIT_CONFIG_COUNT:-0}
+case "$count" in ''|*[!0-9]*) count=0 ;; esac
+index=0
+i=0
+while [ "$i" -lt "$count" ]; do
+  eval "key=\\\${GIT_CONFIG_KEY_$i-} value=\\\${GIT_CONFIG_VALUE_$i-}"
+  case "$key" in
+    [Cc][Oo][Rr][Ee].[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh])
+      [ "$(cd "$value" 2>/dev/null && pwd -P)" = "$here" ] && index=$i
+      ;;
+  esac
+  i=$((i + 1))
+done
 own=$(GIT_CONFIG_COUNT=$index git rev-parse --git-path hooks 2>/dev/null) || exit 0
 case "$own" in /*) ;; *) own="$(pwd -P)/$own" ;; esac
-here=$(cd "\${0%/*}" && pwd -P)
 [ "$(cd "$own" 2>/dev/null && pwd -P)" = "$here" ] && exit 0
 [ -x "$own/$name" ] || exit 0
 exec "$own/$name" "$@"
@@ -98,8 +111,7 @@ export function installGitHooks(dir: string): void {
 
 /**
  * `env` with sessionhub's hooks folder `hooksDir` as `core.hooksPath`, added after the git
- * configuration entries that `env` already has. SESSIONHUB_GIT_CONFIG_INDEX holds the
- * number of those entries, which the hooks use to find the repository's own hooks.
+ * configuration entries that `env` already has.
  */
 export function hookEnv(env: Record<string, string>, hooksDir: string): Record<string, string> {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10);
@@ -109,6 +121,5 @@ export function hookEnv(env: Record<string, string>, hooksDir: string): Record<s
     GIT_CONFIG_COUNT: String(index + 1),
     [`GIT_CONFIG_KEY_${index}`]: 'core.hooksPath',
     [`GIT_CONFIG_VALUE_${index}`]: hooksDir,
-    SESSIONHUB_GIT_CONFIG_INDEX: String(index),
   };
 }
