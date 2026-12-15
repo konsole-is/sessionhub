@@ -133,6 +133,8 @@ export class McpTools {
         return this.spawnSession(session, args);
       case 'declare_workspace':
         return this.declareWorkspace(session, args);
+      case 'name_session':
+        return this.nameSession(session, args);
     }
   }
 
@@ -309,13 +311,25 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.spawn_session>,
   ): Promise<string> {
-    const child = await this.sessions.create({
-      cwd: args.cwd,
-      prompt: args.prompt,
-      parentId: session.id,
-      ...(args.title ? { title: args.title } : {}),
-    });
+    const child = await this.sessions.create(
+      {
+        cwd: args.cwd,
+        prompt: args.prompt,
+        parentId: session.id,
+        ...(args.title ? { title: args.title } : {}),
+      },
+      'agent',
+    );
     return `Started session ${child.id} in ${child.cwd}.`;
+  }
+
+  private nameSession(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.name_session>,
+  ): string {
+    return this.sessions.nameByAgent(session.id, args.title)
+      ? `Named the session "${args.title.trim()}".`
+      : `The owner named this session "${session.title}", so the title stays.`;
   }
 
   private declareWorkspace(
