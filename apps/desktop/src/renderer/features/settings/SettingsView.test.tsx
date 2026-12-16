@@ -41,6 +41,13 @@ describe('SettingsView', () => {
     expect(screen.queryByRole('spinbutton', { name: 'Search depth' })).not.toBeInTheDocument();
   });
 
+  it('opens on the section that it is given', async () => {
+    installBridge({ 'config.get': () => config() });
+    renderWithQueries(<SettingsView onClose={() => {}} initialSection="terminal" />);
+    expect(await screen.findByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('moves between the sections with Up and Down', async () => {
     const { user } = setup();
     await screen.findByRole('spinbutton', { name: 'Search depth' });

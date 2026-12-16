@@ -1,0 +1,86 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { defaultConfig, type Config, type RepositoryRow } from '@sessionhub/protocol';
+import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
+import { SettingsView } from './SettingsView.tsx';
+
+const config = (): Config => {
+  const base = defaultConfig();
+  return {
+    ...base,
+    roots: ['~/Documents', '~/work'],
+    pinned: ['~/Documents/widgets-api'],
+    worktrees: {
+      ...base.worktrees,
+      repositories: { '/home/owner/Documents/notes': { startSessionsInWorktree: false } },
+    },
+  };
+};
+
+const repositories: RepositoryRow[] = [
+  { name: 'notes', path: '/home/owner/Documents/notes', found: false },
+  { name: 'widgets-api', path: '/home/owner/Documents/widgets-api', found: true },
+  { name: 'website', path: '/home/owner/work/website', found: true },
+];
+
+/** The answers of a daemon with a configuration and three repositories. */
+const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
+  ...patch,
+  handlers: {
+    'config.get': config,
+    'repositories.list': () => repositories,
+    ...patch.handlers,
+  },
+});
+
+const meta = {
+  title: 'Settings',
+  component: SettingsView,
+  args: { onClose: () => {} },
+  parameters: { bridge: daemon() },
+} satisfies Meta<typeof SettingsView>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const General: Story = { args: { initialSection: 'general' } };
+
+export const Agents: Story = { args: { initialSection: 'agents' } };
+
+export const Terminal: Story = { args: { initialSection: 'terminal' } };
+
+export const Speech: Story = { args: { initialSection: 'speech' } };
+
+export const SpeechModelOnDisk: Story = {
+  args: { initialSection: 'speech' },
+  parameters: {
+    bridge: daemon({ speechModels: [{ id: 'moonshine-base', bytes: 245_000_000 }] }),
+  },
+};
+
+export const Windows: Story = { args: { initialSection: 'windows' } };
+
+export const GitHub: Story = { args: { initialSection: 'github' } };
+
+export const ReviewAlerts: Story = { args: { initialSection: 'reviews' } };
+
+export const Repositories: Story = { args: { initialSection: 'repositories' } };
+
+export const Shortcuts: Story = { args: { initialSection: 'shortcuts' } };
+
+/** The daemon has not answered yet. */
+export const Reading: Story = {
+  parameters: { bridge: daemon({ handlers: { 'config.get': () => new Promise(() => {}) } }) },
+};
+
+/** The daemon could not read the configuration. */
+export const ReadError: Story = {
+  parameters: {
+    bridge: daemon({
+      handlers: {
+        'config.get': () => {
+          throw new Error('The configuration file is not valid JSON.');
+        },
+      },
+    }),
+  },
+};

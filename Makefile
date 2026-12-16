@@ -62,6 +62,14 @@ dev: node_modules/.modules.yaml ## Run the desktop app with hot reload.
 	scripts/dev-launcher.sh --refresh
 	$(DESKTOP) electron-vite dev
 
+.PHONY: storybook
+storybook: node_modules/.modules.yaml ## Start Storybook for this worktree, or reuse it, and print its link (STORY=<id> links one story).
+	node scripts/storybook.ts $(if $(STORY),--story $(STORY))
+
+.PHONY: storybook-stop
+storybook-stop: ## Stop the Storybook of this worktree.
+	node scripts/storybook.ts --stop
+
 .PHONY: start
 start: node_modules/.modules.yaml build ## Build the desktop app and run it.
 	scripts/dev-sandbox.sh --check

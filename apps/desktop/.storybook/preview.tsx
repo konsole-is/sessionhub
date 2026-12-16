@@ -1,0 +1,36 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Decorator, Preview } from '@storybook/react-vite';
+import { useState, type ReactNode } from 'react';
+import {
+  installStoryBridge,
+  type StoryBridgeOptions,
+} from '../src/renderer/stories/storyBridge.ts';
+import '../src/renderer/styles/global.css';
+
+/**
+ * Installs the fake bridge of the story before the story renders, and gives the story a query
+ * client of its own, so no story sees the data of another.
+ */
+function StoryData({ options, children }: { options: StoryBridgeOptions; children: ReactNode }) {
+  const [client] = useState(() => {
+    installStoryBridge(options);
+    return new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+const withStoryData: Decorator = (Story, context) => (
+  // A new key for each story starts a new bridge and a new query client.
+  <StoryData key={context.id} options={(context.parameters.bridge ?? {}) as StoryBridgeOptions}>
+    <Story />
+  </StoryData>
+);
+
+const preview: Preview = {
+  decorators: [withStoryData],
+  parameters: { layout: 'fullscreen' },
+};
+
+export default preview;
