@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -43,14 +43,6 @@ async function readCoverage(root: string, path: string) {
     readModulePath(root),
     detectFormat(text) === 'go' ? await repoFiles(root) : [],
   );
-}
-
-function isFolder(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -332,15 +324,15 @@ export class McpTools {
       : `The owner named this session "${session.title}", so the title stays.`;
   }
 
-  private declareWorkspace(
+  private async declareWorkspace(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.declare_workspace>,
-  ): string {
-    const given = resolve(session.cwd, args.path);
-    if (!isFolder(given)) throw new RpcError(`${given} is not a folder`, 'invalid');
-    const path = realpathSync(given);
-    if (!session.workspaces.includes(path)) {
-      this.store.updateSession(session.id, { workspaces: [...session.workspaces, path] });
+  ): Promise<string> {
+    const path = await this.sessions.folderAfterCleanup(resolve(session.cwd, args.path));
+    // Read again after the wait, and record without a wait, so that a later cleanup sees it.
+    const { workspaces } = this.store.getSession(session.id)!;
+    if (!workspaces.includes(path)) {
+      this.store.updateSession(session.id, { workspaces: [...workspaces, path] });
       this.store.addActivity(
         session.id,
         `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,

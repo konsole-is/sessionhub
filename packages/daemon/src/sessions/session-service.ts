@@ -336,6 +336,17 @@ export class SessionService {
     this.rejectArchived(sessionId);
   }
 
+  /**
+   * Waits until no worktree cleanup holds the folder at `path`, then returns its real path.
+   * Throws when the folder is not there after the wait.
+   */
+  async folderAfterCleanup(path: string): Promise<string> {
+    await this.waitForCleanup(realOrSame(path));
+    if (!existsSync(path) || !statSync(path).isDirectory())
+      throw new RpcError(`${path} is not a folder`, 'invalid');
+    return realpathSync(path);
+  }
+
   /** Waits until no cleanup holds the real path `folder`. */
   private async waitForCleanup(folder: string): Promise<void> {
     for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))

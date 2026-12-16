@@ -1343,6 +1343,118 @@ describe('daemon over its socket', () => {
       expect(await reopened).toMatchObject({ id: other.id, cwd: created.path });
     });
 
+    /**
+     * Starts an archive of a new session with a session worktree, held before its removal,
+     * and another live session that starts first in the worktree when `inWorktree` is true,
+     * or in the main checkout.
+     */
+    const heldArchive = async (name: string, holdsWork: boolean, inWorktree = false) => {
+      const cleanup = await holdCleanup();
+      const created = sessionWorktree(name);
+      const session = await client.request('sessions.create', { cwd: created.path });
+      const other = await client.request('sessions.create', {
+        cwd: inWorktree ? created.path : repo,
+      });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      if (holdsWork) writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
+      const archived = daemon.sessions.archive(session.id);
+      await cleanup.started();
+      return { created, other, archived, release: cleanup.release };
+    };
+
+    /** Whether `promise` settles within 200 ms. */
+    const settlesSoon = async (promise: Promise<unknown>) => {
+      let settled = false;
+      void promise.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return settled;
+    };
+
+    it('fails a workspace declaration that waited for a cleanup that removed the folder', async () => {
+      const { created, other, archived, release } = await heldArchive('declare0', false);
+      const declared = client.request('mcp.call', {
+        caller: { sessionEnv: other.id, parentPid: 0 },
+        tool: 'declare_workspace',
+        args: { path: created.path },
+      });
+      expect(await settlesSoon(declared)).toBe(false);
+      release();
+      await archived;
+      await expect(declared).rejects.toMatchObject({
+        code: 'invalid',
+        message: `${created.path} is not a folder`,
+      });
+      expect(existsSync(created.path)).toBe(false);
+    });
+
+    it('records a workspace declaration that waited for a cleanup that kept the folder', async () => {
+      const { created, other, archived, release } = await heldArchive('declare1', true);
+      const declared = client.request('mcp.call', {
+        caller: { sessionEnv: other.id, parentPid: 0 },
+        tool: 'declare_workspace',
+        args: { path: created.path },
+      });
+      expect(await settlesSoon(declared)).toBe(false);
+      release();
+      await archived;
+      expect(await declared).toEqual({ text: `Recorded ${created.path}.` });
+      expect(daemon.sessions.get(other.id).workspaces).toContain(created.path);
+    });
+
+    it('fails a file editor that waited for a cleanup that removed its folder', async () => {
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const { created, other, archived, release } = await heldArchive('files0t0', false);
+      const opened = client.request('files.openInEditor', {
+        sessionId: other.id,
+        root: created.path,
+        path: 'restore.go',
+        line: 1,
+      });
+      expect(await settlesSoon(opened)).toBe(false);
+      release();
+      await archived;
+      await expect(opened).rejects.toMatchObject({
+        code: 'invalid',
+        message: `${created.path} is not a folder`,
+      });
+    });
+
+    it('opens a worktree in the editor only after a cleanup that kept it', async () => {
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const { created, other, archived, release } = await heldArchive('trees0u0', false, true);
+      const opened = client.request('worktrees.openInEditor', {
+        sessionId: other.id,
+        path: created.path,
+      });
+      expect(await settlesSoon(opened)).toBe(false);
+      release();
+      await archived;
+      await opened;
+      await waitFor(() => existsSync(join(created.path, 'edited')));
+    });
+
+    it('fails a worktree editor that waited for a cleanup that removed the worktree', async () => {
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const { created, other, archived, release } = await heldArchive('trees1v0', false);
+      // The marker says that the other session made the worktree, so its Worktrees tab
+      // lists it, but the other session does not work in it.
+      writeFileSync(join(repo, '.git', 'worktrees', 'trees1v0', MARKER_FILE), `${other.id}\n`);
+      const opened = client.request('worktrees.openInEditor', {
+        sessionId: other.id,
+        path: created.path,
+      });
+      expect(await settlesSoon(opened)).toBe(false);
+      release();
+      await archived;
+      await expect(opened).rejects.toMatchObject({
+        code: 'invalid',
+        message: `${created.path} is not a folder`,
+      });
+    });
+
     it('tells the Overview and Changes views after the cleanup line is in the activity', async () => {
       const created = sessionWorktree('notify0n');
       const parent = await client.request('sessions.create', { cwd: repo });

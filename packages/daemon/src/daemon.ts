@@ -306,6 +306,7 @@ export class Daemon {
     path: string,
     line: number,
   ): Promise<void> {
+    await this.sessions.folderAfterCleanup(root);
     const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
     const [command, ...args] = fillTemplate(this.config.editor, {
       file,
@@ -355,6 +356,7 @@ export class Daemon {
       'overview.get': ({ sessionId }) => this.overview(sessionId),
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
+        await this.sessions.folderAfterCleanup(path),
         await this.worktrees.openInEditor(this.sessions.get(sessionId), path),
         null
       ),
