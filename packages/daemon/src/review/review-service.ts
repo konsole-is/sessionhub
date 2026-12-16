@@ -24,7 +24,7 @@ import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import { entryIds, mergeStatus, waitingEntries } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { HostItemRecord, Store } from '../store/store.ts';
+import type { HostFix, HostItemRecord, Store } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -224,9 +224,13 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
+    const options = {
+      autoFix: false,
+      reopened: reopenedOf(this.store.hostFixes().get(member.key)),
+    };
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
-        ? waitingEntries(previous.detail, viewer, marks, { autoFix: false })
+        ? waitingEntries(previous.detail, viewer, marks, options)
         : [];
     const changed =
       previous?.error != null ||
@@ -246,7 +250,7 @@ export class ReviewService {
         this.store.baselineHostItem(member.key, entryIds(read.detail), Date.now());
       } else {
         const seen = new Set(waitingBefore.map((entry) => `${entry.kind}:${entry.id}`));
-        const fresh = waitingEntries(read.detail, viewer, marks, { autoFix: false }).filter(
+        const fresh = waitingEntries(read.detail, viewer, marks, options).filter(
           (entry) => !seen.has(`${entry.kind}:${entry.id}`),
         );
         if (fresh.length > 0)
@@ -280,6 +284,7 @@ export class ReviewService {
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const marks = this.store.hostItemMarks();
+    const fixes = this.store.hostFixes();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -307,6 +312,9 @@ export class ReviewService {
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
         waiting: this.waitingOf(member, row, marks),
+        autoFixed: (fixes.get(member.key) ?? [])
+          .filter((fix) => fix.reviewedAt === null && fix.reopenedAt === null)
+          .map((fix) => ({ id: fix.entryId, threadId: fix.threadId, at: fix.fixedAt })),
         mergeStatus:
           kind === 'pr' && row?.detail ? mergeStatus(row.detail as PullRequestDetail) : null,
       });
@@ -377,6 +385,7 @@ export class ReviewService {
     if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
     return waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
       autoFix: false,
+      reopened: reopenedOf(this.store.hostFixes().get(member.key)),
     });
   }
 
@@ -414,11 +423,21 @@ export class ReviewService {
    */
   markRead(key: string, ids: string[]): void {
     this.store.markHostItemRead(key, ids, Date.now());
-    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  private memberOf(key: string): ItemMember | undefined {
+    return itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
       this.hosts.parseItemUrl(url),
-    );
-    const member = members.get(key);
-    if (!member) return;
+    ).members.get(key);
+  }
+
+  /**
+   * Tells the Git tabs of the item's sessions that it changed. When nothing waits for its
+   * owning session any more, the session stops showing review feedback as wanting the owner.
+   */
+  private settle(member: ItemMember): void {
     for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
     const owner = this.store.getSession(member.ownerSessionId);
     if (owner?.attentionKind !== 'review' || this.waitingByOwner().has(owner.id)) return;
@@ -429,18 +448,108 @@ export class ReviewService {
     this.notifier.changed('sessions');
   }
 
+  /** The listed item `key` and its code host. Rejects when the item is no longer listed. */
+  private listed(key: string): { member: ItemMember; host: CodeHost } {
+    const member = this.memberOf(key);
+    const host = member && this.hosts.get(member.ref.host);
+    if (!member || !host) throw new RpcError('This pull request or issue is no longer listed.');
+    return { member, host };
+  }
+
+  /** Reads the item again after a write, so the Git tab shows the host's new state at once. */
+  private async reread(member: ItemMember, host: CodeHost): Promise<void> {
+    try {
+      const reads = await host.fetchItems([member.ref]);
+      await this.keepRead(
+        host,
+        member,
+        this.store.hostItems().get(member.key),
+        reads.get(member.key),
+        new Map(),
+      );
+    } catch (error) {
+      // The write worked; the next poll brings the new state.
+      process.stderr.write(
+        `${host.displayName} read of ${member.url} failed: ${(error as Error).message}\n`,
+      );
+    }
+    this.settle(member);
+  }
+
+  /**
+   * Posts the owner's `body` on the code host: in a review thread, as a comment that quotes
+   * the start of the comment it answers, or as a comment on the item. The answered comment
+   * then counts as read.
+   */
+  async reply(
+    key: string,
+    target:
+      | { kind: 'thread'; threadId: string }
+      | { kind: 'comment'; commentId: string }
+      | { kind: 'item' },
+    body: string,
+  ): Promise<void> {
+    const { member, host } = this.listed(key);
+    if (!body.trim()) throw new RpcError('The reply is empty.');
+    if (target.kind === 'thread') await host.reply(target.threadId, body);
+    else if (target.kind === 'item') await host.addComment(member.ref, body);
+    else {
+      const detail = this.store.hostItems().get(key)?.detail;
+      // A review text cannot hold replies either, so it is answered as a comment is.
+      const answered = [
+        ...(detail?.comments ?? []),
+        ...(detail && 'reviews' in detail ? detail.reviews : []),
+      ].find((comment) => comment.id === target.commentId);
+      await host.addComment(
+        member.ref,
+        answered ? quoteStart(answered.author.login, answered.body, body) : body,
+      );
+      this.store.markHostItemRead(key, [target.commentId], Date.now());
+    }
+    await this.reread(member, host);
+  }
+
+  /** Resolves or unresolves the review thread `threadId` of the item `key` on its code host. */
+  async resolve(key: string, threadId: string, resolved: boolean): Promise<void> {
+    const { member, host } = this.listed(key);
+    await host.setResolved(threadId, resolved);
+    await this.reread(member, host);
+  }
+
+  /**
+   * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
+   * it shows as Auto-fixed until the owner reviews it.
+   */
+  recordFix(key: string, entryId: string, threadId: string | null): void {
+    this.store.recordHostFix(key, entryId, threadId, Date.now());
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  /**
+   * Ends the owner's review of the Auto-fixed entry `id`. Reopen unresolves its review thread
+   * on the code host, and the thread then waits for the owner again.
+   */
+  async reviewFix(key: string, id: string, reopen: boolean): Promise<void> {
+    const { member, host } = this.listed(key);
+    const fix = this.store
+      .hostFixes()
+      .get(key)
+      ?.find((entry) => entry.entryId === id);
+    if (!fix) throw new RpcError('This entry is not Auto-fixed.');
+    if (reopen && fix.threadId) await host.setResolved(fix.threadId, false);
+    this.store.reviewHostFix(key, id, Date.now(), reopen);
+    if (reopen) await this.reread(member, host);
+    else this.settle(member);
+  }
+
   /**
    * Replaces the description of the item `key` on its code host with `body`, only when it is
    * still `expectedBody` there, the description that the owner started to edit. Rejects with
    * the host's message when it changed or the host refuses.
    */
   async updateDescription(key: string, body: string, expectedBody: string): Promise<void> {
-    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
-      this.hosts.parseItemUrl(url),
-    );
-    const member = members.get(key);
-    const host = member && this.hosts.get(member.ref.host);
-    if (!member || !host) throw new Error('This pull request or issue is no longer listed.');
+    const { member, host } = this.listed(key);
     await host.updateDescription(member.ref, body, expectedBody);
     this.store.setHostItemBody(key, body);
     for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
@@ -643,4 +752,22 @@ function describeWaiting(entries: WaitingEntry[], name: string): string {
   if (entry!.kind === 'thread') return `${who} wrote in a review thread on ${name}`;
   if (entry!.kind === 'review') return `${who} reviewed ${name}`;
   return `${who} commented on ${name}`;
+}
+
+/** The review threads that the owner reopened after a fix, with the time of the reopen. */
+function reopenedOf(fixes: HostFix[] | undefined): Map<string, number> {
+  const reopened = new Map<string, number>();
+  for (const fix of fixes ?? [])
+    if (fix.threadId && fix.reopenedAt !== null) reopened.set(fix.threadId, fix.reopenedAt);
+  return reopened;
+}
+
+/**
+ * The text of a reply to a comment that is not on code: the comment it answers cannot hold
+ * replies on the host, so the reply quotes the author and the first line of that comment.
+ */
+export function quoteStart(author: string, answered: string, body: string): string {
+  const first = answered.trim().split('\n')[0]!.trim();
+  const start = first.length > 80 ? `${first.slice(0, 80).trimEnd()}…` : first;
+  return `> @${author}: ${start}\n\n${body}`;
 }

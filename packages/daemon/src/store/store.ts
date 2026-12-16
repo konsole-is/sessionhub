@@ -34,6 +34,16 @@ export interface SessionRecord extends Session {
 }
 
 /** The last read of a pull request or an issue on a code host. */
+/** An entry that the session fixed on its own, and what the owner did with the fix. */
+export interface HostFix {
+  entryId: string;
+  /** The review thread of the entry, or null for a comment or a conflict. */
+  threadId: string | null;
+  fixedAt: number;
+  reviewedAt: number | null;
+  reopenedAt: number | null;
+}
+
 export interface HostItemRecord {
   key: string;
   /** Null before the first read of an item of unknown kind. */
@@ -547,6 +557,50 @@ export class Store {
       );
   }
 
+  /**
+   * Records that the session fixed the entry `entryId` of the item `key` on its own, and that
+   * it waits for the owner's review. A new fix of the same entry starts a new review.
+   */
+  recordHostFix(key: string, entryId: string, threadId: string | null, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_fixes (key, entry_id, thread_id, fixed_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, entry_id) DO UPDATE SET thread_id = excluded.thread_id,
+           fixed_at = excluded.fixed_at, reviewed_at = NULL, reopened_at = NULL`,
+      )
+      .run(key, entryId, threadId, at);
+  }
+
+  /** Marks the fix of an entry as reviewed by the owner, or as reopened when `reopen` is true. */
+  reviewHostFix(key: string, entryId: string, at: number, reopen: boolean): void {
+    this.db
+      .prepare(
+        `UPDATE host_fixes SET ${reopen ? 'reopened_at' : 'reviewed_at'} = ? WHERE key = ? AND entry_id = ?`,
+      )
+      .run(at, key, entryId);
+  }
+
+  /** The fixes of every item, by item key. */
+  hostFixes(): Map<string, HostFix[]> {
+    const fixes = new Map<string, HostFix[]>();
+    for (const row of this.db
+      .prepare('SELECT * FROM host_fixes ORDER BY fixed_at')
+      .all() as Row[]) {
+      const key = row.key as string;
+      fixes.set(key, [
+        ...(fixes.get(key) ?? []),
+        {
+          entryId: row.entry_id as string,
+          threadId: (row.thread_id as string | null) ?? null,
+          fixedAt: row.fixed_at as number,
+          reviewedAt: (row.reviewed_at as number | null) ?? null,
+          reopenedAt: (row.reopened_at as number | null) ?? null,
+        },
+      ]);
+    }
+    return fixes;
+  }
+
   /** Replaces the description in the last read of the item `key`, after the owner saved it. */
   setHostItemBody(key: string, body: string): void {
     this.db
@@ -574,15 +628,17 @@ export class Store {
       .run(key, error);
   }
 
-  /** Deletes the reads and read marks of the items whose key is not in `keys`. */
+  /** Deletes the reads, read marks and fixes of the items whose key is not in `keys`. */
   keepHostItems(keys: Set<string>): void {
     const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
     const remove = this.db.prepare('DELETE FROM host_items WHERE key = ?');
     const unmark = this.db.prepare('DELETE FROM host_item_marks WHERE key = ?');
+    const unfix = this.db.prepare('DELETE FROM host_fixes WHERE key = ?');
     this.transaction(() => {
       for (const key of stale) {
         remove.run(key);
         unmark.run(key);
+        unfix.run(key);
       }
     });
   }

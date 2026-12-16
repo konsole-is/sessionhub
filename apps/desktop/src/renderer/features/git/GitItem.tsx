@@ -7,6 +7,8 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
+import { Conversation } from './Conversation.tsx';
+import type { ConversationFilter } from './conversation.ts';
 import {
   actionRows,
   banner,
@@ -25,15 +27,22 @@ export function GitItem({
   item,
   items,
   onOpenItem,
+  onOpenInChanges,
 }: {
   item: HostItem;
   /** Every item of the list, so that a linked one opens in the tab. */
   items: HostItem[];
   onOpenItem: (key: string) => void;
+  onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const prefix = useId();
   const tabs = itemTabs(item);
   const [chosen, setChosen] = useState<ItemTab>('summary');
+  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
+  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
+    if (filter) setConversationFilter(filter);
+    setChosen(next);
+  };
   const tab = tabs.includes(chosen) ? chosen : 'summary';
   const notice = banner(item);
   const state = itemState(item);
@@ -120,7 +129,15 @@ export function GitItem({
         ))}
       </div>
       <section id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${tab}`}>
-        {tab === 'summary' && <Summary item={item} onTab={setChosen} />}
+        {tab === 'summary' && <Summary item={item} onTab={openTab} />}
+        {tab === 'conversation' && (
+          <Conversation
+            item={item}
+            filter={conversationFilter}
+            onFilter={setConversationFilter}
+            {...(onOpenInChanges ? { onOpenInChanges } : {})}
+          />
+        )}
         {tab === 'conflicts' && <Conflicts item={item} />}
         {tab === 'commits' && <Commits item={item} />}
         {tab === 'checks' && <Checks item={item} />}
@@ -130,10 +147,16 @@ export function GitItem({
   );
 }
 
-function Summary({ item, onTab }: { item: HostItem; onTab: (tab: ItemTab) => void }) {
+function Summary({
+  item,
+  onTab,
+}: {
+  item: HostItem;
+  onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
+}) {
   const run = (row: ActionRow) => {
     if (row.action?.kind === 'browser') void bridge().openUrl(row.action.url);
-    else if (row.action?.kind === 'tab') onTab(row.action.tab);
+    else if (row.action?.kind === 'tab') onTab(row.action.tab, row.action.filter);
   };
   return (
     <>

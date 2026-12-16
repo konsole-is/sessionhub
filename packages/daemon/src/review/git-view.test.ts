@@ -54,17 +54,24 @@ class FakeHost implements CodeHost {
   findPullRequests(): never {
     throw new Error('not in this test');
   }
-  reply(): never {
-    throw new Error('not in this test');
+  async reply(threadId: string, body: string): Promise<string> {
+    this.writes.push(`reply ${threadId}: ${body}`);
+    return 'C_posted';
   }
   findOwnReply(): never {
     throw new Error('not in this test');
   }
-  setResolved(): never {
-    throw new Error('not in this test');
+  async setResolved(threadId: string, resolved: boolean): Promise<void> {
+    this.writes.push(`${resolved ? 'resolve' : 'unresolve'} ${threadId}`);
   }
   deleteBranch(): never {
     throw new Error('not in this test');
+  }
+  /** The writes that the daemon sent, in order. */
+  readonly writes: string[] = [];
+  async addComment(ref: ItemRef, body: string): Promise<string> {
+    this.writes.push(`comment ${itemKey(ref)}: ${body}`);
+    return 'IC_posted';
   }
   /** The description of each item on the host, by key; the read's when not set. */
   readonly bodies = new Map<string, string>();
@@ -320,6 +327,115 @@ describe('ReviewService items', () => {
     ).rejects.toThrow('The description changed on GitHub after you started to edit it.');
     expect(host.bodies.get('github:acme/widgets#5')).toBe('Changed by someone');
     expect(reviews.gitView('child').items[0]!.pullRequest!.body).not.toBe('Mine');
+  });
+
+  it('posts a reply in a review thread and reads the item again', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const reads = host.reads.length;
+    await reviews.reply('github:acme/widgets#5', { kind: 'thread', threadId: 'T1' }, 'Done.');
+    expect(host.writes).toEqual(['reply T1: Done.']);
+    expect(host.reads).toHaveLength(reads + 1);
+  });
+
+  it('answers a comment with a new comment that quotes its start, and marks it read', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const read = prRead();
+    const comment = {
+      id: 'IC_new',
+      author: { login: 'erin', bot: false },
+      body: 'Can the export skip archived widgets?\nThey make the file large.',
+      createdAt: 5,
+      editedAt: null,
+    };
+    host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+    await reviews.poll(true);
+    expect(reviews.gitView('child').items[0]!.waiting.map((entry) => entry.id)).toContain('IC_new');
+    await reviews.reply('github:acme/widgets#5', { kind: 'comment', commentId: 'IC_new' }, 'Yes.');
+    expect(host.writes).toEqual([
+      'comment github:acme/widgets#5: > @erin: Can the export skip archived widgets?\n\nYes.',
+    ]);
+    expect(reviews.gitView('child').items[0]!.waiting.map((entry) => entry.id)).not.toContain(
+      'IC_new',
+    );
+  });
+
+  it('refuses an empty reply and a reply on an item that is not listed', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    await expect(reviews.reply('github:acme/widgets#5', { kind: 'item' }, '  ')).rejects.toThrow(
+      'The reply is empty.',
+    );
+    await expect(reviews.reply('github:acme/widgets#99', { kind: 'item' }, 'Hi')).rejects.toThrow(
+      'This pull request or issue is no longer listed.',
+    );
+    expect(host.writes).toEqual([]);
+  });
+
+  it('resolves and unresolves a review thread on the host', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    await reviews.resolve('github:acme/widgets#5', 'T1', true);
+    await reviews.resolve('github:acme/widgets#5', 'T1', false);
+    expect(host.writes).toEqual(['resolve T1', 'unresolve T1']);
+  });
+
+  it('shows a fix as Auto-fixed until the owner says it looks right', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    reviews.recordFix('github:acme/widgets#5', 'C1', 'T1');
+    expect(reviews.gitView('child').items[0]!.autoFixed).toMatchObject([
+      { id: 'C1', threadId: 'T1' },
+    ]);
+    await reviews.reviewFix('github:acme/widgets#5', 'C1', false);
+    expect(reviews.gitView('child').items[0]!.autoFixed).toEqual([]);
+    await expect(reviews.reviewFix('github:acme/widgets#5', 'C9', false)).rejects.toThrow(
+      'This entry is not Auto-fixed.',
+    );
+  });
+
+  it('reopens a fix: unresolves its thread, which waits for the owner again until read', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    // The session answered the thread under the owner's login and resolved it.
+    const read = prRead();
+    const [thread] = read.detail.threads;
+    const answered = {
+      ...thread!,
+      comments: [
+        ...thread!.comments,
+        {
+          id: 'C2',
+          author: { login: 'owner', bot: false },
+          body: 'Fixed.',
+          createdAt: 9,
+          editedAt: null,
+        },
+      ],
+    };
+    host.answer = () => ({
+      ...read,
+      detail: { ...read.detail, threads: [{ ...answered, resolved: true }] },
+    });
+    await reviews.poll(true);
+    reviews.recordFix('github:acme/widgets#5', 'C1', 'T1');
+    host.answer = () => ({ ...read, detail: { ...read.detail, threads: [answered] } });
+    await reviews.reviewFix('github:acme/widgets#5', 'C1', true);
+    expect(host.writes).toEqual(['unresolve T1']);
+    const item = reviews.gitView('child').items[0]!;
+    expect(item.autoFixed).toEqual([]);
+    const threads = (waiting: typeof item.waiting) =>
+      waiting.filter((entry) => entry.kind === 'thread');
+    expect(threads(item.waiting)).toMatchObject([{ threadId: 'T1', id: 'C2' }]);
+    reviews.markRead('github:acme/widgets#5', ['C2']);
+    expect(threads(reviews.gitView('child').items[0]!.waiting)).toEqual([]);
   });
 
   it('says that reading the host is turned off in Settings', () => {

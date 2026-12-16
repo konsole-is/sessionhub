@@ -175,6 +175,17 @@ const migrations: string[] = [
     read_at INTEGER NOT NULL,
     PRIMARY KEY (key, entry_id)
   );`,
+  // The entries that the session fixed on its own after auto-fix or Send to fix. One stays
+  // Auto-fixed until the owner reviews it (reviewed_at) or reopens it (reopened_at).
+  `CREATE TABLE host_fixes (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    thread_id TEXT,
+    fixed_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    reopened_at INTEGER,
+    PRIMARY KEY (key, entry_id)
+  );`,
 ];
 
 export type Database = DatabaseSync;

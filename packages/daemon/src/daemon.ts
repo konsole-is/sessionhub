@@ -368,6 +368,18 @@ export class Daemon {
         this.worktrees.remove(this.sessions.get(sessionId), path),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
       'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
+      'git.reply': async ({ key, target, body }) => {
+        await this.reviews.reply(key, target, body);
+        return null;
+      },
+      'git.resolve': async ({ key, threadId, resolved }) => {
+        await this.reviews.resolve(key, threadId, resolved);
+        return null;
+      },
+      'git.reviewFix': async ({ key, id, reopen }) => {
+        await this.reviews.reviewFix(key, id, reopen);
+        return null;
+      },
       'git.updateDescription': async ({ key, body, expectedBody }) => {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;

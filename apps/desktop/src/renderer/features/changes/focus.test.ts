@@ -35,4 +35,14 @@ describe('findFocusedThread', () => {
   it('finds nothing for an unknown pull request', () => {
     expect(findFocusedThread(threads, { prUrl: 'x', nonce: 0 })).toBeNull();
   });
+
+  it('shows the review thread with the code host id, also when it is resolved', () => {
+    const threads = [thread(1, 'u'), thread(2, 'u', true)];
+    expect(findFocusedThread(threads, { prUrl: 'u', hostThreadId: 'T2', nonce: 0 })?.id).toBe(2);
+  });
+
+  it('falls back to the first open thread when the host thread is not in Changes', () => {
+    const threads = [thread(1, 'u', true), thread(3, 'u')];
+    expect(findFocusedThread(threads, { prUrl: 'u', hostThreadId: 'T9', nonce: 0 })?.id).toBe(3);
+  });
 });

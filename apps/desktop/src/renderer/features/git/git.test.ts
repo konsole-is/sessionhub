@@ -50,11 +50,11 @@ describe('banner', () => {
 
 describe('itemTabs', () => {
   it('shows Conflicts only while the pull request has conflicts, and Pull requests for an issue', () => {
-    expect(itemTabs(prItem(5))).toEqual(['summary', 'commits', 'checks']);
+    expect(itemTabs(prItem(5))).toEqual(['summary', 'conversation', 'commits', 'checks']);
     expect(
       itemTabs(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) })),
-    ).toEqual(['summary', 'conflicts', 'commits', 'checks']);
-    expect(itemTabs(issueItem(7))).toEqual(['summary', 'pulls']);
+    ).toEqual(['summary', 'conversation', 'conflicts', 'commits', 'checks']);
+    expect(itemTabs(issueItem(7))).toEqual(['summary', 'conversation', 'pulls']);
   });
 });
 
@@ -73,7 +73,8 @@ describe('actionRows', () => {
       }),
     );
     expect(rows.map((row) => [row.label, row.value, row.hint, row.action?.kind ?? null])).toEqual([
-      ['Waits for you', '1 entry', 'Open them on GitHub', 'browser'],
+      ['Waits for you', '1 entry', 'Open them', 'tab'],
+      ['Auto-fixed', 'Nothing', null, null],
       ['Merge', 'Needs 1 approval', 'Ask for a review on GitHub', 'browser'],
       ['Checks', '1 failed, 1 passed', 'See the checks', 'tab'],
     ]);

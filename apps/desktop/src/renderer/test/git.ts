@@ -57,6 +57,7 @@ export const prItem = (number: number, patch: Partial<HostItem> = {}): HostItem 
   pullRequest: pullRequestDetail(),
   issue: null,
   waiting: [],
+  autoFixed: [],
   mergeStatus: { kind: 'ready', text: 'Ready to merge' },
   ...patch,
 });

@@ -337,9 +337,12 @@ export function App() {
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
                 onShowSession={select}
-                onOpenThreads={(prUrl) => {
+                onOpenThreads={(prUrl, hostThreadId) => {
                   setTab('changes');
-                  setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
+                  setFocus({
+                    sessionId: selected.id,
+                    focus: { prUrl, ...(hostThreadId ? { hostThreadId } : {}), nonce: Date.now() },
+                  });
                 }}
                 connectionEpoch={connection.epoch}
                 shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}

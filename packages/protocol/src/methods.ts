@@ -119,6 +119,28 @@ export interface Methods {
    * Replaces the description of the item `key` with `body`, only when it is still
    * `expectedBody` on the code host. Fails with a message when it changed there.
    */
+  /**
+   * Posts `body` on the code host: as a reply in a review thread, as a new comment that
+   * quotes the start of the comment it answers, or as a new comment on the item.
+   */
+  'git.reply': {
+    params: {
+      key: string;
+      target:
+        | { kind: 'thread'; threadId: string }
+        | { kind: 'comment'; commentId: string }
+        | { kind: 'item' };
+      body: string;
+    };
+    result: null;
+  };
+  /** Resolves or unresolves a review thread of the item `key` on its code host. */
+  'git.resolve': { params: { key: string; threadId: string; resolved: boolean }; result: null };
+  /**
+   * Ends the owner's review of an Auto-fixed entry: "Looks right" with `reopen` false, or
+   * Reopen, which unresolves its thread on the code host so that it waits for the owner again.
+   */
+  'git.reviewFix': { params: { key: string; id: string; reopen: boolean }; result: null };
   'git.updateDescription': {
     params: { key: string; body: string; expectedBody: string };
     result: null;

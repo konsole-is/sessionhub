@@ -25,7 +25,14 @@ const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
  * The pull requests and issues of a session and its child sessions: a list with filters on
  * the left, and the selected item on the right.
  */
-export function GitView({ sessionId }: { sessionId: string }) {
+export function GitView({
+  sessionId,
+  onOpenInChanges,
+}: {
+  sessionId: string;
+  /** Shows a review thread on code in the Changes tab. */
+  onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
+}) {
   const { data: view, error } = useGit(sessionId);
   const [filter, setFilter] = useState<GitFilter>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -112,7 +119,13 @@ export function GitView({ sessionId }: { sessionId: string }) {
       <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
       <div className={styles.main} tabIndex={-1} data-main-scroller>
         {selected ? (
-          <GitItem key={selected.key} item={selected} items={items} onOpenItem={openItem} />
+          <GitItem
+            key={selected.key}
+            item={selected}
+            items={items}
+            onOpenItem={openItem}
+            {...(onOpenInChanges ? { onOpenInChanges } : {})}
+          />
         ) : (
           <p className={styles.empty}>Select a pull request or an issue.</p>
         )}
@@ -136,6 +149,7 @@ function ItemRow({
 }) {
   const state = itemState(item);
   const waiting = item.waiting.length;
+  const fixed = item.autoFixed.length;
   return (
     <button
       type="button"
@@ -153,6 +167,11 @@ function ItemRow({
       {waiting > 0 && (
         <span className={styles.waitCount} aria-label={`${waiting} wait for you`}>
           {waiting}
+        </span>
+      )}
+      {fixed > 0 && (
+        <span className={styles.fixedCount} aria-label={`${fixed} Auto-fixed`}>
+          ✓{fixed}
         </span>
       )}
     </button>

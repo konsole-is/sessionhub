@@ -1,4 +1,5 @@
 import type { HostItem, HostState } from '@sessionhub/protocol';
+import type { ConversationFilter } from './conversation.ts';
 
 export type GitFilter = 'all' | 'waiting' | 'pr' | 'issue';
 
@@ -54,10 +55,11 @@ export function banner(
   return null;
 }
 
-export type ItemTab = 'summary' | 'conflicts' | 'commits' | 'checks' | 'pulls';
+export type ItemTab = 'summary' | 'conversation' | 'conflicts' | 'commits' | 'checks' | 'pulls';
 
 export const itemTabLabels: Record<ItemTab, string> = {
   summary: 'Summary',
+  conversation: 'Conversation',
   conflicts: 'Conflicts',
   commits: 'Commits',
   checks: 'Checks',
@@ -66,24 +68,27 @@ export const itemTabLabels: Record<ItemTab, string> = {
 
 /** The tabs of an item. Conflicts shows only while the pull request has conflicts. */
 export function itemTabs(item: HostItem): ItemTab[] {
-  if (item.kind === 'issue') return ['summary', 'pulls'];
-  const tabs: ItemTab[] = ['summary'];
+  if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];
+  const tabs: ItemTab[] = ['summary', 'conversation'];
   if (item.pullRequest?.mergeable === 'conflicting') tabs.push('conflicts');
   tabs.push('commits', 'checks');
   return tabs;
 }
 
 /** What a click on a row of the action list does. */
-export type RowAction = { kind: 'browser'; url: string } | { kind: 'tab'; tab: ItemTab } | null;
+export type RowAction =
+  | { kind: 'browser'; url: string }
+  | { kind: 'tab'; tab: ItemTab; filter?: ConversationFilter }
+  | null;
 
 export interface ActionRow {
-  id: 'waiting' | 'issues' | 'merge' | 'checks';
+  id: 'waiting' | 'autoFixed' | 'issues' | 'merge' | 'checks';
   label: string;
   /** The state, such as "2 wait for you" or "Needs 1 approval". */
   value: string;
   /** What a click does, such as "Merge on GitHub". Null for a row that does nothing. */
   hint: string | null;
-  tone: 'waiting' | 'good' | 'bad' | 'neutral';
+  tone: 'waiting' | 'fixed' | 'good' | 'bad' | 'neutral';
   action: RowAction;
 }
 
@@ -92,14 +97,24 @@ export function actionRows(item: HostItem): ActionRow[] {
   const host = item.hostName;
   const browse = { kind: 'browser' as const, url: item.url };
   const waiting = item.waiting.length;
+  const fixed = item.autoFixed.length;
+  const entries = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
   const rows: ActionRow[] = [
     {
       id: 'waiting',
       label: 'Waits for you',
-      value: waiting === 0 ? 'Nothing' : `${waiting} ${waiting === 1 ? 'entry' : 'entries'}`,
-      hint: waiting === 0 ? null : `Open them on ${host}`,
+      value: waiting === 0 ? 'Nothing' : entries(waiting),
+      hint: waiting === 0 ? null : 'Open them',
       tone: waiting === 0 ? 'neutral' : 'waiting',
-      action: waiting === 0 ? null : browse,
+      action: waiting === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'waiting' },
+    },
+    {
+      id: 'autoFixed',
+      label: 'Auto-fixed',
+      value: fixed === 0 ? 'Nothing' : entries(fixed),
+      hint: fixed === 0 ? null : 'Review them',
+      tone: fixed === 0 ? 'neutral' : 'fixed',
+      action: fixed === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'autoFixed' },
     },
   ];
   const links = item.pullRequest?.issues ?? item.issue?.pullRequests ?? [];
