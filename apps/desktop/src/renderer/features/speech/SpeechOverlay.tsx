@@ -1,14 +1,20 @@
 import { Button } from '../../components/Button.tsx';
-import { useSpeech } from './useSpeech.tsx';
+import { useSpeech, WAVE_BARS } from './useSpeech.tsx';
 import styles from './Speech.module.css';
+
+/** A level above this is sound, and its bar is red. Below it the bar is gray. */
+const SOUND_LEVEL = 0.07;
 
 const percent = (part: number, whole: number) =>
   whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0;
 
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
 /**
- * A box at the bottom of the agent terminal of the session called sessionId: the download of
- * the model, the words while the owner speaks, or an error. It shows only for a run of that
- * session.
+ * A box beside the microphone button of the agent terminal of the session called sessionId: the
+ * download of the model, the waveform while the owner speaks, or an error. It shows only for a
+ * run of that session.
  */
 export function SpeechOverlay({ sessionId }: { sessionId: string }) {
   const speech = useSpeech();
@@ -17,10 +23,8 @@ export function SpeechOverlay({ sessionId }: { sessionId: string }) {
   if (view.phase === 'idle') return null;
   if (view.phase === 'error') {
     return (
-      <div className={styles.overlay} data-phase="error">
-        <p className={styles.error} role="alert">
-          {view.message}
-        </p>
+      <div className={styles.error}>
+        <p role="alert">{view.message}</p>
         <Button size="sm" variant="ghost" onClick={speech.dismiss}>
           Dismiss
         </Button>
@@ -28,20 +32,29 @@ export function SpeechOverlay({ sessionId }: { sessionId: string }) {
     );
   }
   return (
-    <div className={styles.overlay} role="status" data-phase={view.phase}>
-      {view.phase === 'starting' && <span className={styles.label}>Starting</span>}
+    <div className={styles.overlay} data-phase={view.phase}>
+      {view.phase === 'starting' && (
+        <span role="status" className={styles.label}>
+          Starting
+        </span>
+      )}
       {view.phase === 'downloading' && <Download percent={percent(view.received, view.total)} />}
       {view.phase === 'listening' && (
         <>
-          <span className={styles.label}>Listening</span>
-          <Level level={view.level} />
-          {view.text && <span className={styles.text}>{view.text}</span>}
+          <span role="status" className={styles.hidden}>
+            Listening
+          </span>
+          <Wave levels={view.levels} />
+          <span className={styles.clock}>{clock(view.seconds)}</span>
         </>
       )}
       {view.phase === 'transcribing' && (
         <>
-          <span className={styles.label}>Transcribing</span>
-          {view.text && <span className={styles.text}>{view.text}</span>}
+          <Wave levels={view.levels} />
+          <span role="status" className={styles.label}>
+            <span className={styles.spinner} aria-hidden="true" />
+            Transcribing
+          </span>
         </>
       )}
     </div>
@@ -50,9 +63,9 @@ export function SpeechOverlay({ sessionId }: { sessionId: string }) {
 
 function Download({ percent }: { percent: number }) {
   return (
-    <>
+    <span role="status" className={styles.download}>
       <span className={styles.label}>Downloading the speech model</span>
-      <div
+      <span
         className={styles.track}
         role="progressbar"
         aria-label="Download"
@@ -60,25 +73,44 @@ function Download({ percent }: { percent: number }) {
         aria-valuemax={100}
         aria-valuenow={percent}
       >
-        <div className={styles.fill} style={{ width: `${percent}%` }} />
-      </div>
+        <span className={styles.fill} style={{ width: `${percent}%` }} />
+      </span>
       <span className={styles.percent}>{percent}%</span>
-    </>
+    </span>
   );
 }
 
-function Level({ level }: { level: number }) {
-  const value = Math.round(level * 100);
+/**
+ * The last levels as bars, the newest at the right. Places without a level yet, at the left,
+ * show as dots.
+ */
+function Wave({ levels }: { levels: number[] }) {
+  const empty = Math.max(0, WAVE_BARS - levels.length);
+  const shown = levels.slice(-WAVE_BARS);
+  const last = shown.at(-1) ?? 0;
   return (
-    <div
-      className={styles.track}
+    <span
+      className={styles.wave}
       role="meter"
       aria-label="Microphone level"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={value}
+      aria-valuenow={Math.round(last * 100)}
     >
-      <div className={styles.fill} style={{ width: `${value}%` }} />
-    </div>
+      {Array.from({ length: empty }, (_, index) => (
+        <span key={`empty-${index}`} className={styles.bar} data-bar="" />
+      ))}
+      {shown.map((level, index) => (
+        <span
+          // The bars move left as levels come in, so the place is the key.
+          key={empty + index}
+          className={styles.bar}
+          data-bar=""
+          data-level={level}
+          data-sound={level > SOUND_LEVEL ? '' : undefined}
+          style={{ height: `${Math.max(2, Math.round(level * 16))}px` }}
+        />
+      ))}
+    </span>
   );
 }

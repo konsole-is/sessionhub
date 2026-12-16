@@ -49,9 +49,15 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
-// jsdom has no microphone. No test records real audio.
+// jsdom has no microphone. No test records real audio. The fake gives one block of audio at once.
 vi.mock('./features/speech/recorder.ts', () => ({
-  openRecorder: vi.fn(async () => ({ close: vi.fn() })),
+  openRecorder: vi.fn(
+    async (onSamples: (samples: Float32Array) => void, onLevel: (level: number) => void) => {
+      onSamples(new Float32Array(800));
+      onLevel(0);
+      return { close: vi.fn() };
+    },
+  ),
 }));
 
 const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {

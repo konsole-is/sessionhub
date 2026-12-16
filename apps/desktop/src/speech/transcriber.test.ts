@@ -1,238 +1,111 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
-import { Transcriber, type Recognizer, type Segmenter } from './transcriber.ts';
+import { describe, expect, it } from 'vitest';
+import { MAX_DECODE_SAMPLES, splitForDecode, Transcriber, type Recognizer } from './transcriber.ts';
 
-/** A recognizer whose decodes wait until the test ends them, one by one. */
-function fakeRecognizer() {
-  const calls: {
-    samples: Float32Array;
-    finish: (text: string) => void;
-    fail: (error: Error) => void;
-  }[] = [];
-  let inFlight = 0;
-  let mostInFlight = 0;
+const SAMPLE_RATE = 16000;
+
+/** A recognizer that answers each decode with the next text, and records what it got. */
+function fakeRecognizer(texts: string[] = []) {
+  const calls: Float32Array[] = [];
   const recognizer: Recognizer = {
-    decode: (samples) =>
-      new Promise<string>((resolve, reject) => {
-        inFlight++;
-        mostInFlight = Math.max(mostInFlight, inFlight);
-        const done = () => inFlight--;
-        calls.push({
-          samples,
-          finish: (text) => {
-            done();
-            resolve(text);
-          },
-          fail: (error) => {
-            done();
-            reject(error);
-          },
-        });
-      }),
-  };
-  return {
-    recognizer,
-    calls,
-    mostInFlight: () => mostInFlight,
-    /** Ends the oldest decode that waits, and lets the transcriber go on. */
-    async finish(text: string) {
-      await flushPromises();
-      const call = calls.find((entry) => !('ended' in entry));
-      if (!call) throw new Error('no decode waits');
-      Object.assign(call, { ended: true });
-      call.finish(text);
-      await flushPromises();
+    decode: async (samples) => {
+      calls.push(samples);
+      return texts.shift() ?? '';
     },
   };
-}
-
-const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
-
-/** A segmenter that closes a piece when the test says so. */
-function fakeSegmenter() {
-  let open: number[] = [];
-  let closeNext = false;
-  const segmenter: Segmenter = {
-    accept(samples) {
-      open.push(...samples);
-      if (!closeNext) return [];
-      closeNext = false;
-      const piece = Float32Array.from(open);
-      open = [];
-      return [piece];
-    },
-    open: () => Float32Array.from(open),
-    flush() {
-      if (open.length === 0) return [];
-      const piece = Float32Array.from(open);
-      open = [];
-      return [piece];
-    },
-    reset: () => (open = []),
-  };
-  return { segmenter, closeOnNextAccept: () => (closeNext = true) };
+  return { recognizer, calls };
 }
 
 const samples = (count: number, value = 0.1) => new Float32Array(count).fill(value);
 
-function setup() {
-  const recognizer = fakeRecognizer();
-  const segmenter = fakeSegmenter();
-  let time = 0;
-  const onPartial = vi.fn();
-  const transcriber = new Transcriber({
-    recognizer: recognizer.recognizer,
-    segmenter: segmenter.segmenter,
-    now: () => time,
-    onPartial,
-  });
-  return {
-    ...recognizer,
-    ...segmenter,
-    transcriber,
-    onPartial,
-    advance: (ms: number) => (time += ms),
-  };
+/** Noise of the given length, with silence from `quietFrom` for `quietLength` samples. */
+function noiseWithPause(length: number, quietFrom: number, quietLength: number) {
+  const audio = new Float32Array(length);
+  for (let i = 0; i < length; i++) audio[i] = i % 2 === 0 ? 0.3 : -0.3;
+  audio.fill(0, quietFrom, quietFrom + quietLength);
+  return audio;
 }
 
+describe('splitForDecode', () => {
+  it('gives no piece for no samples', () => {
+    expect(splitForDecode(new Float32Array(0))).toEqual([]);
+  });
+
+  it('keeps a recording of exactly 30 seconds in one piece', () => {
+    expect(MAX_DECODE_SAMPLES).toBe(30 * SAMPLE_RATE);
+    const pieces = splitForDecode(samples(MAX_DECODE_SAMPLES));
+    expect(pieces.map((piece) => piece.length)).toEqual([MAX_DECODE_SAMPLES]);
+  });
+
+  it('splits a recording one sample over 30 seconds into two pieces that hold every sample', () => {
+    const pieces = splitForDecode(samples(MAX_DECODE_SAMPLES + 1));
+    expect(pieces).toHaveLength(2);
+    expect(pieces.reduce((sum, piece) => sum + piece.length, 0)).toBe(MAX_DECODE_SAMPLES + 1);
+  });
+
+  it('keeps every piece within the limit and the samples in their order', () => {
+    const audio = Float32Array.from({ length: 100 * SAMPLE_RATE }, (_, i) => i);
+    const pieces = splitForDecode(audio);
+    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(MAX_DECODE_SAMPLES);
+    const joined = pieces.flatMap((piece) => Array.from(piece));
+    expect(joined).toEqual(Array.from(audio));
+  });
+
+  it('cuts inside the quietest moment of the last 15 seconds of a piece', () => {
+    const quietFrom = 20 * SAMPLE_RATE;
+    const quietLength = SAMPLE_RATE / 5;
+    const pieces = splitForDecode(noiseWithPause(40 * SAMPLE_RATE, quietFrom, quietLength));
+    const cut = pieces[0]!.length;
+    expect(cut).toBeGreaterThanOrEqual(quietFrom);
+    expect(cut).toBeLessThanOrEqual(quietFrom + quietLength);
+  });
+});
+
 describe('Transcriber', () => {
-  it('starts no partial decode before 1000 ms', () => {
-    const t = setup();
-    t.advance(999);
-    t.transcriber.push(samples(16000));
-    expect(t.calls).toHaveLength(0);
-    t.advance(1);
-    t.transcriber.push(samples(1));
-    expect(t.calls).toHaveLength(1);
+  it('decodes nothing before stop', () => {
+    const { recognizer, calls } = fakeRecognizer();
+    const transcriber = new Transcriber({ recognizer });
+    transcriber.push(samples(SAMPLE_RATE * 5));
+    expect(calls).toHaveLength(0);
   });
 
-  it('starts no partial decode with fewer than 8000 new samples', () => {
-    const t = setup();
-    t.advance(1000);
-    t.transcriber.push(samples(7999));
-    expect(t.calls).toHaveLength(0);
-    t.transcriber.push(samples(1));
-    expect(t.calls).toHaveLength(1);
-    expect(t.calls[0]?.samples).toHaveLength(8000);
+  it('decodes the whole recording once at stop, in the order it came', async () => {
+    const { recognizer, calls } = fakeRecognizer(['hello there']);
+    const transcriber = new Transcriber({ recognizer });
+    transcriber.push(Float32Array.of(1, 2));
+    transcriber.push(Float32Array.of(3));
+    await expect(transcriber.stop()).resolves.toBe('hello there');
+    expect(calls.map((call) => Array.from(call))).toEqual([[1, 2, 3]]);
   });
 
-  it('waits 1000 ms and 8000 new samples after the start of the last partial decode', async () => {
-    const t = setup();
-    t.advance(1000);
-    t.transcriber.push(samples(8000));
-    await t.finish('hel');
-    t.advance(1000);
-    t.transcriber.push(samples(7999));
-    expect(t.calls).toHaveLength(1);
-    t.advance(-1);
-    t.transcriber.push(samples(1));
-    expect(t.calls).toHaveLength(1);
-    t.advance(1);
-    t.transcriber.push(samples(1));
-    expect(t.calls).toHaveLength(2);
+  it('trims the texts of the pieces of a long recording and joins them with one space', async () => {
+    const { recognizer, calls } = fakeRecognizer([' first part ', '', 'second part ']);
+    const transcriber = new Transcriber({ recognizer });
+    transcriber.push(samples(MAX_DECODE_SAMPLES * 2 + 1));
+    await expect(transcriber.stop()).resolves.toBe('first part second part');
+    expect(calls).toHaveLength(3);
   });
 
-  it('reports the text of a partial decode', async () => {
-    const t = setup();
-    t.advance(1000);
-    t.transcriber.push(samples(8000));
-    await t.finish('hel');
-    expect(t.onPartial).toHaveBeenLastCalledWith('hel');
+  it('gives an empty text and decodes nothing when no audio came', async () => {
+    const { recognizer, calls } = fakeRecognizer(['never']);
+    await expect(new Transcriber({ recognizer }).stop()).resolves.toBe('');
+    expect(calls).toHaveLength(0);
   });
 
-  it('never runs more than one decode at a time under a burst of audio', async () => {
-    const t = setup();
-    for (let index = 0; index < 50; index++) {
-      t.advance(500);
-      if (index % 7 === 0) t.closeOnNextAccept();
-      t.transcriber.push(samples(4000));
-      if (index % 3 === 0 && t.calls.some((call) => !('ended' in call))) await t.finish('x');
-    }
-    expect(t.mostInFlight()).toBe(1);
-  });
-
-  it('decodes a closed piece once and keeps its text in later partials', async () => {
-    const t = setup();
-    t.closeOnNextAccept();
-    t.transcriber.push(samples(4000));
-    expect(t.calls).toHaveLength(1);
-    await t.finish('hello');
-    expect(t.onPartial).toHaveBeenLastCalledWith('hello');
-    t.advance(1000);
-    t.transcriber.push(samples(8000));
-    expect(t.calls).toHaveLength(2);
-    expect(t.calls[1]?.samples).toHaveLength(8000);
-    await t.finish('wor');
-    expect(t.onPartial).toHaveBeenLastCalledWith('hello wor');
-  });
-
-  it('decodes a piece that closes during a decode after that decode ends', async () => {
-    const t = setup();
-    t.advance(1000);
-    t.transcriber.push(samples(8000));
-    t.closeOnNextAccept();
-    t.transcriber.push(samples(100));
-    expect(t.calls).toHaveLength(1);
-    await t.finish('hel');
-    expect(t.calls).toHaveLength(2);
-    expect(t.calls[1]?.samples).toHaveLength(8100);
-    await t.finish('hello');
-    expect(t.onPartial).toHaveBeenLastCalledWith('hello');
-    expect(t.onPartial).not.toHaveBeenCalledWith('hel');
-  });
-
-  it('waits for a running decode at stop, then decodes the rest and joins the texts', async () => {
-    const t = setup();
-    t.closeOnNextAccept();
-    t.transcriber.push(samples(100));
-    t.closeOnNextAccept();
-    t.transcriber.push(samples(100));
-    t.transcriber.push(samples(100));
-    const final = t.transcriber.stop();
-    expect(t.calls).toHaveLength(1);
-    await t.finish('hello');
-    await t.finish('');
-    await t.finish('world');
-    expect(t.calls).toHaveLength(3);
-    await expect(final).resolves.toBe('hello world');
-  });
-
-  it('trims the final text', async () => {
-    const t = setup();
-    t.transcriber.push(samples(100));
-    const final = t.transcriber.stop();
-    await t.finish('  hello. ');
-    await expect(final).resolves.toBe('hello.');
-  });
-
-  it('gives an empty final text when nothing was said', async () => {
-    const t = setup();
-    await expect(t.transcriber.stop()).resolves.toBe('');
-    expect(t.calls).toHaveLength(0);
-  });
-
-  it('reports no partial text after stop', async () => {
-    const t = setup();
-    t.advance(1000);
-    t.transcriber.push(samples(8000));
-    const final = t.transcriber.stop();
-    await t.finish('hel');
-    await t.finish('hello');
-    await final;
-    t.transcriber.push(samples(16000));
-    await flushPromises();
-    expect(t.onPartial).not.toHaveBeenCalled();
-    expect(t.calls).toHaveLength(2);
+  it('ignores audio after stop', async () => {
+    const { recognizer, calls } = fakeRecognizer(['done']);
+    const transcriber = new Transcriber({ recognizer });
+    transcriber.push(Float32Array.of(1));
+    const text = transcriber.stop();
+    transcriber.push(Float32Array.of(2));
+    await text;
+    expect(calls.map((call) => Array.from(call))).toEqual([[1]]);
   });
 
   it('rejects stop with the error of a failed decode', async () => {
-    const t = setup();
-    t.closeOnNextAccept();
-    t.transcriber.push(samples(100));
-    t.calls[0]?.fail(new Error('broken model'));
-    await flushPromises();
-    t.transcriber.push(samples(16000));
-    expect(t.calls).toHaveLength(1);
-    await expect(t.transcriber.stop()).rejects.toThrow('broken model');
+    const recognizer: Recognizer = { decode: () => Promise.reject(new Error('model broke')) };
+    const transcriber = new Transcriber({ recognizer });
+    transcriber.push(samples(10));
+    await expect(transcriber.stop()).rejects.toThrow('model broke');
   });
 });
