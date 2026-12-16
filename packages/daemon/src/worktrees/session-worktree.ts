@@ -41,6 +41,8 @@ export interface SessionWorktree {
   copied: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
   baseNote: string;
+  /** Why the agent's preparer could not trust the worktree, or null. */
+  trustError: string | null;
 }
 
 /** The creations that choose a name now, by main checkout, so that two never pick one name. */
@@ -53,8 +55,8 @@ const naming = new Map<string, Promise<unknown>>();
  * main checkout. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the session marker, copies the ignored files that
  * `settings.copyFiles` and the agent's preparer name, and lets the preparer trust the
- * worktree. Throws an RpcError with the code `worktree_failed` after it removes what it
- * created.
+ * worktree; a failed trust does not fail the creation. Throws an RpcError with the code
+ * `worktree_failed` after it removes what it created.
  */
 export async function createSessionWorktree(
   options: SessionWorktreeOptions,
@@ -84,12 +86,18 @@ export async function createSessionWorktree(
       ...settings.copyFiles,
       ...(preparer?.extraCopyFiles ?? []),
     ]);
-    await preparer?.trust(mainCheckout, path, options.configDir);
+    const trustError = preparer
+      ? await preparer.trust(mainCheckout, path, options.configDir).then(
+          () => null,
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        )
+      : null;
     return {
       created: { path, branch: made.branch, baseCommit: made.baseCommit, baseRef: base.ref },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,
       baseNote: base.note,
+      trustError,
     };
   } catch (error) {
     if (made) await removeCreated(mainCheckout, made);
@@ -107,16 +115,36 @@ export async function createSessionWorktree(
  * checkout or a folder outside git.
  */
 export async function writeSessionMarker(worktree: string, sessionId: string): Promise<boolean> {
-  const output = await tryGit(worktree, [
+  const gitDir = await linkedGitFolder(worktree);
+  if (!gitDir) return false;
+  writeFileSync(join(gitDir, MARKER_FILE), `${sessionId}\n`);
+  return true;
+}
+
+/**
+ * The session id in the marker of the linked worktree that holds the folder `worktree`.
+ * Null without a marker, and for a main checkout or a folder outside git.
+ */
+export async function sessionMarker(worktree: string): Promise<string | null> {
+  const gitDir = await linkedGitFolder(worktree);
+  try {
+    return (gitDir && readFileSync(join(gitDir, MARKER_FILE), 'utf8').trim()) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The private git folder of the linked worktree that holds `folder`, or null. */
+async function linkedGitFolder(folder: string): Promise<string | null> {
+  const output = await tryGit(folder, [
     'rev-parse',
     '--path-format=absolute',
     '--absolute-git-dir',
     '--git-common-dir',
   ]);
   const [gitDir, common] = output?.split('\n') ?? [];
-  if (!gitDir || !common || realpathSync(gitDir) === realpathSync(common)) return false;
-  writeFileSync(join(gitDir, MARKER_FILE), `${sessionId}\n`);
-  return true;
+  if (!gitDir || !common || realpathSync(gitDir) === realpathSync(common)) return null;
+  return gitDir;
 }
 
 /** Runs `work` after the earlier work for the same main checkout ends. */

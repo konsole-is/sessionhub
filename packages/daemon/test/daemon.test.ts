@@ -138,6 +138,8 @@ describe('daemon over its socket', () => {
         agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
         defaultAgent: 'fake',
         github: { enabled: false },
+        // The tests of session worktrees turn it on.
+        worktrees: { startSessionsInWorktree: false },
       }),
     );
     await startDaemon();
@@ -1229,5 +1231,122 @@ describe('daemon over its socket', () => {
     await client.request('daemon.stop', {});
     await daemon.stopped;
     await expect(connectToDaemon(paths.socket, 500)).rejects.toThrow();
+  });
+
+  describe('in a session worktree', () => {
+    const turnOn = () =>
+      setConfig({
+        worktrees: {
+          startSessionsInWorktree: true,
+          path: '{repoParent}/{repo}-{id}',
+          copyFiles: ['.env'],
+          repositories: {},
+        },
+      });
+    const activityOf = (sessionId: string) =>
+      daemon.store.activityOf([sessionId]).map((entry) => entry.text);
+    const shortOf = (sessionId: string) => sessionId.replaceAll('-', '').slice(0, 8);
+
+    it('starts a session in a main checkout in a new session worktree', async () => {
+      await turnOn();
+      writeFileSync(join(repo, '.gitignore'), '.env\n');
+      writeFileSync(join(repo, '.env'), 'A=1\n');
+      const session = await client.request('sessions.create', { cwd: repo });
+      const folder = join(home, `repo-${shortOf(session.id)}`);
+      expect(session.cwd).toBe(realpathSync(folder));
+      expect(daemon.store.getSession(session.id)?.createdWorktree).toMatchObject({
+        path: session.cwd,
+        branch: `session/${shortOf(session.id)}`,
+        baseRef: 'main',
+      });
+      const activity = activityOf(session.id).join('\n');
+      expect(activity).toContain('main');
+      expect(activity).toContain('.env');
+      const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+      expect(terminal!.cwd).toBe(session.cwd);
+    });
+
+    it('starts in the main checkout when inMainCheckout is set', async () => {
+      await turnOn();
+      const session = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      expect(session.cwd).toBe(repo);
+      expect(daemon.store.getSession(session.id)?.createdWorktree).toBeNull();
+    });
+
+    it('starts in the main checkout when the setting is off for the repository', async () => {
+      await setConfig({
+        worktrees: {
+          startSessionsInWorktree: true,
+          path: '{repoParent}/{repo}-{id}',
+          copyFiles: [],
+          repositories: { [repo]: { startSessionsInWorktree: false } },
+        },
+      });
+      const session = await client.request('sessions.create', { cwd: repo });
+      expect(session.cwd).toBe(repo);
+      expect(daemon.store.getSession(session.id)?.createdWorktree).toBeNull();
+    });
+
+    it('starts in a linked worktree in place and writes the marker', async () => {
+      await turnOn();
+      const linked = join(home, 'linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+      const session = await client.request('sessions.create', { cwd: linked });
+      expect(session.cwd).toBe(realpathSync(linked));
+      expect(daemon.store.getSession(session.id)?.createdWorktree).toBeNull();
+      expect(readFileSync(join(repo, '.git/worktrees/linked', MARKER_FILE), 'utf8').trim()).toBe(
+        session.id,
+      );
+    });
+
+    it('keeps the marker of a live session that holds the linked worktree', async () => {
+      await turnOn();
+      const linked = join(home, 'linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+      const first = await client.request('sessions.create', { cwd: linked });
+      await client.request('sessions.create', { cwd: linked });
+      expect(readFileSync(join(repo, '.git/worktrees/linked', MARKER_FILE), 'utf8').trim()).toBe(
+        first.id,
+      );
+    });
+
+    it('asks first when a live session works in the linked worktree, and only when asked to', async () => {
+      await turnOn();
+      const linked = join(home, 'linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+      await client.request('sessions.create', { cwd: linked, title: 'Login bug' });
+      const before = daemon.store.listSessions().length;
+      await expect(
+        client.request('sessions.create', { cwd: linked, warnIfWorktreeInUse: true }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use', message: expect.stringContaining('Login bug') });
+      expect(daemon.store.listSessions()).toHaveLength(before);
+      const session = await client.request('sessions.create', { cwd: linked });
+      expect(session.cwd).toBe(realpathSync(linked));
+    });
+
+    it('rejects with worktree_failed and stores no session when the creation fails', async () => {
+      await turnOn();
+      const empty = join(home, 'empty');
+      mkdirSync(empty);
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: empty });
+      await expect(client.request('sessions.create', { cwd: empty })).rejects.toMatchObject({
+        code: 'worktree_failed',
+      });
+      expect(daemon.store.listSessions()).toEqual([]);
+    });
+
+    it('gives a child session that spawn_session starts in a main checkout a worktree', async () => {
+      await turnOn();
+      const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      const { text } = await client.request('mcp.call', {
+        caller: { sessionEnv: parent.id, parentPid: 0 },
+        tool: 'spawn_session',
+        args: { cwd: repo, prompt: 'Build the page.' },
+      });
+      const child = daemon.store.childrenOf(parent.id)[0]!;
+      expect(child.createdWorktree?.branch).toBe(`session/${shortOf(child.id)}`);
+      expect(child.cwd).toBe(child.createdWorktree?.path);
+      expect(text).toContain(child.cwd);
+    });
   });
 });

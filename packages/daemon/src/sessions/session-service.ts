@@ -1,17 +1,19 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import type {
   Config,
+  CreatedWorktree,
   CreateSessionParams,
   RestartStatus,
   Session,
   Terminal,
 } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, resolveWorktreeSettings } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
+import { repository } from '../git/git.ts';
 import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
 import {
   readProcesses,
@@ -23,6 +25,11 @@ import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import {
+  createSessionWorktree,
+  sessionMarker,
+  writeSessionMarker,
+} from '../worktrees/session-worktree.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -167,11 +174,13 @@ export class SessionService {
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
     if (params.parentId) this.checkParent(params.parentId);
-    const cwd = this.absoluteFolder(params.cwd, params.parentId);
+    const folder = this.absoluteFolder(params.cwd, params.parentId);
+    const id = randomUUID();
+    const { cwd, createdWorktree, notes } = await this.placeSession(id, folder, agent, params);
     const now = Date.now();
     const record: SessionRecord = {
-      id: randomUUID(),
-      title: title || basename(cwd),
+      id,
+      title: title || basename(folder),
       cwd,
       agent,
       state: 'starting',
@@ -186,7 +195,7 @@ export class SessionService {
       workspaces: [],
       ancestors: [],
       titleBy: title ? titleBy : 'folder',
-      createdWorktree: null,
+      createdWorktree,
       createdAt: now,
       updatedAt: now,
       endedAt: null,
@@ -194,6 +203,7 @@ export class SessionService {
     this.store.insertSession(record);
     if (record.parentId)
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
+    for (const note of notes) this.store.addActivity(record.id, note);
     this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
     // The shell expands the variable, so no character of the prompt reaches the
     // shell's line editor or its history.
@@ -644,6 +654,76 @@ export class SessionService {
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');
     return realpathSync(folder);
+  }
+
+  /**
+   * The folder that a new session starts in, for the real path `folder` that it was started
+   * in, and the lines for its activity log. In a main checkout whose repository starts
+   * sessions in a session worktree, it creates one, unless `params.inMainCheckout` is set.
+   * In a linked worktree, it marks the worktree as the session's when no live session holds
+   * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
+   * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
+   */
+  private async placeSession(
+    sessionId: string,
+    folder: string,
+    agent: string,
+    params: CreateSessionParams,
+  ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
+    const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
+    const repo = await repository(folder);
+    if (!repo) return inPlace;
+    if (repo.worktree) {
+      const worktree = realpathSync(repo.worktree);
+      const holders = await this.liveHolders(worktree);
+      if (params.warnIfWorktreeInUse === true && holders.length > 0)
+        throw new RpcError(
+          `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${worktree}`,
+          'worktree_in_use',
+        );
+      if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
+      return inPlace;
+    }
+    if (params.inMainCheckout === true) return inPlace;
+    const mainCheckout = realpathSync(repo.main);
+    const settings = resolveWorktreeSettings(this.config(), mainCheckout);
+    if (!settings.startSessionsInWorktree) return inPlace;
+    const made = await createSessionWorktree({
+      sessionId,
+      startFolder: folder,
+      mainCheckout,
+      settings,
+      agent,
+      configDir: null,
+    });
+    const { path, branch } = made.created;
+    const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
+    if (made.copied.length > 0)
+      notes.push(`Copied from the main checkout: ${made.copied.join(', ')}`);
+    if (made.trustError)
+      notes.push(`Could not mark the worktree as trusted for ${agent}: ${made.trustError}`);
+    if (made.cwd === path && folder !== mainCheckout)
+      notes.push(
+        `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
+      );
+    return { cwd: made.cwd, createdWorktree: made.created, notes };
+  }
+
+  /**
+   * The live sessions that work in the linked worktree `worktree`, a real path: those whose
+   * folder is in it, and the session that its marker names.
+   */
+  private async liveHolders(worktree: string): Promise<SessionRecord[]> {
+    const marked = await sessionMarker(worktree);
+    return this.store
+      .listSessions()
+      .filter((session) => session.state !== 'ended' && session.state !== 'archived')
+      .filter(
+        (session) =>
+          session.id === marked ||
+          session.cwd === worktree ||
+          session.cwd.startsWith(worktree + sep),
+      );
   }
 
   /** Throws when a session cannot start a child session now. */

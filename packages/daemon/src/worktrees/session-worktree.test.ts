@@ -302,21 +302,38 @@ describe('createSessionWorktree', () => {
     expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
   });
 
-  it('removes the worktree and its branch when a later step fails', async () => {
+  // root reads a file of mode 000.
+  it.skipIf(process.getuid?.() === 0)(
+    'removes the worktree and its branch when a later step fails',
+    async () => {
+      const repo = testRepo();
+      commit(repo, { '.gitignore': '.env\n' });
+      writeFileSync(join(repo.dir, '.env'), 'A=1\n');
+      // The copy cannot read the file.
+      chmodSync(join(repo.dir, '.env'), 0o000);
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+      expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
+      expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+      expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain(
+        'widgets-3f9a2c1d',
+      );
+    },
+  );
+
+  it('keeps the worktree and reports the error when the preparer cannot trust it', async () => {
     const repo = testRepo();
     const preparer: WorktreePreparer = {
       extraCopyFiles: [],
       trust: () => Promise.reject(new Error('no trust record')),
     };
-    await expect(create(repo, { preparerFor: () => preparer })).rejects.toEqual(
-      expect.objectContaining({
-        code: 'worktree_failed',
-        message: expect.stringContaining('no trust record'),
-      }),
-    );
-    expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
-    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain('widgets-3f9a2c1d');
+    const result = await create(repo, { preparerFor: () => preparer });
+    expect(result.trustError).toContain('no trust record');
+    expect(existsSync(result.created.path)).toBe(true);
+  });
+
+  it('reports no trust error when the trust succeeds or the agent has no preparer', async () => {
+    const repo = testRepo();
+    expect((await create(repo)).trustError).toBeNull();
   });
 });
 

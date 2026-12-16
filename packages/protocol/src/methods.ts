@@ -51,6 +51,16 @@ export interface CreateSessionParams {
   title?: string;
   prompt?: string;
   parentId?: string;
+  /**
+   * Starts the session in `cwd` also when `cwd` is in a main checkout whose repository
+   * starts new sessions in a session worktree. An agent's spawn_session never sets it.
+   */
+  inMainCheckout?: boolean;
+  /**
+   * Refuses the start with the error code `worktree_in_use` when `cwd` is in a linked
+   * worktree that a live session works in, so that the caller can ask the owner first.
+   */
+  warnIfWorktreeInUse?: boolean;
 }
 
 export interface CreateThreadParams {
