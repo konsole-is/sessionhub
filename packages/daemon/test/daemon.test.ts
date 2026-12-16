@@ -1318,7 +1318,10 @@ describe('daemon over its socket', () => {
       const before = daemon.store.listSessions().length;
       await expect(
         client.request('sessions.create', { cwd: linked, warnIfWorktreeInUse: true }),
-      ).rejects.toMatchObject({ code: 'worktree_in_use', message: expect.stringContaining('Login bug') });
+      ).rejects.toMatchObject({
+        code: 'worktree_in_use',
+        message: expect.stringContaining('Login bug'),
+      });
       expect(daemon.store.listSessions()).toHaveLength(before);
       const session = await client.request('sessions.create', { cwd: linked });
       expect(session.cwd).toBe(realpathSync(linked));
