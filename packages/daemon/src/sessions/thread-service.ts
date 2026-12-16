@@ -1,6 +1,6 @@
 import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
-import type { GithubService } from '../github/github-service.ts';
+import type { ReviewService } from '../review/review-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
@@ -13,7 +13,7 @@ const NO_TRACKING_SESSION =
 export interface ThreadServiceOptions {
   store: Store;
   sessions: SessionService;
-  github: GithubService;
+  reviews: ReviewService;
   notifier: Notifier;
 }
 
@@ -21,13 +21,13 @@ export interface ThreadServiceOptions {
 export class ThreadService {
   private readonly store: Store;
   private readonly sessions: SessionService;
-  private readonly github: GithubService;
+  private readonly reviews: ReviewService;
   private readonly notifier: Notifier;
 
   constructor(options: ThreadServiceOptions) {
     this.store = options.store;
     this.sessions = options.sessions;
-    this.github = options.github;
+    this.reviews = options.reviews;
     this.notifier = options.notifier;
   }
 
@@ -63,7 +63,7 @@ export class ThreadService {
     this.checkReply(thread, body);
     // The next poll copies the resolved mark from GitHub, which would close it here again.
     if (thread.github && this.copiesOf(thread).some((copy) => copy.resolved))
-      await this.github.setResolved(target, false);
+      await this.reviews.setResolved(target, false);
     return this.store.transaction(() => this.addAndSend(target, body));
   }
 
@@ -158,7 +158,7 @@ export class ThreadService {
   /** On a GitHub thread it resolves the thread on GitHub and marks every copy of it. */
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
-    if (thread.github) await this.github.setResolved(threadId, resolved);
+    if (thread.github) await this.reviews.setResolved(threadId, resolved);
     const copies = this.copiesOf(thread);
     this.store.transaction(() => {
       for (const copy of copies) this.store.updateThread(copy.id, { resolved });
@@ -168,7 +168,7 @@ export class ThreadService {
   }
 
   async postToGithub(messageId: number): Promise<Thread> {
-    await this.github.postReply(messageId);
+    await this.reviews.postReply(messageId);
     const message = this.store.getMessage(messageId)!;
     return this.get(message.threadId);
   }

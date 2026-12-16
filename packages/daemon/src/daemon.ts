@@ -12,7 +12,9 @@ import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
-import { ghGraphql, GithubService, type GraphqlRunner } from './github/github-service.ts';
+import { GithubHost } from './hosts/github/github-host.ts';
+import { HostRegistry } from './hosts/registry.ts';
+import { ReviewService } from './review/review-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
@@ -42,11 +44,12 @@ const REMINDER_TIMEOUT_MS = 1800;
 export interface DaemonOptions {
   paths: Paths;
   env?: NodeJS.ProcessEnv;
-  graphql?: GraphqlRunner;
+  /** The code hosts to reach. Without it, GitHub through gh, or none when `pollHosts` is false. */
+  hosts?: HostRegistry;
   /** The command that runs the sessionhub CLI, written into Claude's hooks. */
   cliCommand?: CliCommand;
-  /** Starts GitHub polling. Tests turn it off. */
-  pollGithub?: boolean;
+  /** Starts the poll of the code hosts. Tests turn it off. */
+  pollHosts?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
 }
@@ -59,7 +62,7 @@ export class Daemon {
   readonly sessions: SessionService;
   readonly threads: ThreadService;
   readonly changes: ChangesService;
-  readonly github: GithubService;
+  readonly reviews: ReviewService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -69,7 +72,7 @@ export class Daemon {
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
-  private readonly pollGithub: boolean;
+  private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
@@ -88,7 +91,7 @@ export class Daemon {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.pollGithub = options.pollGithub ?? true;
+    this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
@@ -104,28 +107,29 @@ export class Daemon {
       env: this.env,
       gitHooksDir,
     });
-    // The base branches that the poll fetches, one bare repository per GitHub repository.
+    // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
-    this.github = new GithubService({
+    const hosts = options.hosts ?? new HostRegistry(this.pollHosts ? [new GithubHost()] : []);
+    this.reviews = new ReviewService({
       store: this.store,
       notifier: this.notifier,
       config,
+      hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
-      ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({
       store: this.store,
       sessions: this.sessions,
-      github: this.github,
+      reviews: this.reviews,
       notifier: this.notifier,
     });
     this.worktrees = new WorktreeService({
       store: this.store,
       notifier: this.notifier,
       config,
-      graphql: options.graphql ?? (this.pollGithub ? ghGraphql : null),
+      hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
-      pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
+      pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
     });
     this.changes = new ChangesService(
       this.store,
@@ -193,7 +197,7 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    if (this.pollGithub) this.github.start();
+    if (this.pollHosts) this.reviews.start();
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }
 
@@ -213,7 +217,7 @@ export class Daemon {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
-        this.github.stop();
+        this.reviews.stop();
         this.sessions.beginStop();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;

@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
-import { GithubService } from '../github/github-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
@@ -17,8 +19,13 @@ function setup() {
   const notifier = quietNotifier();
   const config = () => defaultConfig();
   const sessions = new SessionService({ store, host: new TerminalHost(), notifier, config });
-  const github = new GithubService({ store, notifier, config, graphql: async () => ({}) });
-  const threads = new ThreadService({ store, sessions, github, notifier });
+  const reviews = new ReviewService({
+    store,
+    notifier,
+    config,
+    hosts: new HostRegistry([new GithubHost(async () => ({}))]),
+  });
+  const threads = new ThreadService({ store, sessions, reviews, notifier });
   const tools = new McpTools({
     store,
     sessions,

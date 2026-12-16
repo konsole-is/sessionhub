@@ -6,6 +6,8 @@ import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts
 import { MARKER_FILE } from './hooks.ts';
 import { testRepo } from './test-repo.ts';
 import { WorktreeService } from './worktree-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/12';
 
@@ -49,7 +51,7 @@ function setup(
     store,
     notifier,
     config: () => config,
-    graphql,
+    hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
     pollPullRequests,
     processFolders: async () => options.folders?.(worktree) ?? [],

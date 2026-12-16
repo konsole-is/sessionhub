@@ -10,7 +10,9 @@ import {
   type Workspace,
 } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { GithubService } from '../github/github-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from '../review/review-service.ts';
 import { ChangesService, finished } from './changes-service.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
@@ -220,28 +222,30 @@ describe('the base of the Changes view, from the mirror of the repository', () =
   });
 });
 
-describe('GithubService', () => {
+describe('ReviewService', () => {
   it('fetches the base branch of a pull request into the folder of its session', async () => {
     const { dir, store } = setup();
     const fetched: Array<[string, string, string]> = [];
-    const github = new GithubService({
+    const github = new ReviewService({
       store,
       notifier: quietNotifier(),
       config: () => defaultConfig(),
-      graphql: async () => ({
-        pr0: {
-          pullRequest: {
-            title: 'B',
-            state: 'MERGED',
-            isDraft: false,
-            baseRefName: 'main',
-            headRefName: 'feat/b',
-            reviewDecision: null,
-            commits: { nodes: [] },
-            reviewThreads: { nodes: [] },
+      hosts: new HostRegistry([
+        new GithubHost(async () => ({
+          pr0: {
+            pullRequest: {
+              title: 'B',
+              state: 'MERGED',
+              isDraft: false,
+              baseRefName: 'main',
+              headRefName: 'feat/b',
+              reviewDecision: null,
+              commits: { nodes: [] },
+              reviewThreads: { nodes: [] },
+            },
           },
-        },
-      }),
+        })),
+      ]),
       fetchBase: async (root, branch, slug) => {
         fetched.push([root, branch, slug]);
         return 'fetched';

@@ -1,27 +1,19 @@
 import type { Config } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
-import { githubSlug, remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
-import { run } from '../git/run.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { Store } from '../store/store.ts';
+import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
-  buildQuery,
-  describeChanges,
-  fetchRemainingPages,
-  GraphqlError,
-  parsePullRequestUrl,
   pullRequestKey,
-  toSnapshot,
-  type GraphqlRunner,
+  slugOf,
+  type CodeHost,
   type PullRequestRef,
   type PullRequestSnapshot,
-  type QueryResult,
-} from './pull-requests.ts';
+} from '../hosts/code-host.ts';
+import { repoKey } from '../hosts/links.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import { describeChanges } from './describe-changes.ts';
+import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import type { Store } from '../store/store.ts';
 
-export type { GraphqlRunner } from './pull-requests.ts';
-
-/** Pull requests per GraphQL query, to stay far below GitHub's limit of nodes per query. */
-const BATCH = 20;
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
 
@@ -33,44 +25,16 @@ interface BaseFetch {
   sessionIds: Set<string>;
 }
 
-/** Runs a GraphQL request through the gh command line tool and its login. */
-export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
-  const args = ['api', 'graphql', '-f', `query=${query}`];
-  for (const [key, value] of Object.entries(variables)) args.push('-f', `${key}=${value}`);
-  let stdout: string;
-  let failure: unknown = null;
-  try {
-    ({ stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024, timeout: 60_000 }));
-  } catch (error) {
-    // gh exits 1 when the answer holds errors, also when it holds data for the other parts.
-    stdout = (error as { stdout?: string }).stdout ?? '';
-    failure = error;
-  }
-  let parsed: { data?: unknown; errors?: Array<{ message: string }> };
-  try {
-    parsed = JSON.parse(stdout) as typeof parsed;
-  } catch (error) {
-    throw failure ?? error;
-  }
-  if (parsed.errors?.length) {
-    throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
-  }
-  if (parsed.data) return parsed.data;
-  throw failure ?? new Error('gh returned no data');
-};
-
-/** GitHub may date a comment by a clock that is ahead of or behind this machine's. */
-const CLOCK_SKEW = 60_000;
-
 const MINUTE = 60_000;
 
 type Tracked = ReturnType<Store['trackedPullRequests']>[number];
 
-export interface GithubServiceOptions {
+export interface ReviewServiceOptions {
   store: Store;
   notifier: Notifier;
   config: () => Config;
-  graphql?: GraphqlRunner;
+  /** The code hosts that hold the pull requests. */
+  hosts: HostRegistry;
   /** Fetches the base branch `branch` of `slug`, with the origin URL of the folder `root`. Without it, the poll fetches nothing. */
   fetchBase?: (root: string, branch: string, slug: string) => Promise<FetchResult>;
 }
@@ -79,11 +43,11 @@ export interface GithubServiceOptions {
  * Keeps the status of linked pull requests current and mirrors their review threads
  * into sessionhub threads.
  */
-export class GithubService {
+export class ReviewService {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly config: () => Config;
-  private readonly graphql: GraphqlRunner;
+  private readonly hosts: HostRegistry;
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -93,21 +57,21 @@ export class GithubService {
   private readonly fetchKeys = new Set<string>();
   /** The base fetches that run now. */
   private readonly fetching = new Set<Promise<void>>();
-  /** When GitHub last returned no pull request for an artifact, by artifact id. */
+  /** When the code host last returned no pull request for an artifact, by artifact id. */
   private readonly missingAt = new Map<number, number>();
-  /** Messages whose post to GitHub has not returned yet. */
+  /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
   /**
-   * Messages whose post failed, which GitHub may still have taken, as after a timeout, with
+   * Messages whose post failed, which the code host may still have taken, as after a timeout, with
    * the time the first post started.
    */
   private readonly uncertain = new Map<number, number>();
 
-  constructor(options: GithubServiceOptions) {
+  constructor(options: ReviewServiceOptions) {
     this.store = options.store;
     this.notifier = options.notifier;
     this.config = options.config;
-    this.graphql = options.graphql ?? ghGraphql;
+    this.hosts = options.hosts;
     this.fetchBase = options.fetchBase ?? (async () => 'skipped');
   }
 
@@ -136,7 +100,7 @@ export class GithubService {
       }
       const due = tracked.filter((entry) => {
         if (sessionId && entry.sessionId !== sessionId) return false;
-        if (parsePullRequestUrl(entry.url) === null) return false;
+        if (this.hosts.parseUrl(entry.url) === null) return false;
         if (force) return true;
         if (!entry.pr) {
           const missing = this.missingAt.get(entry.id);
@@ -158,54 +122,51 @@ export class GithubService {
         return now - entry.pr.fetchedAt >= minutes * MINUTE;
       });
       const keyOf = (entry: Tracked) => {
-        const ref = parsePullRequestUrl(entry.url);
+        const ref = this.hosts.parseUrl(entry.url);
         return ref ? pullRequestKey(ref) : null;
       };
       const byKey = Map.groupBy(due, (entry) => keyOf(entry)!);
-      const keys = [...byKey.keys()];
-      for (let start = 0; start < keys.length; start += BATCH) {
-        const batch = keys.slice(start, start + BATCH);
-        const refs = batch.map((key) => parsePullRequestUrl(byKey.get(key)![0]!.url)!);
-        let data: QueryResult;
+      const refs = [...byKey.values()].map((entries) => this.hosts.parseUrl(entries[0]!.url)!);
+      for (const [hostId, hostRefs] of Map.groupBy(refs, (ref) => ref.host)) {
+        const host = this.hosts.get(hostId)!;
+        let reads;
         try {
-          data = (await this.graphql(buildQuery(refs))) as QueryResult;
+          reads = await host.fetchPullRequests(hostRefs);
         } catch (error) {
-          if (error instanceof GraphqlError && error.data) {
-            data = error.data as QueryResult;
-          } else {
-            process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
-            continue;
-          }
+          process.stderr.write(`${host.displayName} poll failed: ${(error as Error).message}\n`);
+          continue;
         }
-        for (const [index, key] of batch.entries()) {
-          const node = data[`pr${index}`]?.pullRequest ?? null;
+        for (const ref of hostRefs) {
+          const key = pullRequestKey(ref);
           const entries = byKey.get(key)!;
           const url = entries[0]!.url;
-          if (!node) {
+          const read = reads.get(key);
+          if (read === 'missing') {
             for (const entry of entries) this.missingAt.set(entry.id, now);
             continue;
           }
           try {
-            await fetchRemainingPages(node, this.graphql);
-            const snapshot = toSnapshot(node, now);
+            if (read === undefined || read instanceof Error) throw read ?? new Error('no answer');
             for (const entry of entries) {
               this.missingAt.delete(entry.id);
-              this.apply(entry, refs[index]!, snapshot);
+              this.apply(entry, ref, read);
             }
             await this.mirror(
               tracked.filter((entry) => keyOf(entry) === key).map((entry) => entry.sessionId),
-              refs[index]!,
+              ref,
               url,
-              snapshot,
+              read,
               fetches,
             );
           } catch (error) {
-            process.stderr.write(`github update of ${url} failed: ${(error as Error).message}\n`);
+            process.stderr.write(
+              `${host.displayName} update of ${url} failed: ${(error as Error).message}\n`,
+            );
           }
         }
       }
     } catch (error) {
-      process.stderr.write(`github poll failed: ${(error as Error).message}\n`);
+      process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
     } finally {
       this.running = false;
     }
@@ -243,12 +204,14 @@ export class GithubService {
   }
 
   /** Finds the folder of the session whose remote is the pull request's repository. */
-  private async rootFor(sessionId: string, slug: string): Promise<string | null> {
+  private async rootFor(sessionId: string, ref: PullRequestRef): Promise<string | null> {
     const session = this.store.getSession(sessionId);
     if (!session) return null;
+    const wanted = repoKey({ host: ref.host, slug: slugOf(ref) });
     for (const dir of [session.cwd, ...session.workspaces]) {
       const root = await repoRoot(dir);
-      if (root && githubSlug(await remoteUrl(root)) === slug) return root;
+      const repo = root ? this.hosts.matchRemote(await remoteUrl(root)) : null;
+      if (repo && repoKey(repo) === wanted) return root;
     }
     return null;
   }
@@ -264,11 +227,11 @@ export class GithubService {
     snapshot: PullRequestSnapshot,
     fetches: Map<string, BaseFetch>,
   ): Promise<void> {
-    const slug = `${ref.owner}/${ref.repo}`.toLowerCase();
+    const slug = slugOf(ref);
     const roots = new Set<string>();
     const tracking: string[] = [];
     for (const sessionId of new Set(sessionIds)) {
-      const root = await this.rootFor(sessionId, slug);
+      const root = await this.rootFor(sessionId, ref);
       if (!root) continue;
       roots.add(root);
       tracking.push(sessionId);
@@ -276,7 +239,7 @@ export class GithubService {
       changesChanged(this.notifier, this.store, sessionId);
     }
     if (!snapshot.status.baseRefName || roots.size === 0) return;
-    const key = `${slug}\0${snapshot.status.baseRefName}`;
+    const key = `${ref.host}:${slug}\0${snapshot.status.baseRefName}`;
     const fetch = fetches.get(key) ?? {
       slug,
       branch: snapshot.status.baseRefName,
@@ -364,37 +327,45 @@ export class GithubService {
     }
   }
 
+  /** The code host of a review thread, or null for an owner's own thread or an unreachable host. */
+  private hostOf(thread: { github: { prUrl: string } | null } | null): CodeHost | null {
+    const ref = thread?.github ? this.hosts.parseUrl(thread.github.prUrl) : null;
+    return ref ? this.hosts.get(ref) : null;
+  }
+
   /**
-   * Posts a sessionhub message as a reply in its GitHub review thread. A call for a message
-   * that is already posted does nothing. Throws while an earlier post of the same message
-   * has not returned. A retry after a failed post can post a second reply if the first post
-   * reached GitHub but is no longer among the thread's last 100 comments, or if the daemon
-   * restarted in between.
+   * Posts a sessionhub message as a reply in its review thread on the code host. A call for
+   * a message that is already posted does nothing. Throws while an earlier post of the same
+   * message has not returned. A retry after a failed post can post a second reply if the
+   * first post reached the host but is no longer among the thread's last 100 comments, or if
+   * the daemon restarted in between.
    */
   async postReply(messageId: number): Promise<void> {
     const message = this.store.getMessage(messageId);
     if (!message) throw new RpcError(`no message ${messageId}`, 'not_found');
     const thread = this.store.getThread(message.threadId);
-    if (!thread?.github) throw new RpcError('this thread is not a GitHub review thread', 'invalid');
+    const host = this.hostOf(thread);
+    if (!thread?.github || !host)
+      throw new RpcError('this thread is not a review thread of a code host', 'invalid');
     if (message.postedToGithub) return;
     if (this.posting.has(messageId))
-      throw new RpcError('this message is being posted to GitHub already', 'invalid');
+      throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
       const earlier =
         firstStart === undefined
           ? null
-          : await this.findReply(thread.github.threadId, message.body, firstStart);
-      if (earlier) {
-        this.store.markPosted(messageId, earlier);
-      } else {
-        const data = (await this.graphql(
-          `mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }`,
-          { thread: thread.github.threadId, body: message.body },
-        )) as { addPullRequestReviewThreadReply: { comment: { id: string } } };
-        this.store.markPosted(messageId, data.addPullRequestReviewThreadReply.comment.id);
-      }
+          : await host.findOwnReply(
+              thread.github.threadId,
+              message.body,
+              firstStart,
+              this.store.postedGithubIds(thread.github.threadId),
+            );
+      this.store.markPosted(
+        messageId,
+        earlier ?? (await host.reply(thread.github.threadId, message.body)),
+      );
       this.uncertain.delete(messageId);
     } catch (error) {
       this.uncertain.set(messageId, firstStart ?? Date.now());
@@ -405,47 +376,10 @@ export class GithubService {
     changesChanged(this.notifier, this.store, thread.sessionId);
   }
 
-  /**
-   * The id of the newest comment in a GitHub review thread with exactly this text, by the
-   * gh user, made at `since` or later, that no other posted message here holds.
-   */
-  private async findReply(threadId: string, body: string, since: number): Promise<string | null> {
-    const data = (await this.graphql(
-      `query($thread: ID!) { viewer { login } node(id: $thread) { ... on PullRequestReviewThread { comments(last: 100) { nodes { id body createdAt author { login } } } } } }`,
-      { thread: threadId },
-    )) as {
-      viewer: { login: string };
-      node: {
-        comments: {
-          nodes: Array<{
-            id: string;
-            body: string;
-            createdAt: string;
-            author: { login: string } | null;
-          }>;
-        };
-      } | null;
-    };
-    const held = this.store.postedGithubIds(threadId);
-    const match = data.node?.comments.nodes.findLast(
-      (comment) =>
-        !held.has(comment.id) &&
-        comment.body === body &&
-        comment.author?.login === data.viewer.login &&
-        Date.parse(comment.createdAt) >= since - CLOCK_SKEW,
-    );
-    return match?.id ?? null;
-  }
-
   async setResolved(threadId: number, resolved: boolean): Promise<void> {
     const thread = this.store.getThread(threadId);
-    if (!thread?.github) return;
-    const mutation = resolved ? 'resolveReviewThread' : 'unresolveReviewThread';
-    await this.graphql(
-      `mutation($thread: ID!) { ${mutation}(input: { threadId: $thread }) { thread { id } } }`,
-      {
-        thread: thread.github.threadId,
-      },
-    );
+    const host = this.hostOf(thread);
+    if (!thread?.github || !host) return;
+    await host.setResolved(thread.github.threadId, resolved);
   }
 }
