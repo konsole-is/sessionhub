@@ -8,7 +8,7 @@ feature_worktree: .claude/worktrees/speech-to-text-prompts
 sub_pr_approval: autonomous
 sub_pr_review_loop: off
 sub_pr_target: feature-branch
-status: consumer-wave
+status: review
 ---
 
 # Speech to text prompts: orchestration state
@@ -22,11 +22,11 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## PRs / worktrees
 
-| Issue | Branch                                    | Worktree path                                    | PR (to base)                       | Status      |
-| ----- | ----------------------------------------- | ------------------------------------------------ | ---------------------------------- | ----------- |
-| #66   | feat/speech-to-text-prompts--shared-types | (removed)                                        | #70 to feat/speech-to-text-prompts | self-merged |
-| #67   | feat/speech-to-text-prompts--engine       | .claude/worktrees/speech-to-text-prompts--engine | to feat/speech-to-text-prompts     | in-progress |
-| #68   | feat/speech-to-text-prompts--ui           | (removed)                                        | #76 to feat/speech-to-text-prompts | self-merged |
+| Issue | Branch                                    | Worktree path | PR (to base)                       | Status      |
+| ----- | ----------------------------------------- | ------------- | ---------------------------------- | ----------- |
+| #66   | feat/speech-to-text-prompts--shared-types | (removed)     | #70 to feat/speech-to-text-prompts | self-merged |
+| #67   | feat/speech-to-text-prompts--engine       | (removed)     | #77 to feat/speech-to-text-prompts | self-merged |
+| #68   | feat/speech-to-text-prompts--ui           | (removed)     | #76 to feat/speech-to-text-prompts | self-merged |
 
 ## Contracts
 
@@ -43,8 +43,8 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## Pending snapshot
 
-1. #68 merged as #76. #67 builds in its worktree. Review each PR locally (spec pass, then quality), check CI, squash-merge, close its issue.
-2. Run the feature checkpoint, then open the integration PR with `Closes #64`.
+1. Checkpoint done on 2026-12-16: full suite green (1317 tests), and the built app dictated into a fake agent with a fake microphone, by click and by Alt+Space.
+2. Open the integration PR with `Closes #64`, wait for CI, then delete the plan and this file in the last commit, wait for CI again, and merge (the owner asked for the merge).
 
 ## Resume checklist
 
