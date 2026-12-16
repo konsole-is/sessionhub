@@ -103,10 +103,13 @@ export function TerminalPane({
       }
       return false;
     });
+    // A program that tracks the mouse, such as Claude Code, selects text itself, so xterm.js
+    // has no selection after a drag. A right-click there must not paste the selected text back.
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
       if (term.hasSelection()) copy();
-      else if (rightClickSetting.current === 'paste') void paste();
+      else if (rightClickSetting.current === 'paste' && term.modes.mouseTrackingMode === 'none')
+        void paste();
     };
     element.addEventListener('contextmenu', onContextMenu);
     // A paste from the Edit menu (Command+V on macOS) with only an image on the clipboard

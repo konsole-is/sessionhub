@@ -8,7 +8,9 @@ const terminals: FakeTerminal[] = [];
 class FakeTerminal {
   disposed = false;
   written: string[] = [];
+  pasted: string[] = [];
   writesAfterDispose = 0;
+  modes = { mouseTrackingMode: 'none' as 'none' | 'any' };
   private screenChanged = () => {};
   buffer = {
     active: { type: 'normal' as 'normal' | 'alternate' },
@@ -25,6 +27,9 @@ class FakeTerminal {
   }
   loadAddon() {}
   open() {}
+  paste(text: string) {
+    this.pasted.push(text);
+  }
   attachCustomKeyEventHandler() {}
   onData() {}
   onResize() {}
@@ -193,5 +198,40 @@ describe('TerminalPane', () => {
     expect(marked()).toBe(true);
     act(() => terminals[0]!.switchScreen('normal'));
     expect(marked()).toBe(false);
+  });
+
+  describe('a right-click without a selection', () => {
+    const rightClick = async (mouseTrackingMode: 'none' | 'any') => {
+      installBridge({
+        'terminals.attach': () => new Promise(() => {}),
+        'terminals.detach': () => null,
+      });
+      window.sessionhub!.clipboard.readText = async () => 'copied text';
+      const { container } = render(
+        <TerminalPane
+          terminalId="t1"
+          fontSize={13}
+          scrollback={100}
+          rightClick="paste"
+          connectionEpoch={1}
+        />,
+      );
+      const term = terminals.at(-1)!;
+      term.modes.mouseTrackingMode = mouseTrackingMode;
+      // The pane holds the host element that xterm.js opens in.
+      const host = container.firstElementChild!.firstElementChild!;
+      await act(async () => {
+        host.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      return term.pasted;
+    };
+
+    it('pastes the clipboard in a shell', async () => {
+      expect(await rightClick('none')).toEqual(['copied text']);
+    });
+
+    it('pastes nothing while the program in the terminal tracks the mouse', async () => {
+      expect(await rightClick('any')).toEqual([]);
+    });
   });
 });
