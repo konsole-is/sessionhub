@@ -2,13 +2,15 @@ import type { Thread } from '@sessionhub/protocol';
 
 /**
  * A request to show a thread: by its id, by its code host's id, or the first open review
- * thread of a pull request.
+ * thread of a pull request. Or, with `path`, a request to show a file.
  */
 export interface ThreadFocus {
   threadId?: number;
   prUrl?: string;
   /** The code host's id of a review thread of `prUrl`, to show that thread. */
   hostThreadId?: string;
+  /** A file to show: a path relative to a workspace root, or an absolute path. */
+  path?: string;
   /** Changes on every request, so the same thread can be shown twice. */
   nonce: number;
 }

@@ -41,9 +41,11 @@ To show the owner that you wait for them, also call end_turn (see below).
   The overview shows them collapsed under the phase. Add a step when the work of the
   phase grows, and move steps into a new phase when a group of them becomes its own
   piece of work. Keep a step title to a few words.
-- \`pull_request\` of a phase or a step: the URL of the pull request that holds
-  its work. The overview shows its number, such as #48, next to the title. Set it when
-  you open the pull request, and keep it when the phase or step is done.
+- \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
+  a pull request, an issue, an artifact or a web page, or the path of a file, relative
+  to the repository root. The overview shows each as a label next to the title, such as
+  #48 for a pull request, and a click opens it. Add the pull request when you open it,
+  and keep it when the phase or step is done.
 - \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a
   request that crosses three components. A diagram goes stale, so draw few. Leave it out
   to keep the current one, and send an empty string to remove it.

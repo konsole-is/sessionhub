@@ -133,7 +133,7 @@ function WorktreeItem({
             <a
               href={pr.url}
               data-pr-state={pr.state}
-              className={styles.phasePullRequest}
+              className={styles.phaseLink}
               onClick={(event) => {
                 event.preventDefault();
                 void bridge().openUrl(pr.url);

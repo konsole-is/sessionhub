@@ -54,13 +54,16 @@ export function GitItem({
   const [opened, setOpened] = useState<number | null>(null);
   if (target && target.nonce !== opened) {
     setOpened(target.nonce);
-    setConversationFilter('all');
-    setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
+    if (target.entry) {
+      setConversationFilter('all');
+      setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
+    }
   }
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!target || target.entry.kind === 'conflict') return;
-    const id = conversationEntryId(target.entry);
+    const shown = target?.entry;
+    if (!shown || shown.kind === 'conflict') return;
+    const id = conversationEntryId(shown);
     const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
       (element) => element.dataset.entry === id,
     );

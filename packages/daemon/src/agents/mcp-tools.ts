@@ -1,8 +1,8 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
-import type { McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
+import { firstPullRequest, phaseLinks, RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
@@ -14,6 +14,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
+import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
 export interface McpToolsOptions {
@@ -146,12 +147,13 @@ export class McpTools {
   private readStatus(session: SessionRecord): string {
     const status = this.store.getStatus(session.id);
     if (!status) return 'No status yet. report_status writes the first one.';
+    const artifacts = this.store.artifactsOf([session.id]);
     return JSON.stringify(
       {
         summary: status.summary,
         phases: status.phases.map((phase) => ({
-          ...toolStep(phase),
-          ...(phase.items ? { items: phase.items.map(toolStep) } : {}),
+          ...toolStep(phase, artifacts),
+          ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
         })),
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
         reportedAt: new Date(status.at).toISOString(),
@@ -165,19 +167,21 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
+    const artifacts = this.store.artifactsOf([session.id]);
     const reported = (args.phases ?? []).map((phase) => ({
-      ...modelStep(phase),
-      ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
+      ...modelStep(phase, artifacts),
+      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
     const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
     const linked = new Set(
-      phases.flatMap((phase) => [phase, ...(phase.items ?? [])]).map((step) => step.pullRequest),
+      phases
+        .flatMap((phase) => [phase, ...(phase.items ?? [])])
+        .flatMap((step) => phaseLinks(step).map((link) => ('url' in link ? link.url : null))),
     );
-    const unlinked = this.store
-      .artifactsOf([session.id])
+    const unlinked = artifacts
       // Only those added since the last report, so that the note comes once, when the
       // pull request is new, and not in each reply of a long session.
       .filter(
@@ -197,7 +201,7 @@ export class McpTools {
         : []),
       ...(unlinked.length > 0
         ? [
-            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Give the phase or step that holds the work its pull_request.`,
+            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Put each in the links of the phase or step that holds the work.`,
           ]
         : []),
     ].join('\n');
@@ -366,25 +370,37 @@ type ToolStep = {
   state: PhaseState;
   note?: string | undefined;
   pull_request?: string | undefined;
+  links?: string[] | undefined;
 };
 
 /** A phase or step as report_status takes it, without its steps. */
-function toolStep({ title, state, note, pullRequest }: PhaseItem): ToolStep {
+function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
+  const links = phaseLinks(step).flatMap((link) => phaseLinkText(link, artifacts) ?? []);
   return {
-    title,
-    state,
-    ...(note === undefined ? {} : { note }),
-    ...(pullRequest === undefined ? {} : { pull_request: pullRequest }),
+    title: step.title,
+    state: step.state,
+    ...(step.note === undefined ? {} : { note: step.note }),
+    ...(links.length > 0 ? { links } : {}),
   };
 }
 
-/** A phase or step as the store keeps it, without its steps. */
-function modelStep({ title, state, note, pull_request }: ToolStep): PhaseItem {
+/**
+ * A phase or step as the store keeps it, without its steps. `pull_request` is one more
+ * link, after `links`, unless `links` has it.
+ */
+function modelStep(
+  { title, state, note, pull_request, links = [] }: ToolStep,
+  artifacts: Artifact[],
+): PhaseItem {
+  const texts = [...new Set([...links, ...(pull_request === undefined ? [] : [pull_request])])];
+  const read = texts.map((text) => readPhaseLink(text, artifacts));
+  const pullRequest = firstPullRequest(read);
   return {
     title,
     state,
     ...(note === undefined ? {} : { note }),
-    ...(pull_request === undefined ? {} : { pullRequest: pull_request }),
+    ...(read.length > 0 ? { links: read } : {}),
+    ...(pullRequest === undefined ? {} : { pullRequest }),
   };
 }
 

@@ -370,6 +370,14 @@ export function App() {
                     focus: { prUrl, ...(hostThreadId ? { hostThreadId } : {}), nonce: Date.now() },
                   });
                 }}
+                onOpenGitItem={(url) => {
+                  setTab('git');
+                  setGitTarget({ sessionId: selected.id, url, nonce: Date.now() });
+                }}
+                onOpenFile={(path) => {
+                  setTab('changes');
+                  setFocus({ sessionId: selected.id, focus: { path, nonce: Date.now() } });
+                }}
                 connectionEpoch={connection.epoch}
                 shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
                 actions={sessionActions}

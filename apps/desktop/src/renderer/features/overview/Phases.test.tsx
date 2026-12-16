@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { Phase } from '@sessionhub/protocol';
+import type { Artifact, Phase } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { itemCount, Phases } from './Phases.tsx';
 
@@ -145,10 +145,110 @@ describe('Phases with pull requests', () => {
     render(
       <Phases
         phases={[linked]}
-        pullRequests={new Map([['https://github.com/acme/widgets/pull/48', 'merged']])}
+        links={{ states: new Map([['https://github.com/acme/widgets/pull/48', 'merged']]) }}
       />,
     );
     expect(screen.getByRole('link', { name: '#48' })).toHaveAttribute('data-pr-state', 'merged');
     expect(screen.getByRole('link', { name: '#49' })).not.toHaveAttribute('data-pr-state');
+  });
+});
+
+describe('Phases with links', () => {
+  const pr = 'https://github.com/acme/widgets/pull/48';
+  const issue = 'https://github.com/acme/widgets/issues/9';
+  const plan: Artifact = {
+    id: 4,
+    sessionId: 's1',
+    kind: 'claude',
+    title: 'Release plan',
+    url: 'https://example.com/a/4',
+    path: null,
+    savedCopy: false,
+    createdAt: 1,
+    pr: null,
+  };
+  const linked: Phase = {
+    title: 'Release',
+    state: 'doing',
+    links: [
+      { kind: 'pr', url: pr, number: 48 },
+      { kind: 'issue', url: issue, number: 9 },
+      { kind: 'artifact', artifactId: 4 },
+      { kind: 'file', path: 'src/app.ts' },
+      { kind: 'web', url: 'https://www.example.com/docs' },
+    ],
+  };
+  const setup = (gitUrls: string[] = [pr, issue]) => {
+    installBridge({});
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    const context = {
+      states: new Map([[issue, 'closed']]),
+      artifacts: [plan],
+      gitUrls: new Set(gitUrls),
+      onOpenGitItem: vi.fn(),
+      onOpenFile: vi.fn(),
+      onShowArtifact: vi.fn(),
+    };
+    render(<Phases phases={[linked]} links={context} />);
+    return { openUrl, context, user: userEvent.setup() };
+  };
+
+  it('shows a label for each link, with the state of an issue', () => {
+    setup();
+    for (const name of ['#48', '#9', 'Release plan', 'app.ts', 'example.com'])
+      expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '#9' })).toHaveAttribute('data-pr-state', 'closed');
+  });
+
+  it('opens each link in the app on a click', async () => {
+    const { openUrl, context, user } = setup();
+    await user.click(screen.getByRole('link', { name: '#48' }));
+    expect(context.onOpenGitItem).toHaveBeenCalledWith(pr);
+    await user.click(screen.getByRole('link', { name: 'Release plan' }));
+    expect(context.onShowArtifact).toHaveBeenCalledWith(4);
+    await user.click(screen.getByRole('link', { name: 'app.ts' }));
+    expect(context.onOpenFile).toHaveBeenCalledWith('src/app.ts');
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it('opens a web page in the browser, also without Shift', async () => {
+    const { openUrl, user } = setup();
+    await user.click(screen.getByRole('link', { name: 'example.com' }));
+    expect(openUrl).toHaveBeenCalledWith('https://www.example.com/docs');
+  });
+
+  it('opens a link in the browser on Shift and a click', async () => {
+    const { openUrl, context, user } = setup();
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('link', { name: '#9' }));
+    await user.click(screen.getByRole('link', { name: 'Release plan' }));
+    await user.keyboard('{/Shift}');
+    expect(openUrl.mock.calls).toEqual([[issue], [plan.url]]);
+    expect(context.onOpenGitItem).not.toHaveBeenCalled();
+    expect(context.onShowArtifact).not.toHaveBeenCalled();
+  });
+
+  it('opens a pull request that the Git tab does not list in the browser', async () => {
+    const { openUrl, context, user } = setup([]);
+    await user.click(screen.getByRole('link', { name: '#48' }));
+    expect(openUrl).toHaveBeenCalledWith(pr);
+    expect(context.onOpenGitItem).not.toHaveBeenCalled();
+  });
+
+  it('opens a label from the keyboard with Enter', async () => {
+    const { context, user } = setup();
+    screen.getByRole('link', { name: 'app.ts' }).focus();
+    await user.keyboard('{Enter}');
+    expect(context.onOpenFile).toHaveBeenCalledWith('src/app.ts');
+  });
+
+  it('shows no label for an artifact that the session no longer has', () => {
+    installBridge({});
+    render(
+      <Phases
+        phases={[{ title: 'A', state: 'done', links: [{ kind: 'artifact', artifactId: 99 }] }]}
+      />,
+    );
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

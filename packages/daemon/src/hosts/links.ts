@@ -1,4 +1,4 @@
-import type { HostLinks, PullRequestRef, RepoRef } from './code-host.ts';
+import type { HostLinks, ItemRef, PullRequestRef, RepoRef } from './code-host.ts';
 import { githubLinks } from './github/links.ts';
 
 /** The links and remotes of every code host that sessionhub knows. */
@@ -8,6 +8,15 @@ export const hostLinks: readonly HostLinks[] = [githubLinks];
 export function parsePullRequestUrl(url: string): PullRequestRef | null {
   for (const host of hostLinks) {
     const ref = host.parseUrl(url);
+    if (ref) return ref;
+  }
+  return null;
+}
+
+/** Reads a link to a pull request or an issue of any known host, or null for another link. */
+export function parseItemLink(url: string): ItemRef | null {
+  for (const host of hostLinks) {
+    const ref = host.parseItemUrl(url);
     if (ref) return ref;
   }
   return null;
