@@ -9,10 +9,12 @@ import { isLive } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
+import { isStartKey, useStarts } from './features/launcher/starts.ts';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
+import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
@@ -107,8 +109,28 @@ export function App() {
     [runShell],
   );
 
-  const selected =
-    sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null;
+  const starts = useStarts();
+  // A start whose session is in the list hands its place over: the session opens when its
+  // start was open.
+  const handedOver = starts.list.find(
+    (start) => start.sessionId && sessions.some((session) => session.id === start.sessionId),
+  );
+  if (handedOver?.sessionId) {
+    starts.remove(handedOver.key);
+    if (selectedId === handedOver.key) setSelectedId(handedOver.sessionId);
+  }
+  // A start leaves when the sessions list holds its session, so the session never shows twice.
+  const shownStarts = useMemo(
+    () =>
+      starts.list.filter(
+        (start) => !start.sessionId || !sessions.some((session) => session.id === start.sessionId),
+      ),
+    [starts.list, sessions],
+  );
+  const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
+  const selected = selectedStart
+    ? null
+    : (sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null);
   const childCount = selected
     ? sessions.filter((session) => session.parentId === selected.id && session.state !== 'archived')
         .length
@@ -117,8 +139,10 @@ export function App() {
   const select = (sessionId: string) => {
     setView('session');
     setSelectedId(sessionId);
-    localStorage.setItem(LAST_SESSION, sessionId);
   };
+  useEffect(() => {
+    if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
+  }, [selectedId]);
 
   const openId = selected?.id ?? null;
   // The main process shows no notification about this session while the window has the focus.
@@ -354,7 +378,8 @@ export function App() {
           <div className={styles.body}>
             <Sidebar
               grouped={grouped}
-              selectedId={selected?.id ?? null}
+              starts={shownStarts}
+              selectedId={selectedStart?.key ?? selected?.id ?? null}
               switchTargetId={switchTarget}
               onSelect={select}
               onOpenLauncher={() => setLauncherOpen(true)}
@@ -367,6 +392,13 @@ export function App() {
               <SettingsView
                 onClose={closeSettings}
                 backLabel={selected ? 'Back to the session' : 'Back'}
+              />
+            ) : selectedStart ? (
+              <StartingView
+                key={selectedStart.key}
+                start={selectedStart}
+                onRetry={() => starts.retry(selectedStart.key)}
+                onDismiss={() => starts.remove(selectedStart.key)}
               />
             ) : selected ? (
               <SessionView
@@ -432,10 +464,10 @@ export function App() {
           {launcherOpen && (
             <Launcher
               onClose={() => setLauncherOpen(false)}
-              onStarted={(sessionId) => {
+              onStart={(start) => {
                 setLauncherOpen(false);
                 setTab('terminal');
-                select(sessionId);
+                select(starts.begin(start));
               }}
             />
           )}
