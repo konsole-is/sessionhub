@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -15,7 +15,12 @@ import { describe, expect, it } from 'vitest';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { MARKER_FILE } from './hooks.ts';
-import { createSessionWorktree, writeSessionMarker } from './session-worktree.ts';
+import {
+  createSessionWorktree,
+  removeCreatedWorktree,
+  sessionMarker,
+  writeSessionMarker,
+} from './session-worktree.ts';
 import { gitTestEnv, testRepo } from './test-repo.ts';
 
 const sessionId = '3f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f';
@@ -153,6 +158,26 @@ describe('createSessionWorktree', () => {
     expect(first.created.branch).not.toBe(second.created.branch);
     expect(existsSync(first.created.path)).toBe(true);
     expect(existsSync(second.created.path)).toBe(true);
+  });
+
+  it('gives two repositories whose templates name one folder different worktrees', async () => {
+    const one = testRepo('one');
+    const two = testRepo('two');
+    const shared = join(one.home, 'shared');
+    mkdirSync(shared);
+    const sameFolder = settings({ path: `${shared}/session-{id}` });
+    const [first, second] = await Promise.all([
+      create(one, { mainCheckout: one.dir, startFolder: one.dir, settings: sameFolder }),
+      create(two, {
+        sessionId: '3f9a2c1d-8b4e-4c2a-9d1f-0a1b2c3d4e5f',
+        mainCheckout: two.dir,
+        startFolder: two.dir,
+        settings: sameFolder,
+      }),
+    ]);
+    expect(first.created.path).not.toBe(second.created.path);
+    expect(one.git(first.created.path, 'rev-parse', '--show-toplevel')).toBe(first.created.path);
+    expect(two.git(second.created.path, 'rev-parse', '--show-toplevel')).toBe(second.created.path);
   });
 
   it('copies the ignored files that match the patterns and keeps their mode', async () => {
@@ -451,9 +476,94 @@ describe('writeSessionMarker', () => {
     );
   });
 
+  it('replaces a marker symlink and leaves the file that it points to as it is', async () => {
+    const repo = testRepo();
+    const linked = join(repo.home, 'linked');
+    repo.git(repo.dir, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const outside = join(repo.home, 'outside.txt');
+    writeFileSync(outside, 'keep\n');
+    const markerPath = join(repo.dir, '.git/worktrees/linked', MARKER_FILE);
+    symlinkSync(outside, markerPath);
+    expect(await writeSessionMarker(linked, sessionId)).toBe(true);
+    expect(readFileSync(outside, 'utf8')).toBe('keep\n');
+    expect(lstatSync(markerPath).isFile()).toBe(true);
+    expect(readFileSync(markerPath, 'utf8').trim()).toBe(sessionId);
+  });
+
   it('writes nothing for a main checkout', async () => {
     const repo = testRepo();
     expect(await writeSessionMarker(repo.dir, sessionId)).toBe(false);
     expect(existsSync(join(repo.dir, '.git', MARKER_FILE))).toBe(false);
+  });
+});
+
+describe('sessionMarker', () => {
+  /** A linked worktree of a new repository, and the path of its marker. */
+  function linkedWorktree() {
+    const repo = testRepo();
+    const linked = join(repo.home, 'linked');
+    repo.git(repo.dir, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    return { repo, linked, markerPath: join(repo.dir, '.git/worktrees/linked', MARKER_FILE) };
+  }
+
+  /** Opens the FIFO for writing after a second, so a read that blocks on it ends. */
+  function unblockLater(fifo: string): void {
+    spawn('sh', ['-c', 'sleep 1; timeout 2 sh -c \': > "$0"\' "$0"', fifo], {
+      stdio: 'ignore',
+      detached: true,
+    }).unref();
+  }
+
+  it('reads the session id of a regular marker', async () => {
+    const { linked } = linkedWorktree();
+    await writeSessionMarker(linked, sessionId);
+    expect(await sessionMarker(linked)).toBe(sessionId);
+  });
+
+  it('returns null at once for a marker longer than a session id can be', async () => {
+    const { linked, markerPath } = linkedWorktree();
+    writeFileSync(markerPath, `${sessionId}${' '.repeat(8192)}`);
+    expect(await sessionMarker(linked)).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32').each([false, true])(
+    'returns null at once for a FIFO marker (through a symlink: %s)',
+    async (throughSymlink) => {
+      const { repo, linked, markerPath } = linkedWorktree();
+      const fifo = throughSymlink ? join(repo.home, 'fifo') : markerPath;
+      execFileSync('mkfifo', [fifo]);
+      if (throughSymlink) symlinkSync(fifo, markerPath);
+      unblockLater(fifo);
+      const started = Date.now();
+      expect(await sessionMarker(linked)).toBeNull();
+      expect(Date.now() - started).toBeLessThan(500);
+    },
+  );
+});
+
+describe('removeCreatedWorktree', () => {
+  it('keeps a folder that is a worktree of another repository', async () => {
+    const one = testRepo('one');
+    const two = testRepo('two');
+    const folder = join(one.home, 'session-3f9a2c1d');
+    one.git(one.dir, 'worktree', 'add', '-q', folder, '-b', 'session/3f9a2c1d');
+    const baseCommit = two.git(two.dir, 'rev-parse', 'HEAD');
+    await removeCreatedWorktree(two.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit });
+    expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
+  });
+
+  it('keeps a folder that existed before the attempt', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'notes.txt'), 'notes\n');
+    const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    await removeCreatedWorktree(repo.dir, {
+      path: folder,
+      branch: 'session/3f9a2c1d',
+      baseCommit,
+      folderExisted: true,
+    });
+    expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
   });
 });

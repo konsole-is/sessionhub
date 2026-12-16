@@ -1,5 +1,14 @@
-import { lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   RpcError,
   sessionWorktreePath,
@@ -8,6 +17,7 @@ import {
 } from '@sessionhub/protocol';
 import { preparerFor, type WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { expandHome } from '../config.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
@@ -49,6 +59,12 @@ export interface SessionWorktree {
 /** The creations that choose a name now, by main checkout, so that two never pick one name. */
 const naming = new Map<string, Promise<unknown>>();
 
+/** The worktree folders that creations of all repositories chose and did not add yet. */
+const reservedFolders = new Set<string>();
+
+/** The marker and a `.git` file hold one short line: a longer file is not one of ours. */
+const SHORT_FILE_BYTES = 4096;
+
 /**
  * Creates a session worktree for the session `sessionId` in the repository whose main
  * checkout is `mainCheckout`: a new branch `session/<id>` without upstream, from
@@ -67,39 +83,12 @@ export async function createSessionWorktree(
   try {
     const base = await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
     made = await inTurn(mainCheckout, async () => {
-      const { path, branch } = await freeName(sessionId, mainCheckout, settings.path);
-      const attempt = { path, branch, baseCommit: base.commit };
+      const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
       try {
-        await git(
-          mainCheckout,
-          [
-            'worktree',
-            'add',
-            '--quiet',
-            '--no-checkout',
-            '--no-track',
-            '-b',
-            branch,
-            path,
-            base.commit,
-          ],
-          undefined,
-          await withoutRepoFilters(mainCheckout),
-        );
-        // The configuration on the new branch can turn on more filters, such as
-        // through includeIf "onbranch:", so the list comes from the worktree.
-        await git(
-          path,
-          ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
-          undefined,
-          await withoutRepoFilters(path),
-        );
-      } catch (error) {
-        // Git can create the branch, or a part of the folder, before it fails.
-        await removeCreatedWorktree(mainCheckout, attempt);
-        throw error;
+        return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit });
+      } finally {
+        reservedFolders.delete(key);
       }
-      return attempt;
     });
     const path = realpathSync(made.path);
     await writeSessionMarker(path, sessionId);
@@ -139,7 +128,15 @@ export async function createSessionWorktree(
 export async function writeSessionMarker(worktree: string, sessionId: string): Promise<boolean> {
   const gitDir = await linkedGitFolder(worktree);
   if (!gitDir) return false;
-  writeFileSync(join(gitDir, MARKER_FILE), `${sessionId}\n`);
+  const marker = join(gitDir, MARKER_FILE);
+  // A symlink at the marker could name any file: replace it and never write through it.
+  if (occupied(marker)) unlinkSync(marker);
+  const fd = openSync(marker, 'wx');
+  try {
+    writeSync(fd, `${sessionId}\n`);
+  } finally {
+    closeSync(fd);
+  }
   return true;
 }
 
@@ -149,11 +146,9 @@ export async function writeSessionMarker(worktree: string, sessionId: string): P
  */
 export async function sessionMarker(worktree: string): Promise<string | null> {
   const gitDir = await linkedGitFolder(worktree);
-  try {
-    return (gitDir && readFileSync(join(gitDir, MARKER_FILE), 'utf8').trim()) || null;
-  } catch {
-    return null;
-  }
+  const marker = gitDir && readRegularFile(join(gitDir, MARKER_FILE), SHORT_FILE_BYTES);
+  if (!marker || marker.truncated) return null;
+  return marker.bytes.toString('utf8').trim() || null;
 }
 
 /** The private git folder of the linked worktree that holds `folder`, or null. */
@@ -167,6 +162,48 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
   const [gitDir, common] = output?.split('\n') ?? [];
   if (!gitDir || !common || realpathSync(gitDir) === realpathSync(common)) return null;
   return gitDir;
+}
+
+/**
+ * Adds the worktree `made` with its new branch, and checks out its files. Removes what it
+ * created when it fails.
+ */
+async function addWorktree(
+  mainCheckout: string,
+  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+): Promise<Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>> {
+  const attempt = { ...made, folderExisted: occupied(made.path) };
+  try {
+    await git(
+      mainCheckout,
+      [
+        'worktree',
+        'add',
+        '--quiet',
+        '--no-checkout',
+        '--no-track',
+        '-b',
+        made.branch,
+        made.path,
+        made.baseCommit,
+      ],
+      undefined,
+      await withoutRepoFilters(mainCheckout),
+    );
+    // The configuration on the new branch can turn on more filters, such as
+    // through includeIf "onbranch:", so the list comes from the worktree.
+    await git(
+      made.path,
+      ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+      undefined,
+      await withoutRepoFilters(made.path),
+    );
+  } catch (error) {
+    // Git can create the branch, or a part of the folder, before it fails.
+    await removeCreatedWorktree(mainCheckout, attempt);
+    throw error;
+  }
+  return made;
 }
 
 /** Runs `work` after the earlier work for the same main checkout ends. */
@@ -212,13 +249,14 @@ async function resolveSessionBase(mainCheckout: string, timeoutMs: number): Prom
 
 /**
  * The folder and the branch of the session worktree, with the shortest id from 8
- * characters up for which neither exists.
+ * characters up for which neither exists and no other creation reserved the folder.
+ * Reserves the folder under `key`: the caller releases it when its add ends.
  */
 async function freeName(
   sessionId: string,
   mainCheckout: string,
   template: string,
-): Promise<{ path: string; branch: string }> {
+): Promise<{ path: string; branch: string; key: string }> {
   for (let length = 8; length <= shortId(sessionId, Infinity).length; length++) {
     const id = shortId(sessionId, length);
     const path = expandHome(sessionWorktreePath(template, mainCheckout, id));
@@ -233,9 +271,22 @@ async function freeName(
       '--quiet',
       `refs/heads/${branch}`,
     ]);
-    if (!occupied(path) && branchTaken === null) return { path, branch };
+    const key = folderKey(path);
+    if (!occupied(path) && branchTaken === null && !reservedFolders.has(key)) {
+      reservedFolders.add(key);
+      return { path, branch, key };
+    }
   }
   throw new Error('every folder or branch name for the session is taken: check the path template');
+}
+
+/** One key for the paths that name one folder, through symlinks in its parent too. */
+function folderKey(path: string): string {
+  try {
+    return join(realpathSync(dirname(path)), basename(path));
+  } catch {
+    return resolve(path);
+  }
 }
 
 /** The folder of the worktree at the place of the start folder, or its root. */
@@ -256,11 +307,13 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 /**
  * Removes the session worktree `made` of the main checkout `mainCheckout`, or the part of
  * it that exists. Call it only before the session runs: it deletes the folder when git
- * does not remove it. Never throws.
+ * does not remove it, unless the folder is a linked worktree of another repository, or is
+ * no linked worktree and `made.folderExisted` says that it was there before the creation.
+ * Never throws.
  */
 export async function removeCreatedWorktree(
   mainCheckout: string,
-  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
 ): Promise<void> {
   // git status in the worktree runs the filters that its own configuration turns on.
   const env = await withoutRepoFilters(
@@ -274,10 +327,11 @@ export async function removeCreatedWorktree(
       '--git-common-dir',
     ]);
     const gitDir = privateGitFolder(made.path);
+    const ours = Boolean(common && gitDir && dirname(gitDir) === join(common, 'worktrees'));
     try {
-      rmSync(made.path, { recursive: true, force: true });
-      if (common && gitDir && dirname(gitDir) === join(common, 'worktrees'))
-        rmSync(gitDir, { recursive: true, force: true });
+      if (ours || (!gitDir && !made.folderExisted))
+        rmSync(made.path, { recursive: true, force: true });
+      if (ours) rmSync(gitDir!, { recursive: true, force: true });
     } catch {
       // A parent of the folder is a file, so there is no folder.
     }
@@ -301,7 +355,8 @@ function occupied(path: string): boolean {
 /** The private git folder that the `.git` file of the worktree `path` names. */
 function privateGitFolder(path: string): string | null {
   try {
-    const line = readFileSync(join(path, '.git'), 'utf8').trim();
+    const line =
+      readRegularFile(join(path, '.git'), SHORT_FILE_BYTES)?.bytes.toString('utf8').trim() ?? '';
     if (!line.startsWith('gitdir: ')) return null;
     const folder = line.slice('gitdir: '.length);
     return isAbsolute(folder) ? folder : resolve(path, folder);
