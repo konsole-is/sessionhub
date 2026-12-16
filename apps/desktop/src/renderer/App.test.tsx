@@ -1662,3 +1662,65 @@ describe('App phase links', () => {
     expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
   });
 });
+
+describe('App side column of the terminal', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  const withPhasesAndShell = () =>
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(1),
+      'config.get': () => defaultConfig(),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            phases: [{ title: 'Build the column', state: 'doing' }],
+            diagram: null,
+            at: Date.now(),
+          },
+        }),
+      'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+  const switchSide = () =>
+    fireEvent.keyDown(document.activeElement ?? window, {
+      key: 'P',
+      code: 'KeyP',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+  it('switches between the phases and the shells on Ctrl+Shift+P', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    switchSide();
+    expect(await screen.findByRole('region', { name: 'Phases' })).toBeInTheDocument();
+    switchSide();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull());
+    expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
+  });
+
+  it('opens the Terminal tab when the shortcut comes from another tab', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    switchSide();
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(await screen.findByRole('region', { name: 'Phases' })).toBeVisible();
+  });
+
+  it('moves the focus from a shell to the agent terminal when the shells go out of view', async () => {
+    withPhasesAndShell();
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    const shellTextarea = await waitForTextarea(row);
+    act(() => shellTextarea.focus());
+    switchSide();
+    await screen.findByRole('region', { name: 'Phases' });
+    expect(await agentTextarea()).toHaveFocus();
+  });
+});

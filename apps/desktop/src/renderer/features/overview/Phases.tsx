@@ -2,12 +2,14 @@ import { useId, useState } from 'react';
 import {
   phaseLinks,
   type Artifact,
+  type HostItem,
   type Phase,
   type PhaseItem,
   type PhaseLink,
 } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Icon, type IconName } from '../../components/Icon.tsx';
+import { itemState } from '../git/git.ts';
 import styles from './Overview.module.css';
 
 const phaseLabel: Record<Phase['state'], string> = {
@@ -136,6 +138,43 @@ export interface PhaseLinkContext {
   onOpenFile?: (path: string) => void;
   /** Shows an artifact in the side panel. */
   onShowArtifact?: (id: number) => void;
+}
+
+/**
+ * The link context of a session, from its artifacts and the pull requests and issues of its
+ * Git tab. A handler left out leaves its links to open outside the app.
+ */
+export function phaseLinkContext(
+  artifacts: Artifact[],
+  gitItems: HostItem[],
+  handlers: {
+    [K in 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?: PhaseLinkContext[K] | undefined;
+  },
+): PhaseLinkContext {
+  return {
+    states: itemStates(artifacts, gitItems),
+    artifacts,
+    gitUrls: new Set(gitItems.map((item) => item.url)),
+    ...(handlers.onOpenGitItem ? { onOpenGitItem: handlers.onOpenGitItem } : {}),
+    ...(handlers.onOpenFile ? { onOpenFile: handlers.onOpenFile } : {}),
+    ...(handlers.onShowArtifact ? { onShowArtifact: handlers.onShowArtifact } : {}),
+  };
+}
+
+/**
+ * The state of each pull request and issue, by its URL: as the Git tab read it, else as
+ * the artifacts of the session have it.
+ */
+function itemStates(artifacts: Artifact[], items: HostItem[]): ReadonlyMap<string, string> {
+  return new Map<string, string>([
+    ...artifacts.flatMap((artifact) =>
+      artifact.url && artifact.pr ? [[artifact.url, artifact.pr.state] as const] : [],
+    ),
+    ...items.flatMap((item) => {
+      const state = itemState(item);
+      return state === 'unknown' ? [] : [[item.url, state] as const];
+    }),
+  ]);
 }
 
 function openArtifact(artifact: Artifact): void {
