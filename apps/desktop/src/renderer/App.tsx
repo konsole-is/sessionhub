@@ -254,6 +254,7 @@ export function App() {
         else if (key.letter === 'letterEditor') header?.openEditor();
         else if (key.letter === 'letterExternal') header?.openExternal();
         else if (key.letter === 'letterRename') header?.startRename();
+        else if (key.letter === 'letterStop') header?.stopOrReopen();
         else if (key.letter === 'letterArchive') header?.askArchive();
         return;
       }
@@ -292,6 +293,7 @@ export function App() {
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
+      else if (action === 'stop') header?.stopOrReopen();
       else if (action === 'archive') header?.askArchive();
     };
     // Escape goes back to the agent terminal, unless the terminal, a dialog or a menu needs

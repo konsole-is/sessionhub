@@ -185,7 +185,8 @@ export function SessionHeader({
           {
             id: 'stopOrReopen',
             label: active ? 'Stop' : 'Reopen',
-            keys: '',
+            keys: shortcuts.label('stop'),
+            letter: letter('letterStop'),
             onSelect: sessionActions.stopOrReopen,
             disabled: action.busy,
           },

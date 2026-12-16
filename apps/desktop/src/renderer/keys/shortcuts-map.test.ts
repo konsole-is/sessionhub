@@ -38,6 +38,7 @@ describe('defaultShortcuts', () => {
       editor: 'Mod+Shift+E',
       external: 'Mod+Shift+X',
       rename: 'Alt+R',
+      stop: 'Alt+S',
       archive: 'Alt+A',
       settings: 'Mod+,',
       moveLeft: 'Shift+ArrowLeft',
@@ -49,17 +50,19 @@ describe('defaultShortcuts', () => {
       pushToTalk: 'Alt+V',
       letterTerminal: 'T',
       letterRename: 'R',
+      letterStop: 'S',
       letterArchive: 'A',
       letterEditor: 'E',
       letterExternal: 'X',
     });
   });
 
-  it('differs on macOS only for the launcher, rename, archive and push to talk', () => {
+  it('differs on macOS only for the launcher, rename, stop, archive and push to talk', () => {
     expect(defaultShortcuts('mac')).toEqual({
       ...defaultShortcuts('other'),
       launcher: 'Mod+K',
       rename: 'Ctrl+Alt+R',
+      stop: 'Ctrl+Alt+S',
       archive: 'Ctrl+Alt+A',
       pushToTalk: 'Ctrl+Alt+V',
     });
@@ -123,6 +126,8 @@ describe('buildShortcutMap and matchShortcut', () => {
       'external',
     );
     expect(matchShortcut(linux, key({ code: 'KeyR', altKey: true }))).toBe('rename');
+    expect(matchShortcut(linux, key({ code: 'KeyS', altKey: true }))).toBe('stop');
+    expect(matchShortcut(linux, key({ code: 'KeyS' }))).toBe('letterStop');
     expect(matchShortcut(linux, key({ code: 'KeyA', altKey: true }))).toBe('archive');
     expect(matchShortcut(linux, key({ code: 'KeyW', ctrlKey: true, shiftKey: true }))).toBe(
       'closeShell',

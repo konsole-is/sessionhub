@@ -209,6 +209,22 @@ describe('App session actions', () => {
     expect(request).toHaveBeenCalledWith('terminals.openExternal', { sessionId: 's1' });
   });
 
+  it('stops a live session on Alt+S', async () => {
+    const live = setup([session({ state: 'idle' })], { 'sessions.stop': () => null });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'KeyS', key: 's', altKey: true });
+    expect(live.request).toHaveBeenCalledWith('sessions.stop', { sessionId: 's1' });
+  });
+
+  it('reopens an ended session on Alt+S', async () => {
+    const ended = setup([session({ state: 'ended' })], {
+      'sessions.reopen': () => session({ state: 'idle' }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'KeyS', key: 's', altKey: true });
+    expect(ended.request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+  });
+
   it('closes the shell that has the focus on Ctrl+Shift+W, and no other', async () => {
     const { request } = setup([session({ state: 'idle' })], {
       'terminals.list': () => [
@@ -355,7 +371,7 @@ describe('App session actions', () => {
     expect(item(/Open in editor/)).toHaveTextContent('Ctrl Shift E');
     expect(item(/External terminal/)).toHaveTextContent('Ctrl Shift X');
     expect(item(/Rename/)).toHaveTextContent('Alt R');
-    expect(item(/Stop/)).toBeInTheDocument();
+    expect(item(/Stop/)).toHaveTextContent('Alt S');
     expect(item(/Archive/)).toHaveTextContent('Alt A');
     expect(item(/Settings/)).toHaveTextContent('Ctrl ,');
   });
@@ -1113,6 +1129,7 @@ describe('App focus zones', () => {
     expect(item(/Open in editor/)).toHaveTextContent(/E\s*Ctrl Shift E/);
     expect(item(/External terminal/)).toHaveTextContent(/X\s*Ctrl Shift X/);
     expect(item(/Rename/)).toHaveTextContent(/R\s*Alt R/);
+    expect(item(/Stop/)).toHaveTextContent(/S\s*Alt S/);
     expect(item(/Archive/)).toHaveTextContent(/A\s*Alt A/);
     await user.keyboard('e');
     expect(callsOf(request, 'sessions.openInEditor')).toHaveLength(1);

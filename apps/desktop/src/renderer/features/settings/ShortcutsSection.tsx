@@ -33,6 +33,7 @@ const actionLabels: Record<ActionId, string> = {
   editor: 'Open the session in the editor',
   external: 'Open the session in an external terminal',
   rename: 'Rename the session',
+  stop: 'Stop or reopen the session',
   archive: 'Archive the session',
   settings: 'Open settings',
   moveLeft: 'Move the focus left',
@@ -47,6 +48,7 @@ const letterLabels: Record<LetterId, string> = {
   letterEditor: 'Open the session in the editor',
   letterExternal: 'Open the session in an external terminal',
   letterRename: 'Rename the session',
+  letterStop: 'Stop or reopen the session',
   letterArchive: 'Archive the session',
 };
 
