@@ -1623,6 +1623,60 @@ describe('daemon over its socket', () => {
       expect(session.cwd).toBe(created?.path);
     });
 
+    /**
+     * Restarts the daemon with a main checkout read that waits until `release` is called.
+     * `reading` resolves when a read starts.
+     */
+    const holdMainCheckoutReads = async () => {
+      let release = () => {};
+      const hold = new Promise<void>((done) => (release = done));
+      let started = () => {};
+      const reading = new Promise<void>((done) => (started = done));
+      await restartDaemon(() => {}, {
+        readMainCheckout: async (main) => {
+          started();
+          await hold;
+          return readMainCheckout(main);
+        },
+      });
+      await turnOn();
+      const launches = vi.spyOn(
+        daemon.sessions as unknown as { startAgentTerminal: () => Promise<void> },
+        'startAgentTerminal',
+      );
+      return { release, reading, launches };
+    };
+
+    it('starts no agent for a child whose parent is archived while the start waits', async () => {
+      const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      const child = daemon.sessions.create(
+        { cwd: repo, prompt: 'Build the page.', parentId: parent.id },
+        'agent',
+      );
+      await reading;
+      await daemon.sessions.archive(parent.id);
+      release();
+      const started = await child;
+      expect(launches).not.toHaveBeenCalled();
+      expect(daemon.store.getSession(started.id)?.state).toBe('archived');
+    });
+
+    it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      let settled = false;
+      const start = daemon.sessions
+        .create({ cwd: repo })
+        .catch(() => null)
+        .finally(() => (settled = true));
+      await reading;
+      await daemon.stop();
+      expect(settled).toBe(true);
+      expect(launches).not.toHaveBeenCalled();
+      release();
+      await start;
+    });
+
     it('leaves no worktree or branch when the daemon stops during a start', async () => {
       await turnOn();
       execFileSync('git', ['remote', 'add', 'origin', 'ssh://example.invalid/repo.git'], {

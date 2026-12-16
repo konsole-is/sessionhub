@@ -148,8 +148,8 @@ export class SessionService {
   private readonly archiving = new Set<string>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
-  /** The starts that have not stored their session or failed yet. */
-  private readonly placings = new Set<Promise<SessionRecord>>();
+  /** The starts that have not launched their agent, failed or given up yet. */
+  private readonly placings = new Set<Promise<unknown>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
@@ -218,7 +218,6 @@ export class SessionService {
       if (count > 0) this.startingChildren.set(parentId, count);
       else this.startingChildren.delete(parentId);
     };
-    let record: SessionRecord;
     let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
@@ -242,28 +241,45 @@ export class SessionService {
         return inserted;
       });
     })();
-    this.placings.add(placing);
+    // The start stays tracked until its agent launched, so that a stop waits for it.
+    const starting = (async () => {
+      let record: SessionRecord;
+      try {
+        record = await placing;
+      } finally {
+        releasePlace();
+      }
+      await firstSnapshot;
+      const now = this.get(record.id);
+      // The parent can be archived, or the daemon stopped, while the start waited.
+      if (
+        this.stopping ||
+        this.archiving.has(record.id) ||
+        now.state === 'archived' ||
+        now.state === 'ended'
+      )
+        return publicSession(now);
+      // The shell expands the variable, so no character of the prompt reaches the
+      // shell's line editor or its history.
+      const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
+        /(["']?)\{prompt\}\1/g,
+        '"$SESSIONHUB_PROMPT"',
+      );
+      const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
+      await this.startAgentTerminal(
+        now,
+        command,
+        params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
+      );
+      this.notifier.changed('sessions');
+      return publicSession(this.get(record.id));
+    })();
+    this.placings.add(starting);
     try {
-      record = await placing;
+      return await starting;
     } finally {
-      this.placings.delete(placing);
-      releasePlace();
+      this.placings.delete(starting);
     }
-    await firstSnapshot;
-    // The shell expands the variable, so no character of the prompt reaches the
-    // shell's line editor or its history.
-    const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
-      /(["']?)\{prompt\}\1/g,
-      '"$SESSIONHUB_PROMPT"',
-    );
-    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
-    await this.startAgentTerminal(
-      record,
-      command,
-      params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-    );
-    this.notifier.changed('sessions');
-    return publicSession(this.get(record.id));
   }
 
   /** Stores a new session and its first lines of activity. */
@@ -497,9 +513,10 @@ export class SessionService {
   }
 
   /**
-   * Waits up to `limitMs` for the starts that are placing their session, such as one that
-   * creates its worktree. After beginStop, each of them stores nothing and removes the
-   * worktree that it created. Call it after beginStop and before the store closes.
+   * Waits up to `limitMs` for the starts that have not launched their agent, such as one
+   * that creates its worktree. After beginStop, each of them launches no agent, and one
+   * that did not store its session yet stores nothing and removes the worktree that it
+   * created. Call it after beginStop and before the store closes.
    */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
