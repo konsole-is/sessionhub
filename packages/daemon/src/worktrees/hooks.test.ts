@@ -29,10 +29,13 @@ function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
-/** A repository with one commit, and a hooks folder of sessionhub. */
-function setup() {
+/**
+ * A repository with one commit, and a hooks folder of sessionhub. The repository is in a
+ * folder called name.
+ */
+function setup(name = 'repo') {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-hooks-')));
-  const dir = join(top, 'repo');
+  const dir = join(top, name);
   const hooks = join(top, 'state', 'git-hooks');
   mkdirSync(dir);
   installGitHooks(hooks);
@@ -193,5 +196,81 @@ describe('the hooks of the repository', () => {
     const result = run('commit', '-q', '-m', 'b');
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('own hook ran');
+  });
+});
+
+describe('pre-push in an agent terminal', () => {
+  /**
+   * The setup, a bare remote called origin, and a pre-push hook of the repository that
+   * writes its arguments and input to stderr.
+   */
+  function pushSetup(name?: string) {
+    const repo = setup(name);
+    repo.plain('init', '-q', '--bare', join(repo.top, 'remote.git'));
+    repo.plain('remote', 'add', 'origin', join(repo.top, 'remote.git'));
+    hook(join(repo.dir, '.git', 'hooks'), 'pre-push', '{ echo "own pre-push ran: $1"; cat; } >&2');
+    return repo;
+  }
+
+  it('refuses a session/ branch when SESSIONHUB_SESSION is set', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'session/abc12345');
+    const result = agent(['push', '-q', 'origin', 'session/abc12345']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      'sessionhub: the branch session/abc12345 still has its placeholder name.',
+    );
+    expect(result.stderr).toContain('git branch -m');
+    expect(result.stderr).not.toContain('own pre-push ran');
+  });
+
+  it('refuses a push to a remote session/ ref', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'feat/widgets');
+    const result = agent(['push', '-q', 'origin', 'feat/widgets:session/abc12345']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('the branch session/abc12345 still has its placeholder name');
+    expect(result.stderr).not.toContain('own pre-push ran');
+  });
+
+  it('forwards a renamed branch, with its arguments and input, to the hook of the repository', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'session/abc12345');
+    plain('branch', '-m', 'feat/widgets');
+    const sha = plain('rev-parse', 'HEAD');
+    const result = agent(['push', '-q', 'origin', 'feat/widgets']);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('own pre-push ran: origin');
+    expect(result.stderr).toContain(`refs/heads/feat/widgets ${sha} refs/heads/feat/widgets `);
+  });
+
+  it('forwards a session/ branch as before when SESSIONHUB_SESSION is not set', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'session/abc12345');
+    const result = agent(['push', '-q', 'origin', 'session/abc12345'], { SESSIONHUB_SESSION: '' });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('own pre-push ran: origin');
+    expect(result.stderr).toContain('refs/heads/session/abc12345');
+  });
+
+  it('lets an agent delete a session/ branch from the remote', () => {
+    const { plain, agent } = pushSetup();
+    plain('push', '-q', '--no-verify', 'origin', 'main:session/abc12345');
+    const result = agent(['push', '-q', 'origin', '--delete', 'session/abc12345']);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('own pre-push ran: origin');
+    expect(plain('ls-remote', '--heads', 'origin')).not.toContain('session/');
+  });
+
+  it('works in a repository path with spaces and non-ASCII characters', () => {
+    const { plain, agent } = pushSetup('my répo');
+    plain('switch', '-q', '-c', 'session/abc12345');
+    const refused = agent(['push', '-q', 'origin', 'session/abc12345']);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain('still has its placeholder name');
+    plain('branch', '-m', 'feat/widgets');
+    const pushed = agent(['push', '-q', 'origin', 'feat/widgets']);
+    expect(pushed.status).toBe(0);
+    expect(pushed.stderr).toContain('own pre-push ran: origin');
   });
 });
