@@ -42,7 +42,8 @@ status: foundational-wave
 
 ## Bubble-up log
 
-- _No concerns yet._
+- 2026-12-16: Copilot on #105 found that `CreatedWorktree.base` held a moving ref, and that deduplicating `copyFiles` breaks git pattern order. Resolution: the contract is now `{ path; branch; baseCommit; baseRef }` with `baseCommit` a SHA, and patterns are concatenated in order without deduplication. Propagation: fix routed to the #105 implementer; plan contract row and Task 8 updated; consumers not yet dispatched get the new shape in their prompts.
+- 2026-12-16: the resolver is pure, so callers must pass `realpathSync(mainCheckout)`. Propagation: put in the dispatch prompts of #99 (Task 2) and #100 (Tasks 3 and 4).
 
 ## Pending snapshot
 

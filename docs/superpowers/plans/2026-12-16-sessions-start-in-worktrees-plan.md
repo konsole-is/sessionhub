@@ -32,12 +32,12 @@
 
 ## Contracts
 
-| Name                      | Producer (issue) | Consumer (issue) | Shape                                                                                                                                       | Realization                |
-| ------------------------- | ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `worktree-settings`       | #99              | #100, #103, #104 | `resolveWorktreeSettings(config: Config, mainCheckout: string): RepositoryWorktreeSettings` in `packages/protocol/src/worktree-settings.ts` | pre-merge stub PR (Task 1) |
-| `created-worktree-record` | #100             | #104             | `SessionRecord.createdWorktree: CreatedWorktree \| null` with `CreatedWorktree = { path: string; branch: string; base: string }`            | pre-merge stub PR (Task 1) |
-| `worktree-preparer`       | #102             | #100             | `preparerFor(agent: string): WorktreePreparer \| null` in `packages/daemon/src/agents/worktree-preparers.ts`                                | pre-merge stub PR (Task 1) |
-| `session-branch-prefix`   | #100             | #101, #104       | `SESSION_BRANCH_PREFIX = 'session/'` in `packages/daemon/src/worktrees/session-worktree-names.ts`                                           | pre-merge stub PR (Task 1) |
+| Name                      | Producer (issue) | Consumer (issue) | Shape                                                                                                                                                   | Realization                |
+| ------------------------- | ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `worktree-settings`       | #99              | #100, #103, #104 | `resolveWorktreeSettings(config: Config, mainCheckout: string): RepositoryWorktreeSettings` in `packages/protocol/src/worktree-settings.ts`             | pre-merge stub PR (Task 1) |
+| `created-worktree-record` | #100             | #104             | `SessionRecord.createdWorktree: CreatedWorktree \| null` with `CreatedWorktree = { path: string; branch: string; baseCommit: string; baseRef: string }` | pre-merge stub PR (Task 1) |
+| `worktree-preparer`       | #102             | #100             | `preparerFor(agent: string): WorktreePreparer \| null` in `packages/daemon/src/agents/worktree-preparers.ts`                                            | pre-merge stub PR (Task 1) |
+| `session-branch-prefix`   | #100             | #101, #104       | `SESSION_BRANCH_PREFIX = 'session/'` in `packages/daemon/src/worktrees/session-worktree-names.ts`                                                       | pre-merge stub PR (Task 1) |
 
 ## Conventions
 
@@ -68,7 +68,7 @@
   - `configSchema.worktrees`: `{ startSessionsInWorktree: boolean; path: string; copyFiles: string[]; repositories: Record<string, { startSessionsInWorktree?: boolean; copyFiles?: string[] }> }` with the defaults in Global Constraints.
   - `interface RepositoryWorktreeSettings { startSessionsInWorktree: boolean; path: string; copyFiles: string[]; overridden: boolean }`
   - `resolveWorktreeSettings(config: Config, mainCheckout: string): RepositoryWorktreeSettings`. Pure. The caller passes a real path; the daemon calls `realpathSync` before.
-  - `interface CreatedWorktree { path: string; branch: string; base: string }` and `SessionRecord.createdWorktree: CreatedWorktree | null`.
+  - `interface CreatedWorktree { path: string; branch: string; baseCommit: string; baseRef: string }` and `SessionRecord.createdWorktree: CreatedWorktree | null`.
   - `interface WorktreePreparer { trust(mainCheckout: string, worktree: string, configDir: string | null): Promise<void>; readonly extraCopyFiles: readonly string[] }` and `preparerFor(agent: string): WorktreePreparer | null`, which returns `null` in this task.
   - `SESSION_BRANCH_PREFIX = 'session/'`, `shortId(sessionId: string, length = 8): string`.
 
@@ -259,6 +259,6 @@ Expected: FAIL, module or field missing.
 
 - [ ] **Step 1: Write failing tests**: `removes an unused worktree and its branch`; `keeps a worktree with a commit`; `keeps one with an uncommitted change`; `keeps one whose branch was renamed`; `keeps one with an upstream`; `an ignored .env alone does not keep it`; `keeps one another live session uses`; `ending a session removes nothing` (in `daemon.test.ts`).
 - [ ] **Step 2: Run and see them fail**
-- [ ] **Step 3: Implement** with `git worktree remove` and `git branch -d`, no `--force`. Log the result in the session activity.
+- [ ] **Step 3: Implement** by comparing HEAD with `created.baseCommit` (a SHA; `baseRef` is for the log only), with `git worktree remove` and `git branch -d`, no `--force`. Log the result in the session activity.
 - [ ] **Step 4: Run tests, typecheck. Expected: PASS**
 - [ ] **Step 5: Commit** `feat(daemon): remove unused session worktrees on archive (#104)`
