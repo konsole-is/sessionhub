@@ -274,7 +274,11 @@ export class Daemon {
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     if (event.event !== 'Stop') {
-      void this.checkoutWatch.see(session);
+      // An edit that the agent makes before the first snapshot would not warn.
+      await Promise.race([
+        this.checkoutWatch.see(session),
+        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+      ]);
       return null;
     }
     const again = event.payload.stop_hook_active === true;

@@ -469,6 +469,53 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('keeps the main checkout attention through an idle notification', async () => {
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
+    await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+    await client.request(
+      'hooks.event',
+      hookEvent('Notification', { notification_type: 'idle_prompt', message: 'Waiting' }, env),
+    );
+    expect(daemon.store.getSession(session.id)).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'checkout',
+    });
+  });
+
+  it('answers the first hook of a session after the first snapshot of its main checkout', async () => {
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    await restartDaemon(() => {}, {
+      readMainCheckout: async (main) => {
+        const state = await readMainCheckout(main);
+        await hold;
+        return state;
+      },
+    });
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const env = { sessionEnv: session.id };
+    hold = new Promise((done) => (release = done));
+    let answered = false;
+    const first = client
+      .request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env))
+      .then(() => (answered = true));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(answered).toBe(false);
+    hold = null;
+    release();
+    await first;
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+    expect(text).toContain('backup.sh');
+  });
+
   it('gives no main checkout warning to a session whose folder is the main checkout', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };

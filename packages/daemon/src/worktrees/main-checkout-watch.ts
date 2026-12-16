@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { headCommit, repository, uncommittedFiles } from '../git/git.ts';
+import { headCommitOrFail, repository, uncommittedFilesOrFail } from '../git/git.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 
@@ -29,10 +29,12 @@ function modifiedAt(path: string): number | null {
   }
 }
 
+/** Reads a main checkout. Rejects when git fails. */
 export async function readMainCheckout(main: string): Promise<MainCheckoutState> {
   const uncommitted = new Map<string, number | null>();
-  for (const rel of await uncommittedFiles(main)) uncommitted.set(rel, modifiedAt(join(main, rel)));
-  return { head: await headCommit(main), uncommitted };
+  for (const rel of await uncommittedFilesOrFail(main))
+    uncommitted.set(rel, modifiedAt(join(main, rel)));
+  return { head: await headCommitOrFail(main), uncommitted };
 }
 
 function joinWarnings(first: string | null, second: string | null): string | null {
@@ -79,6 +81,8 @@ export class MainCheckoutWatch {
   private readonly notifier: Notifier;
   private readonly read: (main: string) => Promise<MainCheckoutState>;
   private readonly snapshots = new Map<string, MainCheckoutState>();
+  /** The sessions that see has looked at. */
+  private readonly seen = new Set<string>();
   /** The warning of a check that finished after its caller stopped waiting. */
   private readonly late = new Map<string, string>();
   /** The attention of a warning, until the end of a turn shows it. */
@@ -110,9 +114,11 @@ export class MainCheckoutWatch {
     this.late.delete(session.id);
     let waiting = ready === null;
     const run = this.queue(session.id, async () => {
+      const own = await this.compare(session);
+      // A check that comes during the read can return the waiting warning at once.
       const late = this.late.get(session.id) ?? null;
       this.late.delete(session.id);
-      const warning = joinWarnings(late, await this.compare(session));
+      const warning = joinWarnings(late, own);
       if (warning && !waiting) this.late.set(session.id, warning);
       return warning;
     });
@@ -145,11 +151,13 @@ export class MainCheckoutWatch {
   }
 
   /**
-   * Takes the first snapshot of the session, when it has none, so that the first check
-   * can warn. A session that check would skip gets no snapshot. Never rejects.
+   * At its first call for a session, takes the first snapshot of the session when it has
+   * none, so that the first check can warn. A session that check would skip gets no
+   * snapshot. Never rejects.
    */
   async see(session: SessionRecord): Promise<void> {
-    if (this.snapshots.has(session.id)) return;
+    if (this.seen.has(session.id)) return;
+    this.seen.add(session.id);
     await this.queue(session.id, async () => {
       if (!this.snapshots.has(session.id)) await this.compare(session);
       return null;
@@ -172,7 +180,12 @@ export class MainCheckoutWatch {
     if (session.outside) return null;
     const repo = await repository(session.cwd);
     if (!repo?.worktree) return null;
-    const now = await this.read(repo.main);
+    let now: MainCheckoutState;
+    try {
+      now = await this.read(repo.main);
+    } catch {
+      return null;
+    }
     const last = this.snapshots.get(session.id);
     this.snapshots.set(session.id, now);
     // A file that left the list was restored or committed: the commit moves HEAD.

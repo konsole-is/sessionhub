@@ -20,7 +20,9 @@ import {
   fetchBranch,
   filesCommittedSince,
   headCommit,
+  headCommitOrFail,
   uncommittedFiles,
+  uncommittedFilesOrFail,
   filesOnRef,
   generatedByAttributes,
   githubSlug,
@@ -70,6 +72,36 @@ describe('repository', () => {
 
   it('finds no repository outside one', async () => {
     expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
+
+describe('uncommittedFilesOrFail', () => {
+  it('lists the uncommitted files', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await uncommittedFilesOrFail(dir)).toEqual(['notes.txt']);
+  });
+
+  it('rejects when git status fails, where uncommittedFiles gives an empty list', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    writeFileSync(join(dir, '.git', 'index'), 'broken');
+    await expect(uncommittedFilesOrFail(dir)).rejects.toThrow();
+    expect(await uncommittedFiles(dir)).toEqual([]);
+  });
+});
+
+describe('headCommitOrFail', () => {
+  it('gives the commit of HEAD', async () => {
+    const { dir, git } = repo();
+    expect(await headCommitOrFail(dir)).toBe(git('rev-parse', 'HEAD'));
+  });
+
+  it('rejects when HEAD cannot be read, where headCommit gives null', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, '.git', 'refs', 'heads', 'main'), 'broken\n');
+    await expect(headCommitOrFail(dir)).rejects.toThrow();
+    expect(await headCommit(dir)).toBeNull();
   });
 });
 

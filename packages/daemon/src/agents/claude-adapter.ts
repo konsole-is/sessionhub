@@ -324,7 +324,8 @@ export class ClaudeAdapter {
         ) {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
-          this.setState(session, 'idle');
+          // Claude Code sends this notice after the Stop that set a checkout attention.
+          if (session.attentionKind !== 'checkout') this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
           this.needsYou(session, truncate(payload.message, 160), event.at, null);

@@ -1,4 +1,4 @@
-import { rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionRecord } from '../store/store.ts';
@@ -167,6 +167,47 @@ describe('MainCheckoutWatch', () => {
     expect(await watch.check(store.getSession('s')!, 20)).toContain('notes.txt');
     expect(Date.now() - started).toBeLessThan(1000);
     releaseLater();
+  });
+
+  it('gives a cut-off warning once, to a check that comes while a later check reads', async () => {
+    const { dir, watch, store, check, slow } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const releaseFirst = slow();
+    expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
+    expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
+    // The first read finishes; the read of the second check stays slow.
+    releaseFirst();
+    const releaseSecond = slow();
+    await new Promise((done) => setTimeout(done, 100));
+    const started = Date.now();
+    expect(await watch.check(store.getSession('s')!, 20)).toContain('notes.txt');
+    expect(Date.now() - started).toBeLessThan(1000);
+    releaseSecond();
+    expect(await check()).toBeNull();
+  });
+
+  it('gives no warning for a failed status read, and keeps the last snapshot', async () => {
+    const { dir, check } = setup();
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    await check();
+    const index = join(dir, '.git', 'index');
+    const saved = readFileSync(index);
+    writeFileSync(index, 'broken');
+    expect(await check()).toBeNull();
+    writeFileSync(index, saved);
+    expect(await check()).toBeNull();
+  });
+
+  it('gives no warning for a failed HEAD read, and keeps the last snapshot', async () => {
+    const { dir, check } = setup();
+    await check();
+    const ref = join(dir, '.git', 'refs', 'heads', 'main');
+    const saved = readFileSync(ref);
+    writeFileSync(ref, 'broken\n');
+    expect(await check()).toBeNull();
+    writeFileSync(ref, saved);
+    expect(await check()).toBeNull();
   });
 
   it('gives a cut-off warning together with a new one', async () => {

@@ -796,6 +796,11 @@ export function headCommit(root: string): Promise<string | null> {
   return tryGit(root, ['rev-parse', '--verify', '-q', 'HEAD']);
 }
 
+/** The commit of HEAD in `root`. Rejects when git fails or the repository has no commit. */
+export async function headCommitOrFail(root: string): Promise<string> {
+  return (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+}
+
 /**
  * The files of the commits that HEAD of `root` has and `commit` has not, or with a null
  * `commit` all commits of HEAD, leaving out commits that a remote branch holds and commits
@@ -827,11 +832,20 @@ export async function filesCommittedSince(
  * untracked files that git does not ignore. Runs no filter program of the repository's
  * own configuration. Empty when git fails.
  */
-export async function uncommittedFiles(root: string): Promise<string[]> {
+export function uncommittedFiles(root: string): Promise<string[]> {
+  return uncommittedFilesOrFail(root).catch(() => []);
+}
+
+/** The files that uncommittedFiles lists. Rejects when git fails. */
+export async function uncommittedFilesOrFail(root: string): Promise<string[]> {
   const env = await withoutRepoFilters(root);
-  const entries =
-    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], env)) ??
-    [];
+  const output = await git(
+    root,
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    undefined,
+    env,
+  );
+  const entries = output.split('\0').filter(Boolean);
   const files: string[] = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
