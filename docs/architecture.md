@@ -85,6 +85,10 @@ When auto-fix is on in Settings, under Review alerts, the daemon sends new revie
 
 The session answers each entry with `reply_to_comment` and `resolved: true`, and the daemon posts the answer and shows the entry as Auto-fixed. When an entry needs the owner's decision, the session calls `ask_owner` instead. The entry then waits for the owner with the question, until the owner reads it, asks the session, or sends it to fix again.
 
+## Agent instructions
+
+Each session that sessionhub starts or reopens gets instructions in the system prompt of its agent. They hold the owner's text from Settings > Agents, and, while auto-fix is on, the auto-fix rule from Settings > Review alerts. The daemon writes them to `<stateDir>/agent-instructions/<session id>.md`, which only the owner can read, and archiving the session deletes the file. An agent takes the file through `AgentInstructions` (`packages/daemon/src/agents/launch-instructions.ts`), which gives the command-line words for it. The daemon picks the implementation from the file name of the agent command's first word. Claude Code takes the file with `--append-system-prompt-file`. An agent without an implementation, and a text that is empty, add nothing to the command. A change in Settings reaches a session when it starts or reopens.
+
 ## Desktop notifications
 
 The daemon decides which review feedback notifies the owner, and sends each such alert once to the connected apps as a `git.alert` event. With auto-fix off, each new entry that waits for the owner alerts. With auto-fix on, only a question that a session asked with `ask_owner` does. Several new entries of one item make one alert. What waits when notifications are turned on alerts nothing, and an alert that no app hears is not sent again, so no notification shows for feedback that came while the app was closed. The entries still wait.
