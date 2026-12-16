@@ -36,6 +36,67 @@ describe('Overview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
   });
 
+  it('offers the answer options of a question as buttons, and sends the one picked', async () => {
+    const choose = vi.fn(() => true);
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Merge it?',
+            attentionKind: 'question',
+            attentionOptions: ['Merge now', 'Wait for CI'],
+          }),
+        }),
+      'sessions.choose': choose,
+    });
+    show();
+    const panel = await screen.findByRole('region', { name: 'Needs you' });
+    expect(
+      within(panel)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Merge now', 'Wait for CI']);
+    await userEvent.setup().click(within(panel).getByRole('button', { name: 'Wait for CI' }));
+    expect(choose).toHaveBeenCalledWith({ sessionId: 's1', option: 1 });
+  });
+
+  it('says so when the question is gone and the option did nothing', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Merge it?',
+            attentionKind: 'question',
+            attentionOptions: ['Approve', 'Deny'],
+          }),
+        }),
+      'sessions.choose': () => false,
+    });
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The question is gone, or the agent is not running. Answer in the terminal.',
+    );
+  });
+
+  it('shows no buttons for a question without answer options', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'What should the new name be?',
+            attentionKind: 'question',
+          }),
+        }),
+    });
+    show();
+    const panel = await screen.findByRole('region', { name: 'Needs you' });
+    expect(within(panel).queryAllByRole('button')).toEqual([]);
+  });
+
   it('shows what a waiting session waits on, and for how long', async () => {
     installBridge({
       'overview.get': () =>
