@@ -21,15 +21,15 @@ status: foundational-wave
 
 ## PRs / worktrees
 
-| Issue      | Branch                                             | Worktree path                                                   | PR (→ base) | Status      |
-| ---------- | -------------------------------------------------- | --------------------------------------------------------------- | ----------- | ----------- |
-| foundation | feat/sessions-start-in-worktrees--foundation       | .claude/worktrees/sessions-start-in-worktrees--foundation       |             | not-started |
-| #99        | feat/sessions-start-in-worktrees--repositories-tab | .claude/worktrees/sessions-start-in-worktrees--repositories-tab |             | not-started |
-| #100       | feat/sessions-start-in-worktrees--create-worktree  | .claude/worktrees/sessions-start-in-worktrees--create-worktree  |             | not-started |
-| #101       | feat/sessions-start-in-worktrees--push-check       | .claude/worktrees/sessions-start-in-worktrees--push-check       |             | not-started |
-| #102       | feat/sessions-start-in-worktrees--trust            | .claude/worktrees/sessions-start-in-worktrees--trust            |             | not-started |
-| #103       | feat/sessions-start-in-worktrees--checkout-warning | .claude/worktrees/sessions-start-in-worktrees--checkout-warning |             | not-started |
-| #104       | feat/sessions-start-in-worktrees--cleanup          | .claude/worktrees/sessions-start-in-worktrees--cleanup          |             | not-started |
+| Issue                                | Branch                                                | Worktree path                                                      | PR (→ base) | Status      |
+| ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | ----------- | ----------- |
+| foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces |             | in-progress |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |             | not-started |
+| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |             | not-started |
+| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |             | not-started |
+| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |             | not-started |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |             | not-started |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |             | not-started |
 
 ## Contracts
 
