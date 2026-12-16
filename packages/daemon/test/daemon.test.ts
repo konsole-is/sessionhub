@@ -1623,6 +1623,35 @@ describe('daemon over its socket', () => {
       expect(session.cwd).toBe(created?.path);
     });
 
+    it('trusts a new session worktree for its agent when the main checkout is trusted', async () => {
+      await turnOn();
+      const configDir = join(home, 'agent-config');
+      mkdirSync(configDir);
+      const record = join(configDir, '.claude.json');
+      const main = realpathSync(repo);
+      writeFileSync(
+        record,
+        JSON.stringify({ projects: { [main]: { hasTrustDialogAccepted: true } } }),
+      );
+      await setConfig({
+        agents: {
+          fake: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+          claude: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+        },
+      });
+      vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+      try {
+        const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+        const { projects } = JSON.parse(readFileSync(record, 'utf8')) as {
+          projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
+        };
+        expect(session.cwd).not.toBe(main);
+        expect(projects[session.cwd]?.hasTrustDialogAccepted).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     /**
      * Restarts the daemon with a main checkout read that waits until `release` is called.
      * `reading` resolves when a read starts.
