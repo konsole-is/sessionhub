@@ -326,6 +326,18 @@ export class SessionService {
     return null;
   }
 
+  /**
+   * Waits until no cleanup holds the folder of the session. Throws for a session that is
+   * archived or being archived.
+   */
+  private async waitToOpen(sessionId: string): Promise<void> {
+    this.rejectArchived(sessionId);
+    const folder = this.get(sessionId).cwd;
+    for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))
+      await wait;
+    this.rejectArchived(sessionId);
+  }
+
   private rejectArchived(sessionId: string): void {
     if (this.get(sessionId).state === 'archived' || this.archiving.has(sessionId))
       throw new RpcError('the session is archived', 'invalid');
@@ -510,11 +522,7 @@ export class SessionService {
 
   /** Throws for a session that is archived or being archived. */
   async openShell(sessionId: string): Promise<Terminal> {
-    this.rejectArchived(sessionId);
-    const folder = this.get(sessionId).cwd;
-    for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))
-      await wait;
-    this.rejectArchived(sessionId);
+    await this.waitToOpen(sessionId);
     const session = this.get(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
@@ -541,7 +549,9 @@ export class SessionService {
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 
+  /** Throws for a session that is archived or being archived. */
   async openExternal(sessionId: string): Promise<void> {
+    await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
     const [command, ...args] = fillTemplate(this.config().externalTerminal, { dir: session.cwd });
     if (!command) throw new RpcError('the external terminal command is empty', 'invalid');

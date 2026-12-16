@@ -675,7 +675,7 @@ describe('daemon over its socket', () => {
 
   it('archives a session after a stop and a reopen that were sent first', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    daemon.sessions.openShell(session.id);
+    await daemon.sessions.openShell(session.id);
     const stop = daemon.sessions.stop(session.id);
     const reopen = daemon.sessions.reopen(session.id);
     const archive = daemon.sessions.archive(session.id);
@@ -697,7 +697,7 @@ describe('daemon over its socket', () => {
 
   it('stops a session after a reopen that was sent first', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    daemon.sessions.openShell(session.id);
+    await daemon.sessions.openShell(session.id);
     await daemon.sessions.stop(session.id);
     const reopen = daemon.sessions.reopen(session.id);
     const stop = daemon.sessions.stop(session.id);
@@ -1216,6 +1216,65 @@ describe('daemon over its socket', () => {
       await archived;
       expect(existsSync(created.path)).toBe(true);
       expect(await shell).toMatchObject({ kind: 'shell', cwd: created.path, alive: true });
+    });
+
+    /** Restarts the daemon with a cleanup that waits for `release` before it reads processes. */
+    const holdCleanup = async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let asked = false;
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          asked = true;
+          await gate;
+          return [];
+        },
+      });
+      return { release, started: () => waitFor(() => asked) };
+    };
+
+    it('refuses an external terminal for an archived session, also while its cleanup runs', async () => {
+      const cleanup = await holdCleanup();
+      await setConfig({ externalTerminal: 'sh -c "touch {dir}/opened"' });
+      const created = sessionWorktree('extern0o');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
+      const archived = daemon.sessions.archive(session.id);
+      await cleanup.started();
+      await expect(daemon.sessions.openExternal(session.id)).rejects.toThrow(
+        'the session is archived',
+      );
+      cleanup.release();
+      await archived;
+      await expect(
+        client.request('terminals.openExternal', { sessionId: session.id }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(existsSync(join(created.path, 'opened'))).toBe(false);
+    });
+
+    it('opens an external terminal in a worktree under cleanup only after the cleanup ended', async () => {
+      const cleanup = await holdCleanup();
+      await setConfig({ externalTerminal: 'sh -c "touch {dir}/opened"' });
+      const created = sessionWorktree('extern0p');
+      const archivedSession = await client.request('sessions.create', { cwd: created.path });
+      const other = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
+      const archived = daemon.sessions.archive(archivedSession.id);
+      await cleanup.started();
+      let settled = false;
+      const opened = daemon.sessions.openExternal(other.id);
+      void opened.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settled).toBe(false);
+      cleanup.release();
+      await archived;
+      await opened;
+      await waitFor(() => existsSync(join(created.path, 'opened')));
     });
 
     it('tells the Overview and Changes views after the cleanup line is in the activity', async () => {
