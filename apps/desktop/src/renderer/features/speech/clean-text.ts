@@ -7,7 +7,7 @@ const controls = /[\u0000-\u001f\u007f-\u009f]/g;
  * millimeters.
  */
 const fillers =
-  /(\s*)(?<![\p{L}\p{N}'.-])(?<!\p{N}\s*)(?:uh|uhm|um|erm|hmm|mm)(?![\p{L}\p{N}'-])([,.!?]?)/giu;
+  /(\s*)(?<![\p{L}\p{N}'.-])(?:uh|uhm|um|erm|hmm|(?<!\p{N}\s*)mm)(?![\p{L}\p{N}'-])([,.!?]?)/giu;
 
 function dropFillers(text: string): string {
   let out = '';
