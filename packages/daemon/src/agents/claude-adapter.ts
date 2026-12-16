@@ -453,6 +453,7 @@ export class ClaudeAdapter {
       workspaces: [],
       ancestors: event.ancestors,
       titleBy: 'folder',
+      createdWorktree: null,
       createdAt: now,
       updatedAt: now,
       endedAt: null,

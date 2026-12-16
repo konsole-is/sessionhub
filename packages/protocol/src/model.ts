@@ -141,6 +141,15 @@ export interface Worktree {
   rootOf: Array<{ id: string; title: string }>;
 }
 
+/** A linked worktree that sessionhub created when it started a session. */
+export interface CreatedWorktree {
+  path: string;
+  /** The branch that sessionhub created for it, such as "session/3f9a2c1d". */
+  branch: string;
+  /** The ref that the branch started from, such as "origin/main". */
+  base: string;
+}
+
 /** What `worktrees.remove` did besides removing the folder and its local branch. */
 export interface WorktreeRemoval {
   /** The sessions whose folder was in the worktree, which now work in the main checkout. */
