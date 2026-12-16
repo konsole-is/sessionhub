@@ -112,6 +112,8 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  /** True once the daemon stops. The agents that it kills then do not end their sessions. */
+  private stopping = false;
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -342,6 +344,32 @@ export class SessionService {
     const waiting = this.store.listSessions().filter((session) => session.needsReopen);
     for (const session of waiting) await this.reopen(session.id);
     return waiting.length;
+  }
+
+  /**
+   * Reopens each session that the last stop of the daemon cut off. It does not reject: a
+   * session that cannot reopen keeps needsReopen, and the error goes to stderr.
+   */
+  async resumeAfterStart(): Promise<void> {
+    const waiting = this.store.listSessions().filter((session) => session.needsReopen);
+    for (const session of waiting) {
+      if (this.stopping) return;
+      try {
+        await this.reopen(session.id);
+      } catch (error) {
+        process.stderr.write(
+          `could not resume session ${session.id}: ${(error as Error).message}\n`,
+        );
+      }
+    }
+  }
+
+  /**
+   * From now on, an agent terminal that exits does not end its session, and
+   * resumeAfterStart reopens no further session. Call it before the terminals are killed.
+   */
+  beginStop(): void {
+    this.stopping = true;
   }
 
   /** Moves a session that ran outside sessionhub into a hosted terminal. */
@@ -708,7 +736,7 @@ export class SessionService {
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (session && session.state !== 'archived' && session.state !== 'ended') {
+      if (!this.stopping && session && session.state !== 'archived' && session.state !== 'ended') {
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: Date.now(),

@@ -19,7 +19,7 @@ export interface Session {
    * a GitHub event. Null whenever `attention` is null. An older daemon leaves it out.
    */
   attentionKind?: 'permission' | 'review' | null;
-  /** True after a reboot, until the owner reopens the session. */
+  /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
   workspaces: string[];

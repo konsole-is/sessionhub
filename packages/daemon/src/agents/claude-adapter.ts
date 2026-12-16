@@ -43,6 +43,8 @@ export interface ClaudeAdapterOptions {
   agentShellPid: (sessionId: string) => number | null;
   /** Follows the turns of the sessions, for the reminder at their end. */
   turns?: TurnReports;
+  /** When this daemon started, in milliseconds since the epoch. */
+  startedAt?: () => number;
 }
 
 const MAX_SAVED_COPY_BYTES = 512_000;
@@ -208,6 +210,7 @@ export class ClaudeAdapter {
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
   private readonly turns: TurnReports | undefined;
+  private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
   private readonly pendingTools = new Map<string, string>();
@@ -228,6 +231,7 @@ export class ClaudeAdapter {
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
     this.turns = options.turns;
+    this.startedAt = options.startedAt ?? (() => -Infinity);
   }
 
   /**
@@ -344,6 +348,9 @@ export class ClaudeAdapter {
       case 'SessionEnd':
         this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
+        // A hosted terminal does not outlive the daemon that ran it. So the earlier daemon
+        // ended this agent when it stopped, and the session resumes.
+        if (spooled && !session.outside && event.at <= this.startedAt()) break;
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: event.at,
