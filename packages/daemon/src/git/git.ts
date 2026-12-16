@@ -291,7 +291,11 @@ export async function defaultBranch(root: string): Promise<string | null> {
   ]);
   if (remoteHead) return remoteHead;
   for (const candidate of ['origin/main', 'origin/master', 'main', 'master']) {
-    if (await tryGit(root, ['rev-parse', '--verify', '--quiet', candidate])) return candidate;
+    // The full name, so that a tag called main is never taken for the branch.
+    const ref = candidate.startsWith('origin/')
+      ? `refs/remotes/${candidate}`
+      : `refs/heads/${candidate}`;
+    if (await tryGit(root, ['rev-parse', '--verify', '--quiet', ref])) return candidate;
   }
   return null;
 }

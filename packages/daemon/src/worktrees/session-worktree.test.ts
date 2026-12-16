@@ -485,6 +485,19 @@ describe('createSessionWorktree', () => {
     expect(result.copied).toEqual(['a/.env']);
   });
 
+  it('starts at a local master when a tag, not a branch, is called main', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'branch', '-m', 'main', 'master');
+    repo.git(repo.dir, 'tag', 'main');
+    commit(repo, { 'later.txt': 'later\n' });
+    const tip = repo.git(repo.dir, 'rev-parse', 'refs/heads/master');
+    repo.git(repo.dir, 'checkout', '-q', '-b', 'feature');
+    commit(repo, { 'feature.txt': 'feature\n' });
+    const result = await create(repo);
+    expect(result.created.baseCommit).toBe(tip);
+    expect(result.created.baseRef).toBe('master');
+  });
+
   it('starts at the default branch and not at a tag with its name', async () => {
     const repo = testRepo();
     const old = repo.git(repo.dir, 'rev-parse', 'HEAD');
