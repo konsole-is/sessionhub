@@ -49,7 +49,7 @@ With this change, a path in the terminal becomes a link. A click on a changed fi
 
 - Paths outside the workspaces get no link, because `files.openInEditor` refuses them, and a dead link is worse than none.
 - A click needs Ctrl or Cmd, as in VS Code and most terminals, because a plain click selects text.
-- The tooltip text is "Show in Changes" and "Open in editor".
+- The tooltip text is "Show in Changes" or "Open in editor", with the key to hold, such as "(Ctrl+click)", so the owner learns the click from the tooltip.
 
 ## Left to the builder
 

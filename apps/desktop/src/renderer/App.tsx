@@ -374,9 +374,12 @@ export function App() {
                   setTab('git');
                   setGitTarget({ sessionId: selected.id, url, nonce: Date.now() });
                 }}
-                onOpenFile={(path) => {
+                onOpenFile={(path, line) => {
                   setTab('changes');
-                  setFocus({ sessionId: selected.id, focus: { path, nonce: Date.now() } });
+                  setFocus({
+                    sessionId: selected.id,
+                    focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
+                  });
                 }}
                 connectionEpoch={connection.epoch}
                 shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}

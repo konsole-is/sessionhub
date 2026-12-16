@@ -11,6 +11,8 @@ export interface ThreadFocus {
   hostThreadId?: string;
   /** A file to show: a path relative to a workspace root, or an absolute path. */
   path?: string;
+  /** The line of `path` to scroll to. */
+  line?: number;
   /** Changes on every request, so the same thread can be shown twice. */
   nonce: number;
 }

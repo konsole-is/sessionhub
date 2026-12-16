@@ -15,11 +15,12 @@ import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
+import { useFileLinks } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
 type Settings = Pick<
   TerminalPaneProps,
-  'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch'
+  'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch' | 'fileLinks'
 >;
 
 /** The smallest width, in pixels, that a drag or a key leaves to the agent terminal or the strip. */
@@ -179,13 +180,17 @@ export function TerminalView({
   connectionEpoch,
   placement,
   onPlacement,
+  onOpenFile,
 }: {
   session: Session;
   connectionEpoch: number;
   placement: Placement;
   onPlacement: (placement: Placement) => void;
+  /** Opens a changed file in the Changes tab, at a line. */
+  onOpenFile?: (path: string, line?: number) => void;
 }) {
   const listed = useTerminals(session.id).data;
+  const fileLinks = useFileLinks(session.id, onOpenFile);
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
@@ -244,6 +249,7 @@ export function TerminalView({
     scrollback: config?.terminal.scrollback ?? 10000,
     rightClick: config?.terminal.rightClick ?? 'paste',
     connectionEpoch,
+    fileLinks: fileLinks.source,
   };
 
   if (session.outside) {
@@ -354,6 +360,7 @@ export function TerminalView({
           </div>
         </>
       )}
+      {fileLinks.dialog}
     </div>
   );
 }

@@ -64,3 +64,29 @@ export function pathOfFileUrl(url: string): { path: string; line: number | null 
   }
   return { path, line };
 }
+
+/** The cells of one line of the terminal, as xterm.js gives them. */
+export interface CellLine {
+  length: number;
+  getCell(x: number): { getChars(): string; getWidth(): number } | undefined;
+}
+
+/**
+ * The text of a terminal line, and for each of its characters the column of its cell, from 0.
+ * `cells[text.length]` is the width of the line. A wide character, such as 界, takes two
+ * cells and one character, so string indexes and columns differ after it.
+ */
+export function cellText(line: CellLine): { text: string; cells: number[] } {
+  let text = '';
+  const cells: number[] = [];
+  for (let x = 0; x < line.length; x++) {
+    const cell = line.getCell(x);
+    // The second cell of a wide character has no characters and no width.
+    if (!cell || cell.getWidth() === 0) continue;
+    const chars = cell.getChars() || ' ';
+    for (let index = 0; index < chars.length; index++) cells.push(x);
+    text += chars;
+  }
+  cells.push(line.length);
+  return { text, cells };
+}

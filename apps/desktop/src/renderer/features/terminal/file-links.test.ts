@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findPaths, pathOfFileUrl } from './file-links.ts';
+import { cellText, findPaths, pathOfFileUrl, type CellLine } from './file-links.ts';
 
 /** The paths and lines that findPaths finds, without the indexes. */
 const paths = (text: string) => findPaths(text).map(({ path, line }) => ({ path, line }));
@@ -77,5 +77,32 @@ describe('pathOfFileUrl', () => {
   it('gives null for another scheme, or a file URL of another host', () => {
     expect(pathOfFileUrl('https://x.io/a.ts')).toBeNull();
     expect(pathOfFileUrl('file://server/a.ts')).toBeNull();
+  });
+});
+
+/**
+ * A terminal line of `cells`: a string per cell, '' for the second cell of a wide character,
+ * and null for a cell that nothing was written to.
+ */
+const cellLine = (cells: Array<string | null>): CellLine => ({
+  length: cells.length,
+  getCell: (x) => {
+    const chars = cells[x];
+    if (chars === undefined) return undefined;
+    const wide = cells[x + 1] === '' && !!chars;
+    return { getChars: () => chars ?? '', getWidth: () => (chars === '' ? 0 : wide ? 2 : 1) };
+  },
+});
+
+describe('cellText', () => {
+  it('maps each character to its cell, also after a wide character', () => {
+    const { text, cells } = cellText(cellLine(['界', '', ' ', 'a', '.', 't', 's']));
+    expect(text).toBe('界 a.ts');
+    expect(cells).toEqual([0, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('reads an empty cell as a space', () => {
+    expect(cellText(cellLine(['a', ' ', 'b'])).text).toBe('a b');
+    expect(cellText(cellLine(['a', null, 'b'])).text).toBe('a b');
   });
 });

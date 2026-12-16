@@ -368,7 +368,11 @@ describe('ChangesService.locate', () => {
     const { dir } = repo();
     const { changes, session } = service(dir);
     await expect(
-      changes.locate(session, dir, Array.from({ length: 65 }, (_, index) => `f${index}.ts`)),
+      changes.locate(
+        session,
+        dir,
+        Array.from({ length: 65 }, (_, index) => `f${index}.ts`),
+      ),
     ).rejects.toMatchObject({ code: 'invalid' });
   });
 });

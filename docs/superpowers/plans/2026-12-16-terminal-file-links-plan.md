@@ -33,10 +33,12 @@
 ### Task 1: Path finder
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/terminal/file-links.ts`
 - Test: `apps/desktop/src/renderer/features/terminal/file-links.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `interface PathMatch { start: number; end: number; path: string; line: number | null }` — `start` and `end` are string indexes, `end` exclusive, of the whole match including `:line:col`.
   - `findPaths(text: string): PathMatch[]`
@@ -50,10 +52,12 @@
 ### Task 2: `files.locate` in the daemon
 
 **Files:**
+
 - Modify: `packages/protocol/src/methods.ts` (method type), `packages/daemon/src/changes/changes-service.ts` (`locate`), `packages/daemon/src/daemon.ts` (handler), `apps/desktop/src/main/renderer-methods.ts` (allowlist)
 - Test: `packages/daemon/src/changes/changes-service.test.ts` (or the existing test file of the service), `packages/daemon/test/daemon.test.ts`
 
 **Interfaces:**
+
 - Produces: `'files.locate': { params: { terminalId: string; paths: string[] }; result: Array<FileLocation | null> }` with `interface FileLocation { root: string; path: string }` exported from `packages/protocol/src/model.ts`. `root` is a root of `ChangesService.roots(session)`, as the Changes view lists it; `path` is relative to it. The result has one entry per path, in order. At most 64 paths; more is an `invalid` error.
 - `ChangesService.locate(session: SessionRecord, cwd: string, paths: string[]): Promise<Array<FileLocation | null>>`
 
@@ -65,11 +69,13 @@
 ### Task 3: Links in the terminal
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/terminal/useFileLinks.ts`, `apps/desktop/src/renderer/features/terminal/OpenInEditorDialog.tsx`
 - Modify: `TerminalPane.tsx` (new optional prop `fileLinks`), `TerminalView.tsx`, `Terminal.module.css` (tooltip), `features/session/SessionView.tsx`, `App.tsx`, `features/changes/focus.ts`
 - Test: `TerminalPane.test.tsx`, `TerminalView.test.tsx`, `useFileLinks` test beside it
 
 **Interfaces:**
+
 - Consumes: `findPaths`, `pathOfFileUrl` (Task 1), `files.locate` (Task 2).
 - Produces:
   - `interface FileLink { root: string; path: string; line: number | null; changed: boolean }`
@@ -85,10 +91,12 @@
 ### Task 4: Scroll the Changes tab to the line
 
 **Files:**
+
 - Modify: `features/changes/CodeView.tsx` (`data-line` on rows with a new line number), `features/changes/ChangesView.tsx`
 - Test: `features/changes/ChangesView.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `ThreadFocus.line` (Task 3).
 
 - [ ] Step 1: Tests: a focus with a path and a line that the diff shows scrolls that row into view; a line that the diff hides switches the view to the whole file and then scrolls; a focus without a line keeps the current behaviour.

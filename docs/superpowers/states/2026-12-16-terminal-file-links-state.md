@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree | PR | Status |
-| --- | --- | --- | --- | --- |
-| #125 | feat/terminal-file-links | .claude/worktrees/terminal-file-links | | planning |
+| Issue | Branch                   | Worktree                              | PR  | Status   |
+| ----- | ------------------------ | ------------------------------------- | --- | -------- |
+| #125  | feat/terminal-file-links | .claude/worktrees/terminal-file-links |     | planning |
 
 ## Grants
 

@@ -1,17 +1,37 @@
-import { act, render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
+import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
 
+interface FakeLinkProvider {
+  provideLinks(y: number, callback: (links: ILink[] | undefined) => void): void;
+}
+
 class FakeTerminal {
   disposed = false;
+  linkProviders: FakeLinkProvider[] = [];
+  disposedProviders = 0;
+  /** The text of each line, one character per cell. */
+  lines: string[] = [];
   written: string[] = [];
   writesAfterDispose = 0;
   private screenChanged = () => {};
   buffer = {
-    active: { type: 'normal' as 'normal' | 'alternate' },
+    active: {
+      type: 'normal' as 'normal' | 'alternate',
+      getLine: (y: number) => {
+        const text = this.lines[y];
+        if (text === undefined) return undefined;
+        return {
+          length: text.length,
+          getCell: (x: number) => ({ getChars: () => text[x] ?? '', getWidth: () => 1 }),
+        };
+      },
+    },
     onBufferChange: (listener: () => void) => {
       this.screenChanged = listener;
     },
@@ -20,8 +40,14 @@ class FakeTerminal {
     this.buffer.active.type = screen;
     this.screenChanged();
   }
-  constructor() {
+  options: { linkHandler?: ILinkHandler };
+  constructor(options: { linkHandler?: ILinkHandler }) {
+    this.options = options;
     terminals.push(this);
+  }
+  registerLinkProvider(provider: FakeLinkProvider) {
+    this.linkProviders.push(provider);
+    return { dispose: () => this.disposedProviders++ };
   }
   loadAddon() {}
   open() {}
@@ -193,5 +219,106 @@ describe('TerminalPane', () => {
     expect(marked()).toBe(true);
     act(() => terminals[0]!.switchScreen('normal'));
     expect(marked()).toBe(false);
+  });
+});
+
+describe('TerminalPane links', () => {
+  const link: FileLink = { root: '/work', path: 'src/a.ts', line: 4, changed: true };
+  let source: {
+    find: Mock<FileLinkSource['find']>;
+    findUrl: Mock<FileLinkSource['findUrl']>;
+    open: Mock<FileLinkSource['open']>;
+  };
+  const mouse = (patch: Partial<MouseEvent> = {}) =>
+    ({ clientX: 0, clientY: 0, ctrlKey: false, metaKey: false, ...patch }) as MouseEvent;
+  const linksOf = (term: FakeTerminal, y: number) =>
+    new Promise<ILink[] | undefined>((resolve) => term.linkProviders[0]!.provideLinks(y, resolve));
+
+  beforeEach(() => {
+    terminals.length = 0;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    installBridge({
+      'terminals.attach': () => new Promise(() => {}),
+      'terminals.detach': () => null,
+    });
+    source = {
+      find: vi.fn<FileLinkSource['find']>(async (_terminalId, text) => {
+        const start = text.indexOf('src/a.ts:4');
+        return start < 0 ? [] : [{ start, end: start + 10, link }];
+      }),
+      findUrl: vi.fn<FileLinkSource['findUrl']>(async () => link),
+      open: vi.fn<FileLinkSource['open']>(),
+    };
+  });
+
+  const renderPane = (fileLinks?: FileLinkSource) =>
+    render(
+      <TerminalPane
+        terminalId="t1"
+        fontSize={13}
+        scrollback={100}
+        rightClick="paste"
+        connectionEpoch={1}
+        {...(fileLinks ? { fileLinks } : {})}
+      />,
+    );
+
+  it('links a path at the cells of its text, on the line that xterm.js asks for', async () => {
+    renderPane(source);
+    const term = terminals.at(-1)!;
+    term.lines = ['first line', 'Edited src/a.ts:4 now'];
+    const links = await linksOf(term, 2);
+    expect(source.find).toHaveBeenCalledWith('t1', 'Edited src/a.ts:4 now');
+    expect(links?.map(({ range, text }) => ({ range, text }))).toEqual([
+      { range: { start: { x: 8, y: 2 }, end: { x: 17, y: 2 } }, text: 'src/a.ts:4' },
+    ]);
+    expect(await linksOf(term, 1)).toBeUndefined();
+  });
+
+  it('opens a link only on a click with Ctrl', async () => {
+    renderPane(source);
+    const term = terminals.at(-1)!;
+    term.lines = ['src/a.ts:4'];
+    const [found] = (await linksOf(term, 1))!;
+    found!.activate(mouse(), found!.text);
+    expect(source.open).not.toHaveBeenCalled();
+    found!.activate(mouse({ ctrlKey: true }), found!.text);
+    expect(source.open).toHaveBeenCalledWith(link);
+  });
+
+  it('says where a link goes while the pointer is on it', async () => {
+    renderPane(source);
+    const term = terminals.at(-1)!;
+    term.lines = ['src/a.ts:4'];
+    const [found] = (await linksOf(term, 1))!;
+    act(() => found!.hover!(mouse(), found!.text));
+    expect(screen.getByRole('tooltip').textContent).toBe('Show in Changes (Ctrl+click)');
+    act(() => found!.leave!(mouse(), found!.text));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('opens the file of an OSC 8 file link on a click with Ctrl', async () => {
+    renderPane(source);
+    const handler = terminals.at(-1)!.options.linkHandler!;
+    const range = { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } };
+    handler.activate(mouse(), 'file:///work/src/a.ts', range);
+    expect(source.findUrl).not.toHaveBeenCalled();
+    await act(async () =>
+      handler.activate(mouse({ ctrlKey: true }), 'file:///work/src/a.ts', range),
+    );
+    expect(source.findUrl).toHaveBeenCalledWith('t1', 'file:///work/src/a.ts');
+    expect(source.open).toHaveBeenCalledWith(link);
+  });
+
+  it('shows no links without a source, and drops its provider when it closes', async () => {
+    const { unmount } = renderPane();
+    const term = terminals.at(-1)!;
+    term.lines = ['src/a.ts:4'];
+    expect(await linksOf(term, 1)).toBeUndefined();
+    unmount();
+    expect(term.disposedProviders).toBe(1);
   });
 });
