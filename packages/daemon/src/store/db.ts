@@ -217,6 +217,8 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN waiting_since INTEGER;`,
   // The worktree that sessionhub created for the session when it started, as JSON.
   `ALTER TABLE sessions ADD COLUMN created_worktree TEXT;`,
+  // The short answers to a question of the agent, as JSON.
+  `ALTER TABLE sessions ADD COLUMN attention_options TEXT;`,
 ];
 
 export type Database = DatabaseSync;

@@ -9,6 +9,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 /** Takes a database back to version 3, the version before the code host rename. */
 function toVersion3(db: Database): void {
   db.exec(`
+    ALTER TABLE sessions DROP COLUMN attention_options;
     ALTER TABLE sessions DROP COLUMN created_worktree;
     DROP TABLE host_items;
     DROP TABLE host_item_marks;
@@ -97,6 +98,21 @@ describe('Store', () => {
     store.updateSession('a', { attention: null });
     store.updateSession('a', { attention: 'Wants to run ls' });
     expect(store.getSession('a')!.attentionKind).toBeUndefined();
+  });
+
+  it('keeps the answer options of a question, and clears them with attention', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(store.getSession('a')!.attentionOptions).toBeNull();
+    store.updateSession('a', {
+      state: 'needs_you',
+      attention: 'Merge it?',
+      attentionKind: 'question',
+      attentionOptions: ['Approve', 'Deny'],
+    });
+    expect(store.getSession('a')!.attentionOptions).toEqual(['Approve', 'Deny']);
+    store.updateSession('a', { state: 'working', attention: null });
+    expect(store.getSession('a')!.attentionOptions).toBeNull();
   });
 
   it('keeps the start of a wait until a patch sets another state', () => {
