@@ -143,6 +143,7 @@ export class GithubHost implements CodeHost {
           continue;
         }
       }
+      if (data.viewer?.login) this.login = data.viewer.login;
       for (const [index, ref] of batch.entries()) {
         const entry = data[`pr${index}`];
         const node = entry?.pullRequest ?? entry?.issue ?? entry?.item ?? null;
@@ -164,6 +165,13 @@ export class GithubHost implements CodeHost {
       }
     }
     return reads;
+  }
+
+  /** The login that the last read of items gave. */
+  private login: string | null = null;
+
+  viewer(): string | null {
+    return this.login;
   }
 
   findPullRequests(queries: BranchQuery[]): Promise<Map<string, PullRequestCandidate[]>> {

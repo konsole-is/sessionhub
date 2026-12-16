@@ -133,6 +133,11 @@ export interface CodeHost extends HostLinks {
    */
   fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
   /**
+   * The owner's login on this host, as the last `fetchItems` learned it, so that the daemon
+   * can tell the owner's comments from other people's. Null before a read gave it.
+   */
+  viewer(): string | null;
+  /**
    * The pull requests whose head branch is each queried branch, newest first, by
    * `queryKey`. A repository that the host does not find gives no candidates. Rejects when
    * the search fails.

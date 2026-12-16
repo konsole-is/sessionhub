@@ -113,6 +113,8 @@ export interface Methods {
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
   'git.get': { params: { sessionId: string }; result: GitView };
+  /** Marks comments and reviews of the item `key` as read by the owner, by the ids of `WaitingEntry`. */
+  'git.markRead': { params: { key: string; ids: string[] }; result: null };
   'files.read': { params: ReadFileParams; result: { content: string } };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {

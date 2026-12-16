@@ -166,6 +166,15 @@ const migrations: string[] = [
     seen_open INTEGER NOT NULL DEFAULT 0,
     final_reads INTEGER NOT NULL DEFAULT 0
   );`,
+  // The owner's read marks on the comments and reviews of each item. The first read of an
+  // item marks everything on it as read, and sets baselined.
+  `ALTER TABLE host_items ADD COLUMN baselined INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE host_item_marks (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    PRIMARY KEY (key, entry_id)
+  );`,
 ];
 
 export type Database = DatabaseSync;

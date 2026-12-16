@@ -46,6 +46,10 @@ class FakeHost implements CodeHost {
     if (this.fail) throw this.fail;
     return new Map(refs.map((ref) => [itemKey(ref), this.answer(ref)]));
   }
+  login: string | null = 'owner';
+  viewer(): string | null {
+    return this.login;
+  }
   findPullRequests(): never {
     throw new Error('not in this test');
   }
@@ -229,6 +233,56 @@ describe('ReviewService items', () => {
       { topic: 'git', sessionId: 'child' },
       { topic: 'git', sessionId: 'parent' },
     ]);
+  });
+
+  it('lets nothing wait that existed at the first read, and shows the merge status', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const [item] = reviews.gitView('child').items;
+    expect(item!.waiting.map((entry) => entry.kind)).toEqual(['conflict']);
+    expect(item!.mergeStatus).toEqual({ kind: 'conflicts', text: 'Has conflicts' });
+  });
+
+  it('lets a new comment wait, and shows its session as wanting the owner', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
+    await reviews.poll(false);
+    expect(reviews.gitView('child').items[0]!.waiting).toEqual([]);
+    const read = issueRead();
+    const comment = {
+      id: 'IC_new',
+      author: { login: 'erin', bot: false },
+      body: 'Any news?',
+      createdAt: 5,
+      editedAt: null,
+    };
+    host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+    await reviews.poll(true);
+    expect(reviews.gitView('child').items[0]!.waiting).toMatchObject([
+      { kind: 'comment', id: 'IC_new', author: { login: 'erin' } },
+    ]);
+    expect(store.getSession('child')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'review',
+      attention: '1 thing waits for you in the Git tab',
+    });
+    expect(store.activityOf(['child']).map((entry) => entry.text)).toContain(
+      'erin commented on widgets #12',
+    );
+    reviews.markRead('github:acme/widgets#12', ['IC_new']);
+    expect(reviews.gitView('child').items[0]!.waiting).toEqual([]);
+    expect(store.getSession('child')).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('lets nothing wait on an issue that a pull request only names', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    await reviews.poll(true);
+    host.answer = (ref) => (ref.kind === 'pr' ? prRead() : issueRead());
+    const linked = reviews.gitView('child').items.find((item) => item.number === 7)!;
+    expect(linked).toMatchObject({ linkedOnly: true, waiting: [] });
   });
 
   it('says that reading the host is turned off in Settings', () => {
