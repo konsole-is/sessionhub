@@ -336,7 +336,7 @@ export class ClaudeAdapter {
       case 'Stop': {
         const said = this.turns?.turnEnd(session.id);
         if (said?.waitingFor === 'answer' && said.question)
-          this.needsYou(session, truncate(said.question, 160), event.at, 'question');
+          this.needsYou(session, truncate(said.question, 160), event.at, 'question', said.options);
         else if (said?.waitingFor === 'external' && said.waitingOn)
           this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
@@ -510,12 +510,14 @@ export class ClaudeAdapter {
     attention: string,
     at: number,
     kind: 'permission' | 'question' | null = 'permission',
+    options: string[] | null = null,
   ): void {
     if (!this.live(session)) return;
     this.store.updateSession(session.id, {
       state: 'needs_you',
       attention,
       attentionKind: kind,
+      attentionOptions: options,
     });
     this.store.addActivity(session.id, attention, 'attention', at);
   }

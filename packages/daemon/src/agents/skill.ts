@@ -145,7 +145,9 @@ your own worktree must work on other files, or wait until you stop.
 
 Call \`end_turn\` as the last call of every turn, also a short reply with no other
 tool. With \`waiting_for: "answer"\` and a one-line \`question\`, the session shows
-"Needs you" with that question until the owner replies. With \`waiting_for: "nothing"\`,
+"Needs you" with that question until the owner replies. If a short answer is enough,
+also give 2 to 4 \`options\`, such as \`["Approve", "Deny"]\`. The owner then picks one
+with a button, and sessionhub types it to you as the reply. With \`waiting_for: "nothing"\`,
 it shows "Idle". With \`waiting_for: "external"\` and a one-line \`waiting_on\`, such as
 "CI on #120", it shows "Waiting" while you watch work outside the session and wake up
 when it finishes. A wait lasts one hour. To keep it, end a later turn with "external"

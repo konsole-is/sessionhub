@@ -34,6 +34,11 @@ export interface Session {
    */
   attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | null;
   /**
+   * The short answers that the owner can pick with a button for a question of the agent.
+   * Null when the attention has none. An older daemon leaves it out.
+   */
+  attentionOptions?: string[] | null;
+  /**
    * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
    * every other state. An older daemon leaves it out.
    */

@@ -492,8 +492,15 @@ function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
     throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
   if ((args.waiting_for === 'external') !== Boolean(waitingOn))
     throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
+  const options = args.options ?? [];
+  if (options.length > 0 && args.waiting_for !== 'answer')
+    throw new RpcError('only waiting_for "answer" takes options', 'invalid');
+  if (new Set(options).size !== options.length)
+    throw new RpcError('the options must differ from each other', 'invalid');
   if (args.waiting_for === 'answer')
-    return `When the turn ends, the session waits for the owner: ${question}`;
+    return `When the turn ends, the session waits for the owner: ${question}${
+      options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
+    }`;
   if (args.waiting_for === 'external')
     return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
   return 'When the turn ends, the session is idle.';

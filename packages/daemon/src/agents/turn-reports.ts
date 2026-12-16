@@ -69,6 +69,8 @@ export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external';
   question: string | null;
   waitingOn: string | null;
+  /** The short answers that the owner can pick with a button, or null for none. */
+  options: string[] | null;
 }
 
 async function uncommittedNow(root: string): Promise<Map<string, number | null>> {
@@ -172,6 +174,7 @@ export class TurnReports {
         waiting_for?: unknown;
         question?: unknown;
         waiting_on?: unknown;
+        options?: unknown;
       };
       const waitingFor =
         said.waiting_for === 'answer' || said.waiting_for === 'external'
@@ -181,6 +184,10 @@ export class TurnReports {
         waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
+        options:
+          Array.isArray(said.options) && said.options.length > 0
+            ? said.options.map((option) => String(option).trim())
+            : null,
       });
     }
     const turn = this.turns.get(sessionId);

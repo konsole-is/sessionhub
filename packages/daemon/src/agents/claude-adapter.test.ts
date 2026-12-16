@@ -769,6 +769,37 @@ describe('ClaudeAdapter at the end of a turn', () => {
     expect(store.activityOf(['hosted']).map((entry) => entry.text)).toContain('Merge it?');
   });
 
+  it('keeps the answer options of a question at Stop, and drops them with the next question', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', { ...ask, options: ['Approve', 'Deny'] });
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attentionOptions: ['Approve', 'Deny'],
+    });
+
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Approve' }, env));
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'answer', question: 'Push it?' });
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      attention: 'Push it?',
+      attentionOptions: null,
+    });
+  });
+
+  it('shows no answer options with a permission prompt', () => {
+    const { store, adapter } = turnSetup();
+    store.updateSession('hosted', { attentionOptions: ['Approve', 'Deny'] });
+    adapter.handle(
+      hook('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'ls' } }, env),
+    );
+    expect(store.getSession('hosted')).toMatchObject({
+      attentionKind: 'permission',
+      attentionOptions: null,
+    });
+  });
+
   it('is idle at Stop when the turn waits for nothing, or did not say', () => {
     const said = turnSetup();
     said.turns.noteCall('hosted', 'end_turn', { waiting_for: 'nothing' });

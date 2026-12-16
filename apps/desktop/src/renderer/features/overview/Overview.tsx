@@ -45,9 +45,31 @@ function Attention({ session }: { session: Session }) {
       if (!(await request('sessions.answer', { sessionId: session.id, allow })))
         throw new Error('The prompt is gone, or the agent is not running. Answer in the terminal.');
     });
+  const options = session.attentionKind === 'question' ? (session.attentionOptions ?? []) : [];
+  const choose = (option: number) =>
+    void action.run(async () => {
+      if (!(await request('sessions.choose', { sessionId: session.id, option })))
+        throw new Error(
+          'The question is gone, or the agent is not running. Answer in the terminal.',
+        );
+    });
   return (
     <section className={styles.attention} aria-label="Needs you">
       <p>{session.attention}</p>
+      {options.length > 0 && !session.outside && (
+        <div className={styles.actions}>
+          {options.map((option, index) => (
+            <Button
+              key={option}
+              variant={index === 0 ? 'primary' : 'default'}
+              aria-disabled={action.busy}
+              onClick={() => choose(index)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      )}
       {isPermission && !session.outside && (
         <div className={styles.actions}>
           <Button variant="primary" aria-disabled={action.busy} onClick={() => answer(true)}>

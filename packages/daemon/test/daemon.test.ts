@@ -1070,6 +1070,44 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('types the answer option that the owner picked into the agent, once', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const choose = (option: number) =>
+      client.request('sessions.choose', { sessionId: session.id, option });
+    const ask = (attentionKind: 'question' | 'review') =>
+      daemon.store.updateSession(session.id, {
+        state: 'needs_you',
+        attention: 'Merge it?',
+        attentionKind,
+        attentionOptions: ['Approve', 'Deny'],
+      });
+
+    // A GitHub event wants a look, not an answer.
+    ask('review');
+    expect(await choose(0)).toBe(false);
+    ask('question');
+    expect(await choose(2)).toBe(false);
+    expect(await choose(-1)).toBe(false);
+    expect(await choose(1)).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('got: Deny'));
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'working',
+      attention: null,
+      attentionOptions: null,
+    });
+    expect(await choose(0)).toBe(false);
+
+    // A question without options takes no button answer.
+    daemon.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention: 'What next?',
+      attentionKind: 'question',
+    });
+    expect(await choose(0)).toBe(false);
+  });
+
   it('answers a permission prompt whose choices stand inside a box', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });

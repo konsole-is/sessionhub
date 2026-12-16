@@ -937,6 +937,23 @@ export class SessionService {
   }
 
   /**
+   * Types the answer option at index `option` into the agent as its reply, but only while the
+   * session waits on a question of the agent (attentionKind 'question') that has that option.
+   * Returns false when it typed nothing. The session counts as working afterwards, so a
+   * second answer to the same question is refused.
+   */
+  async chooseOption(sessionId: string, option: number): Promise<boolean> {
+    await this.refreshAgents();
+    const session = this.get(sessionId);
+    if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
+    const text = session.attentionOptions?.[option];
+    if (text === undefined || !this.sendToAgent(sessionId, text)) return false;
+    this.store.updateSession(sessionId, { state: 'working', attention: null });
+    this.notifier.changed('sessions');
+    return true;
+  }
+
+  /**
    * Answers a permission prompt with keystrokes, but only while the session waits on a
    * permission prompt (attentionKind 'permission') and the recent output shows it. An
    * answer typed after the prompt closed would go into the input box. For a known
