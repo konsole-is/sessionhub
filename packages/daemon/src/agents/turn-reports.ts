@@ -41,6 +41,8 @@ export interface TurnReportsOptions {
   roots: (sessionId: string) => Promise<string[]>;
   /** The files of `root` that an explanation or a test link of the session covers. */
   covered: (sessionId: string, root: string) => Set<string>;
+  /** The test files of `root` that a test link of the session holds. */
+  linkedTests: (sessionId: string, root: string) => Set<string>;
   /**
    * The files that no explanation covers in each folder whose changes are all the
    * session's own work, such as a worktree that it made, whatever turn changed them.
@@ -68,8 +70,8 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
 /**
  * Follows each turn of the sessions, to remind an agent at the end of a turn when it
  * changed files that no explanation covers, opened a pull request without explaining it,
- * changed or linked tests without a coverage report, or changed files without a status
- * report.
+ * changed test files that no test link holds, changed or linked tests without a coverage
+ * report, or changed files without a status report.
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
@@ -164,6 +166,7 @@ export class TurnReports {
     const earlierWork = this.earlierWork(sessionId);
     const missing: string[] = [];
     const missingKeys = new Set<string>();
+    const unlinkedTests: string[] = [];
     let changed = false;
     let testsChanged = false;
     const roots = await turn.roots.catch(() => new Map<string, RootStart>());
@@ -186,7 +189,10 @@ export class TurnReports {
         for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
           files.add(rel);
       if (files.size > 0) changed = true;
-      if ([...files].some((rel) => TEST_FILE.test(rel))) testsChanged = true;
+      const tests = [...files].filter((rel) => TEST_FILE.test(rel));
+      if (tests.length > 0) testsChanged = true;
+      const linked = this.options.linkedTests(sessionId, root);
+      unlinkedTests.push(...tests.filter((rel) => !linked.has(rel)));
       const covered = this.options.covered(sessionId, root);
       for (const rel of files)
         if (!covered.has(rel)) {
@@ -227,6 +233,10 @@ export class TurnReports {
         `This turn opened ${[...turn.pullRequests].join(', ')} but did not call explain_changes. If its files are in a folder outside this session, call declare_workspace for that folder first.`,
       );
     }
+    if (unlinkedTests.length > 0)
+      reasons.push(
+        `Test files changed in this turn that no test link holds: ${listed(unlinkedTests)}. Call link_tests to link each one to the code file that it tests.`,
+      );
     if ((testsChanged || turn.calls.has('link_tests')) && !turn.coverage)
       reasons.push(
         'This turn changed or linked tests but sent no coverage. Run those tests with coverage and pass the report as coverage_file to link_tests, or call report_coverage after a run of the full suite.',
