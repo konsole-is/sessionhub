@@ -145,7 +145,7 @@ It folds (collapses) a file only when it can check a fact about the file: a lock
 - The preload script gives the page a small typed API (`src/shared/bridge.ts`): requests, notifications, the clipboard and opening links. The page has no Node.js access.
 - The renderer is React with TanStack Query. A `changed` notification marks the queries of its topic stale, so the page never polls.
 
-On Wayland, no window can keep itself above other windows. To keep the floating panel on top, the app runs under XWayland when the `floatingPanelX11` setting is true, which is the default. Electron reads `--ozone-platform=x11` only from the command line that it starts with, so the app starts itself again with that switch (`src/main/x11-setting.ts`). A source run waits for the restarted app, because electron-vite stops when the Electron that it started exits. The [README](../README.md#configuration) lists every setting.
+On Wayland, no window can keep itself above other windows. To keep the floating panel on top, the app runs under XWayland when the `floatingPanelX11` setting is true, which is the default. Electron reads `--ozone-platform=x11` only from the command line that it starts with, so the app starts itself again with that switch (`src/main/x11-setting.ts`). A source run waits for the restarted app, because electron-vite stops when the Electron that it started exits. The Settings page of the app shows every setting.
 
 On macOS, the app has an application menu, because Command+C and Command+V work only through its Edit menu. The page reads the platform from the bridge and uses the Command key for its shortcuts (`src/renderer/platform.ts`).
 
