@@ -28,7 +28,7 @@ status: consumer-wave
 | #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
 | #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
 | #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
-| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | in-progress |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    | #110 → feat/sessions-start-in-worktrees | self-merged |
 | #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | in-progress |
 
 ## Contracts
@@ -43,6 +43,7 @@ status: consumer-wave
 
 ## Bubble-up log
 
+- 2026-12-16: #110 (#103) self-merged after Copilot round 6 (no threads). Accepted known limits of the fallback warning, recorded on the PR: a change from a tool call that errors is seen at the next check; repeated edits inside an already dirty submodule and a mode-only change to an already dirty file are not seen. The 1200 ms first-snapshot wait (`FIRST_SNAPSHOT_WAIT_MS`) replaces the 1800 ms in the entry below. Still due in #114: call `see()` after creating the worktree.
 - 2026-12-16: #111 (#104) Copilot round 4: reverses the earlier entry. `files.openInEditor` and `worktrees.openInEditor` now also wait for a running cleanup of their target folder and check it still exists (no archive check: not tied to a session). `declare_workspace` waits the same way, so a cleanup cannot remove a worktree that a live session just declared.
 - 2026-12-16: #111 (#104) Copilot rounds 2-3: shells, external terminals, the editor and reopen of a session now refuse archived sessions and wait for a running worktree cleanup (`waitToOpen`, `waitForCleanup`). `Daemon.openInEditor` and `WorktreeService.openInEditor` open a path that the owner picks and are left unguarded on purpose. CI also runs `make lint-promises`, which the bounded lint line missed; all implementers now run it.
 - 2026-12-16: #110 (#103) takes the main-checkout baseline at the first hook event (awaited up to 1800 ms). An edit before the first hook still lands in the baseline. Resolution: once #110 and #114 are both on the feature branch, #114 calls the watch's `see()` right after it creates the worktree. Propagation: follow-up to the #114 implementer at its feature-branch merge.
