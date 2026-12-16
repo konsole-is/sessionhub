@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { issueItem, prItem, pullRequestDetail, waitingComment } from '../../test/git.ts';
+import type { IssueDetail } from '@sessionhub/protocol';
+import {
+  issueDetail,
+  issueItem,
+  prItem,
+  pullRequestDetail,
+  waitingComment,
+} from '../../test/git.ts';
 import {
   actionRows,
   banner,
   filterItems,
   hostProblem,
+  itemState,
   itemTabs,
   step,
   waitingCount,
 } from './git.ts';
+
+const closedIssue = (stateReason: IssueDetail['stateReason']) =>
+  issueItem(7, { issue: issueDetail({ state: 'closed', stateReason }) });
 
 describe('filterItems', () => {
   const items = [prItem(5, { waiting: [waitingComment()] }), issueItem(7), prItem(9)];
@@ -41,10 +52,28 @@ describe('banner', () => {
     expect(banner(prItem(5, { pullRequest: pullRequestDetail({ state: 'merged' }) }))?.tone).toBe(
       'merged',
     );
-    expect(banner(issueItem(7, { issue: { ...issueItem(7).issue!, state: 'closed' } }))?.text).toBe(
-      'This issue is closed.',
-    );
+    expect(banner(closedIssue('completed'))).toEqual({
+      tone: 'merged',
+      text: 'This issue is closed as completed.',
+    });
+    expect(banner(closedIssue('not_planned'))).toEqual({
+      tone: 'not_planned',
+      text: 'This issue is closed as not planned.',
+    });
     expect(banner(prItem(5))).toBeNull();
+  });
+});
+
+describe('itemState', () => {
+  it('reads a closed issue as completed unless it closed as not planned', () => {
+    expect(itemState(closedIssue('completed'))).toBe('completed');
+    expect(itemState(closedIssue(null))).toBe('completed');
+    expect(itemState(closedIssue(undefined))).toBe('completed');
+    expect(itemState(closedIssue('not_planned'))).toBe('not_planned');
+    expect(itemState(issueItem(7))).toBe('open');
+    expect(itemState(prItem(5, { pullRequest: pullRequestDetail({ state: 'closed' }) }))).toBe(
+      'closed',
+    );
   });
 });
 

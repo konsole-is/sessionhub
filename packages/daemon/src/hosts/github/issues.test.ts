@@ -40,4 +40,15 @@ describe('toIssueSnapshot', () => {
     const node = { ...issueNode(), state: 'CLOSED' as const };
     expect(toIssueSnapshot(node as IssueNode).detail.state).toBe('closed');
   });
+
+  it('reads why an issue closed: completed, or not planned for a duplicate too', () => {
+    const reason = (stateReason: string | null) =>
+      toIssueSnapshot({ ...issueNode(), state: 'CLOSED', stateReason } as IssueNode).detail
+        .stateReason;
+    expect(reason('COMPLETED')).toBe('completed');
+    expect(reason('NOT_PLANNED')).toBe('not_planned');
+    expect(reason('DUPLICATE')).toBe('not_planned');
+    expect(reason('REOPENED')).toBeNull();
+    expect(reason(null)).toBeNull();
+  });
 });

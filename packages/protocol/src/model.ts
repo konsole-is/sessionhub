@@ -333,6 +333,11 @@ export interface PullRequestDetail {
 /** The full state of an issue, as the code host gives it. */
 export interface IssueDetail {
   state: 'open' | 'closed';
+  /**
+   * Why a closed issue closed: done, or not done, as a duplicate too. Null when the host
+   * gives no reason. Missing in data from before 0.4.
+   */
+  stateReason?: 'completed' | 'not_planned' | null | undefined;
   author: HostUser;
   labels: string[];
   updatedAt: number;
