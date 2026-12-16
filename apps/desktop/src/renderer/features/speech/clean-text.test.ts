@@ -35,6 +35,19 @@ describe('cleanDictation', () => {
     expect(cleanDictation('Done. Um. Next.')).toBe('Done. Next.');
   });
 
+  it('keeps leading dots and the spaces before them when no filler word was there', () => {
+    expect(cleanDictation('.env and ../src')).toBe('.env and ../src');
+    expect(cleanDictation('... wait')).toBe('... wait');
+    expect(cleanDictation('Edit .gitignore and .env files.')).toBe(
+      'Edit .gitignore and .env files.',
+    );
+    expect(cleanDictation('Use .5')).toBe('Use .5');
+  });
+
+  it('keeps a leading dot after a removed filler word', () => {
+    expect(cleanDictation('Um, .env is missing')).toBe('.env is missing');
+  });
+
   it('keeps an ellipsis', () => {
     expect(cleanDictation('wait... ok')).toBe('wait... ok');
   });
