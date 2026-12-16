@@ -3,7 +3,8 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import type { FileLocation } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { changesView } from '../../test/changes.ts';
+import { keys } from '../../api/queries.ts';
+import { change, changeFile, changesView, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { useFileLinks, type FileLinkSource } from './useFileLinks.tsx';
 
@@ -66,6 +67,20 @@ describe('useFileLinks', () => {
     vi.setSystemTime(Date.now() + 6000);
     await source.find('t1', 'retry.go');
     expect(locate).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads the Changes view again once the daemon says that it changed', async () => {
+    let view = changesView();
+    installBridge({ 'files.locate': locate, 'changes.get': () => view });
+    const { client } = renderWithQueries(<Harness />);
+    expect((await source.find('t1', 'docs/notes.md'))[0]!.link.changed).toBe(false);
+    view = changesView({
+      workspaces: [
+        workspace({ changes: [change([changeFile(), changeFile({ path: 'docs/notes.md' })])] }),
+      ],
+    });
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    expect((await source.find('t1', 'docs/notes.md'))[0]!.link.changed).toBe(true);
   });
 
   it('links nothing when the daemon cannot locate the paths', async () => {

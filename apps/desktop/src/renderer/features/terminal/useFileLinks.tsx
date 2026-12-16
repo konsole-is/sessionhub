@@ -34,8 +34,13 @@ export interface FileLinkSource {
   open(link: FileLink): void;
 }
 
-/** How long an answer of `files.locate` stays good. A file that the agent makes shows as a link after it. */
+/**
+ * How long an answer of `files.locate`, and the Changes view, stay good. A file that the agent
+ * makes or changes shows as such a link after it.
+ */
 const LOCATE_TTL_MS = 5000;
+/** The size at which the cache drops its expired answers, so a long session does not grow it. */
+const MAX_CACHED_PATHS = 500;
 
 /**
  * Links from the paths in a session's terminals to its files. A changed file opens in the
@@ -65,6 +70,10 @@ export function useFileLinks(
       const missing = [...new Set(paths)].filter((path) => !fresh(path));
       if (missing.length > 0) {
         const locations = await request('files.locate', { terminalId, paths: missing });
+        if (cache.current.size > MAX_CACHED_PATHS) {
+          for (const [cached, entry] of cache.current)
+            if (now - entry.at >= LOCATE_TTL_MS) cache.current.delete(cached);
+        }
         missing.forEach((path, index) =>
           cache.current.set(key(path), { at: now, location: locations[index] ?? null }),
         );
@@ -74,7 +83,12 @@ export function useFileLinks(
     const changedFiles = async () => {
       let view: ChangesView;
       try {
-        view = await queryClient.ensureQueryData(changesQuery(sessionId));
+        // A stale view comes again from the daemon. Nothing else refetches it while the
+        // Changes tab has not opened.
+        view = await queryClient.fetchQuery({
+          ...changesQuery(sessionId),
+          staleTime: LOCATE_TTL_MS,
+        });
       } catch {
         return () => false;
       }
