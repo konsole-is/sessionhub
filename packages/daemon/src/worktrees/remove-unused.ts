@@ -1,24 +1,14 @@
 import { resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
-import { git } from '../git/git.ts';
+import { tryGit } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
-
-/** The trimmed output of git, or null when git fails. */
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
-  try {
-    return (await git(cwd, args)).trim();
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Removes a session worktree and its branch when the session left no trace in it: HEAD is
  * still the base commit, nothing is uncommitted (ignored files aside), the branch is still
  * `created.branch`, checked out there and without an upstream, and `inUseByOtherSession` is
- * false. It also keeps both when HEAD of the main checkout does not contain the base commit,
- * because `git branch -d` then refuses the branch. Never forces a removal: when a check or a
- * git step fails, it returns 'kept', and what is left stays on disk.
+ * false. Never forces a removal: when a check or a git step fails, it returns 'kept', and
+ * what is left stays on disk. That can be the branch alone, after the folder is gone.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
@@ -33,17 +23,22 @@ export async function removeUnusedWorktree(
   if (!commonDir) return 'kept';
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
-  // Checked before the folder goes, so that a refused `git branch -d` leaves both in place.
-  const merged = await tryGit(gitDir, [
-    'merge-base',
-    '--is-ancestor',
-    `refs/heads/${created.branch}`,
-    'HEAD',
-  ]);
-  if (merged === null) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path])) === null) return 'kept';
-  if ((await tryGit(gitDir, ['branch', '-d', '--', created.branch])) === null) return 'kept';
-  return 'removed';
+  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit)) ? 'removed' : 'kept';
+}
+
+/**
+ * Deletes the branch called `branch` of the repository that holds the folder `cwd`, only
+ * while the branch still points at `commit`. Returns whether git deleted it.
+ */
+export async function deleteBranchAt(
+  cwd: string,
+  branch: string,
+  commit: string,
+): Promise<boolean> {
+  // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
+  // fetch is often ahead of. Deleting with the expected old value needs no such check.
+  return (await tryGit(cwd, ['update-ref', '-d', `refs/heads/${branch}`, commit])) !== null;
 }
 
 async function isUnused({ path, branch, baseCommit }: CreatedWorktree): Promise<boolean> {

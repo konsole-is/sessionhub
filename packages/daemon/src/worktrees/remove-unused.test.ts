@@ -2,7 +2,7 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CreatedWorktree } from '@sessionhub/protocol';
-import { removeUnusedWorktree } from './remove-unused.ts';
+import { deleteBranchAt, removeUnusedWorktree } from './remove-unused.ts';
 import { testRepo } from './test-repo.ts';
 
 describe('removeUnusedWorktree', () => {
@@ -114,7 +114,7 @@ describe('removeUnusedWorktree', () => {
     expect(existsSync(path)).toBe(true);
   });
 
-  it('keeps the folder too when git branch -d would refuse the branch', async () => {
+  it('removes one whose base is ahead of HEAD of the main checkout, with its branch', async () => {
     const { created, git, dir, home, branchExists } = sessionWorktree();
     git(dir, 'branch', 'upstream-main');
     const ahead = join(home, 'widgets-ahead');
@@ -124,8 +124,16 @@ describe('removeUnusedWorktree', () => {
     git(ahead, 'commit', '-q', '-m', 'next');
     git(created.path, 'merge', '-q', '--ff-only', 'upstream-main');
     const beyondMain = { ...created, baseCommit: git(dir, 'rev-parse', 'upstream-main') };
-    expect(await removeUnusedWorktree(beyondMain, false)).toBe('kept');
-    expect(existsSync(created.path)).toBe(true);
+    expect(await removeUnusedWorktree(beyondMain, false)).toBe('removed');
+    expect(existsSync(created.path)).toBe(false);
+    expect(branchExists()).toBe(false);
+  });
+
+  it('returns kept, with the folder gone, when git cannot delete the branch', async () => {
+    const { created, dir, branchExists } = sessionWorktree();
+    writeFileSync(join(dir, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(false);
     expect(branchExists()).toBe(true);
   });
 
@@ -134,5 +142,39 @@ describe('removeUnusedWorktree', () => {
     const gone = { ...created, path: join(home, 'gone') };
     expect(await removeUnusedWorktree(gone, false)).toBe('kept');
     expect(branchExists()).toBe(true);
+  });
+});
+
+describe('deleteBranchAt', () => {
+  const homes: string[] = [];
+
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  function repoWithBranch() {
+    const repo = testRepo();
+    homes.push(repo.home);
+    repo.git(repo.dir, 'branch', 'session/3f9a2c1d');
+    const commit = repo.git(repo.dir, 'rev-parse', 'main');
+    const branchAt = () =>
+      repo.git(repo.dir, 'branch', '--list', '--format=%(objectname)', 'session/3f9a2c1d');
+    return { ...repo, commit, branchAt };
+  }
+
+  it('deletes a branch that still points at the commit', async () => {
+    const { dir, commit, branchAt } = repoWithBranch();
+    expect(await deleteBranchAt(dir, 'session/3f9a2c1d', commit)).toBe(true);
+    expect(branchAt()).toBe('');
+  });
+
+  it('leaves a branch that moved past the commit', async () => {
+    const { dir, git, commit, branchAt } = repoWithBranch();
+    git(dir, 'checkout', '-q', 'session/3f9a2c1d');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'work');
+    const moved = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    expect(await deleteBranchAt(dir, 'session/3f9a2c1d', commit)).toBe(false);
+    expect(branchAt()).toBe(moved);
   });
 });

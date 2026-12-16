@@ -306,7 +306,12 @@ export class SessionService {
     if (result === 'removed') {
       this.store.addActivity(sessionId, `Removed the unused ${what}`);
       worktreesChanged(this.notifier, this.store, sessionId);
-    } else
+    } else if (!existsSync(created.path))
+      this.store.addActivity(
+        sessionId,
+        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+      );
+    else
       this.store.addActivity(
         sessionId,
         inUse

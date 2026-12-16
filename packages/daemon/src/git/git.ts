@@ -181,7 +181,8 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   return env;
 }
 
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+/** The trimmed output of git, or null when git fails. */
+export async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   try {
     return (await git(cwd, args)).trim();
   } catch {

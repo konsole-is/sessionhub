@@ -1089,6 +1089,19 @@ describe('daemon over its socket', () => {
       );
     });
 
+    it('logs that the branch stayed when git removed the folder but not the branch', async () => {
+      const created = sessionWorktree('locked0f');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(created.path)).toBe(false);
+      expect(branchExists(created.branch)).toBe(true);
+      expect(activity(session.id)).toContain(
+        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+      );
+    });
+
     it('ending a session removes nothing', async () => {
       const created = sessionWorktree('ended0e0');
       const session = await client.request('sessions.create', { cwd: created.path });
