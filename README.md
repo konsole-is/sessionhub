@@ -99,7 +99,7 @@ Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path,
 | Ctrl+Shift+W                 | Command+Shift+W                    | Close the shell that has the focus. The focus goes to another tab of its row.                                                      |
 | Ctrl+Page Down, Ctrl+Page Up | Command+Page Down, Command+Page Up | Open the next or previous shell tab in the row that has the focus. The agent terminal keeps these keys.                            |
 | Ctrl+,                       | Command+,                          | Open Settings. See [Settings](#settings).                                                                                          |
-| Alt+Space (hold)             | Option+Space (hold)                | Speak a prompt into the agent terminal. See [Speech to text](#speech-to-text).                                                     |
+| Alt+V (hold)                 | Control+Option+V (hold)            | Speak a prompt into the agent terminal. See [Speech to text](#speech-to-text).                                                     |
 
 These shortcuts do nothing while a dialog is open. They work also when the focus is in a terminal, so the program in the terminal does not get these keys. For example, Alt+R no longer resets the line in bash. To change or turn off a shortcut, see `shortcuts` in [Configuration](#configuration).
 
@@ -117,7 +117,7 @@ The session header shows the Shell button and a More button. The More menu holds
 
 You can speak a prompt instead of typing it. The speech becomes text on this computer. No audio and no text leave it.
 
-1. Hold Alt+Space (Option+Space on macOS) and speak. You can also click the microphone button at the top right of the agent terminal, speak, and click it again.
+1. Hold Alt+V (Control+Option+V on macOS) and speak. You can also click the microphone button at the top right of the agent terminal, speak, and click it again.
 2. While you speak, a box at the bottom of the agent terminal shows "Listening", the level of the microphone, and the words so far.
 3. Let go of the keys. The box shows "Transcribing" until the text is ready.
 4. The text goes into the input of the agent, followed by one space. It is not sent. Read it, correct it if necessary, and press Enter.
@@ -126,7 +126,7 @@ The text goes to the session that showed when you started to speak, also if you 
 
 The first time you speak, the app downloads the speech model, about 290 MB for the default model. The box shows the progress, and listening starts when the download is complete. If you let go of the keys during the download, the download goes on, and nothing is recorded.
 
-The Speech section of Settings selects the model and lists the downloaded models, each with its size and a Delete button. A deleted model downloads again the next time you speak. Some Linux desktops open the window menu on Alt+Space. If yours does, turn that off in the desktop settings, or select another key for Push to talk in the Shortcuts section.
+The Speech section of Settings selects the model and lists the downloaded models, each with its size and a Delete button. A deleted model downloads again the next time you speak. To hold another key, select it for Push to talk in the Shortcuts section.
 
 ### Settings
 
@@ -288,7 +288,7 @@ A key is zero or more modifiers and one key, joined by `+`. The modifiers are `M
 | `moveDown`       | `Shift+ArrowDown`               |
 | `nextShellTab`   | `Mod+PageDown`                  |
 | `prevShellTab`   | `Mod+PageUp`                    |
-| `pushToTalk`     | `Alt+Space`                     |
+| `pushToTalk`     | `Alt+V` (`Ctrl+Alt+V` on macOS) |
 | `letterTerminal` | `T`                             |
 | `letterRename`   | `R`                             |
 | `letterArchive`  | `A`                             |

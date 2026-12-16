@@ -94,7 +94,7 @@ describe('MicButton', () => {
     render({ phase: 'idle' }, null);
     expect(screen.getByRole('button', { name: 'Start listening' })).toHaveAttribute(
       'title',
-      'Start listening (Alt Space)',
+      'Start listening (Alt V)',
     );
   });
 

@@ -1449,7 +1449,7 @@ describe('App push to talk', () => {
     } as unknown as typeof ResizeObserver;
   });
 
-  const altSpace = { key: ' ', code: 'Space', altKey: true };
+  const altV = { key: 'v', code: 'KeyV', altKey: true };
 
   const listening = async () => {
     const bridge = setup([session({ state: 'idle' })], {
@@ -1460,23 +1460,23 @@ describe('App push to talk', () => {
     const reached = vi.fn();
     textarea.addEventListener('keydown', reached);
     textarea.addEventListener('keyup', reached);
-    const kept = !fireEvent.keyDown(textarea, altSpace);
+    const kept = !fireEvent.keyDown(textarea, altV);
     await waitFor(() => expect(bridge.speech.speech.start).toHaveBeenCalled());
     await act(async () => bridge.speech.ready());
     await screen.findByText('Listening');
     return { ...bridge, textarea, reached, kept };
   };
 
-  it('keeps Alt+Space from the terminal and starts listening', async () => {
+  it('keeps Alt+V from the terminal and starts listening', async () => {
     const { reached, kept, speech } = await listening();
     expect(kept).toBe(true);
     expect(reached).not.toHaveBeenCalled();
     expect(speech.speech.start).toHaveBeenCalledWith('moonshine-base');
   });
 
-  it('keeps the repeats of a held Alt+Space from the terminal and starts once', async () => {
+  it('keeps the repeats of a held Alt+V from the terminal and starts once', async () => {
     const { textarea, reached, speech } = await listening();
-    expect(fireEvent.keyDown(textarea, { ...altSpace, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(textarea, { ...altV, repeat: true })).toBe(false);
     expect(reached).not.toHaveBeenCalled();
     expect(speech.speech.start).toHaveBeenCalledTimes(1);
   });
@@ -1503,7 +1503,7 @@ describe('App push to talk', () => {
 
   it('types the final text into the agent terminal without Enter', async () => {
     const { textarea, speech, request } = await listening();
-    fireEvent.keyUp(textarea, { key: ' ', code: 'Space' });
+    fireEvent.keyUp(textarea, { key: 'v', code: 'KeyV' });
     act(() => speech.emit({ type: 'final', text: 'run the tests' }));
     await waitFor(() =>
       expect(callsOf(request, 'terminals.write')).toEqual([
@@ -1520,7 +1520,7 @@ describe('App push to talk', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: /Overview/ }));
-    fireEvent.keyDown(document.body, altSpace);
+    fireEvent.keyDown(document.body, altV);
     expect(screen.getByRole('tab', { name: /Terminal/ })).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(speech.speech.start).toHaveBeenCalled());
   });
@@ -1533,7 +1533,7 @@ describe('App push to talk', () => {
     await agentTextarea();
     fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
     await screen.findByRole('heading', { name: 'Settings' });
-    fireEvent.keyDown(document.activeElement!, altSpace);
+    fireEvent.keyDown(document.activeElement!, altV);
     await act(async () => {});
     expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
   });
