@@ -33,6 +33,10 @@ export async function removeUnusedWorktree(
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
+  // `update-ref -d` also deletes a branch that another worktree has checked out.
+  const others = await worktreeList(gitDir, env);
+  if (others === null || others.some(({ branch }) => branch === `refs/heads/${created.branch}`))
+    return 'branch-kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit))
     ? 'removed'
     : 'branch-kept';
@@ -57,14 +61,29 @@ export async function deleteBranchAt(
  * fails. Its files do not show in the status of `path`.
  */
 async function holdsWorktree(path: string, env: NodeJS.ProcessEnv): Promise<boolean | null> {
-  const out = await tryGit(path, ['worktree', 'list', '--porcelain', '-z'], env);
-  if (out === null) return null;
+  const worktrees = await worktreeList(path, env);
+  if (worktrees === null) return null;
   const root = realOrSame(path);
-  return out
-    .split('\0')
-    .filter((field) => field.startsWith('worktree '))
-    .map((field) => realOrSame(field.slice('worktree '.length)))
+  return worktrees
+    .map((worktree) => realOrSame(worktree.path))
     .some((folder) => folder !== root && isWithin(root, folder));
+}
+
+/** The worktrees that git lists for the repository of `cwd`, or null when git fails. */
+async function worktreeList(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ path: string; branch: string | null }[] | null> {
+  const out = await tryGit(cwd, ['worktree', 'list', '--porcelain', '-z'], env);
+  if (out === null) return null;
+  const worktrees: { path: string; branch: string | null }[] = [];
+  for (const field of out.split('\0')) {
+    if (field.startsWith('worktree '))
+      worktrees.push({ path: field.slice('worktree '.length), branch: null });
+    else if (field.startsWith('branch ') && worktrees.length > 0)
+      worktrees.at(-1)!.branch = field.slice('branch '.length);
+  }
+  return worktrees;
 }
 
 async function isUnused(

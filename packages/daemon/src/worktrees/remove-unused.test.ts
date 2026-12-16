@@ -113,6 +113,16 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(true);
   });
 
+  it('keeps the branch when another worktree has it checked out', async () => {
+    const { created, git, home, branchExists } = sessionWorktree();
+    const sibling = join(home, 'sibling');
+    git(created.path, 'worktree', 'add', '-q', '--force', sibling, created.branch);
+    expect(await removeUnusedWorktree(created, false)).toBe('branch-kept');
+    expect(existsSync(created.path)).toBe(false);
+    expect(branchExists()).toBe(true);
+    expect(git(sibling, 'rev-parse', '--verify', 'HEAD')).toBe(created.baseCommit);
+  });
+
   it('keeps one another live session uses', async () => {
     const { created, branchExists } = sessionWorktree();
     expect(await removeUnusedWorktree(created, true)).toBe('kept');
