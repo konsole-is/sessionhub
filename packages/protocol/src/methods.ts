@@ -90,7 +90,11 @@ export interface Methods {
    * `end` is the position of the end of `buffer` in all the output of the terminal, counted in
    * UTF-16 code units. An older daemon leaves it out.
    */
-  'terminals.attach': { params: { terminalId: string }; result: { buffer: string; end?: number } };
+  /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
+  'terminals.attach': {
+    params: { terminalId: string };
+    result: { buffer: string; end?: number; cols?: number; rows?: number };
+  };
   'terminals.detach': { params: { terminalId: string }; result: null };
   'terminals.write': { params: { terminalId: string; data: string }; result: null };
   'terminals.resize': { params: { terminalId: string; cols: number; rows: number }; result: null };

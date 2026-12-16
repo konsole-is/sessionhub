@@ -32,6 +32,9 @@ class FakeTerminal {
   hasSelection() {
     return false;
   }
+  resize(cols: number, rows: number) {
+    this.written.push(`[resize ${cols}x${rows}]`);
+  }
   write(data: string) {
     this.written.push(data);
     if (this.disposed) this.writesAfterDispose++;
@@ -101,7 +104,7 @@ describe('TerminalPane', () => {
     const exit = () =>
       act(() => exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0 })));
     const attachWith = () => {
-      let attach = (_: { buffer: string; end?: number }) => {};
+      let attach = (_: { buffer: string; end?: number; cols?: number; rows?: number }) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
         'terminals.detach': () => null,
@@ -122,7 +125,8 @@ describe('TerminalPane', () => {
           connectionEpoch={1}
         />,
       );
-      return (reply: { buffer: string; end?: number }) => act(async () => attach(reply));
+      return (reply: { buffer: string; end?: number; cols?: number; rows?: number }) =>
+        act(async () => attach(reply));
     };
 
     it('shows output that the attached buffer already holds once', async () => {
@@ -141,6 +145,26 @@ describe('TerminalPane', () => {
       await exit();
       await emit('new shell', 0);
       expect(terminals.at(-1)!.written.at(-1)).toBe('new shell');
+    });
+
+    it('takes the size that the output was drawn for before it writes, while it is hidden', async () => {
+      const reply = attachWith();
+      await emit('d', 3);
+      await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32 });
+      expect(terminals.at(-1)!.written).toEqual(['[resize 120x32]', 'abc', 'd']);
+    });
+
+    it('keeps the size that it fitted to its box while it is visible', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32 });
+        expect(terminals.at(-1)!.written).toEqual(['abc']);
+      } finally {
+        width.mockRestore();
+        height.mockRestore();
+      }
     });
 
     it('writes every output when the daemon sends no positions', async () => {

@@ -127,10 +127,20 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.get(id)?.scrollback.text() ?? '';
   }
 
-  /** The buffer and the position of its end, for a client that attaches. */
-  snapshot(id: string): { buffer: string; end: number } {
-    const scrollback = this.running.get(id)?.scrollback;
-    return { buffer: scrollback?.text() ?? '', end: scrollback?.end ?? 0 };
+  /**
+   * The buffer, the position of its end, and the size that the output was drawn for, for a
+   * client that attaches. The size is absent when the terminal does not run.
+   */
+  snapshot(id: string): { buffer: string; end: number; cols?: number; rows?: number } {
+    const entry = this.running.get(id);
+    if (!entry) return { buffer: '', end: 0 };
+    const { scrollback, process } = entry;
+    return {
+      buffer: scrollback.text(),
+      end: scrollback.end,
+      cols: process.cols,
+      rows: process.rows,
+    };
   }
 
   screenTail(id: string, lines = 30): string {
