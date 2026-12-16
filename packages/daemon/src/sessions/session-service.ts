@@ -14,7 +14,13 @@ import { RpcError, resolveWorktreeSettings } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository } from '../git/git.ts';
-import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
+import {
+  changesChanged,
+  overviewChanged,
+  terminalsChanged,
+  worktreesChanged,
+  type Notifier,
+} from '../notifier.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -27,10 +33,17 @@ import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
 import {
   createSessionWorktree,
-  removeCreatedWorktree,
+  rollBackSessionWorktree,
   sessionMarker,
   writeSessionMarker,
 } from '../worktrees/session-worktree.ts';
+import {
+  isWithin,
+  processFolders,
+  realOrSame,
+  sessionUsesFolder,
+} from '../worktrees/folders-in-use.ts';
+import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -50,6 +63,10 @@ export interface SessionServiceOptions {
    * session worktree. The agent starts when the promise settles.
    */
   seeMainCheckout?: (session: SessionRecord) => Promise<void>;
+  /** Lists the current folder of each process. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
+  /** Adds the worktrees that a marker gives to the session to its declared folders. */
+  claimWorktrees?: (session: SessionRecord) => Promise<void>;
 }
 
 /**
@@ -152,6 +169,15 @@ export class SessionService {
   private readonly placings = new Set<Promise<unknown>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
+  /**
+   * The session worktrees that an archive checks and removes now, by real path, each with
+   * the end of that work. A new session in one of them waits for that end.
+   */
+  private readonly cleaning = new Map<string, Promise<void>>();
+  /** The folders that withFolderInUse holds now, by real path, with the number of holders. */
+  private readonly reserved = new Map<string, number>();
+  private readonly processFolders: () => Promise<string[]>;
+  private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
 
@@ -164,6 +190,8 @@ export class SessionService {
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.seeMainCheckout = options.seeMainCheckout ?? null;
+    this.processFolders = options.processFolders ?? processFolders;
+    this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -203,6 +231,7 @@ export class SessionService {
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+    for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     const parentId = params.parentId ?? null;
     if (parentId) this.checkParent(parentId);
     const folder = this.absoluteFolder(params.cwd, parentId);
@@ -225,14 +254,19 @@ export class SessionService {
       // From the check of the linked worktree's holders until the insert, one start at a time.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params);
+        // From the last wait to the insert, nothing awaits, so a cleanup that starts later
+        // sees the new session.
+        await this.waitForCleanup(realOrSame(placed.cwd));
         const refusal = this.stopping
           ? new RpcError('sessionhub is stopping', 'unavailable')
           : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
             ? new RpcError('the parent session is archived', 'invalid')
-            : null;
+            : !existsSync(placed.cwd)
+              ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
+              : null;
         if (refusal) {
           if (placed.createdWorktree)
-            await removeCreatedWorktree(realpathSync(repo!.main), placed.createdWorktree);
+            await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
           throw refusal;
         }
         const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
@@ -408,6 +442,146 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    // After every session of the archive stopped, none of them works in a worktree any more.
+    for (const id of ids) await this.removeCreatedWorktree(id, ids);
+  }
+
+  /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
+  private cleanupOf(params: CreateSessionParams): Promise<void> | null {
+    if (this.cleaning.size === 0) return null;
+    try {
+      return this.cleanupHolding(this.absoluteFolder(params.cwd, params.parentId));
+    } catch {
+      return null;
+    }
+  }
+
+  /** The end of the cleanup of the worktree that holds the real path `folder`, or null. */
+  private cleanupHolding(folder: string): Promise<void> | null {
+    for (const [root, done] of this.cleaning) if (isWithin(root, folder)) return done;
+    return null;
+  }
+
+  /**
+   * Waits until no cleanup holds the folder of the session. Throws for a session that is
+   * archived or being archived.
+   */
+  private async waitToOpen(sessionId: string): Promise<void> {
+    this.rejectArchived(sessionId);
+    await this.waitForCleanup(this.get(sessionId).cwd);
+    this.rejectArchived(sessionId);
+  }
+
+  /**
+   * Runs `work` with the real path of the folder at `path`, once no worktree cleanup holds
+   * the folder. A cleanup that starts while `work` runs keeps the worktree of the folder.
+   * Throws when the folder is not there after the wait.
+   */
+  async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
+    const held = realOrSame(path);
+    await this.waitForCleanup(held);
+    // A cleanup can start in the step after the wait. From this check to the reservation,
+    // nothing awaits, so no cleanup starts between.
+    if (this.cleanupHolding(held)) return this.withFolderInUse(path, work);
+    if (!existsSync(path) || !statSync(path).isDirectory())
+      throw new RpcError(`${path} is not a folder`, 'invalid');
+    const real = realpathSync(path);
+    this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
+    try {
+      return await work(real);
+    } finally {
+      const left = this.reserved.get(real)! - 1;
+      if (left === 0) this.reserved.delete(real);
+      else this.reserved.set(real, left);
+    }
+  }
+
+  /** Waits until no cleanup holds the real path `folder`. */
+  private async waitForCleanup(folder: string): Promise<void> {
+    for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))
+      await wait;
+  }
+
+  private rejectArchived(sessionId: string): void {
+    if (this.get(sessionId).state === 'archived' || this.archiving.has(sessionId))
+      throw new RpcError('the session is archived', 'invalid');
+  }
+
+  /**
+   * Removes the session worktree that sessionhub created for the session, when the session
+   * left it unused and no session outside `archived` that is not archived, and no process,
+   * works in it. Logs the result in the session's activity.
+   */
+  private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
+    const created = this.get(sessionId).createdWorktree;
+    if (!created) return;
+    const folder = realOrSame(created.path);
+    const earlier = this.cleaning.get(folder);
+    if (earlier) {
+      await earlier;
+      return this.removeCreatedWorktree(sessionId, archived);
+    }
+    let finish!: () => void;
+    this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
+    try {
+      await this.cleanWorktree(sessionId, created, folder, archived);
+    } finally {
+      this.cleaning.delete(folder);
+      finish();
+    }
+  }
+
+  private async cleanWorktree(
+    sessionId: string,
+    created: CreatedWorktree,
+    folder: string,
+    archived: string[],
+  ): Promise<void> {
+    const reserved = () => [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    // An editor can start and end its reservation while the process scan runs, and the
+    // scan can miss the editor, so a reservation at either moment counts.
+    const reservedBefore = reserved();
+    // After the removal, no folder of the session leads to its other marked worktrees.
+    await this.claimWorktrees(this.get(sessionId));
+    const folders = await this.processFolders();
+    const sessionUses = this.store
+      .listSessions()
+      .some(
+        (other) =>
+          !archived.includes(other.id) &&
+          other.state !== 'archived' &&
+          sessionUsesFolder(other, folder),
+      );
+    const processUses = folders.some((dir) => isWithin(folder, dir));
+    const reservedUses = reservedBefore || reserved();
+    const result = await removeUnusedWorktree(created, sessionUses || reservedUses || processUses);
+    const what = `worktree ${created.path} and its branch ${created.branch}`;
+    const removed = result === 'removed' || result === 'branch-kept';
+    if (removed) {
+      this.store.updateSession(sessionId, { createdWorktree: null });
+      worktreesChanged(this.notifier, this.store, sessionId);
+    }
+    if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
+    else if (result === 'branch-kept')
+      this.store.addActivity(
+        sessionId,
+        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+      );
+    else if (result === 'holds-worktree')
+      this.store.addActivity(sessionId, `Kept the ${what}, because another worktree is inside it`);
+    else if (sessionUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because another session works in it`);
+    else if (reservedUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because sessionhub was opening it`);
+    else if (processUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because a process works in it`);
+    else
+      this.store.addActivity(
+        sessionId,
+        `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
+      );
+    overviewChanged(this.notifier, this.store, sessionId);
+    if (removed) changesChanged(this.notifier, this.store, sessionId);
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */
@@ -437,6 +611,7 @@ export class SessionService {
   }
 
   private async reopenNow(sessionId: string): Promise<Session> {
+    await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
     if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
     const agentConfig = this.agentConfig(session.agent);
@@ -548,7 +723,9 @@ export class SessionService {
     }));
   }
 
-  openShell(sessionId: string): Terminal {
+  /** Throws for a session that is archived or being archived. */
+  async openShell(sessionId: string): Promise<Terminal> {
+    await this.waitToOpen(sessionId);
     const session = this.get(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
@@ -575,14 +752,18 @@ export class SessionService {
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 
+  /** Throws for a session that is archived or being archived. */
   async openExternal(sessionId: string): Promise<void> {
+    await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
     const [command, ...args] = fillTemplate(this.config().externalTerminal, { dir: session.cwd });
     if (!command) throw new RpcError('the external terminal command is empty', 'invalid');
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
+  /** Throws for a session that is archived or being archived. */
   async openInEditor(sessionId: string): Promise<void> {
+    await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
     const [command, ...args] = fillTemplate(this.config().editor, {
       file: session.cwd,

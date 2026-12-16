@@ -21,6 +21,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
+import { deleteBranchAt } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
 
 /** How long the fetch of the default branch may take before the base falls back. */
@@ -114,7 +115,7 @@ export async function createSessionWorktree(
       trustError,
     };
   } catch (error) {
-    if (made) await removeCreatedWorktree(mainCheckout, made);
+    if (made) await rollBackSessionWorktree(mainCheckout, made);
     const message = error instanceof Error ? error.message : String(error);
     throw new RpcError(
       `could not create a worktree for the session: ${message}`,
@@ -203,7 +204,7 @@ async function addWorktree(
     );
   } catch (error) {
     // Git can create the branch, or a part of the folder, before it fails.
-    await removeCreatedWorktree(mainCheckout, attempt);
+    await rollBackSessionWorktree(mainCheckout, attempt);
     throw error;
   }
   return made;
@@ -314,7 +315,7 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
  * no linked worktree and `made.folderExisted` says that it was there before the creation.
  * Never throws.
  */
-export async function removeCreatedWorktree(
+export async function rollBackSessionWorktree(
   mainCheckout: string,
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
 ): Promise<void> {
@@ -343,8 +344,7 @@ export async function removeCreatedWorktree(
       // A parent of the folder is a file, so there is no folder.
     }
   }
-  // Deletes the branch only while it is still at its base.
-  await tryGit(mainCheckout, ['update-ref', '-d', `refs/heads/${made.branch}`, made.baseCommit]);
+  await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
 }
 
 /** True when something, also a dangling symlink, has the name `path`. */

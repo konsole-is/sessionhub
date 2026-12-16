@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readdirSync, readlinkSync } from 'node:fs';
+import { readdirSync, readlinkSync, realpathSync } from 'node:fs';
 
 /**
  * The current folder of each process of the machine that the daemon may read, but its
@@ -51,4 +51,24 @@ function foldersFromLsof(): Promise<string[]> {
 /** Whether `folder` is `root` or a folder inside it. Both are real paths. */
 export function isWithin(root: string, folder: string): boolean {
   return folder === root || folder.startsWith(root.endsWith('/') ? root : `${root}/`);
+}
+
+/**
+ * Whether the folder or a declared folder of the session is `folder` or inside it. `folder`
+ * is a real path. A session folder that is gone counts by its stored path.
+ */
+export function sessionUsesFolder(
+  session: { cwd: string; workspaces: string[] },
+  folder: string,
+): boolean {
+  return [session.cwd, ...session.workspaces].some((dir) => isWithin(folder, realOrSame(dir)));
+}
+
+/** The real path of `path`, or `path` itself when it is gone. */
+export function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }

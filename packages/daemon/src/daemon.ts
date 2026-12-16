@@ -57,6 +57,8 @@ export interface DaemonOptions {
   pollGithub?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
+  /** Lists the current folder of each process. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
   /** Reads the main checkout of a session in a linked worktree. Tests make it slow. */
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
 }
@@ -119,6 +121,8 @@ export class Daemon {
           this.checkoutWatch.see(session),
           new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
         ]),
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
+      claimWorktrees: (session) => this.worktrees.claim(session),
     });
     // The base branches that the poll fetches, one bare repository per GitHub repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
@@ -142,6 +146,7 @@ export class Daemon {
       graphql: options.graphql ?? (this.pollGithub ? ghGraphql : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
       this.store,
@@ -340,14 +345,16 @@ export class Daemon {
     path: string,
     line: number,
   ): Promise<void> {
-    const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
-    const [command, ...args] = fillTemplate(this.config.editor, {
-      file,
-      line: String(line),
-      dir: root,
+    await this.sessions.withFolderInUse(root, async () => {
+      const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
+      const [command, ...args] = fillTemplate(this.config.editor, {
+        file,
+        line: String(line),
+        dir: root,
+      });
+      if (!command) throw new RpcError('the editor command is empty', 'invalid');
+      await spawnDetached(command, args, root, this.env);
     });
-    if (!command) throw new RpcError('the editor command is empty', 'invalid');
-    await spawnDetached(command, args, root, this.env);
   }
 
   private handlers(): Handlers {
@@ -389,7 +396,9 @@ export class Daemon {
       'overview.get': ({ sessionId }) => this.overview(sessionId),
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
-        await this.worktrees.openInEditor(this.sessions.get(sessionId), path),
+        await this.sessions.withFolderInUse(path, () =>
+          this.worktrees.openInEditor(this.sessions.get(sessionId), path),
+        ),
         null
       ),
       'worktrees.remove': ({ sessionId, path }) =>

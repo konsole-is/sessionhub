@@ -18,7 +18,7 @@ import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
   createSessionWorktree,
-  removeCreatedWorktree,
+  rollBackSessionWorktree,
   sessionMarker,
   writeSessionMarker,
 } from './session-worktree.ts';
@@ -583,14 +583,18 @@ describe('sessionMarker', () => {
   );
 });
 
-describe('removeCreatedWorktree', () => {
+describe('rollBackSessionWorktree', () => {
   it('keeps a folder that is a worktree of another repository', async () => {
     const one = testRepo('one');
     const two = testRepo('two');
     const folder = join(one.home, 'session-3f9a2c1d');
     one.git(one.dir, 'worktree', 'add', '-q', folder, '-b', 'session/3f9a2c1d');
     const baseCommit = two.git(two.dir, 'rev-parse', 'HEAD');
-    await removeCreatedWorktree(two.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit });
+    await rollBackSessionWorktree(two.dir, {
+      path: folder,
+      branch: 'session/3f9a2c1d',
+      baseCommit,
+    });
     expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
   });
 
@@ -600,7 +604,7 @@ describe('removeCreatedWorktree', () => {
     symlinkSync(folder, folder);
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await expect(
-      removeCreatedWorktree(repo.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      rollBackSessionWorktree(repo.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit }),
     ).resolves.toBeUndefined();
   });
 
@@ -610,7 +614,7 @@ describe('removeCreatedWorktree', () => {
     mkdirSync(folder);
     writeFileSync(join(folder, 'notes.txt'), 'notes\n');
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
-    await removeCreatedWorktree(repo.dir, {
+    await rollBackSessionWorktree(repo.dir, {
       path: folder,
       branch: 'session/3f9a2c1d',
       baseCommit,
