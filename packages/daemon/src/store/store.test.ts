@@ -19,6 +19,26 @@ describe('Store', () => {
     });
   });
 
+  it('createdWorktree round-trips and defaults to null', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const first = new Store(openDatabase(file));
+    first.insertSession(sessionRecord({ id: 'a' }));
+    const created = {
+      path: '/w/repo-3f9a2c1d',
+      branch: 'session/3f9a2c1d',
+      baseCommit: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+      baseRef: 'origin/main',
+    };
+    first.insertSession(sessionRecord({ id: 'b', createdWorktree: created }));
+    first.insertSession(sessionRecord({ id: 'c' }));
+    first.updateSession('c', { createdWorktree: created });
+    first.db.close();
+    const store = new Store(openDatabase(file));
+    expect(store.getSession('a')!.createdWorktree).toBeNull();
+    expect(store.getSession('b')!.createdWorktree).toEqual(created);
+    expect(store.getSession('c')!.createdWorktree).toEqual(created);
+  });
+
   it('leaves attentionKind out until an update sets one, and clears it with attention', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -147,11 +167,11 @@ describe('openDatabase', () => {
     const store = new Store(openDatabase(file));
     store.insertSession(sessionRecord({ id: 'folder', title: 'widgets', cwd: '/work/widgets' }));
     store.insertSession(sessionRecord({ id: 'typed', title: 'Fix login', cwd: '/work/widgets' }));
-    const version = (store.db.prepare('PRAGMA user_version').get() as { user_version: number })
-      .user_version;
-    // The database as the version before title_by left it.
+    // The database as version 2, the one before title_by, left it.
     store.db.exec(
-      `ALTER TABLE sessions DROP COLUMN title_by; PRAGMA user_version = ${version - 1}`,
+      `ALTER TABLE sessions DROP COLUMN created_worktree;
+       ALTER TABLE sessions DROP COLUMN title_by;
+       PRAGMA user_version = 2`,
     );
     store.db.close();
     const reopened = new Store(openDatabase(file));

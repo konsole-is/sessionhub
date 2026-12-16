@@ -86,7 +86,12 @@ function programName(path: string): string {
 
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
-  const { ancestors: _ancestors, titleBy: _titleBy, ...session } = record;
+  const {
+    ancestors: _ancestors,
+    titleBy: _titleBy,
+    createdWorktree: _createdWorktree,
+    ...session
+  } = record;
   return session;
 }
 
@@ -181,6 +186,7 @@ export class SessionService {
       workspaces: [],
       ancestors: [],
       titleBy: title ? titleBy : 'folder',
+      createdWorktree: null,
       createdAt: now,
       updatedAt: now,
       endedAt: null,

@@ -144,6 +144,7 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_by TEXT NOT NULL DEFAULT 'owner';
   UPDATE sessions SET title_by = 'folder'
     WHERE title = replace(cwd, rtrim(cwd, replace(cwd, '/', '')), '');`,
+  `ALTER TABLE sessions ADD COLUMN created_worktree TEXT;`,
 ];
 
 export type Database = DatabaseSync;
