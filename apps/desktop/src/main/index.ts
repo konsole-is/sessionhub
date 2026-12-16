@@ -7,6 +7,7 @@ import {
   dialog,
   ipcMain,
   MessageChannelMain,
+  Notification,
   screen,
   session,
   shell,
@@ -14,7 +15,8 @@ import {
   utilityProcess,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { RpcError, speechModelIds, type SpeechModelId } from '@sessionhub/protocol';
+import { RpcError, speechModelIds, type GitAlert, type SpeechModelId } from '@sessionhub/protocol';
+import { presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
@@ -150,6 +152,41 @@ const minimizeToPanel = new MinimizeToPanel(
   },
   () => readSetting('panelOnMinimize'),
 );
+
+/** The session that the main window shows, as its page last said. */
+let shownSession: string | null = null;
+/** Shown notifications, kept so that a click still reaches its handler. */
+const notifications = new Set<Notification>();
+
+/** Shows a review alert of the daemon as a desktop notification, as the settings say. */
+async function showAlert(connection: DaemonConnection, alert: GitAlert): Promise<void> {
+  await presentAlert(alert, {
+    settings: async () => {
+      const config = await connection.request('config.get', {}, 0).catch(() => null);
+      return config?.reviews?.notifications ?? null;
+    },
+    look: () => ({
+      focused: !!mainWindow && mainWindow.isVisible() && mainWindow.isFocused(),
+      sessionId: shownSession,
+    }),
+    notify: (title, body, onClick) => {
+      if (!Notification.isSupported()) return;
+      const notification = new Notification({ title, body, silent: true });
+      notifications.add(notification);
+      notification.on('click', () => {
+        notifications.delete(notification);
+        onClick();
+      });
+      notification.on('close', () => notifications.delete(notification));
+      notification.show();
+    },
+    playSound: (sound) => {
+      const window = mainWindow ?? panelWindow;
+      if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
+    },
+    open: (shown) => showMain().webContents.send(channels.alertOpen, shown),
+  });
+}
 
 function showMain(): BrowserWindow {
   const window = openMain();
@@ -304,6 +341,10 @@ function registerIpc(connection: DaemonConnection): void {
     channels.windowIsMaximized,
     (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
   );
+  ipcMain.on(channels.alertShownSession, (event, sessionId: string | null) => {
+    if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
+      shownSession = sessionId;
+  });
   handle(channels.requestShowSession, (_event, sessionId: string) => {
     showMain().webContents.send(channels.showSession, sessionId);
   });
@@ -358,7 +399,10 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     registerIpc(connection);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
-    connection.on('notification', (name, params) => broadcast(channels.notification, name, params));
+    connection.on('notification', (name, params) => {
+      broadcast(channels.notification, name, params);
+      if (name === 'git.alert') void showAlert(connection, params as GitAlert);
+    });
     connection.connect();
     showMain();
   });

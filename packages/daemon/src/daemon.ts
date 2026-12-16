@@ -24,6 +24,7 @@ import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
 import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
+import { Alerts } from './review/alerts.ts';
 import { AutoFix } from './review/auto-fix.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
@@ -63,6 +64,7 @@ export class Daemon {
   readonly sessions: SessionService;
   readonly threads: ThreadService;
   private readonly autoFix: AutoFix;
+  private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly worktrees: WorktreeService;
@@ -132,6 +134,13 @@ export class Daemon {
       sessions: this.sessions,
       notifier: this.notifier,
       config: () => this.config,
+    });
+    this.alerts = new Alerts({
+      store: this.store,
+      reviews: this.reviews,
+      notifier: this.notifier,
+      config: () => this.config,
+      send: (alert) => this.server.broadcast('git.alert', alert),
     });
     this.worktrees = new WorktreeService({
       store: this.store,
@@ -216,6 +225,7 @@ export class Daemon {
     if (this.pollHosts) {
       this.reviews.start();
       this.autoFix.start();
+      this.alerts.start();
     }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }

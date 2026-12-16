@@ -1,5 +1,6 @@
 import type {
   Config,
+  GitAlert,
   MethodName,
   NotificationName,
   Notifications,
@@ -113,6 +114,16 @@ export interface Bridge {
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
   speech: SpeechBridge;
+  alerts: {
+    /** Tells the main process which session the main window shows, or null. */
+    setShownSession(sessionId: string | null): void;
+    /** The owner clicked the notification of an alert: show its entry. */
+    onOpen(listener: (alert: GitAlert) => void): () => void;
+    /** Plays a sound of the app for a notification. */
+    onPlaySound(
+      listener: (sound: Config['reviews']['notifications']['soundName']) => void,
+    ): () => void;
+  };
 }
 
 /** IPC channel names shared by the main process and the preload script. */
@@ -151,4 +162,10 @@ export const channels = {
   speechRequestMicrophone: 'sessionhub:speech-request-microphone',
   /** The main process gives the page the port that carries the audio of a run. */
   speechPort: 'sessionhub:speech-port',
+  /** The main window tells the main process which session it shows. */
+  alertShownSession: 'sessionhub:alert-shown-session',
+  /** The main process tells the main window to show the entry of a clicked notification. */
+  alertOpen: 'sessionhub:alert-open',
+  /** The main process asks a window to play the sound of a notification. */
+  alertPlaySound: 'sessionhub:alert-play-sound',
 } as const;

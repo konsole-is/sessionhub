@@ -3,6 +3,7 @@ import type { Session } from '@sessionhub/protocol';
 import { useGit } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
+import type { GitTarget } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
@@ -30,6 +31,8 @@ interface SessionViewProps {
   onTab: (tab: Tab) => void;
   focus: ThreadFocus | null;
   onFocusHandled: () => void;
+  /** An entry for the Git tab to open. */
+  gitTarget?: GitTarget | null;
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
@@ -50,6 +53,7 @@ export function SessionView({
   onTab,
   focus,
   onFocusHandled,
+  gitTarget = null,
   onShowSession,
   onOpenThreads,
   connectionEpoch,
@@ -166,7 +170,9 @@ export function SessionView({
           )}
         </div>
         <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
-          {tab === 'git' && <GitView sessionId={session.id} onOpenInChanges={onOpenThreads} />}
+          {tab === 'git' && (
+            <GitView sessionId={session.id} onOpenInChanges={onOpenThreads} target={gitTarget} />
+          )}
         </div>
       </div>
     </main>

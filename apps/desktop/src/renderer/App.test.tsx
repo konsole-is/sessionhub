@@ -5,6 +5,7 @@ import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { session } from './test/fixtures.ts';
+import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import {
   defaultConfig,
@@ -1549,5 +1550,62 @@ describe('App push to talk', () => {
     fireEvent.keyDown(document.activeElement!, altV);
     await act(async () => {});
     expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
+  });
+});
+
+describe('App review alerts', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('tells the main process which session it shows', async () => {
+    const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await waitFor(() => expect(alerts.setShownSession).toHaveBeenLastCalledWith('s1'));
+  });
+
+  it('opens the entry of a clicked notification in the Git tab of its session', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        comments: [
+          {
+            id: 'IC_1',
+            author: { login: 'erin', bot: false },
+            body: 'Rename it.',
+            createdAt: 10,
+            editedAt: null,
+          },
+        ],
+      }),
+    });
+    const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'git.get': ({ sessionId }) =>
+        sessionId === 's2'
+          ? { items: [item], hosts: [], threads: [] }
+          : { items: [], hosts: [], threads: [] },
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open({
+        sessionId: 's2',
+        key: item.key,
+        entry: { kind: 'comment', id: 'IC_1', threadId: null },
+        title: 'acme/widgets #5: erin commented',
+        body: 'Rename it.',
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+    const entry = await screen.findByRole('article', { name: 'erin commented' });
+    await waitFor(() => expect(entry).toHaveFocus());
+    expect(screen.getByRole('tab', { name: 'Conversation' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
+    expect(await screen.findByRole('tab', { name: 'Summary' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });

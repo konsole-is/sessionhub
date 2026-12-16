@@ -80,6 +80,11 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon(older)).toEqual(defaultConfig());
   });
 
+  it('gives Review alerts without notification settings their defaults', () => {
+    const { notifications: _notifications, ...reviews } = defaultConfig().reviews;
+    expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
+  });
+
   it('keeps the Review alerts that the daemon sends', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;

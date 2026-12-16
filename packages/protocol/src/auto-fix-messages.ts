@@ -6,6 +6,10 @@ export const DEFAULT_REVIEW_INSTRUCTIONS = [
   'do not change code for it: answer with ask_owner and say what you need to know.',
 ].join(' ');
 
+/** The sounds that ship with the app for desktop notifications, by setting value. */
+export const ALERT_SOUNDS = ['chime', 'bell', 'drop'] as const;
+export type AlertSound = (typeof ALERT_SOUNDS)[number];
+
 /** The entries of one pull request or issue that auto-fix sends, as typed blocks. */
 export interface AutoFixItem {
   /** Such as "acme/widgets #5". */

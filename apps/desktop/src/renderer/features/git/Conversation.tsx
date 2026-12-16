@@ -127,7 +127,13 @@ function Entry({
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
 
   return (
-    <article className={styles.entry} data-mark={mark} aria-label={entryHeading(entry)}>
+    <article
+      className={styles.entry}
+      data-mark={mark}
+      data-entry={entry.id}
+      tabIndex={-1}
+      aria-label={entryHeading(entry)}
+    >
       <header className={styles.entryHead}>
         {mark && (
           <span

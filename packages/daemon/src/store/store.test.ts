@@ -15,6 +15,7 @@ function toVersion3(db: Database): void {
     DROP TABLE host_sends;
     DROP TABLE host_questions;
     DROP TABLE daemon_values;
+    DROP TABLE host_alerts;
     ALTER TABLE threads DROP COLUMN fix;
     DROP INDEX threads_host_ref;
     ALTER TABLE threads RENAME COLUMN host_ref TO github;

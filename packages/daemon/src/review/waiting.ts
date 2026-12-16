@@ -134,8 +134,9 @@ export function waitingEntries(
     const entry = questionEntry(detail, ref, question.at);
     if (!entry || (marks.get(entry.id) ?? -1) >= question.at) continue;
     const same = shown.find((other) => other.kind === entry.kind && other.id === entry.id);
-    if (same) same.question = question.text;
-    else shown.push({ ...entry, question: question.text });
+    const asked = { question: question.text, askedAt: question.at };
+    if (same) Object.assign(same, asked);
+    else shown.push({ ...entry, ...asked });
   }
   return shown.sort((a, b) => a.at - b.at);
 }

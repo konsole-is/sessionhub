@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, DEFAULT_REVIEW_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -60,5 +60,32 @@ describe('The Review alerts section of Settings', () => {
     await user.type(field, ' More.');
     await user.keyboard('{Escape}');
     expect(field).toHaveValue(DEFAULT_REVIEW_INSTRUCTIONS);
+  });
+});
+
+describe('The desktop notifications of Review alerts', () => {
+  it('saves the switches and the sound, and plays the chosen sound', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
+    const { user, saved } = await setup();
+    const group = screen.getByRole('group', { name: 'Desktop notifications' });
+    await user.click(within(group).getByRole('checkbox', { name: 'Play a sound' }));
+    expect(saved().notifications.sound).toBe(false);
+    await user.click(
+      within(group).getByRole('checkbox', { name: 'Not while I look at this session' }),
+    );
+    expect(saved().notifications.notWhileLooking).toBe(false);
+    await user.selectOptions(within(group).getByRole('combobox', { name: 'Sound' }), 'bell');
+    expect(saved().notifications.soundName).toBe('bell');
+    await user.click(within(group).getByRole('button', { name: 'Play' }));
+    expect(play).toHaveBeenCalledTimes(1);
+    await user.click(within(group).getByRole('checkbox', { name: 'Show desktop notifications' }));
+    expect(saved().notifications.enabled).toBe(false);
+  });
+
+  it('says that only questions notify while auto-fix is on', async () => {
+    await setup({ autoFix: true });
+    expect(screen.getByRole('group', { name: 'Desktop notifications' })).toHaveTextContent(
+      'With auto-fix on, only a question of a session notifies.',
+    );
   });
 });

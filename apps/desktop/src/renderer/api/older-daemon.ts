@@ -36,18 +36,35 @@ export function changesFromOlderDaemon(view: ChangesView): ChangesView {
   return { ...view, threads: (view.threads as OlderThread[]).map(fromOlderDaemon) };
 }
 
+type Reviews = Config['reviews'];
+
+/** The Review alerts of a configuration that a daemon of an earlier release sends, in part or not at all. */
+type OlderReviews = Omit<Reviews, 'notifications'> & Partial<Pick<Reviews, 'notifications'>>;
+
 /**
  * A configuration with the Review alerts of this release, also from a daemon of a release
- * before them, which sends none. A save then writes them into the file.
+ * before them, which sends none or no notification settings. A save then writes them into
+ * the file.
  */
-export function configFromOlderDaemon(config: Omit<Config, 'reviews'> & Partial<Config>): Config {
+export function configFromOlderDaemon(
+  config: Omit<Config, 'reviews'> & { reviews?: OlderReviews },
+): Config {
+  const reviews = config.reviews ?? {
+    waits: { threads: true, comments: true, conflicts: true },
+    autoFix: false,
+    sendWhen: 'idle',
+    instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+  };
   return {
     ...config,
-    reviews: config.reviews ?? {
-      waits: { threads: true, comments: true, conflicts: true },
-      autoFix: false,
-      sendWhen: 'idle',
-      instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+    reviews: {
+      ...reviews,
+      notifications: reviews.notifications ?? {
+        enabled: true,
+        sound: true,
+        soundName: 'chime',
+        notWhileLooking: true,
+      },
     },
   };
 }

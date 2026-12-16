@@ -1,8 +1,13 @@
 import { useId, useState } from 'react';
 import type { Config } from '@sessionhub/protocol';
-import { autoFixMessages, DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
+import {
+  ALERT_SOUNDS,
+  autoFixMessages,
+  DEFAULT_REVIEW_INSTRUCTIONS,
+} from '@sessionhub/protocol/auto-fix';
+import { playAlertSound, soundNames } from '../alerts/sounds.ts';
 import { Button } from '../../components/Button.tsx';
-import { CheckSetting, RadioSetting, type SaveOutcome } from './fields.tsx';
+import { CheckSetting, RadioSetting, SelectSetting, type SaveOutcome } from './fields.tsx';
 import styles from './Settings.module.css';
 
 type Reviews = Config['reviews'];
@@ -82,7 +87,79 @@ export function ReviewAlertsSection({
         error={errors['reviews.instructions']}
         onSave={(value) => set('instructions', value)}
       />
+      <Notifications reviews={reviews} onSave={onSave} errors={errors} />
     </>
+  );
+}
+
+type NotificationSettings = Reviews['notifications'];
+
+/** The desktop notifications of review feedback, with a preview of one. */
+function Notifications({
+  reviews,
+  onSave,
+  errors,
+}: {
+  reviews: Reviews;
+  onSave: (field: string, change: (reviews: Reviews) => Reviews) => Promise<SaveOutcome>;
+  errors: Record<string, string>;
+}) {
+  const settings = reviews.notifications;
+  const set = <K extends keyof NotificationSettings>(field: K, value: NotificationSettings[K]) =>
+    onSave(`reviews.notifications.${field}`, (current) => ({
+      ...current,
+      notifications: { ...current.notifications, [field]: value },
+    }));
+  const previewId = useId();
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend className={styles.label}>Desktop notifications</legend>
+      <p className={styles.hint}>
+        {reviews.autoFix
+          ? 'With auto-fix on, only a question of a session notifies.'
+          : 'Each new entry that waits for you notifies once.'}{' '}
+        No notification shows while sessionhub is closed; the entries still wait.
+      </p>
+      <CheckSetting
+        label="Show desktop notifications"
+        checked={settings.enabled}
+        error={errors['reviews.notifications.enabled']}
+        onSave={(value) => set('enabled', value)}
+      />
+      <CheckSetting
+        label="Play a sound"
+        checked={settings.sound}
+        error={errors['reviews.notifications.sound']}
+        onSave={(value) => set('sound', value)}
+      />
+      <div className={styles.soundRow}>
+        <SelectSetting
+          label="Sound"
+          value={settings.soundName}
+          options={ALERT_SOUNDS.map((sound) => ({ value: sound, label: soundNames[sound] }))}
+          error={errors['reviews.notifications.soundName']}
+          onSave={(value) => set('soundName', value)}
+        />
+        <Button size="sm" onClick={() => playAlertSound(settings.soundName)}>
+          Play
+        </Button>
+      </div>
+      <CheckSetting
+        label="Not while I look at this session"
+        hint="No notification about the session that the focused window shows."
+        checked={settings.notWhileLooking}
+        error={errors['reviews.notifications.notWhileLooking']}
+        onSave={(value) => set('notWhileLooking', value)}
+      />
+      <span id={previewId} className={styles.label}>
+        A notification
+      </span>
+      <div aria-labelledby={previewId} role="group" className={styles.preview}>
+        <strong>acme/widgets #5: octocat commented</strong>
+        <br />
+        Please rename this to fetchWidgets.
+      </div>
+    </fieldset>
   );
 }
 
