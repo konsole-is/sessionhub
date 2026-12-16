@@ -80,6 +80,26 @@ A GitHub review thread is a thread like any other. Each session that tracks the 
 
 At the end of a turn, the daemon can ask the agent of a session that sessionhub started to report before it stops. Sessions that started outside sessionhub, such as scripted `claude -p` runs, get no reminder. A `UserPromptSubmit` starts a turn: the daemon notes the HEAD commit of each git repository of the session and each uncommitted file with its modification time. During the turn it notes the files that Edit, MultiEdit, Write and NotebookEdit write, the pull requests that the agent opens, and the sessionhub tools that it calls. At the `Stop`, a file counts as changed in the turn when git lists it as uncommitted and it was not uncommitted at the start, its modification time changed, or an edit tool wrote it. The files of commits made during the turn count too, but not commits that a remote branch holds, so a pull or a rebase adds nothing. Ignored files never count. If an explanation or a test link of the session or one of its child sessions does not cover a counted file, or if the turn opened a pull request without `explain_changes`, or changed a test file (such as `x.test.ts`, `x_test.go` or `test_x.py`) or called `link_tests` without sending coverage through `link_tests` or `report_coverage`, or changed files without `report_status`, the hook prints `{"decision": "block", "reason": ...}`. Claude Code then keeps the agent going with that reason as a note. When the agent stops again, the payload has `stop_hook_active`, and the daemon lets it stop, so a turn gets one reminder at most. A reminder that takes longer than 1.8 s is dropped. Set `remindToReport` to `false` to turn the reminder off.
 
+## Session worktrees
+
+`SessionService.create` resolves the repository of the start folder. In a main checkout whose setting is on (`resolveWorktreeSettings` in `packages/protocol/src/worktree-settings.ts`), it calls `createSessionWorktree` in `packages/daemon/src/worktrees/session-worktree.ts` before it stores the session, unless the caller set `inMainCheckout`. The desktop launcher sets it on Shift+Enter, and `spawn_session` never does. In a linked worktree, the session starts in place, and `warnIfWorktreeInUse` makes the call fail with `worktree_in_use` when a live session works there.
+
+The creation runs these steps, and on any failure removes what it made and fails with `worktree_failed`:
+
+1. `fetchFromOrigin` (`git.ts`) fetches the default branch into a scratch bare repository that shares the objects of the main checkout and has a configuration that sessionhub writes, so no program of the repository's configuration runs. Fetches of one repository run one at a time, and the result moves `origin/<branch>` only by a compare-and-swap.
+2. Under a lock for each main checkout, it picks the shortest free id from 8 characters up, then runs `git worktree add --no-checkout --no-track -b session/<id>` and `git reset --hard`, each with `withoutRepoFilters`, which turns off the filter drivers of the repository's own configuration and fails when git cannot list them. Every daemon git call also sets `core.hooksPath=/dev/null` and turns off fsmonitor.
+3. It writes the session marker into the worktree's private git folder, because the hook below does not run for the daemon's own git calls.
+4. `copyIgnoredFiles` copies the ignored files that `copyFiles` and the agent's preparer name, and only those that git also ignores in the worktree.
+5. The agent's preparer (`packages/daemon/src/agents/worktree-preparers.ts`) marks the worktree as trusted in the agent's own trust record when the main checkout is trusted there. A failure is logged and does not fail the start.
+
+The session record keeps `createdWorktree`: the path, the branch, the base commit and ref, and the real path of the main checkout. The agent starts after `MainCheckoutWatch.see` took the first snapshot of the main checkout, or after 1.2 s, and only while the session is not archived and the daemon is not stopping.
+
+`MainCheckoutWatch` (`main-checkout-watch.ts`) compares the HEAD and the uncommitted files of the main checkout of each session in a linked worktree with its last snapshot, at each sessionhub tool call and each `Stop`, and adds a warning when they changed.
+
+When a session is archived, `removeUnusedWorktree` (`remove-unused.ts`) removes its created worktree only when HEAD is still the base commit, the status is empty, the branch has no upstream and its name, no other live session, process, editor or terminal uses the folder, and no other registered worktree lies inside it. It deletes the branch with `git update-ref -d refs/heads/<branch> <base commit>`, and keeps it when another worktree has it checked out. Starts, editors and `declare_workspace` that name a folder under removal wait for the removal to end.
+
+The `pre-push` script of the hooks folder below refuses a push of a local or remote `session/` branch from an agent terminal, except a deletion.
+
 ## Worktrees that an agent makes
 
 The daemon writes a hooks folder, `git-hooks`, into its state folder. Agent terminals get it as `core.hooksPath` through the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), after any entries that the environment already has. Shell tabs do not get it. sessionhub writes nothing into a repository's configuration or hooks.
