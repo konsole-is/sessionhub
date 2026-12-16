@@ -19,10 +19,14 @@ person who did not watch you work and who reads many sessions in one sitting.
 
 ## read_status and report_status
 
-Call report_status when a turn ends with progress, and when you stop to wait for the
-owner. It replaces the summary and the phases. So call read_status first: it returns
-the summary, phases and diagram that the owner sees now, in the shape that report_status
-takes, and the time of that report. Change that report. Do not write it again from memory.
+Call report_status before you start a phase or step of the work, with that phase or
+step as \`doing\`. Do this before the first edit or command of that work, so that the
+overview shows what you work on now and not what you finished a turn ago. If the work
+starts something new, add its phase or step first. Also call report_status when a turn
+ends with progress, and when you stop to wait for the owner. It replaces the summary
+and the phases. So call read_status first: it returns the summary, phases and diagram
+that the owner sees now, in the shape that report_status takes, and the time of that
+report. Change that report. Do not write it again from memory.
 To show the owner that you wait for them, also call end_turn (see below).
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it

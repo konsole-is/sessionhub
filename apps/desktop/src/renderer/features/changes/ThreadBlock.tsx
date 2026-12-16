@@ -1,4 +1,4 @@
-import { use } from 'react';
+import { use, useState } from 'react';
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -20,11 +20,23 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
 /**
  * A comment thread as a chat with the session. A review thread of a code host works the
  * same way, and adds posting to the code host and resolving there.
+ *
+ * A resolved thread shows collapsed to its header and the start of its first message, and a
+ * click on the header expands it. The thread collapses when it is resolved, and expands when
+ * it is reopened or when the view moves the focus to it.
  */
 export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
   const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const resolve = useAction();
+  const [expanded, setExpanded] = useState(!thread.resolved || focused);
+  const [seen, setSeen] = useState({ resolved: thread.resolved, focused });
+  if (seen.resolved !== thread.resolved || seen.focused !== focused) {
+    setSeen({ resolved: thread.resolved, focused });
+    if (seen.resolved !== thread.resolved) setExpanded(!thread.resolved);
+    if (focused && !seen.focused) setExpanded(true);
+  }
+  const collapsed = thread.resolved && !expanded;
   // A daemon older than firstReply does not send it.
   const firstReply =
     thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
@@ -39,17 +51,36 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
       ? 'Reopen'
       : 'Resolve';
 
+  const label = (
+    <>
+      <span>{host ? `${host.hostName} review` : 'Comment'}</span>
+      <span className={styles.muted}>· {rangeLabel(thread)}</span>
+      {host?.outdated && <Badge>outdated</Badge>}
+      {thread.resolved && <Badge tone="done">resolved</Badge>}
+      {collapsed && <span className={styles.threadExcerpt}>{thread.messages[0]?.body}</span>}
+    </>
+  );
+
   return (
     <div
       id={`thread-${thread.id}`}
       className={`${styles.thread} ${focused ? styles.focused : ''}`}
       data-resolved={thread.resolved}
     >
-      <div className={styles.threadHeader}>
-        <span>{host ? `${host.hostName} review` : 'Comment'}</span>
-        <span className={styles.muted}>· {rangeLabel(thread)}</span>
-        {host?.outdated && <Badge>outdated</Badge>}
-        {thread.resolved && <Badge tone="done">resolved</Badge>}
+      <div className={`${styles.threadHeader} ${collapsed ? styles.collapsedHeader : ''}`}>
+        {thread.resolved ? (
+          <button
+            type="button"
+            className={styles.threadToggle}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+            {label}
+          </button>
+        ) : (
+          label
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -64,36 +95,41 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
         </Button>
       </div>
       <ErrorText error={resolve.error} />
-      <MessageList
-        messages={thread.messages}
-        {...(host
-          ? {
-              hostName: host.hostName,
-              onPostToHost: (message) => request('threads.postToHost', { messageId: message.id }),
+      {!collapsed && (
+        <>
+          <MessageList
+            messages={thread.messages}
+            {...(host
+              ? {
+                  hostName: host.hostName,
+                  onPostToHost: (message) =>
+                    request('threads.postToHost', { messageId: message.id }),
+                }
+              : {})}
+          />
+          {replyComing && (
+            <p
+              className={styles.replyComing}
+              role="status"
+              aria-label="Waiting for the session's reply"
+            >
+              <span className={styles.replyComingDot} aria-hidden="true" />
+              Waiting for the session's reply
+            </p>
+          )}
+          <Composer
+            placeholder={
+              waitingForFirstReply
+                ? 'Ask the session about this review comment'
+                : 'Reply to the session'
             }
-          : {})}
-      />
-      {replyComing && (
-        <p
-          className={styles.replyComing}
-          role="status"
-          aria-label="Waiting for the session's reply"
-        >
-          <span className={styles.replyComingDot} aria-hidden="true" />
-          Waiting for the session's reply
-        </p>
+            allowEmpty={waitingForFirstReply}
+            onSend={(body) =>
+              request('threads.reply', { threadId: thread.id, body, sessionId: viewer })
+            }
+          />
+        </>
       )}
-      <Composer
-        placeholder={
-          waitingForFirstReply
-            ? 'Ask the session about this review comment'
-            : 'Reply to the session'
-        }
-        allowEmpty={waitingForFirstReply}
-        onSend={(body) =>
-          request('threads.reply', { threadId: thread.id, body, sessionId: viewer })
-        }
-      />
     </div>
   );
 }

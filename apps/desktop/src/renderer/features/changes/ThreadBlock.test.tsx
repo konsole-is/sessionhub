@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Message } from '@sessionhub/protocol';
 import { thread } from '../../test/changes.ts';
@@ -61,5 +61,50 @@ describe('ThreadBlock', () => {
       render(<ThreadBlock thread={review([message(1, 'host')])} />);
       expect(waiting()).not.toBeInTheDocument();
     });
+  });
+
+  describe('a resolved thread', () => {
+    const messages = [message(1, 'you'), message(2, 'agent')];
+    const shown = () => screen.queryByText('Message 2') !== null;
+    const replyBox = () => screen.queryByRole('textbox', { name: 'Reply to the session' });
+
+    it('shows collapsed, without its messages and the reply box', () => {
+      render(<ThreadBlock thread={thread({ messages, resolved: true })} />);
+      expect(shown()).toBe(false);
+      expect(replyBox()).not.toBeInTheDocument();
+      expect(screen.getByText('resolved')).toBeInTheDocument();
+    });
+
+    it('expands on a click, and collapses on the next click', () => {
+      render(<ThreadBlock thread={thread({ messages, resolved: true })} />);
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      expect(shown()).toBe(true);
+      expect(replyBox()).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { expanded: true }));
+      expect(shown()).toBe(false);
+    });
+
+    it('collapses when it is resolved, and expands when it is reopened', () => {
+      const { rerender } = render(<ThreadBlock thread={thread({ messages })} />);
+      expect(shown()).toBe(true);
+      rerender(<ThreadBlock thread={thread({ messages, resolved: true })} />);
+      expect(shown()).toBe(false);
+      rerender(<ThreadBlock thread={thread({ messages, resolved: false })} />);
+      expect(shown()).toBe(true);
+    });
+
+    it('expands when the view moves the focus to it', () => {
+      const { rerender } = render(<ThreadBlock thread={thread({ messages, resolved: true })} />);
+      rerender(<ThreadBlock thread={thread({ messages, resolved: true })} focused />);
+      expect(shown()).toBe(true);
+    });
+  });
+
+  it('shows an open thread with its messages and no collapse button', () => {
+    render(<ThreadBlock thread={thread({ messages: [message(1, 'you'), message(2, 'agent')] })} />);
+    expect(screen.getByText('Message 2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { expanded: true })).not.toBeInTheDocument();
   });
 });
