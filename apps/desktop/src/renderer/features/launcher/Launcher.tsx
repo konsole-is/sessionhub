@@ -18,11 +18,7 @@ type Retry = { cwd: string; label: string; params: { inMainCheckout?: true } };
 const codeOf = (failure: unknown) =>
   failure instanceof Error && 'code' in failure ? failure.code : undefined;
 
-/**
- * Finds a folder by name or path and starts an agent in it. Tab picks the agent. Enter
- * starts in a new session worktree when the repository's setting says so, and
- * Shift+Enter starts in the folder itself.
- */
+/** Finds a folder by name or path and starts an agent for it. */
 export function Launcher({ onClose, onStarted }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
@@ -66,6 +62,8 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
       }
     });
 
+  // Without inMainCheckout, the daemon starts a session in a main checkout in a new
+  // session worktree when the repository's setting says so.
   const start = (cwd: string, inMainCheckout = false) =>
     create(cwd, {
       ...(inMainCheckout ? { inMainCheckout: true } : {}),
