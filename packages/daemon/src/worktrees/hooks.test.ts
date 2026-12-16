@@ -233,6 +233,23 @@ describe('pre-push in an agent terminal', () => {
     expect(result.stderr).not.toContain('own pre-push ran');
   });
 
+  it('refuses a push of HEAD from a session/ branch to another remote name', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'session/abc12345');
+    const result = agent(['push', '-q', 'origin', 'HEAD:feat/widgets']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('the branch session/abc12345 still has its placeholder name');
+    expect(plain('ls-remote', '--heads', 'origin')).toBe('');
+  });
+
+  it('forwards a push of HEAD from a renamed branch', () => {
+    const { plain, agent } = pushSetup();
+    plain('switch', '-q', '-c', 'feat/widgets');
+    const result = agent(['push', '-q', 'origin', 'HEAD:feat/widgets']);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('own pre-push ran: origin');
+  });
+
   it('forwards a renamed branch, with its arguments and input, to the hook of the repository', () => {
     const { plain, agent } = pushSetup();
     plain('switch', '-q', '-c', 'session/abc12345');

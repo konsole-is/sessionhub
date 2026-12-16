@@ -74,6 +74,8 @@ if [ "$name" = pre-push ] && [ -n "$SESSIONHUB_SESSION" ]; then
   placeholder=
   while read -r local_ref local_sha remote_ref remote_sha; do
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    # A push of HEAD names the source as it was typed.
+    case "$local_ref" in refs/*) ;; *) local_ref=$(git rev-parse --symbolic-full-name "$local_ref" 2>/dev/null) ;; esac
     case "$local_ref" in refs/heads/${SESSION_BRANCH_PREFIX}*) placeholder=\${local_ref#refs/heads/} ;; esac
     case "$remote_ref" in refs/heads/${SESSION_BRANCH_PREFIX}*) placeholder=\${remote_ref#refs/heads/} ;; esac
     [ -n "$placeholder" ] && break
