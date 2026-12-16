@@ -326,7 +326,7 @@ export function TerminalView({
         <header className={styles.bar}>
           <span>{session.agent}</span>
           <span className={styles.cwd}>{session.cwd}</span>
-          {agent && <SpeechControls sessionId={session.id} />}
+          <SpeechControls sessionId={session.id} microphone={!!agent} />
         </header>
         {agent ? (
           <TerminalPane

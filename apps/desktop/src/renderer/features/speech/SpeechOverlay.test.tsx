@@ -172,4 +172,21 @@ describe('SpeechControls', () => {
     const button = screen.getByRole('button', { name: 'Stop listening' });
     expect(meter.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('shows an error of its session without the microphone button when no agent runs', () => {
+    installBridge({ 'config.get': () => defaultConfig() });
+    const controller: SpeechController = {
+      view: { phase: 'error', message: 'The text was not sent.' },
+      sessionId: 's1',
+      talk: vi.fn(() => true),
+      dismiss: vi.fn(),
+    };
+    renderWithQueries(
+      <SpeechContext value={controller}>
+        <SpeechControls sessionId="s1" microphone={false} />
+      </SpeechContext>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('The text was not sent.');
+    expect(screen.queryByRole('button', { name: /listening/ })).not.toBeInTheDocument();
+  });
 });

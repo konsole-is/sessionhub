@@ -9,6 +9,7 @@ import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import type { Placement } from './placement.ts';
 import type { Side } from './side.ts';
+import { SpeechContext } from '../speech/useSpeech.tsx';
 import { TerminalView } from './TerminalView.tsx';
 
 vi.mock('@xterm/xterm', () => ({
@@ -474,5 +475,29 @@ describe('TerminalView side column', () => {
     setup(1);
     expect(await rows()).toHaveLength(1);
     expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+  });
+});
+
+describe('TerminalView speech', () => {
+  it('shows a speech error of the session while its agent does not run', async () => {
+    installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [],
+    });
+    renderWithQueries(
+      <SpeechContext
+        value={{
+          view: { phase: 'error', message: 'The text was not sent.' },
+          sessionId: 's1',
+          talk: vi.fn(() => true),
+          dismiss: vi.fn(),
+        }}
+      >
+        <Harness />
+      </SpeechContext>,
+    );
+    expect(await screen.findByText('The agent is not running.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('The text was not sent.');
+    expect(screen.queryByRole('button', { name: 'Start listening' })).not.toBeInTheDocument();
   });
 });
