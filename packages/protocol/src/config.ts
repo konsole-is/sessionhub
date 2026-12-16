@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
 const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
@@ -19,6 +20,33 @@ export const agentConfigSchema = z.object({
    */
   prompt: z.string().optional(),
 });
+
+const defaultWaits = { threads: true, comments: true, conflicts: true };
+
+/** Review feedback on the pull requests and issues of the sessions. */
+const reviewsSchema = z
+  .object({
+    /** The kinds of entries that wait for the owner, and that auto-fix sends. */
+    waits: z
+      .object({
+        threads: z.boolean().default(true),
+        comments: z.boolean().default(true),
+        conflicts: z.boolean().default(true),
+      })
+      .default(defaultWaits),
+    /** Send each new entry to the owning session to fix, with the owner's instructions. */
+    autoFix: z.boolean().default(false),
+    /** "idle": when the agent waits for input. "now": as soon as a read finds it. */
+    sendWhen: z.enum(['idle', 'now']).default('idle'),
+    instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
+  })
+  // A new object for each parse, so that a change to one configuration reaches no other.
+  .default(() => ({
+    waits: { ...defaultWaits },
+    autoFix: false,
+    sendWhen: 'idle' as const,
+    instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+  }));
 
 /** The speech to text models that the app can download, by setting value. */
 export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b'] as const;
@@ -112,6 +140,7 @@ export const configSchema = z.preprocess(
         model: z.enum(speechModelIds).default('moonshine-base'),
       })
       .default({ model: 'moonshine-base' }),
+    reviews: reviewsSchema,
     /** Minimizing the main window shows the floating panel. */
     panelOnMinimize: z.boolean().default(true),
     /**

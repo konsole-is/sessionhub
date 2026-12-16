@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
 ---
 
 # Reporting to sessionhub
@@ -84,6 +84,10 @@ comment on those lines.
 2. Answer with \`reply_to_comment\`, with comment id N. Say what you did or why you
    did not. Set \`resolved\` to true when your answer settles the comment.
 3. If the change is large, call \`explain_changes\` again for the new state.
+
+Review feedback from a pull request or issue comes the same way. When such feedback
+needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
+id N and your question. The owner answers in the Git tab.
 
 ## add_artifact, spawn_session and declare_workspace
 

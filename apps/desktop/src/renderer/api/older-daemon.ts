@@ -1,4 +1,5 @@
-import type { ChangesView, Message, Thread } from '@sessionhub/protocol';
+import type { ChangesView, Config, Message, Thread } from '@sessionhub/protocol';
+import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
 type OlderThread = Omit<Thread, 'host' | 'messages' | 'fix'> & {
@@ -33,4 +34,20 @@ export function fromOlderDaemon(thread: OlderThread): Thread {
 /** A Changes view in the names of this release, also from a daemon of the release before. */
 export function changesFromOlderDaemon(view: ChangesView): ChangesView {
   return { ...view, threads: (view.threads as OlderThread[]).map(fromOlderDaemon) };
+}
+
+/**
+ * A configuration with the Review alerts of this release, also from a daemon of a release
+ * before them, which sends none. A save then writes them into the file.
+ */
+export function configFromOlderDaemon(config: Omit<Config, 'reviews'> & Partial<Config>): Config {
+  return {
+    ...config,
+    reviews: config.reviews ?? {
+      waits: { threads: true, comments: true, conflicts: true },
+      autoFix: false,
+      sendWhen: 'idle',
+      instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+    },
+  };
 }

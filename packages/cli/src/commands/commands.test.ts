@@ -223,6 +223,7 @@ describe('sessionhub mcp', () => {
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name).sort()).toEqual([
         'add_artifact',
+        'ask_owner',
         'declare_workspace',
         'end_turn',
         'explain_changes',

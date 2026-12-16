@@ -188,6 +188,24 @@ const migrations: string[] = [
   );`,
   // Threads that the owner sent to fix from the Git tab.
   `ALTER TABLE threads ADD COLUMN fix INTEGER NOT NULL DEFAULT 0;`,
+  // What auto-fix sent to a session, so that a restart sends nothing twice; the questions that
+  // sessions handed back with ask_owner, by HostThreadRef id; and values of the daemon itself.
+  `CREATE TABLE host_sends (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    -- 1 for an entry that waited when auto-fix was turned on, which auto-fix never sends.
+    skipped INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key, entry_id)
+  );
+  CREATE TABLE host_questions (
+    key TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    question TEXT NOT NULL,
+    asked_at INTEGER NOT NULL,
+    PRIMARY KEY (key, ref)
+  );
+  CREATE TABLE daemon_values (name TEXT PRIMARY KEY, value TEXT NOT NULL);`,
 ];
 
 export type Database = DatabaseSync;

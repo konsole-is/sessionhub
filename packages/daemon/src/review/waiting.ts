@@ -31,6 +31,26 @@ export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
   return ids;
 }
 
+/** What changes which entries wait for the owner, besides the read marks. */
+export interface WaitingOptions {
+  /**
+   * The review threads that the owner reopened after the session fixed them, with the time
+   * of the reopen. Each waits, also when its last comment is the owner's, until the owner
+   * reads it or replies in it after that time.
+   */
+  reopened?: ReadonlyMap<string, number>;
+  /** The kinds that wait. A comment and a review text are both comments. */
+  waits?: { threads: boolean; comments: boolean; conflicts: boolean };
+  /** The ids of the entries that auto-fix sent to the session: they wait for the session. */
+  sent?: ReadonlySet<string>;
+  /**
+   * The questions that the session handed back with ask_owner, by the id of the review
+   * thread, of the comment or review, or "conflict". The entry waits with the question until
+   * the owner reads it after the question.
+   */
+  questions?: ReadonlyMap<string, { text: string; at: number }>;
+}
+
 /**
  * What on an item waits for the owner, oldest first. `viewer` is the owner's login on the
  * host: the session posts under it, so its comments are the owner's or the session's.
@@ -39,21 +59,15 @@ export function entryIds(detail: PullRequestDetail | IssueDetail): string[] {
  *   and the owner did not read it, whatever its author, so that a review bot's thread does.
  * - A comment or a review text by someone else waits until the owner reads it, and again
  *   when its author changes it after that. A plain comment by a bot does not wait.
- * - A merge conflict of an open pull request waits while auto-fix is off.
+ * - A merge conflict of an open pull request waits.
+ * - An entry that auto-fix sent waits for the session instead, unless the session asked a
+ *   question about it. A question makes its entry wait whatever its kind.
  */
 export function waitingEntries(
   detail: PullRequestDetail | IssueDetail,
   viewer: string,
   marks: ReadMarks,
-  options: {
-    autoFix: boolean;
-    /**
-     * The review threads that the owner reopened after the session fixed them, with the time
-     * of the reopen. Each waits, also when its last comment is the owner's, until the owner
-     * reads it or replies in it after that time.
-     */
-    reopened?: ReadonlyMap<string, number>;
-  },
+  options: WaitingOptions = {},
 ): WaitingEntry[] {
   const own = (login: string) => login.toLowerCase() === viewer.toLowerCase();
   const waits = (comment: HostComment) =>
@@ -96,7 +110,7 @@ export function waitingEntries(
       });
     }
     const open = detail.state === 'open' || detail.state === 'draft';
-    if (open && detail.mergeable === 'conflicting' && !options.autoFix) {
+    if (open && detail.mergeable === 'conflicting') {
       entries.push({
         kind: 'conflict',
         id: 'conflict',
@@ -106,7 +120,43 @@ export function waitingEntries(
       });
     }
   }
-  return entries.sort((a, b) => a.at - b.at);
+  const kinds = options.waits ?? { threads: true, comments: true, conflicts: true };
+  const shown = entries.filter(
+    (entry) =>
+      !options.sent?.has(entry.id) &&
+      (entry.kind === 'thread'
+        ? kinds.threads
+        : entry.kind === 'conflict'
+          ? kinds.conflicts
+          : kinds.comments),
+  );
+  for (const [ref, question] of options.questions ?? []) {
+    const entry = questionEntry(detail, ref, question.at);
+    if (!entry || (marks.get(entry.id) ?? -1) >= question.at) continue;
+    const same = shown.find((other) => other.kind === entry.kind && other.id === entry.id);
+    if (same) same.question = question.text;
+    else shown.push({ ...entry, question: question.text });
+  }
+  return shown.sort((a, b) => a.at - b.at);
+}
+
+/** The entry that a question of the session is about, or null when it is gone from the item. */
+function questionEntry(
+  detail: PullRequestDetail | IssueDetail,
+  ref: string,
+  at: number,
+): WaitingEntry | null {
+  if (ref === 'conflict')
+    return { kind: 'conflict', id: 'conflict', threadId: null, author: null, at };
+  const comment = detail.comments.find((c) => c.id === ref);
+  if (comment) return { kind: 'comment', id: ref, threadId: null, author: comment.author, at };
+  if (!('threads' in detail)) return null;
+  const review = detail.reviews.find((r) => r.id === ref);
+  if (review) return { kind: 'review', id: ref, threadId: null, author: review.author, at };
+  const thread = detail.threads.find((t) => t.id === ref);
+  const last = thread?.comments.at(-1);
+  if (!last) return null;
+  return { kind: 'thread', id: last.id, threadId: ref, author: last.author, at };
 }
 
 /**

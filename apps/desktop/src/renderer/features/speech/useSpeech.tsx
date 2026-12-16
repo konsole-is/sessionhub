@@ -10,7 +10,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
-import { keys } from '../../api/queries.ts';
+import { configQuery, keys } from '../../api/queries.ts';
 import { isLive } from '../../components/sessionState.ts';
 import { platform } from '../../platform.ts';
 import { dictationInput } from './clean-text.ts';
@@ -108,10 +108,7 @@ export function useSpeechController(): SpeechController {
         if (!(await speech.requestMicrophone()))
           throw new DOMException('The system refused the microphone.', 'NotAllowedError');
         if (run.ended) return;
-        const config = await client.ensureQueryData({
-          queryKey: keys.config,
-          queryFn: () => request('config.get', {}),
-        });
+        const config = await client.ensureQueryData(configQuery);
         if (run.ended) return;
         await speech.start(config.speech.model);
         // A release that came just before the engine took audio left a run open there.

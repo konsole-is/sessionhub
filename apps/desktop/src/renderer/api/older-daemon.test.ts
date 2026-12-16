@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Thread } from '@sessionhub/protocol';
-import { fromOlderDaemon } from './older-daemon.ts';
+import { defaultConfig, type Config, type Thread } from '@sessionhub/protocol';
+import { configFromOlderDaemon, fromOlderDaemon } from './older-daemon.ts';
 
 const base = {
   id: 1,
@@ -71,5 +71,18 @@ describe('fromOlderDaemon', () => {
       messages: [{ ...message, author: 'you', postedToGithub: false }],
     });
     expect(thread.host).toBeNull();
+  });
+});
+
+describe('configFromOlderDaemon', () => {
+  it('gives the configuration of a daemon without Review alerts their defaults', () => {
+    const { reviews: _reviews, ...older } = defaultConfig();
+    expect(configFromOlderDaemon(older)).toEqual(defaultConfig());
+  });
+
+  it('keeps the Review alerts that the daemon sends', () => {
+    const config: Config = defaultConfig();
+    config.reviews.autoFix = true;
+    expect(configFromOlderDaemon(config).reviews.autoFix).toBe(true);
   });
 });

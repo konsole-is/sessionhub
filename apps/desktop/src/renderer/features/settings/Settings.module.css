@@ -236,3 +236,22 @@
   gap: var(--space-1);
   padding: 4px 0;
 }
+
+.instructions {
+  font-family: var(--font-sans);
+  resize: vertical;
+}
+
+.preview {
+  max-width: 480px;
+  margin: 0;
+  padding: var(--space-2);
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}

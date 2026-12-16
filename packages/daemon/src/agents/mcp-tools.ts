@@ -129,6 +129,8 @@ export class McpTools {
         return this.addArtifact(session, args);
       case 'reply_to_comment':
         return this.replyToComment(session, args);
+      case 'ask_owner':
+        return this.askOwner(session, args);
       case 'spawn_session':
         return this.spawnSession(session, args);
       case 'declare_workspace':
@@ -308,6 +310,11 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.reply_to_comment>,
   ): Promise<string> {
     return this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
+  }
+
+  private askOwner(session: SessionRecord, args: z.infer<typeof toolSchemas.ask_owner>): string {
+    this.threads.askOwner(session.id, args.comment_id, args.question);
+    return 'The owner sees your question in the Git tab.';
   }
 
   private async spawnSession(

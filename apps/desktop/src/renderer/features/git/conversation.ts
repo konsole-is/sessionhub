@@ -16,6 +16,8 @@ export type ConversationEntry = (
   at: number;
   /** The id that `git.markRead` takes while it waits, or null when it does not wait. */
   waitingId: string | null;
+  /** The question of the session, when it handed the entry back to the owner. */
+  question: string | null;
   autoFixed: AutoFixedEntry | null;
 };
 
@@ -32,10 +34,14 @@ export const conversationFilterLabels: Record<ConversationFilter, string> = {
  * waits for the owner on it and whether the session fixed it on its own.
  */
 export function conversation(item: HostItem): ConversationEntry[] {
-  const waiting = (kind: string, id: string, threadId: string | null = null) =>
+  const waitingEntry = (kind: string, id: string, threadId: string | null) =>
     item.waiting.find(
       (entry) => entry.kind === kind && (threadId ? entry.threadId === threadId : entry.id === id),
-    )?.id ?? null;
+    );
+  const waiting = (kind: string, id: string, threadId: string | null = null) => {
+    const entry = waitingEntry(kind, id, threadId);
+    return { waitingId: entry?.id ?? null, question: entry?.question ?? null };
+  };
   const fixed = (id: string, threadId: string | null = null) =>
     item.autoFixed.find((entry) => (threadId ? entry.threadId === threadId : entry.id === id)) ??
     null;
@@ -45,7 +51,7 @@ export function conversation(item: HostItem): ConversationEntry[] {
     id: comment.id,
     comment,
     at: comment.createdAt,
-    waitingId: waiting('comment', comment.id),
+    ...waiting('comment', comment.id),
     autoFixed: fixed(comment.id),
   }));
   for (const review of item.pullRequest?.reviews ?? [])
@@ -54,7 +60,7 @@ export function conversation(item: HostItem): ConversationEntry[] {
       id: review.id,
       review,
       at: review.submittedAt,
-      waitingId: waiting('review', review.id),
+      ...waiting('review', review.id),
       autoFixed: fixed(review.id),
     });
   for (const thread of item.pullRequest?.threads ?? [])
@@ -63,7 +69,7 @@ export function conversation(item: HostItem): ConversationEntry[] {
       id: thread.id,
       thread,
       at: thread.comments[0]?.createdAt ?? 0,
-      waitingId: waiting('thread', '', thread.id),
+      ...waiting('thread', '', thread.id),
       autoFixed: fixed('', thread.id),
     });
   return entries.sort((a, b) => a.at - b.at);

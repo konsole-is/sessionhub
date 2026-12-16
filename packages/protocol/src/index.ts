@@ -1,3 +1,4 @@
+export * from './auto-fix-messages.ts';
 export * from './config.ts';
 export * from './methods.ts';
 export * from './model.ts';
