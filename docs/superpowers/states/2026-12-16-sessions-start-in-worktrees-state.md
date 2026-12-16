@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on # owner: review locally until clean first, then run the Copilot loop on each sub-PR
 sub_pr_target: feature-branch
 integration_pr:
-status: foundational-wave
+status: consumer-wave
 ---
 
 # Sessions start in worktrees: orchestration state
@@ -24,31 +24,36 @@ status: foundational-wave
 | Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
 | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
 | foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | not-started |
-| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | not-started |
-| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |                                         | not-started |
-| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | not-started |
-| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | not-started |
-| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | not-started |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | in-progress |
+| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
+| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
+| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | in-progress |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | in-progress |
 
 ## Contracts
 
-| Name                      | Realization       | Realized in | Status |
-| ------------------------- | ----------------- | ----------- | ------ |
-| `worktree-settings`       | pre-merge stub PR | #105        | locked |
-| `created-worktree-record` | pre-merge stub PR | #105        | locked |
-| `worktree-preparer`       | pre-merge stub PR | #105        | locked |
-| `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
+| Name                      | Realization       | Realized in | Status  |
+| ------------------------- | ----------------- | ----------- | ------- |
+| `worktree-settings`       | pre-merge stub PR | #105        | locked  |
+| `created-worktree-record` | pre-merge stub PR | #105        | locked  |
+| `worktree-preparer`       | pre-merge stub PR | #105        | locked  |
+| `session-branch-prefix`   | pre-merge stub PR | #105        | locked  |
+| `session-worktree-path`   | in #109           | #109        | pending |
 
 ## Bubble-up log
 
+- 2026-12-16: #111 (#104) found that `git branch -d` refuses a branch whose base (a fresh `origin/<default>`) is ahead of the local default branch, so most unused worktrees would stay. Resolution: delete the branch with `git update-ref -d refs/heads/<branch> <baseCommit>`, which deletes only while the branch still points at the base commit; no force, no work lost. Propagation: fix sent to the #111 implementer; amend the spec's "Removing an unused worktree" section and plan Task 8 at the final checkpoint. Also asked #111 to export `tryGit` from `git.ts` instead of copying it.
+- 2026-12-16: my review of #110 (#103): the MCP-reply checkout check had no time limit. Resolution: race it with `REMINDER_TIMEOUT_MS` and deliver a cut-off warning on the next check. Propagation: fix sent to the #110 implementer.
+- 2026-12-16: my review of #109 found the path template filled in by a renderer-only copy, while #100 needs the same in the daemon. Resolution: new contract `session-worktree-path`, `sessionWorktreePath(template, mainCheckout, id): string` in `packages/protocol/src/worktree-settings.ts`, produced by #109 (#99). Propagation: fix sent to the #109 implementer; #100 implementer told to use it and merge the feature branch before opening its PR.
+- 2026-12-16: #108 (#101) lets a push that deletes a remote `session/` branch through; the spec said to refuse any remote `session/` ref. Accepted: a deletion publishes no placeholder name. Propagation: amend the spec's "Push check" section at the final checkpoint.
 - 2026-12-16: Copilot on #105 found that `CreatedWorktree.base` held a moving ref, and that deduplicating `copyFiles` breaks git pattern order. Resolution: the contract is now `{ path; branch; baseCommit; baseRef }` with `baseCommit` a SHA, and patterns are concatenated in order without deduplication. Propagation: fix routed to the #105 implementer; plan contract row and Task 8 updated; consumers not yet dispatched get the new shape in their prompts.
 - 2026-12-16: the resolver is pure, so callers must pass `realpathSync(mainCheckout)`. Propagation: put in the dispatch prompts of #99 (Task 2) and #100 (Tasks 3 and 4).
 
 ## Pending snapshot
 
-1. Build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees` with `feature-dev-workflow:fanning-out-with-worktrees`. Review it locally until clean, then run `feature-dev-workflow:copilot-review-loop`, then self-merge.
-2. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
+1. Six implementer subagents build #99 to #104 in their worktrees. For each draft PR: review it locally until clean, run `feature-dev-workflow:copilot-review-loop`, check CI, then squash-merge into the feature branch and `gh issue close` the sub-issue.
+2. After all six merge, run `feature-dev-workflow:reviewing-feature-progress`, write end-to-end coverage and docs, then open the integration PR to main with `Closes #98`.
 
 ## Resume checklist
 
