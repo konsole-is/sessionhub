@@ -99,8 +99,13 @@
   color: var(--done);
 }
 
-.state[data-state='merged'] {
+.state[data-state='merged'],
+.state[data-state='completed'] {
   color: var(--accent);
+}
+
+.state[data-state='not_planned'] {
+  color: var(--text-dim);
 }
 
 .state[data-state='closed'] {
@@ -166,6 +171,11 @@
 .banner[data-tone='merged'] {
   border: 1px solid var(--accent-line);
   background: var(--accent-tint);
+}
+
+.banner[data-tone='not_planned'] {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
 }
 
 .header h2 {

@@ -214,8 +214,13 @@
   color: var(--done);
 }
 
-.phaseLink[data-pr-state='merged'] {
+.phaseLink[data-pr-state='merged'],
+.phaseLink[data-pr-state='completed'] {
   color: var(--accent);
+}
+
+.phaseLink[data-pr-state='not_planned'] {
+  color: var(--text-dim);
 }
 
 .phaseLink[data-pr-state='closed'] {
