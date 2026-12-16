@@ -319,14 +319,18 @@ export class ClaudeAdapter {
         ) {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
-          this.setState(session, 'idle');
+          // A question that the agent asked with end_turn still waits for the owner.
+          if (session.attentionKind !== 'question') this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
           this.needsYou(session, truncate(payload.message, 160), event.at, null);
         }
         break;
       case 'Stop': {
-        this.setState(session, 'idle');
+        const said = this.turns?.turnEnd(session.id);
+        if (said?.waitingFor === 'answer' && said.question)
+          this.needsYou(session, truncate(said.question, 160), event.at, 'question');
+        else this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
         const seen = this.turnComments.has(session.id);
         const commentId = this.turnComments.get(session.id) ?? null;
@@ -476,12 +480,15 @@ export class ClaudeAdapter {
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
-  /** `kind` is 'permission' when the owner answers with Allow or Deny. */
+  /**
+   * `kind` is 'permission' when the owner answers with Allow or Deny, and 'question' for a
+   * question that the agent asked with end_turn.
+   */
   private needsYou(
     session: SessionRecord,
     attention: string,
     at: number,
-    kind: 'permission' | null = 'permission',
+    kind: 'permission' | 'question' | null = 'permission',
   ): void {
     if (!this.live(session)) return;
     this.store.updateSession(session.id, {

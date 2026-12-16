@@ -142,6 +142,21 @@ export const toolSchemas = {
       .max(80)
       .describe('A few words that name the task of the session, such as "Retry failed restores".'),
   }),
+  end_turn: z.object({
+    waiting_for: z
+      .enum(['answer', 'nothing'])
+      .describe(
+        '"answer" when the turn ends with a question to the owner and you wait for the reply, "nothing" otherwise.',
+      ),
+    question: z
+      .string()
+      .trim()
+      .max(160)
+      .optional()
+      .describe(
+        'The question that waits for the owner, in one short line. Required with "answer", not allowed with "nothing".',
+      ),
+  }),
 } as const;
 
 export type ToolName = keyof typeof toolSchemas;
@@ -164,6 +179,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
+  end_turn:
+    'Call it last in every turn. Say whether you wait for an answer from the owner, and if so, the question. When the turn ends, the session shows "Needs you" with the question, or "Idle".',
 };
 
 export const serverInstructions = [
@@ -174,4 +191,5 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
+  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, else "nothing".',
 ].join('\n');

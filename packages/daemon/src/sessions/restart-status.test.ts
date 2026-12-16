@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type SessionState } from '@sessionhub/protocol';
+import { defaultConfig, type Session, type SessionState } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import type { ProcessRow } from '../pty/background-commands.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
@@ -20,10 +20,24 @@ const busy = (shell: number): ProcessRow[] => [
   { pid: shell + 2000, ppid: shell + 1000, pgid: shell + 2000, tpgid: -1 },
 ];
 
-function setup(sessions: Array<{ state: SessionState; agent?: string }>, rows: ProcessRow[]) {
+function setup(
+  sessions: Array<{
+    state: SessionState;
+    agent?: string;
+    attentionKind?: Session['attentionKind'];
+  }>,
+  rows: ProcessRow[],
+) {
   const store = memoryStore();
-  sessions.forEach(({ state, agent = 'claude' }, index) => {
-    store.insertSession(sessionRecord({ id: `s${index}`, state, agent }));
+  sessions.forEach(({ state, agent = 'claude', attentionKind }, index) => {
+    store.insertSession(
+      sessionRecord({
+        id: `s${index}`,
+        state,
+        agent,
+        ...(attentionKind ? { attention: 'Merge it?', attentionKind } : {}),
+      }),
+    );
     store.insertTerminal({
       id: `term-${index}`,
       sessionId: `s${index}`,
@@ -49,6 +63,19 @@ describe('SessionService.restartStatus', () => {
     const status = await service.restartStatus();
     expect(status.safe).toBe(false);
     expect(status.midTurn).toEqual([]);
+    expect(status.background!.map((session) => session.id)).toEqual(['s0']);
+  });
+
+  it('counts a session that waits on a question as between turns', async () => {
+    const { service } = setup(
+      [
+        { state: 'needs_you', attentionKind: 'question' },
+        { state: 'needs_you', attentionKind: 'permission' },
+      ],
+      busy(100),
+    );
+    const status = await service.restartStatus();
+    expect(status.midTurn.map((session) => session.id)).toEqual(['s1']);
     expect(status.background!.map((session) => session.id)).toEqual(['s0']);
   });
 
