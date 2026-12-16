@@ -77,7 +77,7 @@ You can also run `sessionhub install --config-dir <folder>`. Without `--config-d
 
 To remove sessionhub from a configuration folder, run `sessionhub uninstall --config-dir <folder>`. It picks the folder in the same way as the install. It removes the sessionhub hooks from `settings.json`, the `sessionhub` skill and the MCP server registration. The hooks of other tools stay. It does not need a running daemon.
 
-With the MCP server, Claude can start a child session in another folder (`spawn_session`). Sessions nest at most 3 levels below a session that you started, and one session runs at most 10 child sessions at a time. A Claude that you start in a Shell tab of a session is a session of its own, not that session.
+With the MCP server, Claude can start a child session in another folder (`spawn_session`). Sessions nest at most 3 levels below a session that you started, and one session runs at most 10 child sessions at a time. A session and its direct child sessions can send messages to each other (`send_to_session`), for example when a child finishes its work. A Claude that you start in a Shell tab of a session is a session of its own, not that session.
 
 After the install, Claude sessions that you start in another terminal also appear in sessionhub, marked "outside". sessionhub cannot type comments into such a session. To move it into sessionhub, exit Claude in the other terminal. Then open the session in sessionhub and click Take over on its Terminal tab: sessionhub resumes the session in its own terminal.
 

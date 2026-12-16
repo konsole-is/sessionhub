@@ -31,12 +31,14 @@
 ### Task 1: `send_to_session`
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/tool-schemas.ts` (schema, description, server instruction line)
 - Modify: `packages/daemon/src/agents/mcp-tools.ts` (dispatch case and `sendToSession`)
 - Modify: `packages/daemon/src/sessions/session-service.ts` (export `PROMPT_LIMIT_BYTES`)
 - Test: `packages/daemon/src/agents/mcp-tools.test.ts` (new `describe('McpTools send_to_session')`, and `setup()` also returns `sessions`)
 
 **Interfaces:**
+
 - Produces: schema `send_to_session: { text: string; session_id?: string }`. Result string `Sent the message to session <id> "<title>".`
 - Produces: `function familyOf(store: Store, session: SessionRecord): { parent: SessionRecord | null; children: SessionRecord[] }` in `mcp-tools.ts`. It leaves out archived and ended sessions. Task 2 uses it.
 
@@ -58,11 +60,13 @@
 ### Task 2: family in `read_status`
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/mcp-tools.ts` (`readStatus`)
 - Modify: `packages/daemon/src/agents/tool-schemas.ts` (`read_status` description names `parent` and `children`)
 - Test: `packages/daemon/src/agents/mcp-tools.test.ts` (`describe('McpTools read_status')`)
 
 **Interfaces:**
+
 - Consumes: `familyOf` from Task 1.
 - Produces: `read_status` JSON gains `parent?: { id, title, state }` and `children?: Array<{ id, title, state }>`. If one is empty, it is left out. With no status and a family, the reply is the line `No status yet. report_status writes the first one.`, a newline, then JSON `{ parent?, children? }`.
 
@@ -79,6 +83,7 @@
 ### Task 3: skill text and full checks
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/skill.ts` (section `## add_artifact, spawn_session and declare_workspace` gets `send_to_session`, and a short section on messages from related sessions)
 - Modify: the list of MCP tools in `README.md` or `docs/architecture.md`, if one of them has such a list.
 

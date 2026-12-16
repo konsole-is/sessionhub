@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], or when a piece of work in a sessionhub session is done and the owner will review it.
 ---
 
 # Reporting to sessionhub
@@ -91,14 +91,24 @@ Review feedback from a pull request or issue comes the same way. When such feedb
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
 id N and your question. The owner answers in the Git tab.
 
-## add_artifact, spawn_session and declare_workspace
+## add_artifact, spawn_session, send_to_session and declare_workspace
 
 - \`add_artifact\`: call it when you open a pull request or an issue, or write a
   document, plan or report that the owner will read.
 - \`spawn_session\`: start a child session in another repository for work that belongs
   there. Give it a complete first prompt and a short task name.
+- \`send_to_session\`: send a message to your parent session, or to one of your direct
+  child sessions by its id. Leave out \`session_id\` to reach your parent. A child tells
+  its parent when its work is done or when it is blocked. A parent gives a child more
+  work. \`read_status\` lists your parent and children with their ids and states.
 - \`declare_workspace\`: call it before you change files in a folder outside the
   session folder, so that the Changes tab shows those files.
+
+## Messages from other sessions
+
+A message that starts with \`[sessionhub message from session <id> "<title>"]\` comes
+from your parent session or from one of your child sessions. Do the work that it asks
+for. If the sender waits for an answer, answer with \`send_to_session\` and that id.
 
 ## name_session
 

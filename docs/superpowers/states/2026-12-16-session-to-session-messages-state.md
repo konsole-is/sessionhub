@@ -14,9 +14,9 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (→ base) | Status |
-| ----- | ------ | ------------- | ----------- | ------ |
-| #129 | feat/session-to-session-messages | main checkout | not opened → main | in-progress |
+| Issue | Branch                           | Worktree path | PR (→ base)       | Status      |
+| ----- | -------------------------------- | ------------- | ----------------- | ----------- |
+| #129  | feat/session-to-session-messages | main checkout | not opened → main | in-progress |
 
 ## Contracts
 
