@@ -6,6 +6,7 @@ export type ActionId =
   | 'tab1'
   | 'tab2'
   | 'tab3'
+  | 'tab4'
   | 'shell'
   | 'closeShell'
   | 'prevSession'
@@ -61,6 +62,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     tab1: 'Mod+1',
     tab2: 'Mod+2',
     tab3: 'Mod+3',
+    tab4: 'Mod+4',
     // Ctrl also on macOS, which keeps Command+` for its windows.
     shell: 'Ctrl+`',
     closeShell: 'Mod+Shift+W',

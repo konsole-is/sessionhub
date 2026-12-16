@@ -16,6 +16,7 @@ const appActions = new Set<ActionId>([
   'tab1',
   'tab2',
   'tab3',
+  'tab4',
   'shell',
   'closeShell',
   'prevSession',

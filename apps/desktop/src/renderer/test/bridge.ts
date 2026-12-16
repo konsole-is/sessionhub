@@ -39,6 +39,7 @@ export function installBridge(handlers: Handlers = {}) {
     config,
   }));
   const speech = fakeSpeech();
+  const openUrl = vi.fn(async (_url: string) => {});
   const bridge = {
     platform: 'linux',
     request,
@@ -51,7 +52,7 @@ export function installBridge(handlers: Handlers = {}) {
       writeText: async () => {},
       hasOnlyImage: async () => false,
     },
-    openUrl: async () => {},
+    openUrl,
     openPath: async () => {},
     openPanel: async () => {},
     openMain,
@@ -62,5 +63,5 @@ export function installBridge(handlers: Handlers = {}) {
     speech: speech.speech,
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request, appWindow, openMain, setMaximized, saveConfig, speech };
+  return { request, appWindow, openMain, setMaximized, saveConfig, speech, openUrl };
 }

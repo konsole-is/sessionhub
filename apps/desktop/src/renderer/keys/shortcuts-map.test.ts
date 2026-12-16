@@ -29,6 +29,7 @@ describe('defaultShortcuts', () => {
       tab1: 'Mod+1',
       tab2: 'Mod+2',
       tab3: 'Mod+3',
+      tab4: 'Mod+4',
       shell: 'Ctrl+`',
       closeShell: 'Mod+Shift+W',
       prevSession: 'Alt+ArrowUp',

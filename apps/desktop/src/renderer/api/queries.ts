@@ -9,6 +9,7 @@ export const keys = {
   changes: (sessionId: string) => ['changes', sessionId] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
+  git: (sessionId: string) => ['git', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
@@ -26,6 +27,10 @@ export const useOverview = (sessionId: string) =>
     queryKey: keys.overview(sessionId),
     queryFn: () => request('overview.get', { sessionId }),
   });
+
+/** The pull requests and issues of a session and its child sessions. */
+export const useGit = (sessionId: string) =>
+  useQuery({ queryKey: keys.git(sessionId), queryFn: () => request('git.get', { sessionId }) });
 
 export const useWorktrees = (sessionId: string) =>
   useQuery({

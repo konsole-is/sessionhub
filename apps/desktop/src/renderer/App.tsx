@@ -239,8 +239,8 @@ export function App() {
       // A tab shortcut also moves the focus, so it does not stay in a hidden terminal.
       if (action === 'tab1') {
         if (!goToZone(agentZone)) setTab('terminal');
-      } else if (action === 'tab2' || action === 'tab3') {
-        const next = action === 'tab2' ? 'overview' : 'changes';
+      } else if (action === 'tab2' || action === 'tab3' || action === 'tab4') {
+        const next = action === 'tab2' ? 'overview' : action === 'tab3' ? 'changes' : 'git';
         if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
         else {
           pendingZone.current = panelZone;

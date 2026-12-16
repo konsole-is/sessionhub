@@ -22,6 +22,7 @@ const actionLabels: Record<ActionId, string> = {
   tab1: 'Terminal tab',
   tab2: 'Overview tab',
   tab3: 'Changes tab',
+  tab4: 'Git tab',
   shell: 'Open a shell',
   closeShell: 'Close the focused shell',
   nextShellTab: 'Next shell tab in a row',
