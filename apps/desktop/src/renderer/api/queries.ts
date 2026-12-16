@@ -1,7 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { LauncherEntry, Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
-import { changesFromOlderDaemon } from './older-daemon.ts';
+import { changesFromOlderDaemon, configFromOlderDaemon } from './older-daemon.ts';
 
 export const keys = {
   sessions: ['sessions'] as const,
@@ -77,8 +77,13 @@ export const useRestartStatus = () =>
 export const useInstallStatus = () =>
   useQuery({ queryKey: keys.install, queryFn: () => request('install.status', {}) });
 
-export const useConfig = () =>
-  useQuery({ queryKey: keys.config, queryFn: () => request('config.get', {}) });
+/** The query of the configuration, for useConfig and for a read outside a component. */
+export const configQuery = {
+  queryKey: keys.config,
+  queryFn: async () => configFromOlderDaemon(await request('config.get', {})),
+};
+
+export const useConfig = () => useQuery(configQuery);
 
 export const useLauncher = (query: string) =>
   useQuery({

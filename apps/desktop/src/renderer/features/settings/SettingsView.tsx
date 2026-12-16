@@ -17,11 +17,12 @@ import {
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
+import { ReviewAlertsSection } from './ReviewAlertsSection.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import styles from './Settings.module.css';
 
 export type SectionId =
-  'general' | 'agents' | 'terminal' | 'speech' | 'windows' | 'github' | 'shortcuts';
+  'general' | 'agents' | 'terminal' | 'speech' | 'windows' | 'github' | 'reviews' | 'shortcuts';
 
 const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'general', label: 'General' },
@@ -30,6 +31,7 @@ const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'speech', label: 'Speech' },
   { id: 'windows', label: 'Windows' },
   { id: 'github', label: 'GitHub' },
+  { id: 'reviews', label: 'Review alerts' },
   { id: 'shortcuts', label: 'Shortcuts' },
 ];
 
@@ -190,6 +192,15 @@ export function SettingsView({
           )}
           {props && section === 'windows' && <Windows {...props} />}
           {props && section === 'github' && <GitHub {...props} />}
+          {props && section === 'reviews' && (
+            <ReviewAlertsSection
+              reviews={props.config.reviews}
+              errors={errors}
+              onSave={(field, change) =>
+                save(field, (current) => ({ ...current, reviews: change(current.reviews) }))
+              }
+            />
+          )}
           {props && section === 'shortcuts' && (
             <ShortcutsSection
               shortcuts={props.config.shortcuts}

@@ -118,6 +118,10 @@ export const toolSchemas = {
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
+  ask_owner: z.object({
+    comment_id: z.number().int().positive(),
+    question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
+  }),
   spawn_session: z.object({
     cwd: z.string().describe('The folder of the new session.'),
     prompt: z
@@ -153,6 +157,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
+  ask_owner:
+    'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
     'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
@@ -165,7 +171,7 @@ export const serverInstructions = [
   '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
-  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
+  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
 ].join('\n');

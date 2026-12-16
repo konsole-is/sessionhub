@@ -10,7 +10,7 @@ const pr = (patch: Partial<PullRequestDetail> = {}): PullRequestDetail => ({
   ...patch,
 });
 const issue = () => toIssueSnapshot(issueNode() as IssueNode).detail;
-const off = { autoFix: false };
+const off = {};
 const ids = (entries: Array<{ kind: string; id: string }>) =>
   entries.map((entry) => `${entry.kind}:${entry.id}`);
 
@@ -70,10 +70,48 @@ describe('waitingEntries', () => {
     expect(ids(waitingEntries(pr(), 'alice', marks, off))).not.toContain('thread:C1');
   });
 
-  it('lets a conflict wait only on an open pull request, and only while auto-fix is off', () => {
-    expect(ids(waitingEntries(pr(), 'alice', new Map(), { autoFix: true }))).not.toContain(
-      'conflict:conflict',
-    );
+  it('lets an entry that auto-fix sent wait for the session instead', () => {
+    const sent = new Set(['IC_2', 'C1', 'conflict']);
+    const waiting = ids(waitingEntries(pr(), 'alice', new Map(), { sent }));
+    expect(waiting).not.toContain('comment:IC_2');
+    expect(waiting).not.toContain('thread:C1');
+    expect(waiting).not.toContain('conflict:conflict');
+    expect(waiting).toContain('review:R_2');
+  });
+
+  it('lets only the kinds wait that are switched on, a review text counting as a comment', () => {
+    const waits = { threads: false, comments: false, conflicts: true };
+    expect(ids(waitingEntries(pr(), 'alice', new Map(), { waits }))).toEqual(['conflict:conflict']);
+  });
+
+  it('lets a sent entry wait with the question of the session until the owner reads it after the question', () => {
+    const at = Date.now() + 1000;
+    const options = {
+      sent: new Set(['C1']),
+      waits: { threads: false, comments: false, conflicts: false },
+      questions: new Map([['T1', { text: 'Rename it everywhere?', at }]]),
+    };
+    expect(waitingEntries(pr(), 'alice', new Map(), options)).toMatchObject([
+      { kind: 'thread', id: 'C1', threadId: 'T1', question: 'Rename it everywhere?' },
+    ]);
+    expect(waitingEntries(pr(), 'alice', new Map([['C1', at - 1]]), options)).toHaveLength(1);
+    expect(waitingEntries(pr(), 'alice', new Map([['C1', at + 1]]), options)).toEqual([]);
+  });
+
+  it('puts a question on the entry that already waits, and ignores one about an entry that is gone', () => {
+    const questions = new Map([
+      ['IC_2', { text: 'Keep the old name?', at: Date.now() + 1000 }],
+      ['IC_gone', { text: 'Gone?', at: Date.now() + 1000 }],
+    ]);
+    const waiting = waitingEntries(pr(), 'alice', new Map(), { questions });
+    expect(waiting.filter((entry) => entry.id === 'IC_2')).toMatchObject([
+      { kind: 'comment', question: 'Keep the old name?' },
+    ]);
+    expect(ids(waiting)).not.toContain('comment:IC_gone');
+  });
+
+  it('lets a conflict wait only on an open pull request', () => {
+    expect(ids(waitingEntries(pr(), 'alice', new Map(), off))).toContain('conflict:conflict');
     expect(ids(waitingEntries(pr({ state: 'merged' }), 'alice', new Map(), off))).not.toContain(
       'conflict:conflict',
     );
@@ -96,14 +134,12 @@ describe('waitingEntries', () => {
     };
     const at = thread!.comments[0]!.createdAt + 100;
     const reopened = new Map([['T1', at]]);
-    expect(ids(waitingEntries(own, 'alice', new Map(), { autoFix: false, reopened }))).toContain(
+    expect(ids(waitingEntries(own, 'alice', new Map(), { reopened }))).toContain('thread:C2');
+    expect(ids(waitingEntries(own, 'alice', new Map([['C2', at - 50]]), { reopened }))).toContain(
       'thread:C2',
     );
     expect(
-      ids(waitingEntries(own, 'alice', new Map([['C2', at - 50]]), { autoFix: false, reopened })),
-    ).toContain('thread:C2');
-    expect(
-      ids(waitingEntries(own, 'alice', new Map([['C2', at + 50]]), { autoFix: false, reopened })),
+      ids(waitingEntries(own, 'alice', new Map([['C2', at + 50]]), { reopened })),
     ).not.toContain('thread:C2');
     const replied = {
       ...own,
@@ -122,9 +158,9 @@ describe('waitingEntries', () => {
         },
       ],
     };
-    expect(
-      ids(waitingEntries(replied, 'alice', new Map(), { autoFix: false, reopened })),
-    ).not.toContain('thread:C3');
+    expect(ids(waitingEntries(replied, 'alice', new Map(), { reopened }))).not.toContain(
+      'thread:C3',
+    );
   });
 
   it('lists the comments of an issue', () => {

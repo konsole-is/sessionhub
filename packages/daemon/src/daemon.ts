@@ -24,6 +24,7 @@ import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
 import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
+import { AutoFix } from './review/auto-fix.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
 import { drainSpool } from './spool.ts';
@@ -61,6 +62,7 @@ export class Daemon {
   readonly notifier = new Notifier();
   readonly sessions: SessionService;
   readonly threads: ThreadService;
+  private readonly autoFix: AutoFix;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly worktrees: WorktreeService;
@@ -122,6 +124,14 @@ export class Daemon {
       sessions: this.sessions,
       reviews: this.reviews,
       notifier: this.notifier,
+    });
+    this.autoFix = new AutoFix({
+      store: this.store,
+      reviews: this.reviews,
+      threads: this.threads,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      config: () => this.config,
     });
     this.worktrees = new WorktreeService({
       store: this.store,
@@ -203,7 +213,10 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    if (this.pollHosts) this.reviews.start();
+    if (this.pollHosts) {
+      this.reviews.start();
+      this.autoFix.start();
+    }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }
 
@@ -213,6 +226,7 @@ export class Daemon {
       this.config = loadConfig(this.paths.config);
       this.launcher.invalidate();
       this.notifier.changed('sessions');
+      this.notifier.changed('git');
     } catch (error) {
       process.stderr.write(`kept the previous configuration: ${(error as Error).message}\n`);
     }
@@ -414,8 +428,10 @@ export class Daemon {
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
         this.launcher.invalidate();
-        // The file watch notices the write too, but only after its next poll.
+        // The file watch notices the write too, but only after its next poll. What waits in
+        // the Git tab follows the Review alerts.
         this.notifier.changed('sessions');
+        this.notifier.changed('git');
         return this.config;
       },
       'install.status': ({ configDir }) => {

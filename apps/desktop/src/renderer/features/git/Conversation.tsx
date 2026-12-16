@@ -153,6 +153,7 @@ function Entry({
           )}
         </div>
       ))}
+      {entry.question && <SessionQuestion question={entry.question} />}
       <div className={styles.entryActions}>
         {entry.autoFixed && (
           <>
@@ -294,5 +295,15 @@ function Reply({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The question with which the session handed an entry back to the owner. */
+export function SessionQuestion({ question }: { question: string }) {
+  return (
+    <section className={styles.question} aria-label="The session asks">
+      <p className={styles.muted}>The session asks</p>
+      <Markdown text={question} />
+    </section>
   );
 }

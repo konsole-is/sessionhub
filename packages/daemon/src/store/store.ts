@@ -628,19 +628,107 @@ export class Store {
       .run(key, error);
   }
 
-  /** Deletes the reads, read marks and fixes of the items whose key is not in `keys`. */
+  /**
+   * Deletes the reads, read marks, fixes, sends and questions of the items whose key is not
+   * in `keys`.
+   */
   keepHostItems(keys: Set<string>): void {
     const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
-    const remove = this.db.prepare('DELETE FROM host_items WHERE key = ?');
-    const unmark = this.db.prepare('DELETE FROM host_item_marks WHERE key = ?');
-    const unfix = this.db.prepare('DELETE FROM host_fixes WHERE key = ?');
+    const tables = ['host_items', 'host_item_marks', 'host_fixes', 'host_sends', 'host_questions'];
+    const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
-      for (const key of stale) {
-        remove.run(key);
-        unmark.run(key);
-        unfix.run(key);
-      }
+      for (const key of stale) for (const remove of removes) remove.run(key);
     });
+  }
+
+  /** Records that auto-fix sent the entries `ids` of the item `key` to its session. */
+  addHostSends(key: string, ids: string[], at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at) VALUES (?, ?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
+  removeHostSend(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);
+  }
+
+  /**
+   * Records the entries that wait when auto-fix is turned on, by item key, in place of the
+   * ones recorded at an earlier turn-on, so that auto-fix sends only later entries.
+   */
+  replaceHostSkips(entries: Map<string, string[]>, at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
+    );
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM host_sends WHERE skipped = 1').run();
+      for (const [key, ids] of entries) for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  /**
+   * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
+   * waited when auto-fix was turned on.
+   */
+  hostSends(skipped = false): Map<string, Set<string>> {
+    const sends = new Map<string, Set<string>>();
+    const sql = `SELECT key, entry_id FROM host_sends${skipped ? '' : ' WHERE skipped = 0'}`;
+    for (const row of this.db.prepare(sql).all() as Row[]) {
+      const key = row.key as string;
+      sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
+    }
+    return sends;
+  }
+
+  /**
+   * Records the question that a session asked the owner about an entry of the item `key`.
+   * `ref` is the id of the review thread, of the comment or review, or "conflict".
+   */
+  setHostQuestion(key: string, ref: string, question: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_questions (key, ref, question, asked_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, ref) DO UPDATE SET question = excluded.question, asked_at = excluded.asked_at`,
+      )
+      .run(key, ref, question, at);
+  }
+
+  clearHostQuestion(key: string, ref: string): void {
+    this.db.prepare('DELETE FROM host_questions WHERE key = ? AND ref = ?').run(key, ref);
+  }
+
+  /** The questions of the sessions, by item key and then by ref. */
+  hostQuestions(): Map<string, Map<string, { text: string; at: number }>> {
+    const questions = new Map<string, Map<string, { text: string; at: number }>>();
+    for (const row of this.db.prepare('SELECT * FROM host_questions').all() as Row[]) {
+      const key = row.key as string;
+      const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
+      item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });
+      questions.set(key, item);
+    }
+    return questions;
+  }
+
+  /** A value that the daemon keeps for itself, or null. */
+  value(name: string): string | null {
+    const row = this.db.prepare('SELECT value FROM daemon_values WHERE name = ?').get(name) as
+      Row | undefined;
+    return (row?.value as string | undefined) ?? null;
+  }
+
+  /** Sets a value that the daemon keeps for itself, or deletes it with null. */
+  setValue(name: string, value: string | null): void {
+    if (value === null) this.db.prepare('DELETE FROM daemon_values WHERE name = ?').run(name);
+    else
+      this.db
+        .prepare(
+          'INSERT INTO daemon_values (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value',
+        )
+        .run(name, value);
   }
 
   /** Marks the comments and reviews `ids` of the item `key` as read at `at`. */

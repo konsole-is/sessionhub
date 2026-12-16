@@ -1,0 +1,79 @@
+import { issueNode, prNode } from './github-answers.ts';
+import {
+  DescriptionChangedError,
+  itemKey,
+  type CodeHost,
+  type ItemRead,
+  type ItemRef,
+} from '../src/hosts/code-host.ts';
+import { toIssueSnapshot, type IssueNode } from '../src/hosts/github/issues.ts';
+import { githubLinks } from '../src/hosts/github/links.ts';
+import { toSnapshot, type PullRequestNode } from '../src/hosts/github/pull-requests.ts';
+
+/** A read of the pull request of prNode, with `patch` on its node. */
+export const prRead = (patch: Partial<ReturnType<typeof prNode>> = {}) =>
+  toSnapshot({ ...prNode(), ...patch } as PullRequestNode, Date.now(), {
+    owner: 'acme',
+    repo: 'widgets',
+  });
+/** A read of the issue of issueNode, with the title `title`. */
+export const issueRead = (title = 'Export widgets') =>
+  toIssueSnapshot({ ...issueNode(), title } as IssueNode);
+
+/** A code host that answers from `answer`, and records each read. */
+export class FakeCodeHost implements CodeHost {
+  readonly id = githubLinks.id;
+  readonly displayName = githubLinks.displayName;
+  readonly pullRequestLink = githubLinks.pullRequestLink;
+  readonly issueLink = githubLinks.issueLink;
+  readonly parseUrl = githubLinks.parseUrl;
+  readonly parseItemUrl = githubLinks.parseItemUrl;
+  readonly matchRemote = githubLinks.matchRemote;
+  readonly matchFetchUrl = githubLinks.matchFetchUrl;
+  readonly reads: ItemRef[][] = [];
+  answer: (ref: ItemRef) => ItemRead = (ref) => (ref.kind === 'pr' ? prRead() : issueRead());
+  fail: Error | null = null;
+
+  async fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>> {
+    this.reads.push(refs);
+    if (this.fail) throw this.fail;
+    return new Map(refs.map((ref) => [itemKey(ref), this.answer(ref)]));
+  }
+  login: string | null = 'owner';
+  viewer(): string | null {
+    return this.login;
+  }
+  findPullRequests(): never {
+    throw new Error('not in this test');
+  }
+  async reply(threadId: string, body: string): Promise<string> {
+    this.writes.push(`reply ${threadId}: ${body}`);
+    return 'C_posted';
+  }
+  findOwnReply(): never {
+    throw new Error('not in this test');
+  }
+  async setResolved(threadId: string, resolved: boolean): Promise<void> {
+    this.writes.push(`${resolved ? 'resolve' : 'unresolve'} ${threadId}`);
+  }
+  deleteBranch(): never {
+    throw new Error('not in this test');
+  }
+  /** The writes that the daemon sent, in order. */
+  readonly writes: string[] = [];
+  async addComment(ref: ItemRef, body: string): Promise<string> {
+    this.writes.push(`comment ${itemKey(ref)}: ${body}`);
+    return 'IC_posted';
+  }
+  /** The description of each item on the host, by key; the read's when not set. */
+  readonly bodies = new Map<string, string>();
+  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+    const key = itemKey(ref);
+    const read = this.answer(ref);
+    const now =
+      this.bodies.get(key) ??
+      (typeof read === 'object' && 'detail' in read ? read.detail.body : '');
+    if (now !== expectedBody) throw new DescriptionChangedError(this.displayName);
+    this.bodies.set(key, body);
+  }
+}

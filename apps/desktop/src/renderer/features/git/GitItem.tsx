@@ -8,7 +8,7 @@ import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
 import { AskSession, askedThread } from './AskSession.tsx';
-import { Conversation } from './Conversation.tsx';
+import { Conversation, SessionQuestion } from './Conversation.tsx';
 import type { ConversationFilter } from './conversation.ts';
 import {
   actionRows,
@@ -262,6 +262,7 @@ function Conflicts({
 }) {
   const files = item.pullRequest?.conflictFiles;
   const entry = { kind: 'conflict' as const, id: 'conflict' };
+  const question = item.waiting.find((waiting) => waiting.kind === 'conflict')?.question;
   return (
     <div className={styles.panel}>
       <p>
@@ -277,6 +278,7 @@ function Conflicts({
           ))}
         </ul>
       )}
+      {question && <SessionQuestion question={question} />}
       <AskSession
         item={item}
         sessionId={sessionId}

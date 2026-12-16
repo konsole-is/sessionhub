@@ -296,7 +296,7 @@ export interface WaitingEntry {
   kind: 'thread' | 'comment' | 'review' | 'conflict';
   /**
    * The id that `git.markRead` takes: the id of the comment or review, or of the last
-   * comment of a thread. "conflict" for a conflict, which no mark reads.
+   * comment of a thread. "conflict" for a conflict.
    */
   id: string;
   /** The id of the thread, for a thread. */
@@ -305,6 +305,8 @@ export interface WaitingEntry {
   author: HostUser | null;
   /** When it was written or last changed. */
   at: number;
+  /** The question of the session, when the session handed the entry back with `ask_owner`. */
+  question?: string;
 }
 
 /**

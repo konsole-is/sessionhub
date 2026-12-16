@@ -24,7 +24,7 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
-import { entryIds, mergeStatus, waitingEntries } from './waiting.ts';
+import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { HostFix, HostItemRecord, Store } from '../store/store.ts';
 
@@ -226,10 +226,7 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
-    const options = {
-      autoFix: false,
-      reopened: reopenedOf(this.store.hostFixes().get(member.key)),
-    };
+    const options = this.waitingOptions(member.key);
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
         ? waitingEntries(previous.detail, viewer, marks, options)
@@ -238,6 +235,11 @@ export class ReviewService {
       previous?.error != null ||
       previous?.title !== read.title ||
       JSON.stringify(previous?.detail) !== JSON.stringify(read.detail);
+    if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
+      // A conflict that comes back later is a new one, for auto-fix and for a question.
+      this.store.removeHostSend(member.key, 'conflict');
+      this.store.clearHostQuestion(member.key, 'conflict');
+    }
     this.store.saveHostItem(member.key, {
       kind: read.kind,
       title: read.title,
@@ -385,10 +387,93 @@ export class ReviewService {
   ): WaitingEntry[] {
     const viewer = this.viewers.get(member.ref.host);
     if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
-    return waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
-      autoFix: false,
-      reopened: reopenedOf(this.store.hostFixes().get(member.key)),
-    });
+    return waitingEntries(
+      row.detail,
+      viewer,
+      marks.get(member.key) ?? new Map(),
+      this.waitingOptions(member.key),
+    );
+  }
+
+  /** The reopens, sends and questions of the item `key`, and the kinds that wait. */
+  private waitingOptions(key: string): WaitingOptions {
+    return {
+      reopened: reopenedOf(this.store.hostFixes().get(key)),
+      waits: this.config().reviews.waits,
+      sent: this.store.hostSends().get(key) ?? new Set(),
+      questions: this.store.hostQuestions().get(key) ?? new Map(),
+    };
+  }
+
+  /**
+   * The entries that auto-fix can send, by owning session: those that wait for the owner
+   * and that auto-fix neither sent nor found waiting when it was turned on.
+   */
+  autoFixDue(): Map<string, Array<{ key: string; entries: WaitingEntry[] }>> {
+    const due = new Map<string, Array<{ key: string; entries: WaitingEntry[] }>>();
+    const sends = this.store.hostSends(true);
+    for (const { member, entries } of this.candidates()) {
+      const sent = sends.get(member.key);
+      const fresh = entries.filter((entry) => !sent?.has(entry.id));
+      if (fresh.length === 0) continue;
+      const owner = member.ownerSessionId;
+      due.set(owner, [...(due.get(owner) ?? []), { key: member.key, entries: fresh }]);
+    }
+    return due;
+  }
+
+  /** True once a code host answered who the owner is, so that what waits on it is known. */
+  readOnce(): boolean {
+    return this.viewers.size > 0;
+  }
+
+  /** Records what waits now as found at the turn-on of auto-fix, which then never sends it. */
+  skipWaiting(): void {
+    const skips = new Map<string, string[]>();
+    for (const { member, entries } of this.candidates())
+      skips.set(
+        member.key,
+        entries.map((entry) => entry.id),
+      );
+    this.store.replaceHostSkips(skips, Date.now());
+  }
+
+  /** The entries of each owned item that would wait for the owner if auto-fix sent nothing. */
+  private candidates(): Array<{ member: ItemMember; entries: WaitingEntry[] }> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const found: Array<{ member: ItemMember; entries: WaitingEntry[] }> = [];
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      const viewer = this.viewers.get(member.ref.host);
+      if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
+      const entries = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
+        reopened: reopenedOf(this.store.hostFixes().get(member.key)),
+        waits: this.config().reviews.waits,
+      });
+      if (entries.length > 0) found.push({ member, entries });
+    }
+    return found;
+  }
+
+  /** Tells the views of the item `key` that it changed, after a write outside this service. */
+  touch(key: string): void {
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  /** Shows the owning session of the item `key` as wanting the owner for the session's question. */
+  questionAsked(key: string): void {
+    const member = this.memberOf(key);
+    if (!member) return;
+    this.settle(member);
+    this.askOwner(
+      member.ownerSessionId,
+      'The session asks you about review feedback in the Git tab',
+    );
   }
 
   /** How many entries wait for each owning session. */

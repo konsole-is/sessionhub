@@ -96,6 +96,52 @@ describe('Conversation', () => {
     expect(within(replies).queryByRole('img')).not.toBeInTheDocument();
   });
 
+  it('shows the question with which the session handed an entry back', async () => {
+    show(
+      item({
+        waiting: [
+          {
+            kind: 'thread',
+            id: 'C2',
+            threadId: 'T1',
+            author: erin,
+            at: 30,
+            question: 'Rename it in the public API too?',
+          },
+        ],
+      }),
+    );
+    await openConversation();
+    const replies = entry('src/export.ts lines 10-12');
+    expect(within(replies).getByRole('region', { name: 'The session asks' })).toHaveTextContent(
+      'Rename it in the public API too?',
+    );
+    expect(within(entry('erin commented')).queryByRole('region')).not.toBeInTheDocument();
+  });
+
+  it('shows the question of the session about merge conflicts in the Conflicts tab', async () => {
+    const user = userEvent.setup();
+    show(
+      prItem(5, {
+        pullRequest: pullRequestDetail({ mergeable: 'conflicting' }),
+        waiting: [
+          {
+            kind: 'conflict',
+            id: 'conflict',
+            threadId: null,
+            author: null,
+            at: 1,
+            question: 'Keep both changes?',
+          },
+        ],
+      }),
+    );
+    await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.getByRole('region', { name: 'The session asks' })).toHaveTextContent(
+      'Keep both changes?',
+    );
+  });
+
   it('filters to what waits and to what was Auto-fixed', async () => {
     const user = userEvent.setup();
     show(
