@@ -15,28 +15,10 @@ declare module 'sherpa-onnx-node' {
     decodeAsync(stream: OfflineStream): Promise<{ text: string }>;
   }
 
-  export interface SpeechSegment {
-    /** The index of the first sample, counted from the last reset. */
-    start: number;
-    samples: Float32Array;
-  }
-
-  export class Vad {
-    constructor(config: object, bufferSizeInSeconds: number);
-    acceptWaveform(samples: Float32Array): void;
-    isEmpty(): boolean;
-    isDetected(): boolean;
-    front(enableExternalBuffer?: boolean): SpeechSegment;
-    pop(): void;
-    flush(): void;
-    reset(): void;
-  }
-
   export function readWave(filename: string, enableExternalBuffer?: boolean): Wave;
 
   const sherpa: {
     OfflineRecognizer: typeof OfflineRecognizer;
-    Vad: typeof Vad;
     readWave: typeof readWave;
   };
   export default sherpa;

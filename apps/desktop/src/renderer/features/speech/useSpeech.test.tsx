@@ -86,12 +86,10 @@ describe('useSpeechController', () => {
     const s = setup();
     await listen(s);
     expect(s.speech.speech.start).toHaveBeenCalledWith('parakeet-tdt-0.6b');
-    act(() => s.speech.emit({ type: 'partial', text: 'hel' }));
-    expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', text: 'hel' });
     release(s);
     expect(recorder!.close).toHaveBeenCalled();
     expect(s.speech.speech.stop).toHaveBeenCalled();
-    expect(s.hook.result.current.view).toMatchObject({ phase: 'transcribing', text: 'hel' });
+    expect(s.hook.result.current.view.phase).toBe('transcribing');
     act(() => s.speech.emit({ type: 'final', text: 'hello\n' }));
     await waitFor(() => expect(s.hook.result.current.view.phase).toBe('idle'));
     expect(s.writes()).toEqual([{ terminalId: 't1', data: 'hello ' }]);

@@ -45,14 +45,6 @@ const PARAKEET = [
   '84b478d541cdbf0c296a7ab5f1e20a6f8f998114',
 ] as const;
 
-/** The silero voice activity detector. Every model downloads it. */
-export const VAD_FILE: ModelFile = {
-  name: 'silero_vad.onnx',
-  url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx',
-  sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
-  bytes: 643854,
-};
-
 const files: Record<SpeechModelId, ModelFile[]> = {
   'moonshine-base': [
     huggingFace(
@@ -85,7 +77,6 @@ const files: Record<SpeechModelId, ModelFile[]> = {
       '1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea',
       436688,
     ),
-    VAD_FILE,
   ],
   'parakeet-tdt-0.6b': [
     huggingFace(
@@ -112,11 +103,10 @@ const files: Record<SpeechModelId, ModelFile[]> = {
       'ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d',
       9384,
     ),
-    VAD_FILE,
   ],
 };
 
-/** Every file that the model needs on disk, the VAD model last. */
+/** Every file that the model needs on disk. */
 export function modelFiles(model: SpeechModelId): ModelFile[] {
   return files[model];
 }

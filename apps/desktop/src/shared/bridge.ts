@@ -33,7 +33,6 @@ export type SpeechErrorReason = 'download' | 'engine';
 /** What the speech engine tells the page that started a run. */
 export type SpeechEvent =
   | { type: 'downloading'; model: SpeechModelId; received: number; total: number }
-  | { type: 'partial'; text: string }
   | { type: 'final'; text: string }
   | { type: 'error'; reason: SpeechErrorReason; message: string };
 

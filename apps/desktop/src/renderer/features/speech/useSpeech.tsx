@@ -207,14 +207,6 @@ export function useSpeechController(): SpeechController {
         if (!run) return;
         if (event.type === 'downloading') {
           if (run.stage === 'starting') show(run, { phase: 'downloading', ...pick(event) });
-        } else if (event.type === 'partial') {
-          if (run.stage !== 'listening' && run.stage !== 'transcribing') return;
-          run.text = event.text;
-          setState((shown) =>
-            shown.view.phase === 'listening' || shown.view.phase === 'transcribing'
-              ? { ...shown, view: { ...shown.view, text: event.text } }
-              : shown,
-          );
         } else if (event.type === 'final') {
           if (run.stage === 'transcribing') void type(run, event.text);
         } else fail(run, event);

@@ -4,11 +4,10 @@ import type { MessagePortMain } from 'electron';
 import type { SpeechModelId } from '@sessionhub/protocol';
 import type { SpeechEvent } from '../shared/bridge.ts';
 import type { FromSpeech, ToSpeech } from '../main/speech/speech-service.ts';
-import { createSegmenter, loadRecognizer } from './sherpa.ts';
+import { loadRecognizer } from './sherpa.ts';
 import { Transcriber, type Recognizer } from './transcriber.ts';
 
 interface Engine {
-  dir: string;
   recognizer: Recognizer;
 }
 
@@ -40,7 +39,7 @@ function oneAtATime(recognizer: Recognizer): Recognizer {
 async function load(dir: string, model: SpeechModelId): Promise<void> {
   engine = null;
   try {
-    engine = { dir, recognizer: oneAtATime(await loadRecognizer(dir, model)) };
+    engine = { recognizer: oneAtATime(await loadRecognizer(dir, model)) };
     tell({ type: 'loaded' });
   } catch (error) {
     tell({ type: 'error', message: (error as Error).message });
@@ -57,12 +56,7 @@ function open(id: number, port: MessagePortMain): void {
     tell({ type: 'ended', id });
     return;
   }
-  const transcriber = new Transcriber({
-    recognizer: engine.recognizer,
-    segmenter: createSegmenter(engine.dir),
-    now: () => performance.now(),
-    onPartial: (text) => send({ type: 'partial', text }),
-  });
+  const transcriber = new Transcriber({ recognizer: engine.recognizer });
   const run: Run = { id, port, transcriber, stopping: false };
   current = run;
   port.on('message', (event) => {
