@@ -377,6 +377,20 @@ describe('daemon over its socket', () => {
     expect(output.reason).toContain('demo.txt');
   });
 
+  it('names the unexplained work of its worktree at the Stop of a turn that changed nothing', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    makeMarkedWorktree(session.id);
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain(
+      'Earlier turns changed files that no explanation covers: demo.txt.',
+    );
+  });
+
   it('accepts a folder of the session by another name, through a symlink', async () => {
     const link = join(home, 'link');
     symlinkSync(repo, link);

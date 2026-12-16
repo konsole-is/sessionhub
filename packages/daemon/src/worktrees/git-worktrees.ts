@@ -86,6 +86,16 @@ function adminFolders(common: string): Map<string, string> {
   return folders;
 }
 
+/** The session id in the marker of the linked worktree at `root`, or null without one. */
+export async function worktreeMaker(root: string): Promise<string | null> {
+  try {
+    const gitDir = (await git(root, ['rev-parse', '--path-format=absolute', '--git-dir'])).trim();
+    return readMarker(gitDir);
+  } catch {
+    return null;
+  }
+}
+
 function readMarker(folder: string): string | null {
   try {
     return readFileSync(join(folder, MARKER_FILE), 'utf8').trim() || null;
