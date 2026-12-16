@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace, name_session), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
 ---
 
 # Reporting to sessionhub
@@ -23,6 +23,7 @@ Call report_status when a turn ends with progress, and when you stop to wait for
 owner. It replaces the summary and the phases. So call read_status first: it returns
 the summary, phases and diagram that the owner sees now, in the shape that report_status
 takes, and the time of that report. Change that report. Do not write it again from memory.
+To show the owner that you wait for them, also call end_turn (see below).
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it
   later. In three to six plain sentences, say what the session set out to do, what it
@@ -98,4 +99,11 @@ comment on those lines.
 Once you know what the session is about, call \`name_session\` with a few words that
 name its task, such as "Retry failed restores". The owner sees the title in the sidebar.
 Call it again only when the task changes. A title that the owner chose stays.
+
+## end_turn
+
+Call \`end_turn\` as the last call of every turn, also a short reply with no other
+tool. With \`waiting_for: "answer"\` and a one-line \`question\`, the session shows
+"Needs you" with that question until the owner replies. With \`waiting_for: "nothing"\`,
+it shows "Idle". If a turn ends without the call, sessionhub reminds you once.
 `;

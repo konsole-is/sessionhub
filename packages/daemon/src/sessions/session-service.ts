@@ -567,11 +567,16 @@ export class SessionService {
     const live = sessions.filter((session) =>
       ['starting', 'working', 'needs_you', 'idle'].includes(session.state),
     );
+    // A session that waits on a question that it asked with end_turn ended its turn.
+    const betweenTurns = (session: Session) =>
+      session.state === 'idle' ||
+      (session.state === 'needs_you' && session.attentionKind === 'question');
     const midTurn = live.filter(
-      (session) => session.state === 'working' || session.state === 'needs_you',
+      (session) =>
+        (session.state === 'working' || session.state === 'needs_you') && !betweenTurns(session),
     );
     const shells = live.flatMap((session) => {
-      if (session.state !== 'idle' || !this.isClaudeCode(session.agent)) return [];
+      if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
       const pid = this.agentShellPid(session.id);
       return pid === null ? [] : [{ session, pid }];
     });

@@ -135,6 +135,8 @@ export class McpTools {
         return this.declareWorkspace(session, args);
       case 'name_session':
         return this.nameSession(session, args);
+      case 'end_turn':
+        return endTurn(args);
     }
   }
 
@@ -377,4 +379,19 @@ function modelStep({ title, state, note, pull_request }: ToolStep): PhaseItem {
     ...(note === undefined ? {} : { note }),
     ...(pull_request === undefined ? {} : { pullRequest: pull_request }),
   };
+}
+
+/**
+ * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
+ * the turn ends, because the tools that the agent runs after this call show it as working.
+ */
+function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
+  const question = args.question ?? '';
+  if (args.waiting_for === 'answer' && !question)
+    throw new RpcError('waiting_for "answer" needs the question', 'invalid');
+  if (args.waiting_for === 'nothing' && question)
+    throw new RpcError('a question needs waiting_for "answer"', 'invalid');
+  return args.waiting_for === 'answer'
+    ? `When the turn ends, the session waits for the owner: ${question}`
+    : 'When the turn ends, the session is idle.';
 }

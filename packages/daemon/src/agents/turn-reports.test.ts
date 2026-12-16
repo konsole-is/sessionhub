@@ -31,7 +31,56 @@ function setup(dir: string, covered: string[] = [], linked: string[] = []) {
   return turns;
 }
 
+/** Ends the turn of s1 after the agent said with end_turn that it waits for nothing. */
+function endSaid(turns: TurnReports): Promise<string | null> {
+  turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+  return turns.end('s1', false);
+}
+
 describe('TurnReports', () => {
+  it('asks for end_turn when the turn did not call it', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toContain('Call end_turn');
+    expect(reminder).not.toContain('report_status');
+  });
+
+  it('asks for end_turn after the other reasons', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    const reminder = (await turns.end('s1', false))!;
+    expect(reminder.indexOf('report_status')).toBeLessThan(reminder.indexOf('end_turn'));
+  });
+
+  it('keeps the choice of a call after the turn ended, until the next turn starts', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    await turns.end('s1', false);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
+    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'answer', question: 'Merge it?' });
+    await turns.start('s1', Date.now());
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
+  it('keeps the last choice of a turn', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'nothing', question: null });
+  });
+
+  it('forgets the choice when the session ends', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+    turns.forget('s1');
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
   it('names the changed files that no explanation covers, and asks for a status report', async () => {
     const { dir } = repo();
     const turns = setup(dir);
@@ -50,7 +99,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('finds files that a shell command changed, but not files changed before the turn', async () => {
@@ -115,7 +164,7 @@ describe('TurnReports', () => {
     writeFileSync(join(dir, 'restore.test.ts'), 'export {};\n');
     turns.noteCall('s1', 'link_tests', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('is satisfied by a coverage report of the full suite', async () => {
@@ -125,7 +174,7 @@ describe('TurnReports', () => {
     writeFileSync(join(dir, 'test_restore.py'), 'def test_restore(): pass\n');
     turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('names the changed test files that no test link holds, and asks for link_tests', async () => {
@@ -140,6 +189,7 @@ describe('TurnReports', () => {
     writeFileSync(join(dir, 'backup_test.go'), 'package app\n');
     turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
     expect(await turns.end('s1', false)).toBe(
       'sessionhub: Test files changed in this turn that no test link holds: restore_test.go. Call link_tests to link each one to the code file that it tests. Then end your reply.',
     );
@@ -155,7 +205,7 @@ describe('TurnReports', () => {
     rmSync(join(dir, 'restore_test.go'));
     turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not ask for coverage when the turn changed no test file and linked no test', async () => {
@@ -164,14 +214,14 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('is null for a turn that changed nothing', async () => {
     const { dir } = repo();
     const turns = setup(dir);
     await turns.start('s1', Date.now());
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('reminds once a turn: not when the agent stops again, and not after the turn ended', async () => {
@@ -180,7 +230,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
     expect(await turns.end('s1', true)).toBeNull();
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not count a change that was there before the turn, deleted or not', async () => {
@@ -192,7 +242,7 @@ describe('TurnReports', () => {
     writeFileSync(join(dir, 'draft.md'), 'draft\n');
     const turns = setup(dir);
     await turns.start('s1', Date.now());
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('counts a file that was changed before the turn and changed again in it', async () => {
@@ -217,7 +267,7 @@ describe('TurnReports', () => {
     mkdirSync(join(dir, 'plans'));
     writeFileSync(plan, '# Plan\n');
     turns.noteTool('s1', 'Write', { file_path: plan });
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not count commits that a pull brought in', async () => {
@@ -230,7 +280,7 @@ describe('TurnReports', () => {
     const turns = setup(dir);
     await turns.start('s1', Date.now());
     execFileSync('git', ['pull', '-q', '--ff-only'], { cwd: dir });
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('forgets the turn of a session that ended without a stop', async () => {
@@ -239,7 +289,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
     turns.forget('s1');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('counts the uncommitted and committed files of a repository that joined in the turn', async () => {
@@ -299,7 +349,7 @@ describe('TurnReports', () => {
       await turns.start('s1', Date.now());
       expect(await turns.end('s1', false)).toContain('retry.go');
       await turns.start('s1', Date.now());
-      expect(await turns.end('s1', false)).toBeNull();
+      expect(await endSaid(turns)).toBeNull();
       earlier.push('backoff.go');
       await turns.start('s1', Date.now());
       const reminder = await turns.end('s1', false);
@@ -311,7 +361,7 @@ describe('TurnReports', () => {
       const { dir } = repo();
       const turns = withEarlier(dir, () => ['retry.go'], { covered: ['retry.go'] });
       await turns.start('s1', Date.now());
-      expect(await turns.end('s1', false)).toBeNull();
+      expect(await endSaid(turns)).toBeNull();
     });
 
     it('names a file that this turn changed only as a file of this turn', async () => {

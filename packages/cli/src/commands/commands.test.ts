@@ -224,6 +224,7 @@ describe('sessionhub mcp', () => {
       expect(tools.map((tool) => tool.name).sort()).toEqual([
         'add_artifact',
         'declare_workspace',
+        'end_turn',
         'explain_changes',
         'link_tests',
         'name_session',
@@ -235,6 +236,7 @@ describe('sessionhub mcp', () => {
       ]);
       expect(client.getInstructions()).toContain('reply_to_comment');
       expect(client.getInstructions()).toContain('call read_status, then report_status');
+      expect(client.getInstructions()).toContain('End every turn with end_turn');
     } finally {
       await client.close();
     }

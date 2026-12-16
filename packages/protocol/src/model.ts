@@ -18,7 +18,7 @@ export interface Session {
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
    * a code host event. Null whenever `attention` is null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
