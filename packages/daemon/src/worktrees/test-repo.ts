@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,4 +35,28 @@ export function testRepo(name = 'widgets') {
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'init');
   return { home, dir, git };
+}
+
+/**
+ * A folder for the front of PATH with a git that exits with 128, as git does on a broken
+ * configuration file, when it lists configuration keys with --get-regexp in a folder whose
+ * path contains `inFolder`. Every other call runs the real git.
+ */
+export function gitThatCannotListConfig(home: string, inFolder: string): string {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = join(home, 'failing-git');
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, 'git'),
+    [
+      '#!/bin/sh',
+      `case "$PWD" in *'${inFolder}'*)`,
+      '  for arg; do [ "$arg" = --get-regexp ] && exit 128; done ;;',
+      'esac',
+      `exec '${real}' "$@"`,
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  return bin;
 }

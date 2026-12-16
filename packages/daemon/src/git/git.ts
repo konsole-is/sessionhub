@@ -146,25 +146,20 @@ export async function git(
 
 /**
  * The configuration keys of `root` that match `pattern`, as [scope, key, value] in the
- * order git reads them. Empty when no key matches.
+ * order git reads them. Empty when no key matches. Rejects when git exits with a code
+ * other than 0 or 1, or times out.
  */
 async function configEntries(
   root: string,
   pattern: string,
   timeout = GIT_TIMEOUT,
 ): Promise<string[][]> {
-  let out: string;
-  try {
-    out = await git(
-      root,
-      ['config', '--show-scope', '-z', '--get-regexp', pattern],
-      undefined,
-      undefined,
-      timeout,
-    );
-  } catch {
-    return [];
-  }
+  // --get-regexp exits with 1 when no key matches.
+  const out = await runGit(
+    [...NO_REPO_COMMANDS, 'config', '--show-scope', '-z', '--get-regexp', pattern],
+    root,
+    { timeout, alsoSucceeds: [1] },
+  );
   const fields = out.split('\0');
   const entries: string[][] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
@@ -184,7 +179,9 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
 /**
  * An environment that turns off each filter driver that the repository's own
  * configuration defines, so that a diff or a hash of the working tree runs none of its
- * programs. Filters of the user's global configuration, such as Git LFS, stay.
+ * programs. Filters of the user's global configuration, such as Git LFS, stay. Rejects
+ * when git, as it lists the configuration, exits with a code other than 0 or 1, or
+ * times out.
  */
 export async function withoutRepoFilters(
   root: string,

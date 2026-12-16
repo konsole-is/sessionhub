@@ -1,9 +1,9 @@
 import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { deleteBranchAt, removeUnusedWorktree } from './remove-unused.ts';
-import { testRepo } from './test-repo.ts';
+import { gitThatCannotListConfig, testRepo } from './test-repo.ts';
 
 describe('removeUnusedWorktree', () => {
   const homes: string[] = [];
@@ -34,6 +34,18 @@ describe('removeUnusedWorktree', () => {
     expect(await removeUnusedWorktree(created, false)).toBe('removed');
     expect(existsSync(created.path)).toBe(false);
     expect(branchExists()).toBe(false);
+  });
+
+  it('keeps the worktree when git cannot list the filters of the worktree', async () => {
+    const { created, home, branchExists } = sessionWorktree();
+    vi.stubEnv('PATH', `${gitThatCannotListConfig(home, 'widgets-3f9a2c1d')}:${process.env.PATH}`);
+    try {
+      expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
   });
 
   it('keeps a worktree with a commit', async () => {

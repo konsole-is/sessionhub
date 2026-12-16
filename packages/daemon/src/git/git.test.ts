@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   currentBranch,
@@ -32,7 +32,9 @@ import {
   resolveBase,
   showFile,
   untrackedFiles,
+  withoutRepoFilters,
 } from './git.ts';
+import { gitThatCannotListConfig } from '../worktrees/test-repo.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
@@ -924,6 +926,38 @@ describe('uncommittedFiles', () => {
     writeFileSync(join(dir, 'same.txt'), 'bbbb\n');
     expect(await uncommittedFiles(dir)).toContain('same.txt');
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('withoutRepoFilters', () => {
+  const keys = (env: NodeJS.ProcessEnv) =>
+    Object.keys(env).filter((key) => key.startsWith('GIT_CONFIG_KEY_'));
+
+  it('turns off no filter when the repository defines none', async () => {
+    const { dir } = repo();
+    expect(keys(await withoutRepoFilters(dir))).toEqual(keys(process.env));
+  });
+
+  it('turns off a filter that the repository defines', async () => {
+    const { dir, git } = repo();
+    git('config', 'filter.evil.smudge', 'false');
+    const env = await withoutRepoFilters(dir);
+    const values = keys(env).map((key) => env[key]);
+    expect(values).toContain('filter.evil.smudge');
+  });
+
+  it('rejects when git cannot list the configuration', async () => {
+    const { dir } = repo();
+    const bin = gitThatCannotListConfig(
+      mkdtempSync(join(tmpdir(), 'sessionhub-bin-')),
+      basename(dir),
+    );
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    try {
+      await expect(withoutRepoFilters(dir)).rejects.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

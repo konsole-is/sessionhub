@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
@@ -22,7 +22,7 @@ import {
   sessionMarker,
   writeSessionMarker,
 } from './session-worktree.ts';
-import { gitTestEnv, testRepo } from './test-repo.ts';
+import { gitTestEnv, gitThatCannotListConfig, testRepo } from './test-repo.ts';
 
 const sessionId = '3f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f';
 
@@ -372,6 +372,24 @@ describe('createSessionWorktree', () => {
     const result = await create(repo);
     expect(readFileSync(join(result.created.path, 'notes.txt'), 'utf8')).toBe('notes\n');
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('refuses the worktree and runs no filter when git cannot list the filters of the worktree', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
+    const marker = join(repo.home, 'smudged');
+    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${marker}"; cat'`);
+    repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
+    const bin = gitThatCannotListConfig(repo.home, 'widgets-3f9a2c1d');
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    try {
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
   });
 
   it('runs no ssh command that the repository configures when it fetches', async () => {

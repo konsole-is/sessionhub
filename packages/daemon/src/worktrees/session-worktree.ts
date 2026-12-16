@@ -332,8 +332,8 @@ export async function rollBackSessionWorktree(
   } catch {
     hasGitFile = false;
   }
-  const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout);
-  if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
+  const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout).catch(() => null);
+  if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     // The copied files are ignored, so git keeps a worktree only when it is broken.
     const common = await tryGit(mainCheckout, [
       'rev-parse',

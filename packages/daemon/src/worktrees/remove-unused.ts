@@ -19,8 +19,8 @@ export async function removeUnusedWorktree(
   if (inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
   // reads the files of the worktree.
-  const env = await withoutRepoFilters(created.path);
-  if (!(await isUnused(created, env))) return 'kept';
+  const env = await withoutRepoFilters(created.path).catch(() => null);
+  if (!env || !(await isUnused(created, env))) return 'kept';
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
