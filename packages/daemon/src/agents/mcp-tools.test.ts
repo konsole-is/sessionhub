@@ -392,6 +392,50 @@ describe('McpTools read_status', () => {
     { title: 'Window frames', state: 'next' },
   ];
 
+  it('returns the parent and the children with id, title and state', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'p', title: 'Release 2.0', state: 'working' }));
+    store.insertSession(sessionRecord({ id: 'a', title: 'Fix API', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Add tests', parentId: 'a' }));
+    store.insertSession(sessionRecord({ id: 'z', title: 'Old', parentId: 'a', state: 'archived' }));
+    await tools.call(caller, 'report_status', { summary: 'Fixing the API.' });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.parent).toEqual({ id: 'p', title: 'Release 2.0', state: 'working' });
+    expect(read.children).toEqual([{ id: 'c', title: 'Add tests', state: 'idle' }]);
+  });
+
+  it('leaves out the parent and the children when the session has none', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await tools.call(caller, 'report_status', { summary: 'Alone.' });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read).not.toHaveProperty('parent');
+    expect(read).not.toHaveProperty('children');
+  });
+
+  it('returns the family when the session has no status yet', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Add tests', parentId: 'a' }));
+    const reply = await tools.call(caller, 'read_status', {});
+    expect(reply).toMatch(/^No status yet/);
+    const family = JSON.parse(reply.slice(reply.indexOf('\n') + 1));
+    expect(family).toEqual({ children: [{ id: 'c', title: 'Add tests', state: 'idle' }] });
+  });
+
+  it('lets report_status take back what read_status returned, the family included', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'p' }));
+    store.insertSession(sessionRecord({ id: 'a', parentId: 'p' }));
+    await tools.call(caller, 'report_status', { summary: 'One', phases });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    await tools.call(caller, 'report_status', read);
+    expect(JSON.parse(await tools.call(caller, 'read_status', {}))).toMatchObject({
+      summary: 'One',
+      phases,
+    });
+  });
+
   it('says that there is no status before the first report', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

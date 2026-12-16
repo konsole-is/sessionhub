@@ -63,6 +63,19 @@ export function familyOf(
   };
 }
 
+/**
+ * The `parent` and `children` fields of read_status, each left out when empty, so that an
+ * agent finds the sessions that send_to_session reaches.
+ */
+function familyFields(store: Store, session: SessionRecord) {
+  const { parent, children } = familyOf(store, session);
+  const brief = ({ id, title, state }: SessionRecord) => ({ id, title, state });
+  return {
+    ...(parent ? { parent: brief(parent) } : {}),
+    ...(children.length > 0 ? { children: children.map(brief) } : {}),
+  };
+}
+
 /** The title without double quotes, so that it reads as one quoted string. */
 function plainTitle(session: SessionRecord): string {
   return session.title.replaceAll('"', '');
@@ -174,7 +187,11 @@ export class McpTools {
   /** The current report as JSON, in the shape that report_status takes. */
   private readStatus(session: SessionRecord): string {
     const status = this.store.getStatus(session.id);
-    if (!status) return 'No status yet. report_status writes the first one.';
+    const family = familyFields(this.store, session);
+    if (!status) {
+      const none = 'No status yet. report_status writes the first one.';
+      return Object.keys(family).length > 0 ? `${none}\n${JSON.stringify(family, null, 2)}` : none;
+    }
     const artifacts = this.store.artifactsOf([session.id]);
     return JSON.stringify(
       {
@@ -185,6 +202,7 @@ export class McpTools {
         })),
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
         reportedAt: new Date(status.at).toISOString(),
+        ...family,
       },
       null,
       2,
