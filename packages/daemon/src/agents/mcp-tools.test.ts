@@ -86,9 +86,9 @@ describe('McpTools.call', () => {
   it('refuses an answer without a question, and a question without an answer', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
-    await expect(tools.call(caller, 'end_turn', { waiting_for: 'answer' })).rejects.toMatchObject(
-      { code: 'invalid' },
-    );
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'answer' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
     await expect(
       tools.call(caller, 'end_turn', { waiting_for: 'nothing', question: 'Merge it?' }),
     ).rejects.toMatchObject({ code: 'invalid' });

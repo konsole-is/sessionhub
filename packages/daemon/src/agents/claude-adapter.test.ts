@@ -786,7 +786,10 @@ describe('ClaudeAdapter at the end of a turn', () => {
     expect(store.getSession('hosted')!.state).toBe('idle');
     turns.noteCall('hosted', 'end_turn', ask);
     adapter.handle(hook('Stop', { stop_hook_active: true }, env));
-    expect(store.getSession('hosted')).toMatchObject({ state: 'needs_you', attention: 'Merge it?' });
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Merge it?',
+    });
   });
 
   it('keeps a question when Claude Code reports an idle prompt', () => {
@@ -796,7 +799,10 @@ describe('ClaudeAdapter at the end of a turn', () => {
     adapter.handle(
       hook('Notification', { notification_type: 'idle_prompt', message: 'Claude is waiting' }, env),
     );
-    expect(store.getSession('hosted')).toMatchObject({ state: 'needs_you', attention: 'Merge it?' });
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Merge it?',
+    });
   });
 
   it('works again, without the question, when the owner answers', () => {

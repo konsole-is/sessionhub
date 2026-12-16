@@ -36,15 +36,18 @@
 ### Task 1: TurnReports keeps the choice and asks for it
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/turn-reports.ts`
 - Test: `packages/daemon/src/agents/turn-reports.test.ts`
 
 **Interfaces:**
+
 - Produces: `export interface TurnEnd`, `TurnReports.turnEnd(sessionId: string): TurnEnd | null`. `noteCall(sessionId, 'end_turn', args)` records the choice even when no turn is open. `start` and `forget` clear it.
 
 - [ ] **Step 1: Write the failing tests**
 
 In `describe('TurnReports')`:
+
 - `it('asks for end_turn when the turn did not call it')`: start, no changes, `end('s1', false)` contains `end_turn`.
 - `it('is null for a turn without changes that called end_turn')`: start, `noteCall('s1', 'end_turn', { waiting_for: 'nothing' })`, `end` is `null`.
 - `it('keeps the choice of a call after the turn ended, until the next turn starts')`: start, `end`, `noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' })`, `turnEnd('s1')` equals `{ waitingFor: 'answer', question: 'Merge it?' }`; then `start` again and `turnEnd('s1')` is `null`.
@@ -69,10 +72,12 @@ A `private readonly ends = new Map<string, TurnEnd>()`. `noteCall` records `end_
 ### Task 2: The end_turn tool
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/tool-schemas.ts`, `packages/daemon/src/agents/mcp-tools.ts`, `packages/daemon/src/agents/skill.ts`
 - Test: `packages/daemon/src/agents/mcp-tools.test.ts`
 
 **Interfaces:**
+
 - Consumes: nothing from Task 1. The daemon's `mcp.call` already forwards every call to `TurnReports.noteCall`.
 - Produces: `toolSchemas.end_turn`, `toolDescriptions.end_turn`, one new line in `serverInstructions`.
 
@@ -93,10 +98,12 @@ Schema: `waiting_for: z.enum(['answer', 'nothing'])` with a description, `questi
 ### Task 3: The adapter applies the choice at Stop
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts:21` (`attentionKind?: 'permission' | 'review' | 'question' | null`), `packages/daemon/src/agents/claude-adapter.ts`
 - Test: `packages/daemon/src/agents/claude-adapter.test.ts`
 
 **Interfaces:**
+
 - Consumes: `TurnReports.turnEnd(sessionId)` from Task 1.
 
 - [ ] **Step 1: Write the failing tests** in a new `describe('ClaudeAdapter turn end')` with a setup that passes a real `TurnReports` with `roots: async () => []` and `covered: () => new Set()`:
@@ -119,6 +126,7 @@ In `case 'Stop'`, replace `this.setState(session, 'idle')` with: read `this.turn
 ### Task 4: Restart check and docs
 
 **Files:**
+
 - Modify: `packages/daemon/src/sessions/session-service.ts` (`restartStatus`), `docs/architecture.md` (tool table and the reminder section), `README.md` (`remindToReport` row)
 - Test: `packages/daemon/src/sessions/restart-status.test.ts`
 
