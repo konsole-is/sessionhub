@@ -61,6 +61,12 @@ function modifiedAt(path: string): number | null {
   }
 }
 
+/** What the agent said with end_turn: whether it waits for an answer, and the question. */
+export interface TurnEnd {
+  waitingFor: 'answer' | 'nothing';
+  question: string | null;
+}
+
 async function uncommittedNow(root: string): Promise<Map<string, number | null>> {
   const files = new Map<string, number | null>();
   for (const rel of await uncommittedFiles(root)) files.set(rel, modifiedAt(join(root, rel)));
@@ -71,12 +77,18 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
  * Follows each turn of the sessions, to remind an agent at the end of a turn when it
  * changed files that no explanation covers, opened a pull request without explaining it,
  * changed test files that no test link holds, changed or linked tests without a coverage
- * report, or changed files without a status report.
+ * report, changed files without a status report, or did not call end_turn. It also keeps
+ * what the agent said with end_turn until its next turn starts.
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
   /** The files of earlier turns that a reminder named, by session, as "root\0path". */
   private readonly named = new Map<string, Set<string>>();
+  /**
+   * The end_turn choice of each session. It is kept apart from the turn, because the agent
+   * can call end_turn after a reminder, when the turn already ended.
+   */
+  private readonly ends = new Map<string, TurnEnd>();
   private readonly options: TurnReportsOptions;
 
   constructor(options: TurnReportsOptions) {
@@ -96,6 +108,7 @@ export class TurnReports {
     });
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
+    this.ends.delete(sessionId);
     this.turns.set(sessionId, {
       startedAt: at,
       roots,
@@ -123,6 +136,12 @@ export class TurnReports {
   forget(sessionId: string): void {
     this.turns.delete(sessionId);
     this.named.delete(sessionId);
+    this.ends.delete(sessionId);
+  }
+
+  /** What the agent said with end_turn since its last turn started, or null. */
+  turnEnd(sessionId: string): TurnEnd | null {
+    return this.ends.get(sessionId) ?? null;
   }
 
   /** earlierWork of the session, or an empty map when it fails or is too slow. */
@@ -144,6 +163,13 @@ export class TurnReports {
 
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
+    if (tool === 'end_turn') {
+      const said = (args ?? {}) as { waiting_for?: unknown; question?: unknown };
+      this.ends.set(sessionId, {
+        waitingFor: said.waiting_for === 'answer' ? 'answer' : 'nothing',
+        question: typeof said.question === 'string' ? said.question : null,
+      });
+    }
     const turn = this.turns.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
@@ -247,6 +273,10 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
+    if (!this.ends.has(sessionId))
+      reasons.push(
+        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, else "nothing".',
+      );
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }
