@@ -7,14 +7,20 @@ const controls = /[\u0000-\u001f\u007f-\u009f]/g;
  */
 const fillers = /(\s*)(?<![\p{L}\p{N}'.-])(?:uh|uhm|um|erm|hmm|mm)(?![\p{L}\p{N}'-])([,.!?]?)/giu;
 
-/**
- * Removes a filler word. A filler word at the start of a sentence goes with its punctuation. One
- * inside a sentence leaves the period, question mark or exclamation mark to the word before it,
- * and takes its comma with it.
- */
-function dropFiller(_match: string, space: string, mark: string, at: number, text: string) {
-  const startsSentence = /(^|[.!?])$/.test(text.slice(0, at).trimEnd());
-  return mark !== '' && mark !== ',' && !startsSentence ? mark : space;
+function dropFillers(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(fillers)) {
+    const [whole, space = '', mark = ''] = match;
+    out += text.slice(last, match.index);
+    const startsSentence = /(^|[.!?])$/.test(out.trimEnd());
+    out =
+      mark !== '' && mark !== ',' && !startsSentence
+        ? out.trimEnd().replace(/,$/, '') + mark
+        : out + space;
+    last = match.index + whole.length;
+  }
+  return out + text.slice(last);
 }
 
 /**
@@ -24,10 +30,7 @@ function dropFiller(_match: string, space: string, mark: string, at: number, tex
  * cannot send a prompt.
  */
 export function cleanDictation(text: string): string {
-  return text
-    .replace(/[\r\n\t]/g, ' ')
-    .replace(controls, '')
-    .replace(fillers, dropFiller)
+  return dropFillers(text.replace(/[\r\n\t]/g, ' ').replace(controls, ''))
     .replace(/ {2,}/g, ' ')
     .trim();
 }

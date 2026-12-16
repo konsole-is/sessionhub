@@ -44,6 +44,13 @@ describe('cleanDictation', () => {
     expect(cleanDictation('Use .5')).toBe('Use .5');
   });
 
+  it('leaves no stray punctuation after filler words in a row', () => {
+    expect(cleanDictation('Um uh.')).toBe('');
+    expect(cleanDictation('I said uh um.')).toBe('I said.');
+    expect(cleanDictation('So, um, uh, yes.')).toBe('So, yes.');
+    expect(cleanDictation('Hello, um, uh.')).toBe('Hello.');
+  });
+
   it('keeps a leading dot after a removed filler word', () => {
     expect(cleanDictation('Um, .env is missing')).toBe('.env is missing');
   });
