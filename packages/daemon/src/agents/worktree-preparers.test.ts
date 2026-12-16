@@ -213,7 +213,7 @@ describe('codex', () => {
   it('reads a literal-string key, spaces and a comment', async () => {
     write(
       configToml(),
-      `[projects]\n\n[ projects . '${mainCheckout}' ] # repo\n  trust_level = 'trusted'  # yes`,
+      `[ projects . '${mainCheckout}' ] # repo\n  trust_level = 'trusted'  # yes`,
     );
     await preparer('codex').trust(mainCheckout, worktree, null);
     expect(read(configToml())).toMatch(
@@ -278,6 +278,35 @@ describe('codex', () => {
     expect(read(configToml())).toBe(content);
   });
 
+  it('a key with an escape out of the Unicode range leaves the file unchanged', async () => {
+    const content =
+      `[projects."${mainCheckout}"]\ntrust_level = "trusted"\n\n` +
+      `[projects."/x\\U00110000"]\ntrust_level = "trusted"\n`;
+    write(configToml(), content);
+    await preparer('codex').trust(mainCheckout, worktree, null);
+    expect(read(configToml())).toBe(content);
+  });
+
+  it.each([
+    ['a [projects] table', (wt: string) => `[projects]\n'${wt}' = { trust_level = 'untrusted' }\n`],
+    ['a dotted projects key', (wt: string) => `projects."${wt}".trust_level = "untrusted"\n`],
+    [
+      'a quoted projects key',
+      (wt: string) => `"projects" = { "${wt}" = { trust_level = "untrusted" } }\n`,
+    ],
+    [
+      'a header with a quoted projects part',
+      (wt: string) => `['projects'.'${wt}']\ntrust_level = 'untrusted'\n`,
+    ],
+    ['a deeper projects header', (wt: string) => `[projects."${wt}".extra]\nx = 1\n`],
+  ])('leaves a file with %s unchanged', async (_, shape) => {
+    // The other path shows that any such shape stops the edit, not only one for the worktree.
+    const content = `${shape('/other')}\n[projects."${mainCheckout}"]\ntrust_level = "trusted"\n`;
+    write(configToml(), content);
+    await preparer('codex').trust(mainCheckout, worktree, null);
+    expect(read(configToml())).toBe(content);
+  });
+
   it('uses CODEX_HOME when it is set', async () => {
     const codexHome = join(home, 'codex-home');
     vi.stubEnv('CODEX_HOME', codexHome);
@@ -313,20 +342,23 @@ describe('codex', () => {
 
 describe('gemini', () => {
   const trustedFolders = () => join(home, '.gemini', 'trustedFolders.json');
+  // Gemini writes paths in lower case on macOS and Windows.
+  const key = (path: string) =>
+    process.platform === 'darwin' || process.platform === 'win32' ? path.toLowerCase() : path;
 
   it('trusts the worktree when the main checkout is trusted', async () => {
     write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
     await preparer('gemini').trust(mainCheckout, worktree, null);
     expect(readJson(trustedFolders())).toEqual({
       [mainCheckout]: 'TRUST_FOLDER',
-      [worktree]: 'TRUST_FOLDER',
+      [key(worktree)]: 'TRUST_FOLDER',
     });
   });
 
   it('counts a TRUST_PARENT rule of a folder inside the main checkout', async () => {
     write(trustedFolders(), JSON.stringify({ [join(mainCheckout, 'docs')]: 'TRUST_PARENT' }));
     await preparer('gemini').trust(mainCheckout, worktree, null);
-    expect(readJson(trustedFolders())[worktree]).toBe('TRUST_FOLDER');
+    expect(readJson(trustedFolders())[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
   it('leaves an untrusted main checkout alone', async () => {
@@ -351,6 +383,57 @@ describe('gemini', () => {
     expect(read(trustedFolders())).toBe(content);
   });
 
+  it('a DO_NOT_TRUST rule covers a child whose name starts with two dots', async () => {
+    const dotted = join(home, 'worktrees', '..repo');
+    mkdirSync(dotted, { recursive: true });
+    const content = JSON.stringify({
+      [mainCheckout]: 'TRUST_FOLDER',
+      [join(home, 'worktrees')]: 'DO_NOT_TRUST',
+    });
+    write(trustedFolders(), content);
+    await preparer('gemini').trust(mainCheckout, dotted, null);
+    expect(read(trustedFolders())).toBe(content);
+  });
+
+  it('the later of two spellings of one folder decides, as in Gemini', async () => {
+    const elsewhere = join(home, 'worktrees', 'repo-1a2b3c4d');
+    mkdirSync(elsewhere, { recursive: true });
+    const content = JSON.stringify({
+      [`${mainCheckout}/`]: 'TRUST_FOLDER',
+      [mainCheckout]: 'DO_NOT_TRUST',
+    });
+    write(trustedFolders(), content);
+    await preparer('gemini').trust(mainCheckout, elsewhere, null);
+    expect(read(trustedFolders())).toBe(content);
+  });
+
+  it('keeps the spelling of the keys that it does not add', async () => {
+    const elsewhere = join(home, 'worktrees', 'repo-1a2b3c4d');
+    mkdirSync(elsewhere, { recursive: true });
+    write(trustedFolders(), JSON.stringify({ [`${mainCheckout}/`]: 'TRUST_FOLDER' }));
+    await preparer('gemini').trust(mainCheckout, elsewhere, null);
+    expect(readJson(trustedFolders())).toEqual({
+      [`${mainCheckout}/`]: 'TRUST_FOLDER',
+      [key(elsewhere)]: 'TRUST_FOLDER',
+    });
+  });
+
+  it('leaves the file unchanged while another process holds the lock of Gemini', async () => {
+    const content = JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' });
+    write(trustedFolders(), content);
+    mkdirSync(`${trustedFolders()}.lock`);
+    await preparer('gemini').trust(mainCheckout, worktree, null);
+    expect(read(trustedFolders())).toBe(content);
+    expect(existsSync(`${trustedFolders()}.lock`)).toBe(true);
+  });
+
+  it('releases the lock of Gemini after it writes', async () => {
+    write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
+    await preparer('gemini').trust(mainCheckout, worktree, null);
+    expect(readJson(trustedFolders())[key(worktree)]).toBe('TRUST_FOLDER');
+    expect(existsSync(`${trustedFolders()}.lock`)).toBe(false);
+  });
+
   it('a file that does not parse is left unchanged', async () => {
     const content = `{\n  // mine\n  "${mainCheckout}": "TRUST_FOLDER"\n}\n`;
     write(trustedFolders(), content);
@@ -363,7 +446,7 @@ describe('gemini', () => {
     vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
     write(file, JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
     await preparer('gemini').trust(mainCheckout, worktree, null);
-    expect(readJson(file)[worktree]).toBe('TRUST_FOLDER');
+    expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
   it('uses GEMINI_CLI_HOME when it is set', async () => {
@@ -374,7 +457,7 @@ describe('gemini', () => {
       JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }),
     );
     await preparer('gemini').trust(mainCheckout, worktree, null);
-    expect(readJson(file)[worktree]).toBe('TRUST_FOLDER');
+    expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
   it('uses trustedFolders.json inside the configuration folder of the session', async () => {
@@ -384,7 +467,7 @@ describe('gemini', () => {
       JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }),
     );
     await preparer('gemini').trust(mainCheckout, worktree, configDir);
-    expect(readJson(file)[worktree]).toBe('TRUST_FOLDER');
+    expect(readJson(file)[key(worktree)]).toBe('TRUST_FOLDER');
   });
 
   it('keeps the mode of the file', async () => {

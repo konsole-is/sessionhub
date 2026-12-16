@@ -6,6 +6,8 @@ import type { WorktreePreparer } from './worktree-preparers.ts';
 /** A `[projects."<path>"]` header line. The key is a basic or a literal TOML string. */
 const PROJECT_HEADER = /^\s*\[\s*projects\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/;
 const ANY_HEADER = /^\s*\[/;
+/** Any other line that names the projects table: a header, a dotted key or an inline table. */
+const OTHER_PROJECTS = /^\s*(?:\[\[?\s*)?(?:projects|"projects"|'projects')\s*[.=\]]/;
 const TRUSTED = /^\s*trust_level\s*=\s*(?:"trusted"|'trusted')\s*(?:#.*)?$/;
 
 const ESCAPES: Record<string, string> = {
@@ -19,14 +21,19 @@ const ESCAPES: Record<string, string> = {
   '\\': '\\',
 };
 
-/** The value of a TOML string key, or null when it holds an escape that TOML does not have. */
+/** The value of a TOML string key, or null when it holds an escape that TOML does not allow. */
 function decodeKey(key: string): string | null {
   if (key.startsWith("'")) return key.slice(1, -1);
   let invalid = false;
   const value = key
     .slice(1, -1)
     .replace(/\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/g, (_, escape: string) => {
-      if (escape.length > 1) return String.fromCodePoint(parseInt(escape.slice(1), 16));
+      if (escape.length > 1) {
+        const code = parseInt(escape.slice(1), 16);
+        // TOML allows Unicode scalar values only.
+        if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) invalid = true;
+        return invalid ? '' : String.fromCodePoint(code);
+      }
       const replacement = ESCAPES[escape];
       if (replacement === undefined) invalid = true;
       return replacement ?? '';
@@ -45,16 +52,23 @@ function encodeKey(path: string): string {
   return `"${escaped}"`;
 }
 
-/** The project tables of a config.toml, keyed by path, as the lines of each table's body. */
-function projectTables(lines: string[]): Map<string, string[]> {
+/**
+ * The project tables of a config.toml, keyed by path, as the lines of each table's body.
+ * Null when a key does not decode, or when another line names the table `projects`,
+ * `"projects"` or `'projects'` as a header, a dotted key or a key.
+ */
+function projectTables(lines: string[]): Map<string, string[]> | null {
   const tables = new Map<string, string[]>();
   let current: string[] | null = null;
   for (const line of lines) {
     const header = PROJECT_HEADER.exec(line);
     if (header) {
       const key = decodeKey(header[1]!);
+      if (key === null) return null;
       current = [];
-      if (key !== null) tables.set(key, current);
+      tables.set(key, current);
+    } else if (OTHER_PROJECTS.test(line)) {
+      return null;
     } else if (ANY_HEADER.test(line)) {
       current = null;
     } else {
@@ -81,6 +95,7 @@ export const codexPreparer: WorktreePreparer = {
     if (text === null || text.includes('"""') || text.includes("'''")) return;
     const key = encodeKey(worktree);
     const tables = projectTables(text.split(/\r?\n/));
+    if (tables === null) return;
     const main = tables.get(mainCheckout);
     if (!main?.some((line) => TRUSTED.test(line))) return;
     if (tables.has(worktree) || text.includes(key)) return;
