@@ -50,7 +50,7 @@ async function readCoverage(root: string, path: string) {
  * The parent and the direct children of a session that the owner still keeps: archived and
  * ended sessions are left out.
  */
-export function familyOf(
+function familyOf(
   store: Store,
   session: SessionRecord,
 ): { parent: SessionRecord | null; children: SessionRecord[] } {
