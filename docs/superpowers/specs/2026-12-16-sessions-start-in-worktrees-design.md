@@ -53,6 +53,10 @@ If another live session already works in the chosen linked worktree, the launche
 
 The launcher has a second action, "Start in the main checkout", on Shift+Enter. It starts the session in the folder that the owner picked and creates no worktree, whatever the setting says. `spawn_session` has no such option, so an agent cannot opt out.
 
+`spawn_session` takes no branch name either. Its description, its `cwd` field and the skill tell the agent which folder to pass: its own worktree, to let the child work on the same branch, or the main checkout, to give the child a session worktree on a separate branch. The skill also warns that two sessions that edit one worktree at the same time can overwrite each other's work. (Owner's decision during the build.)
+
+A main checkout whose git folder is elsewhere, made with `git init --separate-git-dir`, counts as a main checkout and not as a linked worktree.
+
 ### When sessionhub cannot create the worktree
 
 If any step of the creation fails, for example because the repository has no commits, the disk is full or the branch name is taken in a way that sessionhub cannot work around, the session does not start. sessionhub never falls back to the main checkout on its own. It removes what it created up to that point. The launcher shows the git error and offers "Start in the main checkout". `spawn_session` returns the error to the calling agent, and the CLI's create command prints it.
@@ -67,17 +71,21 @@ The short id is the first 8 characters of the session's id, which is a UUID.
 - Branch: `session/{id}`, for example `session/3f9a2c1d`. The branch prefix is fixed, because the push check recognizes it.
 - If the folder or the branch already exists, sessionhub adds the next characters of the session id until both are free.
 
-The base of the branch is `origin/<default branch>`. sessionhub runs `git fetch origin <default branch>` with a limit of 10 seconds first. It finds the default branch from `refs/remotes/origin/HEAD`. If the fetch fails or there is no `origin`, the base is the local default branch, and if that does not exist, the HEAD of the main checkout. The session's activity log names the base that sessionhub used.
+The base of the branch is `origin/<default branch>`. sessionhub runs `git fetch origin <default branch>` with a limit of 10 seconds first. It finds the default branch from `refs/remotes/origin/HEAD`, else from the branches `main` and `master`, looked up by their full names so that a tag called `main` never counts. The fetch runs in a scratch repository that shares the objects of the main checkout and has its own configuration, so no program of the repository's configuration runs. Fetches of one repository run one at a time, and the time a start waits for an earlier fetch counts toward its 10 seconds. A fetch never moves `origin/<default branch>` back: when another git moved it during the fetch, that value stays. If the fetch fails or there is no `origin`, the base is the local default branch, and if that does not exist, the HEAD of the main checkout. The session's activity log names the base that sessionhub used.
 
 sessionhub creates the branch with `--no-track`. A branch that tracks `origin/main` could push to `main` with a plain `git push`. Without an upstream, the first push names its target, and by then the branch has its real name.
 
 sessionhub runs `git worktree add` itself, not in an agent terminal, so its git hook does not run. sessionhub writes the session marker into the new worktree's private git folder directly, the same file that the hook writes.
 
+The repository is not trusted yet when sessionhub creates the worktree, so its git calls run none of the repository's programs: no hooks, no fsmonitor, and no filter driver that the repository's own configuration defines. When git cannot list the repository's filters, the creation fails. The session record keeps the real path of the main checkout, because git cannot find it from the worktree when the main checkout's git folder is elsewhere.
+
+The agent starts after sessionhub took the first snapshot of the main checkout for the warning below, or after 1.2 seconds. A start that waits while the owner archives the parent session, or while the daemon stops, starts no agent.
+
 ### Local files that git does not copy
 
 A new worktree holds only tracked files. Files such as `.env` exist only in the main checkout, and without them a session can fail its first run. After `git worktree add`, sessionhub copies the files of the main checkout that git ignores and that match a list of patterns. The global list is `.env` and `.env.*` by default. Each repository can add patterns in the Repositories tab. Patterns are relative to the repository root and use git's pattern syntax, so `apps/*/.env` works.
 
-sessionhub finds candidates with `git ls-files --others --ignored --exclude-standard`, so it never walks `node_modules` unless a pattern asks for it. It keeps the file mode, and it never overwrites a file that exists in the worktree. The session's activity log names the files that it copied.
+sessionhub finds candidates with `git ls-files --others --ignored --exclude-standard`, so it never walks `node_modules` unless a pattern asks for it. It keeps the file mode, copies a symlink as a symlink, and never overwrites a file that exists in the worktree. It copies a file only when git ignores it in the worktree too: a file that only an uncommitted `.gitignore` rule of the main checkout ignores would be an ordinary untracked file there, and a `git add .` could commit it. The session's activity log names the files that it copied and the files that it did not copy for this reason.
 
 Each agent adapter can add files that the agent keeps for each folder, such as `.claude/settings.local.json` for Claude Code. That list lives in the adapter, not in the core.
 
@@ -110,7 +118,7 @@ The configuration holds:
 }
 ```
 
-The keys of `repositories` are the real paths of main checkouts. A repository without an entry follows the global value. The `copyFiles` of a repository add to the global list.
+The keys of `repositories` are the real paths of main checkouts. The daemon and the tab fill the path template with one shared function, `sessionWorktreePath`. A repository without an entry follows the global value. The `copyFiles` of a repository add to the global list.
 
 ### What the agent is told
 
@@ -118,7 +126,7 @@ The MCP server instructions in `tool-schemas.ts` reach every agent. They get one
 
 ### Push check
 
-sessionhub's hooks folder already forwards every git hook for agent terminals. The `pre-push` script gets a check before it forwards. When `SESSIONHUB_SESSION` is set and a line on its input names a local ref under `refs/heads/session/` or a remote ref under `refs/heads/session/`, it prints:
+sessionhub's hooks folder already forwards every git hook for agent terminals. The `pre-push` script gets a check before it forwards. When `SESSIONHUB_SESSION` is set and a line on its input names a local ref under `refs/heads/session/` or a remote ref under `refs/heads/session/`, it prints the text below. A push that deletes a remote `session/` branch passes, because it publishes no placeholder name.
 
 ```
 sessionhub: the branch session/3f9a2c1d still has its placeholder name. Rename it with
@@ -137,7 +145,7 @@ For each repository that a session works in, sessionhub keeps a snapshot of the 
 - marks the session as needing the owner, with the message "Changed files in the main checkout of <repo>",
 - takes a new snapshot, so the same change warns once.
 
-The check runs only for a session whose own folder is in a linked worktree. A session whose folder is the main checkout, such as a session from before this feature or one in a repository whose setting is off, works there on purpose, so it gets no warning. The check also does not run for a session marked `outside`. (Builder's call, settled in review.)
+The check runs only for a session whose own folder is in a linked worktree. A session whose folder is the main checkout, such as a session from before this feature or one in a repository whose setting is off, works there on purpose, so it gets no warning. The check also does not run for a session marked `outside`. (Builder's call, settled in review.) When the main checkout's git folder is elsewhere, sessionhub watches the main checkout that it recorded at the creation. For a linked worktree of such a repository that sessionhub did not create, it cannot find the main checkout and does not watch it.
 
 ### Removing an unused worktree
 
@@ -146,8 +154,10 @@ When the owner archives a session, sessionhub removes each worktree that it crea
 - HEAD is still the base commit.
 - `git status --porcelain` is empty, ignored files aside.
 - The branch has no upstream and is still named `session/<id>`.
+- No other live session works in it, no process has a folder in it, and sessionhub is not opening it in an editor or a terminal.
+- No other registered worktree lies inside it, because removing it would delete that worktree's uncommitted files.
 
-It removes the worktree with `git worktree remove` and deletes the branch with `git branch -d`. It does not use `--force`. If any step fails, the worktree stays and the Worktrees tab shows it. sessionhub removes nothing when a session ends, because an ended session can reopen.
+Before the removal, sessionhub records the session's other marked worktrees, so that they stay in the Changes and Worktrees tabs. It removes the worktree with `git worktree remove`, without `--force`. It deletes the branch with `git update-ref -d refs/heads/<branch> <base commit>`, which deletes it only while it still points at the base commit, and keeps it when another worktree has it checked out. `git branch -d` would refuse most of these branches, because their base, a fresh `origin/<default branch>`, is often ahead of the local default branch. If any step fails, the worktree stays and the Worktrees tab shows it. A new session, an editor or `declare_workspace` that names a folder under removal waits for the removal to end. sessionhub removes nothing when a session ends, because an ended session can reopen.
 
 ## Risks
 
