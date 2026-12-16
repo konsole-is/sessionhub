@@ -20,6 +20,7 @@ import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
+import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
 
@@ -402,6 +403,31 @@ describe('daemon over its socket', () => {
       attentionKind: 'checkout',
     });
     expect(await call()).not.toContain('backup.sh');
+  });
+
+  it('answers an MCP call within the time limit when the main checkout reads slowly', async () => {
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    await restartDaemon(() => {}, {
+      readMainCheckout: async (main) => {
+        const state = await readMainCheckout(main);
+        await hold;
+        return state;
+      },
+    });
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    const call = () =>
+      client.request('mcp.call', { caller, tool: 'read_status', args: {} }).then((r) => r.text);
+    await call();
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    hold = new Promise((done) => (release = done));
+    const started = Date.now();
+    expect(await call()).not.toContain('backup.sh');
+    expect(Date.now() - started).toBeLessThan(4000);
+    hold = null;
+    release();
+    expect(await call()).toContain('backup.sh');
   });
 
   it('adds the main checkout warning to the Stop reminder of a worktree session', async () => {

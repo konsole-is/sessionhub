@@ -14,7 +14,7 @@ import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { ghGraphql, GithubService, type GraphqlRunner } from './github/github-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
-import { MainCheckoutWatch } from './worktrees/main-checkout-watch.ts';
+import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier } from './notifier.ts';
@@ -50,6 +50,8 @@ export interface DaemonOptions {
   pollGithub?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
+  /** Reads the main checkout of a session in a linked worktree. Tests make it slow. */
+  readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -163,7 +165,11 @@ export class Daemon {
           ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
         ]),
     });
-    this.checkoutWatch = new MainCheckoutWatch({ store: this.store, notifier: this.notifier });
+    this.checkoutWatch = new MainCheckoutWatch({
+      store: this.store,
+      notifier: this.notifier,
+      ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
+    });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
       store: this.store,
@@ -272,14 +278,11 @@ export class Daemon {
       return null;
     }
     const again = event.payload.stop_hook_active === true;
-    const timeout = new Promise<null>((done) =>
-      setTimeout(done, REMINDER_TIMEOUT_MS, null).unref(),
-    );
     const [warning, reminder] = await Promise.all([
-      Promise.race([this.checkoutWatch.check(session), timeout]),
+      this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
       Promise.race([
         this.turns.end(session.id, again || !this.config.remindToReport),
-        timeout,
+        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
       ]).catch(() => null),
     ]);
     if (!reminder && !warning) return null;
@@ -415,7 +418,7 @@ export class Daemon {
         const text = await this.mcp.call(caller, tool, args);
         if (!session) return { text };
         this.turns.noteCall(session.id, tool, args);
-        const warning = await this.checkoutWatch.check(session);
+        const warning = await this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS);
         return { text: warning ? `${text}\n\n${warning}` : text };
       },
       'daemon.stop': () => {

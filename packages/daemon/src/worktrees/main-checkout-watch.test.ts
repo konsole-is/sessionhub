@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionRecord } from '../store/store.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { MainCheckoutWatch } from './main-checkout-watch.ts';
+import { MainCheckoutWatch, readMainCheckout } from './main-checkout-watch.ts';
 import { testRepo } from './test-repo.ts';
 
 /** A repository "widgets" with the linked worktree widgets-s, and a session "s" that works in it. */
@@ -13,9 +13,28 @@ function setup(patch: Partial<SessionRecord> = {}) {
   git(dir, 'worktree', 'add', '-q', worktree, '-b', 'session/s');
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 's', cwd: worktree, state: 'working', ...patch }));
-  const watch = new MainCheckoutWatch({ store, notifier: quietNotifier() });
+  /** While set, each read of the main checkout waits for it. */
+  let hold: Promise<void> | null = null;
+  const watch = new MainCheckoutWatch({
+    store,
+    notifier: quietNotifier(),
+    readMainCheckout: async (main) => {
+      const state = await readMainCheckout(main);
+      await hold;
+      return state;
+    },
+  });
   const check = () => watch.check(store.getSession('s')!);
-  return { dir, git, worktree, store, watch, check, session: () => store.getSession('s')! };
+  /** Makes the next reads wait until the returned function runs. */
+  const slow = () => {
+    let release = () => {};
+    hold = new Promise((done) => (release = done));
+    return () => {
+      hold = null;
+      release();
+    };
+  };
+  return { dir, git, worktree, store, watch, check, slow, session: () => store.getSession('s')! };
 }
 
 describe('MainCheckoutWatch', () => {
@@ -119,6 +138,32 @@ describe('MainCheckoutWatch', () => {
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
     const warnings = await Promise.all([check(), check()]);
     expect(warnings.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('answers null at the time limit, and gives the cut-off warning once on the next check', async () => {
+    const { dir, watch, store, check, slow } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const release = slow();
+    const started = Date.now();
+    expect(await watch.check(store.getSession('s')!, 50)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
+    release();
+    expect(await check()).toContain('notes.txt');
+    expect(await check()).toBeNull();
+  });
+
+  it('gives a cut-off warning together with a new one', async () => {
+    const { dir, watch, store, check, slow } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const release = slow();
+    await watch.check(store.getSession('s')!, 50);
+    release();
+    writeFileSync(join(dir, 'later.txt'), 'later\n');
+    const warning = await check();
+    expect(warning).toContain('notes.txt');
+    expect(warning).toContain('later.txt');
   });
 
   it('marks the session as needing the owner, with the attention kind checkout', async () => {

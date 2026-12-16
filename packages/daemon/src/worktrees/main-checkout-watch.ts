@@ -7,8 +7,8 @@ import type { SessionRecord, Store } from '../store/store.ts';
 /** The most file paths that a warning names. */
 const NAMED_FILES = 5;
 
-/** The main checkout as the last check saw it. */
-interface Snapshot {
+/** The main checkout as one read saw it. */
+export interface MainCheckoutState {
   head: string | null;
   /** Each uncommitted file with its modification time, null for a deleted file. */
   uncommitted: Map<string, number | null>;
@@ -17,6 +17,8 @@ interface Snapshot {
 export interface MainCheckoutWatchOptions {
   store: Store;
   notifier: Notifier;
+  /** Reads a main checkout. The default is readMainCheckout; tests make it slow. */
+  readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
 }
 
 function modifiedAt(path: string): number | null {
@@ -27,10 +29,14 @@ function modifiedAt(path: string): number | null {
   }
 }
 
-async function snapshot(main: string): Promise<Snapshot> {
+export async function readMainCheckout(main: string): Promise<MainCheckoutState> {
   const uncommitted = new Map<string, number | null>();
   for (const rel of await uncommittedFiles(main)) uncommitted.set(rel, modifiedAt(join(main, rel)));
   return { head: await headCommit(main), uncommitted };
+}
+
+function joinWarnings(first: string | null, second: string | null): string | null {
+  return [first, second].filter(Boolean).join('\n\n') || null;
 }
 
 /** The attention of a session whose main checkout changed. */
@@ -71,7 +77,10 @@ function warningText(
 export class MainCheckoutWatch {
   private readonly store: Store;
   private readonly notifier: Notifier;
-  private readonly snapshots = new Map<string, Snapshot>();
+  private readonly read: (main: string) => Promise<MainCheckoutState>;
+  private readonly snapshots = new Map<string, MainCheckoutState>();
+  /** The warning of a check that finished after its caller stopped waiting. */
+  private readonly late = new Map<string, string>();
   /** The attention of a warning that the session has not yet shown while it waited. */
   private readonly unshown = new Map<string, string>();
   /** The running check of each session. Checks of one session run one after the other. */
@@ -80,6 +89,7 @@ export class MainCheckoutWatch {
   constructor(options: MainCheckoutWatchOptions) {
     this.store = options.store;
     this.notifier = options.notifier;
+    this.read = options.readMainCheckout ?? readMainCheckout;
   }
 
   /**
@@ -92,9 +102,29 @@ export class MainCheckoutWatch {
    * 'checkout'. When the session leaves that state before it waits for the owner, as a
    * Claude session does at its next tool, a later check that finds it idle without
    * attention marks it again. Never rejects.
+   *
+   * After `limitMs` ms, the check answers null and goes on. Its warning then comes with
+   * the next check of the session.
    */
-  check(session: SessionRecord): Promise<string | null> {
-    return this.queue(session.id, () => this.compare(session));
+  async check(session: SessionRecord, limitMs = Infinity): Promise<string | null> {
+    let waiting = true;
+    const run = this.queue(session.id, async () => {
+      const late = this.late.get(session.id) ?? null;
+      this.late.delete(session.id);
+      const warning = joinWarnings(late, await this.compare(session));
+      if (warning && !waiting) this.late.set(session.id, warning);
+      return warning;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<null>((done) => {
+      if (Number.isFinite(limitMs)) timer = setTimeout(done, limitMs, null).unref();
+    });
+    try {
+      return await Promise.race([run, limit]);
+    } finally {
+      waiting = false;
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -125,7 +155,7 @@ export class MainCheckoutWatch {
     if (session.outside) return null;
     const repo = await repository(session.cwd);
     if (!repo?.worktree) return null;
-    const now = await snapshot(repo.main);
+    const now = await this.read(repo.main);
     const last = this.snapshots.get(session.id);
     this.snapshots.set(session.id, now);
     // A file that left the list was restored or committed: the commit moves HEAD.
