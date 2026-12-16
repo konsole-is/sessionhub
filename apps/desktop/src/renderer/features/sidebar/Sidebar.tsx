@@ -8,6 +8,7 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
+import type { Start } from '../launcher/starts.ts';
 import type { GroupedSessions } from './grouping.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
@@ -18,6 +19,9 @@ import styles from './Sidebar.module.css';
 
 interface SidebarProps {
   grouped: GroupedSessions;
+  /** The sessions that start and that the daemon did not store yet, shown first. */
+  starts?: Start[];
+  /** The selected session, or the key of the selected start. */
   selectedId: string | null;
   /** The session that Ctrl+Tab marked, which opens when Ctrl is released. */
   switchTargetId?: string | null;
@@ -78,9 +82,43 @@ function SessionLink({
   );
 }
 
+/** A row for a session that starts, until the daemon stored it. */
+function StartLink({
+  start,
+  selected,
+  onSelect,
+  tabStop,
+  onFocus,
+}: {
+  start: Start;
+  selected: boolean;
+  onSelect: () => void;
+  tabStop: boolean;
+  onFocus: () => void;
+}) {
+  const failed = start.error !== null;
+  return (
+    <button
+      type="button"
+      className={styles.session}
+      aria-current={selected ? 'true' : undefined}
+      tabIndex={tabStop ? 0 : -1}
+      onClick={onSelect}
+      onFocus={onFocus}
+    >
+      <StateDot state={failed ? 'ended' : 'starting'} />
+      <span className={styles.text}>
+        <span className={styles.title}>{start.name}</span>
+        <span className={styles.meta}>{failed ? 'Could not start' : 'Starting'}</span>
+      </span>
+    </button>
+  );
+}
+
 /** Every session, the launcher, the floating panel and whether a restart is safe. */
 export function Sidebar({
   grouped,
+  starts = [],
   selectedId,
   switchTargetId = null,
   onSelect,
@@ -100,9 +138,12 @@ export function Sidebar({
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const shown = [
-    ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
-    ...(showEnded ? grouped.ended : []),
-  ].map((session) => session.id);
+    ...starts.map((start) => start.key),
+    ...[
+      ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
+      ...(showEnded ? grouped.ended : []),
+    ].map((session) => session.id),
+  ];
   const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
   const row = (session: Session) => ({
     session,
@@ -145,7 +186,17 @@ export function Sidebar({
           }}
         >
           <div className={styles.section}>Active</div>
-          {grouped.active.length === 0 && (
+          {starts.map((start) => (
+            <StartLink
+              key={start.key}
+              start={start}
+              selected={start.key === selectedId}
+              onSelect={() => onSelect(start.key)}
+              tabStop={start.key === tabStopId}
+              onFocus={() => setFocusedId(start.key)}
+            />
+          ))}
+          {grouped.active.length === 0 && starts.length === 0 && (
             <p className={styles.empty}>No sessions. Open a repo to start one.</p>
           )}
           {grouped.active.map(({ session, children }) => (

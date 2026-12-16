@@ -71,22 +71,3 @@
   color: var(--text-soft);
   font-weight: 500;
 }
-
-.error {
-  color: var(--danger);
-}
-
-.retry {
-  margin-left: auto;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-soft);
-  font: inherit;
-  cursor: pointer;
-}
-
-.retry:hover {
-  color: var(--text);
-}

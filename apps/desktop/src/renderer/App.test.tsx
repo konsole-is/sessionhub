@@ -9,6 +9,7 @@ import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import {
   defaultConfig,
+  RpcError,
   type Artifact,
   type Overview,
   type Session,
@@ -1769,5 +1770,136 @@ describe('App side column of the terminal', () => {
     switchSide();
     await screen.findByRole('region', { name: 'Phases' });
     expect(await agentTextarea()).toHaveFocus();
+  });
+});
+
+describe('App: starting a session', () => {
+  const folders = [
+    { path: '/work/widgets-api', name: 'widgets-api', kind: 'repo' as const, detail: '~/work' },
+  ];
+
+  /**
+   * The app with one live session, and a sessions list that holds what `create` returns once
+   * `refresh` runs, as the daemon's notice of a change does.
+   */
+  const startSetup = (create: (params: { inMainCheckout?: boolean }) => Promise<Session>) => {
+    const listed = [session({ id: 's1', title: 'Add retries' })];
+    const bridge = setup([], {
+      'sessions.list': () => [...listed],
+      'launcher.search': () => folders,
+      'sessions.create': async (params) => {
+        const made = await create(params);
+        listed.push(made);
+        return made;
+      },
+    });
+    const refresh = () => act(() => bridge.client.invalidateQueries({ queryKey: ['sessions'] }));
+    return { ...bridge, refresh };
+  };
+
+  const launch = async (keys = '{Enter}') => {
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    await screen.findByRole('option', { name: /widgets-api/ });
+    await userEvent.setup().keyboard(keys);
+  };
+
+  it('opens the session at once with a skeleton while the daemon prepares it', async () => {
+    startSetup(() => new Promise(() => {}));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByRole('status')).toHaveTextContent(
+      'Preparing the session',
+    );
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    const row = sidebar.getByText('widgets-api').closest('button');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(row).toHaveTextContent('Starting');
+  });
+
+  it('replaces the skeleton with the session once the sessions list holds it', async () => {
+    let finish = (_: Session) => {};
+    const { refresh } = startSetup(() => new Promise((resolve) => (finish = resolve)));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await act(async () => finish(session({ id: 's9', title: 'widgets-api', state: 'starting' })));
+    await refresh();
+    await waitFor(() =>
+      expect(screen.queryByText('Preparing the session')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
+  });
+
+  it('leaves the open session alone when the owner moved to it before the start ended', async () => {
+    let finish = (_: Session) => {};
+    const { refresh } = startSetup(() => new Promise((resolve) => (finish = resolve)));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Add retries/ }));
+    await act(async () => finish(session({ id: 's9', title: 'widgets-api', state: 'starting' })));
+    await refresh();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    await waitFor(() => expect(sidebar.queryByText('Starting')).not.toBeInTheDocument());
+    expect(sidebar.getByText('widgets-api')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('shows a failed worktree creation with a button that starts in the main checkout', async () => {
+    const { request, refresh } = startSetup(async (params) => {
+      if (params.inMainCheckout) return session({ id: 's9', title: 'widgets-api' });
+      throw new RpcError('could not create a worktree: no commit', 'worktree_failed');
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'could not create a worktree: no commit',
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Start in the main checkout' }));
+    expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      cwd: '/work/widgets-api',
+      inMainCheckout: true,
+    });
+    await refresh();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument());
+  });
+
+  it('keeps the main checkout after Start anyway on a Shift+Enter start', async () => {
+    const { request } = startSetup(async (params) => {
+      if (!('warnIfWorktreeInUse' in params)) return new Promise(() => {});
+      throw new RpcError('"Login bug" already works in /work/widgets-api', 'worktree_in_use');
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch('{Shift>}{Enter}{/Shift}');
+    expect(request).toHaveBeenCalledWith('sessions.create', {
+      cwd: '/work/widgets-api',
+      inMainCheckout: true,
+      warnIfWorktreeInUse: true,
+    });
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Start anyway' }));
+    expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      cwd: '/work/widgets-api',
+      inMainCheckout: true,
+    });
+  });
+
+  it('shows another failure without a retry, and Close drops the start', async () => {
+    startSetup(async () => {
+      throw new RpcError('no agent named fake', 'invalid');
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    expect(await screen.findByRole('alert')).toHaveTextContent('no agent named fake');
+    expect(screen.queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument();
+    const main = within(screen.getByRole('main'));
+    await userEvent.setup().click(main.getByRole('button', { name: 'Close' }));
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    expect(sidebar.queryByText('widgets-api')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 });

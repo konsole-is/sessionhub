@@ -215,3 +215,52 @@
     animation: none;
   }
 }
+
+/* A session that the daemon prepares: a skeleton in the place of the tabs and the terminal. */
+.skeletonTab {
+  padding: 6px var(--space-2);
+  border-bottom: 2px solid transparent;
+  color: var(--text-faint);
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.skeletonCaption {
+  margin-bottom: var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.skeletonLine {
+  height: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeletonLine {
+    animation: none;
+  }
+}
+
+.startFailed {
+  padding: var(--space-4);
+}
+
+.startError {
+  margin: 0 0 var(--space-3);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
