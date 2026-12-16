@@ -45,7 +45,15 @@ export function waitingEntries(
   detail: PullRequestDetail | IssueDetail,
   viewer: string,
   marks: ReadMarks,
-  options: { autoFix: boolean },
+  options: {
+    autoFix: boolean;
+    /**
+     * The review threads that the owner reopened after the session fixed them, with the time
+     * of the reopen. Each waits, also when its last comment is the owner's, until the owner
+     * reads it or replies in it after that time.
+     */
+    reopened?: ReadonlyMap<string, number>;
+  },
 ): WaitingEntry[] {
   const own = (login: string) => login.toLowerCase() === viewer.toLowerCase();
   const waits = (comment: HostComment) =>
@@ -72,7 +80,13 @@ export function waitingEntries(
     }
     for (const thread of detail.threads) {
       const last = thread.comments.at(-1);
-      if (thread.resolved || !last || !waits(last)) continue;
+      const reopenedAt = options.reopened?.get(thread.id);
+      const reopened =
+        reopenedAt !== undefined &&
+        last !== undefined &&
+        !((marks.get(last.id) ?? -1) > reopenedAt) &&
+        !(own(last.author.login) && last.createdAt > reopenedAt);
+      if (thread.resolved || !last || !(waits(last) || reopened)) continue;
       entries.push({
         kind: 'thread',
         id: last.id,

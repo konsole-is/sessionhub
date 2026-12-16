@@ -79,6 +79,54 @@ describe('waitingEntries', () => {
     );
   });
 
+  it('lets a reopened thread wait, also with the owner last, until the owner reads it or replies after the reopen', () => {
+    const detail = pr();
+    const [thread] = detail.threads;
+    const own = {
+      ...detail,
+      threads: [
+        {
+          ...thread!,
+          comments: [
+            ...thread!.comments,
+            { ...thread!.comments[0]!, id: 'C2', author: { login: 'alice', bot: false } },
+          ],
+        },
+      ],
+    };
+    const at = thread!.comments[0]!.createdAt + 100;
+    const reopened = new Map([['T1', at]]);
+    expect(ids(waitingEntries(own, 'alice', new Map(), { autoFix: false, reopened }))).toContain(
+      'thread:C2',
+    );
+    expect(
+      ids(waitingEntries(own, 'alice', new Map([['C2', at - 50]]), { autoFix: false, reopened })),
+    ).toContain('thread:C2');
+    expect(
+      ids(waitingEntries(own, 'alice', new Map([['C2', at + 50]]), { autoFix: false, reopened })),
+    ).not.toContain('thread:C2');
+    const replied = {
+      ...own,
+      threads: [
+        {
+          ...own.threads[0]!,
+          comments: [
+            ...own.threads[0]!.comments,
+            {
+              ...thread!.comments[0]!,
+              id: 'C3',
+              author: { login: 'alice', bot: false },
+              createdAt: at + 100,
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      ids(waitingEntries(replied, 'alice', new Map(), { autoFix: false, reopened })),
+    ).not.toContain('thread:C3');
+  });
+
   it('lists the comments of an issue', () => {
     expect(ids(waitingEntries(issue(), 'bob', new Map(), off))).toEqual(['comment:IC_9']);
   });

@@ -228,7 +228,8 @@ export class GithubHost implements CodeHost {
     );
   }
 
-  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+  /** The node id, kind and description of the pull request or issue `ref`. */
+  private async itemNode(ref: ItemRef): Promise<{ __typename: string; id: string; body: string }> {
     const data = (await this.graphql(
       `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { issueOrPullRequest(number: ${ref.number}) { __typename ... on PullRequest { id body } ... on Issue { id body } } } }`,
     )) as {
@@ -238,6 +239,20 @@ export class GithubHost implements CodeHost {
     };
     const item = data.repository?.issueOrPullRequest;
     if (!item) throw new Error(`${this.displayName} has no ${slugOf(ref)}#${ref.number}.`);
+    return item;
+  }
+
+  async addComment(ref: ItemRef, body: string): Promise<string> {
+    const item = await this.itemNode(ref);
+    const data = (await this.graphql(
+      `mutation($subject: ID!, $body: String!) { addComment(input: { subjectId: $subject, body: $body }) { commentEdge { node { id } } } }`,
+      { subject: item.id, body },
+    )) as { addComment: { commentEdge: { node: { id: string } } } };
+    return data.addComment.commentEdge.node.id;
+  }
+
+  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+    const item = await this.itemNode(ref);
     if (item.body !== expectedBody) throw new DescriptionChangedError(this.displayName);
     const update = item.__typename === 'PullRequest' ? 'updatePullRequest' : 'updateIssue';
     const field = item.__typename === 'PullRequest' ? 'pullRequestId' : 'id';

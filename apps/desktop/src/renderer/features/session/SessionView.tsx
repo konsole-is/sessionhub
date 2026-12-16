@@ -31,7 +31,8 @@ interface SessionViewProps {
   focus: ThreadFocus | null;
   onFocusHandled: () => void;
   onShowSession: (sessionId: string) => void;
-  onOpenThreads: (prUrl: string) => void;
+  /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
+  onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
   connectionEpoch: number;
   shell: ShellControl;
   actions?: Ref<SessionActions>;
@@ -165,7 +166,7 @@ export function SessionView({
           )}
         </div>
         <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
-          {tab === 'git' && <GitView sessionId={session.id} />}
+          {tab === 'git' && <GitView sessionId={session.id} onOpenInChanges={onOpenThreads} />}
         </div>
       </div>
     </main>

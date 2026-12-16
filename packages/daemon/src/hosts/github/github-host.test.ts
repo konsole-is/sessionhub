@@ -175,3 +175,17 @@ describe('GithubHost.updateDescription', () => {
     expect(mutations).toEqual([]);
   });
 });
+
+describe('GithubHost.addComment', () => {
+  it('posts a comment on the item and gives its id', async () => {
+    const calls: Array<{ query: string; variables: Record<string, string> }> = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      calls.push({ query, variables });
+      if (query.startsWith('mutation'))
+        return { addComment: { commentEdge: { node: { id: 'IC_42' } } } };
+      return { repository: { issueOrPullRequest: { __typename: 'Issue', id: 'I_7', body: '' } } };
+    });
+    expect(await host.addComment(ref(7, 'issue'), 'Thanks.')).toBe('IC_42');
+    expect(calls[1]!.variables).toEqual({ subject: 'I_7', body: 'Thanks.' });
+  });
+});

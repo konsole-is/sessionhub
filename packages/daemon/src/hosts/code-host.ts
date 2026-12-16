@@ -171,6 +171,8 @@ export interface CodeHost extends HostLinks {
    * not, and changes nothing then.
    */
   updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
+  /** Posts `body` as a new comment on the pull request or issue `ref`, and resolves with its id. */
+  addComment(ref: ItemRef, body: string): Promise<string>;
   /**
    * Deletes `branch` of the repository `slug`, only when its tip is `expectedOid`: `moved`
    * when the tip is another commit, `missing` when the branch does not exist.

@@ -307,6 +307,19 @@ export interface WaitingEntry {
   at: number;
 }
 
+/**
+ * An entry that the session fixed on its own after auto-fix or Send to fix. It counts as
+ * Auto-fixed until the owner reviews it with "Looks right" or reopens it.
+ */
+export interface AutoFixedEntry {
+  /** The id that `git.reviewFix` takes. */
+  id: string;
+  /** The review thread of the entry, or null for a comment or a conflict. */
+  threadId: string | null;
+  /** When the session fixed it. */
+  at: number;
+}
+
 /** What a pull request needs before it can merge: the first thing that blocks it. */
 export interface MergeStatus {
   kind:
@@ -358,6 +371,8 @@ export interface HostItem {
   issue: IssueDetail | null;
   /** What waits for the owner, oldest first. Always empty for a linked item. */
   waiting: WaitingEntry[];
+  /** What the session fixed on its own and the owner has not reviewed, oldest first. */
+  autoFixed: AutoFixedEntry[];
   /** Set for a pull request after its first read. */
   mergeStatus: MergeStatus | null;
 }
