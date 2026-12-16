@@ -20,9 +20,10 @@ person who did not watch you work and who reads many sessions in one sitting.
 ## read_status and report_status
 
 Call report_status when a turn ends with progress, and when you stop to wait for the
-owner. To show that you wait, call end_turn as well (see below). It replaces the summary and the phases. So call read_status first: it returns
+owner. It replaces the summary and the phases. So call read_status first: it returns
 the summary, phases and diagram that the owner sees now, in the shape that report_status
 takes, and the time of that report. Change that report. Do not write it again from memory.
+To show the owner that you wait for them, also call end_turn (see below).
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it
   later. In three to six plain sentences, say what the session set out to do, what it
