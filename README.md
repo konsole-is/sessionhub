@@ -1,8 +1,14 @@
 # sessionhub
 
-sessionhub is a desktop app for people who run many AI coding agents at the same time. It puts all of your agent sessions in one window, so you can see what each agent does and what it changed.
+One AI coding agent is easy to follow. Five at once are not: you have a terminal for each, you cannot tell which one is stuck on a question, and at the end you have a pile of changes to read. sessionhub is a desktop app that keeps all of those agents in one window and tells you what each one did.
 
-Each session gets its own tab. The tab shows the agent's terminal, a summary of its work, and the code that it changed. You can comment on the changed code, and the agent gets your comments. The sidebar shows which sessions wait for you. When you close the window, your sessions keep running.
+sessionhub is not a code editor. It sits next to your editor, and it does these things that a terminal or an editor does not:
+
+- Each agent writes a short summary of its work and a list of its steps, and it keeps them current as it works. You read what happened instead of scrolling back through the terminal.
+- You review an agent's changes in groups that the agent explains, as in a pull request. If you comment on a line, the comment goes back to the agent, and the agent fixes the code.
+- The sidebar and a small floating window show which agents wait for you, so no agent sits idle on a question that you did not see.
+- The checks and review comments of a GitHub pull request show next to the session that made it.
+- Your agents keep running when you close the window, and they come back after you restart the computer.
 
 ## Supported agents
 
