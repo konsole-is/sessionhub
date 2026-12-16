@@ -81,9 +81,17 @@ describe('The auto-fix rule for sessions', () => {
   });
 
   it('offers the default rule back when it changed', async () => {
-    const { user, saved } = await setup({ autoFixRule: 'Leave reviews to sessionhub.' });
-    await user.click(screen.getByRole('button', { name: 'Reset to the default' }));
+    const { user, saved } = await setup({
+      instructions: 'Only fix typos.',
+      autoFixRule: 'Leave reviews to sessionhub.',
+    });
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Reset rule for sessions while auto-fix is on to the default',
+      }),
+    );
     expect(saved().autoFixRule).toBe(DEFAULT_AUTO_FIX_RULE);
+    expect(saved().instructions).toBe('Only fix typos.');
   });
 });
 

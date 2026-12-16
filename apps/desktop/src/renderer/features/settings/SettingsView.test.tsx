@@ -123,7 +123,8 @@ describe('SettingsView', () => {
     await openSection(user, 'Agents');
     const field = screen.getByRole('textbox', { name: 'Instructions for each session' });
     expect(field).toHaveValue(DEFAULT_AGENT_INSTRUCTIONS);
-    expect(screen.queryByRole('button', { name: 'Reset to the default' })).not.toBeInTheDocument();
+    const reset = { name: 'Reset instructions for each session to the default' };
+    expect(screen.queryByRole('button', reset)).not.toBeInTheDocument();
     await user.clear(field);
     await user.type(field, 'Report to the hub.');
     await user.tab();
@@ -133,7 +134,9 @@ describe('SettingsView', () => {
   it('puts back the default instructions for each session', async () => {
     const { user, saveConfig } = setup(config({ agentInstructions: 'Report to the hub.' }));
     await openSection(user, 'Agents');
-    await user.click(screen.getByRole('button', { name: 'Reset to the default' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Reset instructions for each session to the default' }),
+    );
     expect(savedConfig(saveConfig).agentInstructions).toBe(DEFAULT_AGENT_INSTRUCTIONS);
   });
 

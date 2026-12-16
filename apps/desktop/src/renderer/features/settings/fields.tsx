@@ -103,7 +103,8 @@ export function TextSetting({
 /**
  * A text box of several lines that saves when it loses the focus. Escape takes back an edit that
  * is not saved yet. A save that the owner cancels puts the saved value back. With `defaultValue`,
- * a value other than the default shows a button that saves the default.
+ * a value other than the default shows a button that saves the default. The button's accessible
+ * name holds the label, so that two such buttons in one section differ.
  */
 export function TextAreaSetting({
   label,
@@ -160,7 +161,11 @@ export function TextAreaSetting({
       {description.text}
       {defaultValue !== undefined && value !== defaultValue && (
         <div>
-          <Button size="sm" onClick={() => save(defaultValue)}>
+          <Button
+            size="sm"
+            aria-label={`Reset ${label.toLowerCase()} to the default`}
+            onClick={() => save(defaultValue)}
+          >
             Reset to the default
           </Button>
         </div>
