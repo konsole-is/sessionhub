@@ -33,15 +33,18 @@ status: consumer-wave
 
 ## Contracts
 
-| Name                      | Realization       | Realized in | Status |
-| ------------------------- | ----------------- | ----------- | ------ |
-| `worktree-settings`       | pre-merge stub PR | #105        | locked |
-| `created-worktree-record` | pre-merge stub PR | #105        | locked |
-| `worktree-preparer`       | pre-merge stub PR | #105        | locked |
-| `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
+| Name                      | Realization       | Realized in | Status  |
+| ------------------------- | ----------------- | ----------- | ------- |
+| `worktree-settings`       | pre-merge stub PR | #105        | locked  |
+| `created-worktree-record` | pre-merge stub PR | #105        | locked  |
+| `worktree-preparer`       | pre-merge stub PR | #105        | locked  |
+| `session-branch-prefix`   | pre-merge stub PR | #105        | locked  |
+| `session-worktree-path`   | in #109           | #109        | pending |
 
 ## Bubble-up log
 
+- 2026-12-16: my review of #109 found the path template filled in by a renderer-only copy, while #100 needs the same in the daemon. Resolution: new contract `session-worktree-path`, `sessionWorktreePath(template, mainCheckout, id): string` in `packages/protocol/src/worktree-settings.ts`, produced by #109 (#99). Propagation: fix sent to the #109 implementer; #100 implementer told to use it and merge the feature branch before opening its PR.
+- 2026-12-16: #108 (#101) lets a push that deletes a remote `session/` branch through; the spec said to refuse any remote `session/` ref. Accepted: a deletion publishes no placeholder name. Propagation: amend the spec's "Push check" section at the final checkpoint.
 - 2026-12-16: Copilot on #105 found that `CreatedWorktree.base` held a moving ref, and that deduplicating `copyFiles` breaks git pattern order. Resolution: the contract is now `{ path; branch; baseCommit; baseRef }` with `baseCommit` a SHA, and patterns are concatenated in order without deduplication. Propagation: fix routed to the #105 implementer; plan contract row and Task 8 updated; consumers not yet dispatched get the new shape in their prompts.
 - 2026-12-16: the resolver is pure, so callers must pass `realpathSync(mainCheckout)`. Propagation: put in the dispatch prompts of #99 (Task 2) and #100 (Tasks 3 and 4).
 
