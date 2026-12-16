@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
   CreateSessionParams,
@@ -9,10 +9,12 @@ import type {
   Session,
   Terminal,
 } from '@sessionhub/protocol';
-import { RpcError, WAIT_MS } from '@sessionhub/protocol';
+import { agentInstructionsText, RpcError, WAIT_MS } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
+import { instructionsFor } from '../agents/launch-instructions.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
+import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -37,6 +39,11 @@ export interface SessionServiceOptions {
    * core.hooksPath, so that a worktree that the agent makes names its session.
    */
   gitHooksDir?: string;
+  /**
+   * The folder of the files that hand each agent session its instructions. Without it, no
+   * agent gets instructions.
+   */
+  instructionsDir?: string;
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -108,6 +115,7 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
+  private readonly instructionsDir: string | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -123,6 +131,7 @@ export class SessionService {
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
+    this.instructionsDir = options.instructionsDir ?? null;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -195,7 +204,8 @@ export class SessionService {
       /(["']?)\{prompt\}\1/g,
       '"$SESSIONHUB_PROMPT"',
     );
-    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
+    const start = agentConfig.command + this.instructionArgs(record.id, agentConfig.command);
+    const command = params.prompt ? `${start} ${promptArgs}` : start;
     await this.startAgentTerminal(
       record,
       command,
@@ -267,6 +277,7 @@ export class SessionService {
           this.inTurn(id, async () => {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.removeInstructions(id);
           }),
         ),
       );
@@ -292,6 +303,7 @@ export class SessionService {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.removeInstructions(id);
             archived += 1;
           }),
         ),
@@ -355,7 +367,10 @@ export class SessionService {
         needsReopen: false,
         endedAt: null,
       });
-      await this.startAgentTerminal(this.get(sessionId), resume);
+      await this.startAgentTerminal(
+        this.get(sessionId),
+        resume + this.instructionArgs(sessionId, resume),
+      );
     }
     for (const terminal of terminals) {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
@@ -726,6 +741,40 @@ export class SessionService {
   private agentConfig(agent: string): Config['agents'][string] | undefined {
     const agents = this.config().agents;
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
+  }
+
+  /**
+   * Writes the instructions of the settings for the session that `command` starts, and gives
+   * the shell-quoted words, with a space before them, that hand them to its agent. Empty when
+   * the agent takes no instructions, when they are empty, or when the file cannot be written:
+   * the agent then starts without them.
+   */
+  private instructionArgs(sessionId: string, command: string): string {
+    const instructions = instructionsFor(command);
+    if (!this.instructionsDir || !instructions) return '';
+    const file = join(this.instructionsDir, `${sessionId}.md`);
+    try {
+      const text = agentInstructionsText(this.config());
+      if (!text) {
+        rmSync(file, { force: true });
+        return '';
+      }
+      makePrivateDir(this.instructionsDir);
+      writeFileSync(file, `${text}\n`, { mode: 0o600 });
+    } catch (error) {
+      process.stderr.write(`cannot write the instructions of session ${sessionId}: ${error}\n`);
+      return '';
+    }
+    return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
+  }
+
+  private removeInstructions(sessionId: string): void {
+    if (!this.instructionsDir) return;
+    try {
+      rmSync(join(this.instructionsDir, `${sessionId}.md`), { force: true });
+    } catch {
+      // A file that stays holds only the owner's own settings, and the next start replaces it.
+    }
   }
 
   private shellCommand(): { shell: string; args: string[] } {

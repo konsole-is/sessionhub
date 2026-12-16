@@ -1,7 +1,12 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, DEFAULT_REVIEW_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  DEFAULT_AUTO_FIX_RULE,
+  DEFAULT_REVIEW_INSTRUCTIONS,
+  type Config,
+} from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
@@ -60,6 +65,25 @@ describe('The Review alerts section of Settings', () => {
     await user.type(field, ' More.');
     await user.keyboard('{Escape}');
     expect(field).toHaveValue(DEFAULT_REVIEW_INSTRUCTIONS);
+  });
+});
+
+describe('The auto-fix rule for sessions', () => {
+  const label = 'Rule for sessions while auto-fix is on';
+
+  it('saves the rule when the field loses the focus', async () => {
+    const { user, saved } = await setup();
+    const field = screen.getByRole('textbox', { name: label });
+    await user.clear(field);
+    await user.type(field, 'Leave reviews to sessionhub.');
+    await user.tab();
+    expect(saved().autoFixRule).toBe('Leave reviews to sessionhub.');
+  });
+
+  it('offers the default rule back when it changed', async () => {
+    const { user, saved } = await setup({ autoFixRule: 'Leave reviews to sessionhub.' });
+    await user.click(screen.getByRole('button', { name: 'Reset to the default' }));
+    expect(saved().autoFixRule).toBe(DEFAULT_AUTO_FIX_RULE);
   });
 });
 

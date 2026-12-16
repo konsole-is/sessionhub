@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { Button } from '../../components/Button.tsx';
 import styles from './Settings.module.css';
 
 /**
@@ -95,6 +96,75 @@ export function TextSetting({
         }}
       />
       {description.text}
+    </div>
+  );
+}
+
+/**
+ * A text box of several lines that saves when it loses the focus. Escape takes back an edit that
+ * is not saved yet. A save that the owner cancels puts the saved value back. With `defaultValue`,
+ * a value other than the default shows a button that saves the default.
+ */
+export function TextAreaSetting({
+  label,
+  value,
+  onSave,
+  hint,
+  error,
+  defaultValue,
+  rows = 5,
+}: {
+  label: string;
+  value: string;
+  onSave: (text: string) => Promise<SaveOutcome>;
+  hint?: ReactNode;
+  error?: string;
+  defaultValue?: string;
+  rows?: number;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setDraft(value);
+  }
+  const description = useDescription(hint, error);
+  const save = (text: string) => {
+    if (text === value) return;
+    void onSave(text).then((outcome) => {
+      if (outcome === 'cancelled') setDraft(value);
+    });
+  };
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id} className={styles.label}>
+        {label}
+      </label>
+      <textarea
+        id={id}
+        className={`${styles.input} ${styles.instructions}`}
+        rows={rows}
+        value={draft}
+        aria-describedby={description.describedBy}
+        aria-invalid={error ? true : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => save(draft)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && draft !== value) {
+            event.preventDefault();
+            setDraft(value);
+          }
+        }}
+      />
+      {description.text}
+      {defaultValue !== undefined && value !== defaultValue && (
+        <div>
+          <Button size="sm" onClick={() => save(defaultValue)}>
+            Reset to the default
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

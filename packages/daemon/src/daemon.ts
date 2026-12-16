@@ -114,6 +114,7 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
+      instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');

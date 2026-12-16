@@ -85,6 +85,12 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
   });
 
+  it('gives a configuration without agent instructions or an auto-fix rule their defaults', () => {
+    const { agentInstructions: _instructions, ...config } = defaultConfig();
+    const { autoFixRule: _rule, ...reviews } = config.reviews;
+    expect(configFromOlderDaemon({ ...config, reviews })).toEqual(defaultConfig());
+  });
+
   it('keeps the Review alerts that the daemon sends', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;

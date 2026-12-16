@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AgentConfig, Config } from '@sessionhub/protocol';
+import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
@@ -12,6 +13,7 @@ import {
   NumberSetting,
   RadioSetting,
   SelectSetting,
+  TextAreaSetting,
   TextSetting,
   type SaveOutcome,
 } from './fields.tsx';
@@ -299,6 +301,16 @@ function Agents({ config, save, errors }: SectionProps) {
   };
   return (
     <>
+      <TextAreaSetting
+        label="Instructions for each session"
+        hint="Added to the system prompt of each session that sessionhub starts, for agents that take them (Claude Code). They come before your global instructions. A change reaches a session when it starts or reopens."
+        value={config.agentInstructions}
+        defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
+        error={errors.agentInstructions}
+        onSave={(agentInstructions) =>
+          save('agentInstructions', (current) => ({ ...current, agentInstructions }))
+        }
+      />
       <p className={styles.hint}>
         sessionhub runs these commands. A change to a command asks for your approval first.
       </p>
