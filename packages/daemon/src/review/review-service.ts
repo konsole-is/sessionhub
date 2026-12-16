@@ -429,6 +429,23 @@ export class ReviewService {
     this.notifier.changed('sessions');
   }
 
+  /**
+   * Replaces the description of the item `key` on its code host with `body`, only when it is
+   * still `expectedBody` there, the description that the owner started to edit. Rejects with
+   * the host's message when it changed or the host refuses.
+   */
+  async updateDescription(key: string, body: string, expectedBody: string): Promise<void> {
+    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const member = members.get(key);
+    const host = member && this.hosts.get(member.ref.host);
+    if (!member || !host) throw new Error('This pull request or issue is no longer listed.');
+    await host.updateDescription(member.ref, body, expectedBody);
+    this.store.setHostItemBody(key, body);
+    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+  }
+
   /** Finds the folder of the session whose remote is the pull request's repository. */
   private async rootFor(sessionId: string, ref: PullRequestRef): Promise<string | null> {
     const session = this.store.getSession(sessionId);

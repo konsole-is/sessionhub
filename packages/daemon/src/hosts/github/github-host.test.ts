@@ -138,3 +138,40 @@ describe('unavailableReason', () => {
     expect(unavailableReason({ code: 1 }, 'gh: Could not resolve to a Repository')).toBeNull();
   });
 });
+
+describe('GithubHost.updateDescription', () => {
+  /** A GitHub that holds one pull request or issue of `typename`, and records the mutations. */
+  function withItem(typename: 'PullRequest' | 'Issue', body: string) {
+    const mutations: Array<{ query: string; variables: Record<string, string> }> = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      if (query.startsWith('mutation')) {
+        mutations.push({ query, variables });
+        return {};
+      }
+      return { repository: { issueOrPullRequest: { __typename: typename, id: 'NODE_1', body } } };
+    });
+    return { host, mutations };
+  }
+
+  it('replaces the description of a pull request that still has the expected text', async () => {
+    const { host, mutations } = withItem('PullRequest', 'Old');
+    await host.updateDescription(ref(5, 'pr'), 'New', 'Old');
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]!.query).toContain('updatePullRequest(input: { pullRequestId: $id');
+    expect(mutations[0]!.variables).toEqual({ id: 'NODE_1', body: 'New' });
+  });
+
+  it('replaces the description of an issue', async () => {
+    const { host, mutations } = withItem('Issue', 'Old');
+    await host.updateDescription(ref(7, 'issue'), 'New', 'Old');
+    expect(mutations[0]!.query).toContain('updateIssue(input: { id: $id');
+  });
+
+  it('changes nothing when the description changed on GitHub', async () => {
+    const { host, mutations } = withItem('PullRequest', 'Someone else');
+    await expect(host.updateDescription(ref(5, 'pr'), 'New', 'Old')).rejects.toThrow(
+      'The description changed on GitHub',
+    );
+    expect(mutations).toEqual([]);
+  });
+});

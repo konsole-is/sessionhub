@@ -190,3 +190,26 @@
 .panel[hidden] {
   display: none;
 }
+
+.waitDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: var(--space-1);
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: 2px;
+  animation: waitPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes waitPulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waitDot {
+    animation: none;
+  }
+}

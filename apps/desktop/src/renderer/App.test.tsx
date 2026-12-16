@@ -608,9 +608,9 @@ describe('App focus zones', () => {
     const user = userEvent.setup();
     await user.keyboard('{ArrowLeft}');
     expect(tab('Terminal')).toHaveFocus();
-    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
-    expect(tab('Changes')).toHaveFocus();
-    expect(tab('Changes')).toHaveAttribute('tabindex', '0');
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}');
+    expect(tab('Git')).toHaveFocus();
+    expect(tab('Git')).toHaveAttribute('tabindex', '0');
     expect(tab('Terminal')).toHaveAttribute('tabindex', '-1');
     expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true');
   });
@@ -745,6 +745,7 @@ describe('App focus zones', () => {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
       'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [] }),
     });
     const textarea = await agentTextarea();
     const user = userEvent.setup();
@@ -762,6 +763,16 @@ describe('App focus zones', () => {
       ),
     );
     expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
+    await user.keyboard('{Control>}4{/Control}');
+    expect(await screen.findByRole('tab', { name: 'Git' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('tabpanel', { name: 'Git' })).toContainElement(
+        document.activeElement as HTMLElement,
+      ),
+    );
     await user.keyboard('{Control>}1{/Control}');
     expect(textarea).toHaveFocus();
     await user.keyboard('{Control>}2{/Control}r');

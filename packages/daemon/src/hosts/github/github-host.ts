@@ -9,6 +9,8 @@ import {
   type ItemRead,
   type ItemRef,
   type PullRequestCandidate,
+  DescriptionChangedError,
+  slugOf,
 } from '../code-host.ts';
 import { findPullRequests } from './find-pull-requests.ts';
 import { toIssueSnapshot, type IssueNode } from './issues.ts';
@@ -223,6 +225,25 @@ export class GithubHost implements CodeHost {
     await this.graphql(
       `mutation($thread: ID!) { ${mutation}(input: { threadId: $thread }) { thread { id } } }`,
       { thread: threadId },
+    );
+  }
+
+  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { issueOrPullRequest(number: ${ref.number}) { __typename ... on PullRequest { id body } ... on Issue { id body } } } }`,
+    )) as {
+      repository: {
+        issueOrPullRequest: { __typename: string; id: string; body: string } | null;
+      } | null;
+    };
+    const item = data.repository?.issueOrPullRequest;
+    if (!item) throw new Error(`${this.displayName} has no ${slugOf(ref)}#${ref.number}.`);
+    if (item.body !== expectedBody) throw new DescriptionChangedError(this.displayName);
+    const update = item.__typename === 'PullRequest' ? 'updatePullRequest' : 'updateIssue';
+    const field = item.__typename === 'PullRequest' ? 'pullRequestId' : 'id';
+    await this.graphql(
+      `mutation($id: ID!, $body: String!) { ${update}(input: { ${field}: $id, body: $body }) { clientMutationId } }`,
+      { id: item.id, body },
     );
   }
 

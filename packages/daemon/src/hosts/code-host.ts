@@ -62,6 +62,15 @@ export type ItemRead = ItemSnapshot | 'missing' | Error;
 /** The host cannot be reached at all, such as when its tool is missing or not logged in. */
 export class HostUnavailableError extends Error {}
 
+/** The description changed on the host after the owner started to edit it. */
+export class DescriptionChangedError extends Error {
+  constructor(hostName: string) {
+    super(
+      `The description changed on ${hostName} after you started to edit it. Your text is kept: copy it, then cancel to see the new description.`,
+    );
+  }
+}
+
 /** The host refuses requests until `until`, because of its rate limit. */
 export class RateLimitError extends Error {
   readonly until: number;
@@ -156,6 +165,12 @@ export interface CodeHost extends HostLinks {
     held: Set<string>,
   ): Promise<string | null>;
   setResolved(threadId: string, resolved: boolean): Promise<void>;
+  /**
+   * Replaces the description of the pull request or issue `ref` with `body`, only when its
+   * description is still `expectedBody`. Rejects with `DescriptionChangedError` when it is
+   * not, and changes nothing then.
+   */
+  updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
   /**
    * Deletes `branch` of the repository `slug`, only when its tip is `expectedOid`: `moved`
    * when the tip is another commit, `missing` when the branch does not exist.

@@ -3,6 +3,7 @@ import { defaultConfig, type Config, type Notifications } from '@sessionhub/prot
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { issueNode, prNode } from '../../test/github-answers.ts';
 import {
+  DescriptionChangedError,
   HostUnavailableError,
   itemKey,
   RateLimitError,
@@ -64,6 +65,17 @@ class FakeHost implements CodeHost {
   }
   deleteBranch(): never {
     throw new Error('not in this test');
+  }
+  /** The description of each item on the host, by key; the read's when not set. */
+  readonly bodies = new Map<string, string>();
+  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+    const key = itemKey(ref);
+    const read = this.answer(ref);
+    const now =
+      this.bodies.get(key) ??
+      (typeof read === 'object' && 'detail' in read ? read.detail.body : '');
+    if (now !== expectedBody) throw new DescriptionChangedError(this.displayName);
+    this.bodies.set(key, body);
   }
 }
 
@@ -283,6 +295,31 @@ describe('ReviewService items', () => {
     host.answer = (ref) => (ref.kind === 'pr' ? prRead() : issueRead());
     const linked = reviews.gitView('child').items.find((item) => item.number === 7)!;
     expect(linked).toMatchObject({ linkedOnly: true, waiting: [] });
+  });
+
+  it('saves a description and shows it at once', async () => {
+    const { store, host, reviews, changed } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const before = reviews.gitView('child').items[0]!.pullRequest!.body;
+    changed.length = 0;
+    await reviews.updateDescription('github:acme/widgets#5', 'New text', before);
+    expect(host.bodies.get('github:acme/widgets#5')).toBe('New text');
+    expect(reviews.gitView('child').items[0]!.pullRequest!.body).toBe('New text');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(changed).toContainEqual({ topic: 'git', sessionId: 'child' });
+  });
+
+  it('refuses to save over a description that changed on the host, and keeps both', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    host.bodies.set('github:acme/widgets#5', 'Changed by someone');
+    await expect(
+      reviews.updateDescription('github:acme/widgets#5', 'Mine', 'What I started from'),
+    ).rejects.toThrow('The description changed on GitHub after you started to edit it.');
+    expect(host.bodies.get('github:acme/widgets#5')).toBe('Changed by someone');
+    expect(reviews.gitView('child').items[0]!.pullRequest!.body).not.toBe('Mine');
   });
 
   it('says that reading the host is turned off in Settings', () => {

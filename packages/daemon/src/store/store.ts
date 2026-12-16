@@ -547,6 +547,13 @@ export class Store {
       );
   }
 
+  /** Replaces the description in the last read of the item `key`, after the owner saved it. */
+  setHostItemBody(key: string, body: string): void {
+    this.db
+      .prepare(`UPDATE host_items SET detail = json_set(detail, '$.body', ?) WHERE key = ?`)
+      .run(body, key);
+  }
+
   /** Marks that the host has no such item, at `at`. */
   setHostItemMissing(key: string, at: number): void {
     this.db
