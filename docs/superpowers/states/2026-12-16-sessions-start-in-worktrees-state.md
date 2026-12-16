@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on # owner: review locally until clean first, then run the Copilot loop on each sub-PR
 sub_pr_target: feature-branch
 integration_pr:
-status: foundational-wave
+status: consumer-wave
 ---
 
 # Sessions start in worktrees: orchestration state
@@ -24,12 +24,12 @@ status: foundational-wave
 | Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
 | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
 | foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | not-started |
-| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | not-started |
-| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |                                         | not-started |
-| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | not-started |
-| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | not-started |
-| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | not-started |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | in-progress |
+| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
+| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |                                         | in-progress |
+| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | in-progress |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | in-progress |
 
 ## Contracts
 
@@ -47,8 +47,8 @@ status: foundational-wave
 
 ## Pending snapshot
 
-1. Build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees` with `feature-dev-workflow:fanning-out-with-worktrees`. Review it locally until clean, then run `feature-dev-workflow:copilot-review-loop`, then self-merge.
-2. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
+1. Six implementer subagents build #99 to #104 in their worktrees. For each draft PR: review it locally until clean, run `feature-dev-workflow:copilot-review-loop`, check CI, then squash-merge into the feature branch and `gh issue close` the sub-issue.
+2. After all six merge, run `feature-dev-workflow:reviewing-feature-progress`, write end-to-end coverage and docs, then open the integration PR to main with `Closes #98`.
 
 ## Resume checklist
 
