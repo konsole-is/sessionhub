@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace, name_session), when a message starts with [sessionhub comment N ...], or when a piece of work in a sessionhub session is done and the owner will review it.
 ---
 
 # Reporting to sessionhub
@@ -92,4 +92,10 @@ comment on those lines.
   there. Give it a complete first prompt and a short task name.
 - \`declare_workspace\`: call it before you change files in a folder outside the
   session folder, so that the Changes tab shows those files.
+
+## name_session
+
+Once you know what the session is about, call \`name_session\` with a few words that
+name its task, such as "Retry failed restores". The owner sees the title in the sidebar.
+Call it again only when the task changes. A title that the owner chose stays.
 `;

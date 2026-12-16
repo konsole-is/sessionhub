@@ -19,8 +19,16 @@ import { json, type Database } from './db.ts';
 
 type Row = Record<string, unknown>;
 
+/**
+ * Who chose the title of a session: 'folder' when it is the name of its folder, 'agent'
+ * when an agent named it, 'owner' when the owner typed it. An agent can name a session
+ * until the owner does.
+ */
+export type TitleBy = 'folder' | 'agent' | 'owner';
+
 export interface SessionRecord extends Session {
   ancestors: number[];
+  titleBy: TitleBy;
 }
 
 export interface TerminalRecord {
@@ -93,6 +101,7 @@ function toSession(row: Row): SessionRecord {
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
     ancestors: json<number[]>(row.ancestors, []),
+    titleBy: row.title_by as TitleBy,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
     endedAt: (row.ended_at as number | null) ?? null,
@@ -118,6 +127,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   hooksSeen: 'hooks_seen',
   workspaces: 'workspaces',
   ancestors: 'ancestors',
+  titleBy: 'title_by',
   createdAt: 'created_at',
   updatedAt: 'updated_at',
   endedAt: 'ended_at',

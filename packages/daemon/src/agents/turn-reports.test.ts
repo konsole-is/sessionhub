@@ -208,6 +208,25 @@ describe('TurnReports', () => {
     expect(await turns.end('s1', false)).toBeNull();
   });
 
+  it('counts the uncommitted and committed files of a repository that joined in the turn', async () => {
+    const { dir } = repo();
+    const joined = repo();
+    // The branch of a new worktree starts at a commit of a remote branch.
+    joined.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const roots = [dir];
+    const turns = new TurnReports({ roots: async () => [...roots], covered: () => new Set() });
+    await turns.start('s1', Date.now());
+    roots.push(joined.dir);
+    writeFileSync(join(joined.dir, 'committed.go'), 'package app\n');
+    joined.git('add', '.');
+    joined.git('commit', '-q', '-m', 'add');
+    writeFileSync(join(joined.dir, 'loose.go'), 'package app\n');
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toContain('committed.go');
+    expect(reminder).toContain('loose.go');
+    expect(reminder).not.toContain('restore.go');
+  });
+
   it('is null for a session whose turn it did not see start', async () => {
     const { dir } = repo();
     expect(await setup(dir).end('s1', false)).toBeNull();

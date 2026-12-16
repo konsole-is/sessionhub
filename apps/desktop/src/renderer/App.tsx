@@ -19,6 +19,8 @@ import type { Placement } from './features/terminal/placement.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
+import { markOpened } from './features/switcher/switch-order.ts';
+import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
 import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
@@ -107,6 +109,19 @@ export function App() {
     localStorage.setItem(LAST_SESSION, sessionId);
   };
 
+  // The sessions from the most recently open, for Ctrl+Tab. It follows the open session
+  // during render, so it is never a step behind.
+  const [recent, setRecent] = useState<string[]>([]);
+  const openId = selected?.id ?? null;
+  if (openId && recent[0] !== openId) setRecent(markOpened(recent, openId));
+  const switchTarget = useSessionSwitcher({
+    active: navigationOrder(grouped),
+    recent,
+    current: openId,
+    enabled: () => !dialogOpen(),
+    onOpen: select,
+  });
+
   useEffect(() => bridge().onShowSession(select), []);
 
   const zones = useZoneRegistry();
@@ -147,6 +162,8 @@ export function App() {
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
+      // The arrows stay in the tab row, as in any tab list. Shift and an arrow leave it.
+      if (plain && zone.kind === 'tabs') return true;
       const target = nextZone(zone, move, {
         shellRows: zones.shellRowCount(),
         tab,
@@ -242,11 +259,20 @@ export function App() {
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
     };
-    // Escape goes back to the agent terminal, unless the terminal, a text field, a dialog or
-    // a menu needs it. It waits for the bubble phase, so a part that used it can prevent it.
+    // Escape goes back to the agent terminal, unless the terminal, a dialog or a menu needs
+    // it. From a text field of the session view it first leaves the field and keeps its text,
+    // so that the letters and the moves act again. It waits for the bubble phase, so a part
+    // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (dialogOpen() || isTerminal(event.target) || isTextField(event.target)) return;
+      if (dialogOpen() || isTerminal(event.target)) return;
+      if (isTextField(event.target)) {
+        if (view === 'session' && event.target === document.activeElement) {
+          (event.target as HTMLElement).blur();
+          event.preventDefault();
+        }
+        return;
+      }
       if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
     // The capture phase runs before the terminal sees the key.
@@ -294,6 +320,7 @@ export function App() {
             <Sidebar
               grouped={grouped}
               selectedId={selected?.id ?? null}
+              switchTargetId={switchTarget}
               onSelect={select}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}

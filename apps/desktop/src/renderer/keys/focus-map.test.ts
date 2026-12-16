@@ -27,6 +27,9 @@ describe('nextZone', () => {
     ['header buttons, Shift Left past the first: session name', buttons, 'left', twoShells, name],
     ['header buttons, Shift Down: tab row', buttons, 'down', twoShells, tabs],
     ['sessions list, Shift Right: agent terminal', sessions, 'right', twoShells, agent],
+    ['session name, Shift Left: sessions list', name, 'left', twoShells, sessions],
+    ['tab row, Shift Left past the first tab: sessions list', tabs, 'left', twoShells, sessions],
+    ['the open tab, Shift Left: sessions list', panel, 'left', twoShells, sessions],
   ])('%s', (_, from, move, layout, to) => {
     expect(nextZone(from, move, layout)).toEqual(to);
   });

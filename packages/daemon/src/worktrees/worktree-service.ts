@@ -80,6 +80,15 @@ export class WorktreeService {
     return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
   }
 
+  /**
+   * Adds each worktree that a marker says the session or a session it started made to the
+   * declared folders of that session, so that the Changes tab and the end-of-turn reminder
+   * see it without the Worktrees tab.
+   */
+  async claim(session: SessionRecord): Promise<void> {
+    await this.claimed(session);
+  }
+
   async openInEditor(session: SessionRecord, path: string): Promise<void> {
     const { worktree } = await this.find(session, path);
     const [command, ...args] = fillTemplate(this.config().editor, {

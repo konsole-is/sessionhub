@@ -22,7 +22,7 @@ import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
-import { ANY_CONTROL_CHARACTER, toSubmittedInput } from './terminal-input.ts';
+import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -86,13 +86,20 @@ function programName(path: string): string {
 
 /** Shows only the fields of a session record that clients use. */
 export function publicSession(record: SessionRecord): Session {
-  const { ancestors: _ancestors, ...session } = record;
+  const { ancestors: _ancestors, titleBy: _titleBy, ...session } = record;
   return session;
 }
+
+/** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
+export const SUBMIT_DELAY_MS = 300;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
+  /** The message that each agent terminal types now, by terminal id. */
+  private readonly typing = new Map<string, Promise<void>>();
   private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
@@ -133,7 +140,14 @@ export class SessionService {
     return session;
   }
 
-  async create(params: CreateSessionParams): Promise<Session> {
+  /**
+   * Starts a session. `titleBy` says who chose `params.title`: the owner, unless an agent
+   * started the session. Without a title, the session has the name of its folder.
+   */
+  async create(
+    params: CreateSessionParams,
+    titleBy: 'owner' | 'agent' = 'owner',
+  ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
     if (title) rejectControlCharacters(title, 'title');
@@ -164,6 +178,7 @@ export class SessionService {
       hooksSeen: false,
       workspaces: [],
       ancestors: [],
+      titleBy: title ? titleBy : 'folder',
       createdAt: now,
       updatedAt: now,
       endedAt: null,
@@ -192,8 +207,25 @@ export class SessionService {
     const trimmed = title.trim();
     rejectControlCharacters(trimmed, 'title');
     this.get(sessionId);
-    this.store.updateSession(sessionId, { title: trimmed || 'Untitled' });
+    this.store.updateSession(sessionId, { title: trimmed || 'Untitled', titleBy: 'owner' });
     this.notifier.changed('sessions');
+  }
+
+  /**
+   * Gives the session the title that its agent chose, unless the owner named the session.
+   * Returns whether the title changed.
+   */
+  nameByAgent(sessionId: string, title: string): boolean {
+    const trimmed = title.trim();
+    rejectControlCharacters(trimmed, 'title');
+    if (!trimmed) throw new RpcError('the title is empty', 'invalid');
+    const session = this.get(sessionId);
+    if (session.titleBy === 'owner') return false;
+    this.store.updateSession(sessionId, { title: trimmed, titleBy: 'agent' });
+    if (session.title !== trimmed)
+      this.store.addActivity(sessionId, `Named the session "${trimmed}"`);
+    this.notifier.changed('sessions');
+    return true;
   }
 
   /**
@@ -447,7 +479,24 @@ export class SessionService {
       this.noteUnreadableGroups(sessionId);
       return false;
     }
-    this.host.write(this.agentTerminal(sessionId)!.id, toSubmittedInput(text));
+    const id = this.agentTerminal(sessionId)!.id;
+    // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
+    // submit it. A separate write a moment later is a key press. A message waits for the one
+    // before it, so that two messages do not run together.
+    const type = async () => {
+      if (!this.host.isAlive(id)) return;
+      this.host.write(id, toInputText(text));
+      await pause(SUBMIT_DELAY_MS);
+      if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
+      await pause(SUBMIT_DELAY_MS);
+    };
+    const before = this.typing.get(id);
+    const typed = before ? before.then(type, type) : type();
+    this.typing.set(id, typed);
+    const done = () => {
+      if (this.typing.get(id) === typed) this.typing.delete(id);
+    };
+    void typed.then(done, done);
     return true;
   }
 

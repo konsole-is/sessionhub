@@ -124,7 +124,12 @@ export class Daemon {
       env: this.env,
       pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
     });
-    this.changes = new ChangesService(this.store, (id) => this.sessions.agentRunning(id), mirrors);
+    this.changes = new ChangesService(
+      this.store,
+      (id) => this.sessions.agentRunning(id),
+      mirrors,
+      (session) => this.worktrees.claim(session),
+    );
     this.mcp = new McpTools({
       store: this.store,
       sessions: this.sessions,

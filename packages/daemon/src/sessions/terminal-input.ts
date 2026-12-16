@@ -10,18 +10,21 @@ export const ANY_CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 /** A control character other than a line feed or a tab. */
 export const CONTROL_CHARACTER = new RegExp(`(?![\\n\\t])${ANY_CONTROL_CHARACTER.source}`);
 
+/** The Enter key, which submits the agent's input box. */
+export const SUBMIT = '\r';
+
 /**
- * Turns text into keystrokes for an agent's input box: each line break becomes a
- * soft new line, so only the final carriage return submits the message. Control
- * characters other than line breaks are dropped and a tab becomes spaces, so the
- * text cannot send keys such as Escape, Tab, Ctrl+C or Enter.
+ * Turns text into keystrokes for an agent's input box, without the Enter that submits it:
+ * each line break becomes a soft new line. Control characters other than line breaks are
+ * dropped and a tab becomes spaces, so the text cannot send keys such as Escape, Tab,
+ * Ctrl+C or Enter.
  */
-export function toSubmittedInput(text: string): string {
+export function toInputText(text: string): string {
   const plain = text
     .replace(/\r\n?/g, '\n')
     .replace(/\t/g, '    ')
     .replace(new RegExp(CONTROL_CHARACTER.source, 'g'), '');
-  return plain.replace(/\n/g, SOFT_NEWLINE) + '\r';
+  return plain.replace(/\n/g, SOFT_NEWLINE);
 }
 
 export function describeRange(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
