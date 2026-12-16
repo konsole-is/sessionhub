@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { configSchema } from './config.ts';
-import { resolveWorktreeSettings } from './worktree-settings.ts';
+import { resolveWorktreeSettings, sessionWorktreePath } from './worktree-settings.ts';
 
 describe('resolveWorktreeSettings', () => {
   it('defaults apply without a worktrees object', () => {
@@ -81,5 +81,37 @@ describe('resolveWorktreeSettings', () => {
   it('keeps the global path template, which no repository overrides', () => {
     const config = configSchema.parse({ worktrees: { path: '/work/{repo}/{id}' } });
     expect(resolveWorktreeSettings(config, '/home/u/repo').path).toBe('/work/{repo}/{id}');
+  });
+});
+
+describe('sessionWorktreePath', () => {
+  it('fills the default template with the parent folder, the folder name and the id', () => {
+    expect(
+      sessionWorktreePath('{repoParent}/{repo}-{id}', '/home/u/Documents/sessionhub', '3f9a2c1d'),
+    ).toBe('/home/u/Documents/sessionhub-3f9a2c1d');
+  });
+
+  it('fills each place where a template uses a placeholder', () => {
+    expect(sessionWorktreePath('{repoParent}/{repo}/{repo}-{id}-{id}', '/w/shop', 'ab12')).toBe(
+      '/w/shop/shop-ab12-ab12',
+    );
+  });
+
+  it('gives back a template without placeholders unchanged', () => {
+    expect(sessionWorktreePath('/tmp/worktrees/fixed', '/w/shop', 'ab12')).toBe(
+      '/tmp/worktrees/fixed',
+    );
+  });
+
+  it('keeps a ~ in the main checkout, which it does not expand', () => {
+    expect(
+      sessionWorktreePath('{repoParent}/{repo}-{id}', '~/Documents/sessionhub', '3f9a2c1d'),
+    ).toBe('~/Documents/sessionhub-3f9a2c1d');
+  });
+
+  it('ignores a trailing slash on the main checkout', () => {
+    expect(sessionWorktreePath('{repoParent}/{repo}-{id}', '/w/shop/', 'ab12')).toBe(
+      '/w/shop-ab12',
+    );
   });
 });

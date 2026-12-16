@@ -376,6 +376,7 @@ export class Daemon {
       'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
+      'repositories.list': () => this.launcher.repositories(),
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
