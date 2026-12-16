@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type Config } from '@sessionhub/protocol';
+import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
@@ -118,6 +118,28 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).agents.claude!.resume).toBeNull();
   });
 
+  it('saves the instructions for each session, and offers the default back once they changed', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    const field = screen.getByRole('textbox', { name: 'Instructions for each session' });
+    expect(field).toHaveValue(DEFAULT_AGENT_INSTRUCTIONS);
+    const reset = { name: 'Reset instructions for each session to the default' };
+    expect(screen.queryByRole('button', reset)).not.toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, 'Report to the hub.');
+    await user.tab();
+    expect(savedConfig(saveConfig).agentInstructions).toBe('Report to the hub.');
+  });
+
+  it('puts back the default instructions for each session', async () => {
+    const { user, saveConfig } = setup(config({ agentInstructions: 'Report to the hub.' }));
+    await openSection(user, 'Agents');
+    await user.click(
+      screen.getByRole('button', { name: 'Reset instructions for each session to the default' }),
+    );
+    expect(savedConfig(saveConfig).agentInstructions).toBe(DEFAULT_AGENT_INSTRUCTIONS);
+  });
+
   it('saves an added agent and a changed default agent', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
@@ -134,7 +156,7 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
     await openSection(user, 'GitHub');
     await user.click(screen.getByRole('checkbox', { name: /Check GitHub/ }));
-    expect(savedConfig(saveConfig).github.enabled).toBe(false);
+    expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
   });
 
   it('says that XWayland applies when the app starts again', async () => {

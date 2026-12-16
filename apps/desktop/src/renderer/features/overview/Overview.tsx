@@ -1,7 +1,7 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { Activity, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useOverview, useWorktrees } from '../../api/queries.ts';
+import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -10,10 +10,10 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
-import { Artifacts } from './Artifacts.tsx';
+import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
-import { Phases, type PullRequestStates } from './Phases.tsx';
+import { phaseLinkContext, Phases } from './Phases.tsx';
 import { Worktrees } from './Worktrees.tsx';
 import styles from './Overview.module.css';
 
@@ -21,6 +21,10 @@ interface OverviewProps {
   sessionId: string;
   onShowSession: (sessionId: string) => void;
   onOpenThreads: (prUrl: string) => void;
+  /** Opens a pull request or an issue that the Git tab lists, by its URL. */
+  onOpenGitItem?: (url: string) => void;
+  /** Opens a file in the Changes tab. */
+  onOpenFile?: (path: string) => void;
 }
 
 function reportedAt(at: number, now: number): string {
@@ -59,6 +63,22 @@ function Attention({ session }: { session: Session }) {
   );
 }
 
+/** What a waiting session waits on outside, and for how long. */
+function Waiting({ session, now }: { session: Session; now: number }) {
+  if (session.state !== 'waiting') return null;
+  const since = session.waitingSince ?? null;
+  const age = since === null ? null : ago(since, now);
+  const how = age === null ? '' : age === 'now' ? ' since just now' : ` for ${age}`;
+  return (
+    <section className={styles.waiting} aria-label="Waiting">
+      <p>
+        Waiting on {session.attention ?? 'outside work'}
+        {how}. The agent wakes up when it finishes.
+      </p>
+    </section>
+  );
+}
+
 function ActivityList({ activity }: { activity: Activity[] }) {
   return (
     <ol className={styles.activity}>
@@ -93,14 +113,22 @@ function SidePanel({
   artifacts,
   activity,
   onOpenThreads,
+  artifactFocus,
 }: {
   sessionId: string;
   artifacts: Artifact[];
   activity: Activity[];
   onOpenThreads: (prUrl: string) => void;
+  artifactFocus: ArtifactFocus | null;
 }) {
   const { data: worktrees, error: worktreesError } = useWorktrees(sessionId);
   const [tab, setTab] = useState<SideTab>(readSideTab);
+  // An artifact that a phase links to shows its tab, without a change of the stored choice.
+  const [handled, setHandled] = useState<number | null>(null);
+  if (artifactFocus && artifactFocus.nonce !== handled) {
+    setHandled(artifactFocus.nonce);
+    setTab('artifacts');
+  }
   const choose = (next: SideTab) => {
     setTab(next);
     localStorage.setItem(SIDE_TAB, next);
@@ -155,7 +183,7 @@ function SidePanel({
         aria-labelledby={`overview-${tab}-tab`}
       >
         {tab === 'artifacts' ? (
-          <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+          <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} focus={artifactFocus} />
         ) : tab === 'worktrees' ? (
           worktreesError ? (
             <p className={styles.empty}>{worktreesError.message}</p>
@@ -206,9 +234,18 @@ function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
 }
 
 /** What the session did, what comes next, and what it produced. */
-export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewProps) {
+export function Overview({
+  sessionId,
+  onShowSession,
+  onOpenThreads,
+  onOpenGitItem,
+  onOpenFile,
+}: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
+  const { data: git } = useGit(sessionId);
   const now = useNow();
+  const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
+  const showArtifact = useCallback((id: number) => setArtifactFocus({ id, nonce: Date.now() }), []);
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
@@ -223,6 +260,7 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
             key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
             session={session}
           />
+          <Waiting session={session} now={now} />
           <section className={styles.card} aria-label="Summary">
             <h2 className={styles.heading}>
               Summary{' '}
@@ -244,7 +282,14 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
           {status && status.phases.length > 0 && (
             <section className={styles.card} aria-label="Phases">
               <h2 className={styles.heading}>Phases</h2>
-              <Phases phases={status.phases} pullRequests={pullRequestStates(artifacts)} />
+              <Phases
+                phases={status.phases}
+                links={phaseLinkContext(artifacts, git?.items ?? [], {
+                  onOpenGitItem,
+                  onOpenFile,
+                  onShowArtifact: showArtifact,
+                })}
+              />
             </section>
           )}
           {children.length > 0 && (
@@ -277,17 +322,9 @@ export function Overview({ sessionId, onShowSession, onOpenThreads }: OverviewPr
           artifacts={artifacts}
           activity={activity}
           onOpenThreads={onOpenThreads}
+          artifactFocus={artifactFocus}
         />
       }
     />
-  );
-}
-
-/** The state of each pull request among the artifacts, by its URL. */
-function pullRequestStates(artifacts: Artifact[]): PullRequestStates {
-  return new Map(
-    artifacts.flatMap((artifact) =>
-      artifact.url && artifact.pr ? [[artifact.url, artifact.pr.state] as const] : [],
-    ),
   );
 }

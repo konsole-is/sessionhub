@@ -1,6 +1,9 @@
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  FileLocation,
+  GitAlert,
+  GitView,
   InstallStatus,
   LauncherEntry,
   Overview,
@@ -89,6 +92,8 @@ export interface Methods {
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
   'sessions.archive': { params: { sessionId: string }; result: null };
+  /** Archives each of the sessions that still ended, and returns how many it archived. */
+  'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
@@ -122,7 +127,63 @@ export interface Methods {
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
+  'git.get': { params: { sessionId: string }; result: GitView };
+  /** Marks comments and reviews of the item `key` as read by the owner, by the ids of `WaitingEntry`. */
+  'git.markRead': { params: { key: string; ids: string[] }; result: null };
+  /**
+   * Replaces the description of the item `key` with `body`, only when it is still
+   * `expectedBody` on the code host. Fails with a message when it changed there.
+   */
+  /**
+   * Posts `body` on the code host: as a reply in a review thread, as a new comment that
+   * quotes the start of the comment it answers, or as a new comment on the item.
+   */
+  'git.reply': {
+    params: {
+      key: string;
+      target:
+        | { kind: 'thread'; threadId: string }
+        | { kind: 'comment'; commentId: string }
+        | { kind: 'item' };
+      body: string;
+    };
+    result: null;
+  };
+  /** Resolves or unresolves a review thread of the item `key` on its code host. */
+  'git.resolve': { params: { key: string; threadId: string; resolved: boolean }; result: null };
+  /**
+   * Ends the owner's review of an Auto-fixed entry: "Looks right" with `reopen` false, or
+   * Reopen, which unresolves its thread on the code host so that it waits for the owner again.
+   */
+  'git.reviewFix': { params: { key: string; id: string; reopen: boolean }; result: null };
+  /**
+   * Sends an entry of the item `key` to a session of the view of `sessionId`: a question
+   * that the session answers in private, or, with `fix`, a request to make the change, whose
+   * answer the daemon posts on the code host.
+   */
+  'git.ask': {
+    params: {
+      key: string;
+      sessionId: string;
+      entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
+      body: string;
+      fix: boolean;
+    };
+    result: Thread;
+  };
+  'git.updateDescription': {
+    params: { key: string; body: string; expectedBody: string };
+    result: null;
+  };
   'files.read': { params: ReadFileParams; result: { content: string } };
+  /**
+   * The regular files of the session that `paths` name, read from the terminal's folder, in
+   * order. Null for a path that names no file in one of the session's folders. At most 64 paths.
+   */
+  'files.locate': {
+    params: { terminalId: string; paths: string[] };
+    result: Array<FileLocation | null>;
+  };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: { sessionId: string; root: string; path: string; reviewed: boolean };
@@ -130,8 +191,8 @@ export interface Methods {
   };
   'threads.create': { params: CreateThreadParams; result: Thread };
   /**
-   * `sessionId` is the session whose Changes view the reply comes from. On a GitHub review
-   * thread it picks which session's copy gets the reply. Without it, the session of the
+   * `sessionId` is the session whose Changes view the reply comes from. On a review thread of a
+   * code host it picks which session's copy gets the reply. Without it, the session of the
    * thread is the viewer.
    */
   'threads.reply': {
@@ -139,6 +200,9 @@ export interface Methods {
     result: Thread;
   };
   'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
+  /** Posts the owner's message as a reply on the code host. */
+  'threads.postToHost': { params: { messageId: number }; result: Thread };
+  /** The name of `threads.postToHost` before the rename, for an app of the older release. */
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
@@ -161,13 +225,15 @@ export type ParamsOf<M extends MethodName> = Methods[M]['params'];
 export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
-export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees';
+export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
   'terminal.data': { terminalId: string; data: string; start?: number };
   'terminal.exit': { terminalId: string; code: number | null };
+  /** Review feedback that the app shows as a desktop notification. */
+  'git.alert': GitAlert;
 }
 
 export type NotificationName = keyof Notifications;

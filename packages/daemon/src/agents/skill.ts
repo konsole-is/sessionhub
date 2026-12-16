@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, spawn_session, declare_workspace, name_session), when a message starts with [sessionhub comment N ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -23,6 +23,7 @@ Call report_status when a turn ends with progress, and when you stop to wait for
 owner. It replaces the summary and the phases. So call read_status first: it returns
 the summary, phases and diagram that the owner sees now, in the shape that report_status
 takes, and the time of that report. Change that report. Do not write it again from memory.
+To show the owner that you wait for them, also call end_turn (see below).
 
 - \`summary\`: a short recap of the whole session, for an owner who comes back to it
   later. In three to six plain sentences, say what the session set out to do, what it
@@ -40,9 +41,11 @@ takes, and the time of that report. Change that report. Do not write it again fr
   The overview shows them collapsed under the phase. Add a step when the work of the
   phase grows, and move steps into a new phase when a group of them becomes its own
   piece of work. Keep a step title to a few words.
-- \`pull_request\` of a phase or a step: the URL of the GitHub pull request that holds
-  its work. The overview shows its number, such as #48, next to the title. Set it when
-  you open the pull request, and keep it when the phase or step is done.
+- \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
+  a pull request, an issue, an artifact or a web page, or the path of a file, relative
+  to the repository root. The overview shows each as a label next to the title, such as
+  #48 for a pull request, and a click opens it. Add the pull request when you open it,
+  and keep it when the phase or step is done.
 - \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a
   request that crosses three components. A diagram goes stale, so draw few. Leave it out
   to keep the current one, and send an empty string to remove it.
@@ -84,14 +87,28 @@ comment on those lines.
    did not. Set \`resolved\` to true when your answer settles the comment.
 3. If the change is large, call \`explain_changes\` again for the new state.
 
-## add_artifact, spawn_session and declare_workspace
+Review feedback from a pull request or issue comes the same way. When such feedback
+needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
+id N and your question. The owner answers in the Git tab.
+
+## add_artifact, spawn_session, send_to_session and declare_workspace
 
 - \`add_artifact\`: call it when you open a pull request or an issue, or write a
   document, plan or report that the owner will read.
 - \`spawn_session\`: start a child session in another repository for work that belongs
   there. Give it a complete first prompt and a short task name.
+- \`send_to_session\`: send a message to your parent session, or to one of your direct
+  child sessions by its id. Leave out \`session_id\` to reach your parent. A child tells
+  its parent when its work is done or when it is blocked. A parent gives a child more
+  work. \`read_status\` lists your parent and children with their ids and states.
 - \`declare_workspace\`: call it before you change files in a folder outside the
   session folder, so that the Changes tab shows those files.
+
+## Messages from other sessions
+
+A message that starts with \`[sessionhub message from session <id> "<title>"]\` comes
+from your parent session or from one of your child sessions. Do the work that it asks
+for. If the sender waits for an answer, answer with \`send_to_session\` and that id.
 
 ## name_session
 
@@ -119,4 +136,16 @@ If you pass the main checkout, sessionhub creates a session worktree on a separa
 branch for the child, when the setting of the repository is on. Two sessions that edit
 one worktree at the same time can overwrite each other's changes. A child that shares
 your own worktree must work on other files, or wait until you stop.
+
+## end_turn
+
+Call \`end_turn\` as the last call of every turn, also a short reply with no other
+tool. With \`waiting_for: "answer"\` and a one-line \`question\`, the session shows
+"Needs you" with that question until the owner replies. With \`waiting_for: "nothing"\`,
+it shows "Idle". With \`waiting_for: "external"\` and a one-line \`waiting_on\`, such as
+"CI on #120", it shows "Waiting" while you watch work outside the session and wake up
+when it finishes. A wait lasts one hour. To keep it, end a later turn with "external"
+again before the hour ends, for example from the wakeup that checks the work. If the hour
+runs out, the session shows that it needs the owner. If a turn ends without the call,
+sessionhub reminds you once.
 `;

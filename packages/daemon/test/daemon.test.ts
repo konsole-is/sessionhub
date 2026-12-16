@@ -73,7 +73,7 @@ describe('daemon over its socket', () => {
   });
 
   const startDaemon = async (options: Partial<DaemonOptions> = {}) => {
-    daemon = new Daemon({ paths, env: daemonEnv(), pollGithub: false, ...options });
+    daemon = new Daemon({ paths, env: daemonEnv(), pollHosts: false, ...options });
     await daemon.start();
     client = await connectToDaemon(paths.socket, 2000);
   };
@@ -140,7 +140,7 @@ describe('daemon over its socket', () => {
       JSON.stringify({
         agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
         defaultAgent: 'fake',
-        github: { enabled: false },
+        hosts: { github: { enabled: false } },
         // The tests of session worktrees turn it on.
         worktrees: { startSessionsInWorktree: false },
       }),
@@ -181,6 +181,20 @@ describe('daemon over its socket', () => {
       expect(start).toBe(position);
       position = start! + data.length;
     }
+  });
+
+  it('locates files of the session from the folder of a terminal', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    expect(
+      await client.request('files.locate', {
+        terminalId: terminal!.id,
+        paths: ['restore.go:3', 'restore.go', 'missing.go'],
+      }),
+    ).toEqual([null, { root: repo, path: 'restore.go' }, null]);
+    await expect(
+      client.request('files.locate', { terminalId: 'no-such-terminal', paths: ['restore.go'] }),
+    ).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('types a comment into the agent with a reference it can answer', async () => {
@@ -549,6 +563,20 @@ describe('daemon over its socket', () => {
     expect(text).not.toContain('main checkout');
   });
 
+  it('names the unexplained work of its worktree at the Stop of a turn that changed nothing', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    makeMarkedWorktree(session.id);
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain(
+      'Earlier turns changed files that no explanation covers: demo.txt.',
+    );
+  });
+
   it('accepts a folder of the session by another name, through a symlink', async () => {
     const link = join(home, 'link');
     symlinkSync(repo, link);
@@ -623,7 +651,7 @@ describe('daemon over its socket', () => {
   it('applies a change to the configuration file without a restart', async () => {
     writeFileSync(
       paths.config,
-      JSON.stringify({ editor: 'zed {file}:{line}', github: { enabled: false } }),
+      JSON.stringify({ editor: 'zed {file}:{line}', hosts: { github: { enabled: false } } }),
     );
     daemon.reloadConfig();
     expect((await client.request('config.get', {})).editor).toBe('zed {file}:{line}');
@@ -817,6 +845,31 @@ describe('daemon over its socket', () => {
     await daemon.sessions.archive(parent.id);
     for (const session of [parent, child, grandchild])
       expect(daemon.sessions.get(session.id).state).toBe('archived');
+  });
+
+  it('clears only the sessions that still ended, and keeps a live session that one of them started', async () => {
+    const ended = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: ended.id });
+    const live = await client.request('sessions.create', { cwd: repo });
+    await daemon.sessions.stop(ended.id);
+    const cleared = await client.request('sessions.archiveEnded', {
+      sessionIds: [ended.id, ended.id, live.id, 'gone'],
+    });
+    expect(cleared).toBe(1);
+    expect(daemon.sessions.get(ended.id).state).toBe('archived');
+    expect(daemon.sessions.get(child.id).state).not.toBe('archived');
+    expect(daemon.sessions.get(child.id).state).not.toBe('ended');
+    expect(daemon.sessions.get(live.id).state).not.toBe('archived');
+  });
+
+  it('does not clear an ended session that a reopen sent first starts again', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await daemon.sessions.stop(session.id);
+    const reopen = daemon.sessions.reopen(session.id);
+    const cleared = client.request('sessions.archiveEnded', { sessionIds: [session.id] });
+    await reopen;
+    expect(await cleared).toBe(0);
+    expect(daemon.sessions.get(session.id).state).not.toBe('archived');
   });
 
   it('reports a missing folder, not a missing command, when the external terminal cannot start', async () => {
@@ -1074,7 +1127,7 @@ describe('daemon over its socket', () => {
 
   it('refuses a second start and leaves the sessions of the running daemon alone', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    const second = new Daemon({ paths, env: daemonEnv(), pollGithub: false });
+    const second = new Daemon({ paths, env: daemonEnv(), pollHosts: false });
     await expect(second.start()).rejects.toThrow(/another daemon/);
     await second.stop();
     expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
@@ -1925,6 +1978,105 @@ describe('daemon over its socket', () => {
     await expect(daemon.sessions.create({ cwd: repo, parentId: top.id })).rejects.toThrow(
       /archived/,
     );
+  });
+
+  describe('agent instructions', () => {
+    let claude: string;
+    const instructionsFile = (sessionId: string) =>
+      join(paths.stateDir, 'agent-instructions', `${sessionId}.md`);
+    const argsOf = async (sessionId: string) => {
+      const [terminal] = await client.request('terminals.list', { sessionId });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+      const line = daemon.host
+        .buffer(terminal!.id)
+        .split('\n')
+        .find((text) => text.startsWith('args: '))!;
+      return JSON.parse(line.slice('args: '.length).trim()) as string[];
+    };
+    const setReviews = async (patch: Partial<Config['reviews']>) => {
+      const config = await client.request('config.get', {});
+      await client.request('config.set', {
+        config: { ...config, reviews: { ...config.reviews, ...patch } },
+      });
+    };
+
+    beforeEach(async () => {
+      // A program named claude that is the fake agent, so that the Claude side is used.
+      claude = join(home, 'bin', 'claude');
+      mkdirSync(join(home, 'bin'));
+      writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+        mode: 0o755,
+      });
+      await setConfig({
+        agents: {
+          claude: { command: claude, resume: `${claude} --resume {id}`, prompt: '-- {prompt}' },
+          fake: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+        },
+        agentInstructions: 'Report to the hub.',
+      });
+    });
+
+    it('hands Claude a file with the general text, and leaves the auto-fix rule out while auto-fix is off', async () => {
+      await setReviews({ autoFix: false, autoFixRule: 'No review loops.' });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      const file = instructionsFile(session.id);
+      expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
+      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n');
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    });
+
+    it('puts the file before the prompt arguments', async () => {
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'claude',
+        prompt: 'Say hello.',
+      });
+      expect(await argsOf(session.id)).toEqual([
+        '--append-system-prompt-file',
+        instructionsFile(session.id),
+        '--',
+        'Say hello.',
+      ]);
+    });
+
+    it('writes the settings of the moment again when the session reopens, with the rule while auto-fix is on', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      await client.request('sessions.stop', { sessionId: session.id });
+      await setReviews({ autoFix: true, autoFixRule: 'No review loops.' });
+      daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      const file = instructionsFile(session.id);
+      expect(await argsOf(session.id)).toEqual([
+        '--resume',
+        'abc',
+        '--append-system-prompt-file',
+        file,
+      ]);
+      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n\nNo review loops.\n');
+    });
+
+    it('adds nothing when the instructions are empty', async () => {
+      await setConfig({ agentInstructions: '  ' });
+      await setReviews({ autoFix: false });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      expect(await argsOf(session.id)).toEqual([]);
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+
+    it('adds nothing for an agent that takes no instructions', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'fake' });
+      expect(await argsOf(session.id)).toEqual([]);
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+
+    it('deletes the file when the session is archived', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      expect(existsSync(instructionsFile(session.id))).toBe(true);
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
   });
 
   it('puts the prompt after the arguments of the agent prompt template', async () => {

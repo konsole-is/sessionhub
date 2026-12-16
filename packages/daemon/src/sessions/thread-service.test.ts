@@ -2,8 +2,12 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { prNode } from '../../test/github-answers.ts';
+import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import { ChangesService } from '../changes/changes-service.ts';
-import { GithubService } from '../github/github-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from '../review/review-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -90,18 +94,28 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   const mutations: Array<Record<string, string>> = [];
   const queries: string[] = [];
   const gitHub = { refuse: false };
-  const github = new GithubService({
+  const github = new ReviewService({
     store,
     notifier,
     config,
-    graphql: async (query, variables = {}) => {
-      if (gitHub.refuse) throw new Error('GitHub refused');
-      queries.push(query);
-      mutations.push(variables);
-      return {};
-    },
+    hosts: new HostRegistry([
+      new GithubHost(async (query, variables = {}) => {
+        if (gitHub.refuse) throw new Error('GitHub refused');
+        queries.push(query);
+        mutations.push(variables);
+        if (query.includes('issueOrPullRequest'))
+          return {
+            repository: { issueOrPullRequest: { __typename: 'PullRequest', id: 'PR_2', body: '' } },
+          };
+        if (query.includes('addComment'))
+          return { addComment: { commentEdge: { node: { id: 'IC_posted' } } } };
+        if (query.includes('addPullRequestReviewThreadReply'))
+          return { addPullRequestReviewThreadReply: { comment: { id: 'C_posted' } } };
+        return {};
+      }),
+    ]),
   });
-  const threads = new ThreadService({ store, sessions: sessionService, github, notifier });
+  const threads = new ThreadService({ store, sessions: sessionService, reviews: github, notifier });
   const changes = new ChangesService(store, (id) => sessionService.agentRunning(id));
   const copyOf = Object.fromEntries(
     copies.map((sessionId) => {
@@ -111,16 +125,22 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
         path: 'a.go',
         fromLine: 3,
         toLine: 3,
-        github: { prUrl: PR_URL, threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR_URL,
+          threadId: 'T1',
+          outdated: false,
+        },
       });
       store.addMessage({
         threadId,
-        author: 'github',
+        author: 'host',
         authorName: 'octocat',
         body: 'Why?',
         at: 1,
         posted: true,
-        githubId: 'C1',
+        hostId: 'C1',
       });
       return [sessionId, threadId];
     }),
@@ -144,7 +164,35 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
     mutations,
     queries,
     github: gitHub,
+    reviews: github,
   };
+}
+
+const KEY = 'github:acme/widgets#2';
+
+/**
+ * The setup above, with the pull request PR_URL listed for every session and read once: it
+ * has the comments IC_1 by a bot and IC_2 by bob, and the reviews R_1 and R_2.
+ */
+function withItem(sessions: Array<{ id: string; parentId?: string }>, copies: string[]) {
+  const context = setup(sessions, copies);
+  const read = toSnapshot(prNode() as PullRequestNode, Date.now(), {
+    owner: 'acme',
+    repo: 'widgets',
+  });
+  for (const { id } of sessions)
+    context.store.addArtifact(id, { kind: 'pr', title: '#2', url: PR_URL });
+  context.store.saveHostItem(KEY, {
+    kind: 'pr',
+    title: read.title,
+    detail: read.detail,
+    fetchedAt: Date.now(),
+    final: false,
+  });
+  const operations = () =>
+    context.queries.map((query) => query.match(/(\w+)\(input/)?.[1] ?? 'read');
+  const typed = () => context.host.written.map(([, data]) => data).join('');
+  return { ...context, operations, typed };
 }
 
 describe('SessionService with the foreground jobs of agent terminals', () => {
@@ -212,8 +260,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('B');
     const [thread] = await view('A');
     await threads.reply(thread!.id, 'Fix it', 'A');
-    expect(authorsIn('B')).toEqual(['github', 'you']);
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('B')).toEqual(['host', 'you']);
+    expect(authorsIn('A')).toEqual(['host']);
     expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
     expect(thread!.id).toBe(copyOf['A']);
   });
@@ -280,8 +328,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     stop('B');
     reopen('C');
     await threads.reply(thread!.id, 'Fix it', 'A');
-    expect(authorsIn('C')).toEqual(['github', 'you']);
-    expect(authorsIn('B')).toEqual(['github']);
+    expect(authorsIn('C')).toEqual(['host', 'you']);
+    expect(authorsIn('B')).toEqual(['host']);
   });
 
   it('does not send a reply to a running session outside the view', async () => {
@@ -294,7 +342,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       `comment ${copyOf['X']} is not in this view`,
     );
     await expect(threads.reply(copyOf['A']!, 'Fix it', 'A')).rejects.toThrow(/no running session/);
-    expect(authorsIn('X')).toEqual(['github']);
+    expect(authorsIn('X')).toEqual(['host']);
   });
 
   it('takes the session of the thread as the viewer when the request names none', async () => {
@@ -305,8 +353,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('A');
     reopen('B');
     await threads.reply(copyOf['B']!, 'Fix it');
-    expect(authorsIn('B')).toEqual(['github', 'you']);
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('B')).toEqual(['host', 'you']);
+    expect(authorsIn('A')).toEqual(['host']);
   });
 
   it('refuses a viewer that is no session', async () => {
@@ -349,7 +397,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('A');
     github.refuse = true;
     await expect(threads.reply(copyOf['A']!, 'Look again', 'A')).rejects.toThrow('GitHub refused');
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('A')).toEqual(['host']);
     expect(host.written).toEqual([]);
     expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
   });
@@ -411,5 +459,132 @@ describe('SessionService and the Changes views', () => {
     expect(changed).toHaveBeenCalledWith('changes', 'B');
     expect(changed).toHaveBeenCalledWith('changes', 'A');
     expect(store.getSession('B')!.state).toBe('ended');
+  });
+});
+
+describe('ThreadService.ask from the Git tab', () => {
+  it('asks about a comment in a thread of its own, which the Changes tab does not show', async () => {
+    const { threads, reopen, view, reviews, typed, operations } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_2' },
+      body: 'Is bob right?',
+      fix: false,
+    });
+    expect(thread).toMatchObject({
+      sessionId: 'A',
+      fix: false,
+      host: { threadId: 'IC_2', entry: 'comment', prUrl: PR_URL },
+      messages: [
+        { author: 'host', authorName: 'bob' },
+        { author: 'you', body: 'Is bob right?' },
+      ],
+    });
+    expect(typed()).toContain('GitHub comment by bob');
+    expect(typed()).toContain('Do not change code unless I ask you to.');
+    expect(await view('A')).toEqual([]);
+    expect(reviews.gitView('A').threads.map((t) => t.id)).toEqual([thread.id]);
+    expect(operations()).toEqual([]);
+  });
+
+  it('refuses an empty question, and an item that is not listed', async () => {
+    const { threads, reopen } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const ask = { sessionId: 'A', entry: { kind: 'comment' as const, id: 'IC_2' }, fix: false };
+    await expect(threads.ask({ ...ask, key: KEY, body: ' ' })).rejects.toThrow(
+      'the question is empty',
+    );
+    await expect(
+      threads.ask({ ...ask, key: 'github:acme/widgets#9', body: 'Why?' }),
+    ).rejects.toThrow('no longer listed');
+  });
+
+  it('keeps the session answer to a question private until the owner posts it', async () => {
+    const { threads, reopen, operations } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Why this name?',
+      fix: false,
+    });
+    expect(await threads.agentReply('A', thread.id, 'It names the unit.', true)).toBe(
+      'Reply recorded.',
+    );
+    expect(operations()).toEqual([]);
+  });
+
+  it('posts the reply to a review thread sent to fix, resolves it and shows it as Auto-fixed', async () => {
+    const { threads, reopen, reviews, typed, operations, store } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: '',
+      fix: true,
+    });
+    expect(thread.fix).toBe(true);
+    expect(typed()).toContain('Make the change and push it');
+    await threads.agentReply('A', thread.id, 'Renamed it.', true);
+    expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
+    expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'T1', threadId: 'T1' }]);
+  });
+
+  it('answers a comment sent to fix with a comment that quotes it, and marks it read and fixed', async () => {
+    const { threads, reopen, reviews, mutations, store } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment', id: 'IC_2' },
+      body: '',
+      fix: true,
+    });
+    await threads.agentReply('A', thread.id, 'Done.', true);
+    expect(mutations.at(-1)!.body).toMatch(/^> @bob: .*\n\nDone\.$/);
+    expect(store.hostItemMarks().get(KEY)?.has('IC_2')).toBe(true);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([
+      { id: 'IC_2', threadId: null },
+    ]);
+  });
+
+  it('posts nothing for merge conflicts sent to fix, and records them as fixed', async () => {
+    const { threads, reopen, reviews, typed, operations } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'conflict', id: 'conflict' },
+      body: '',
+      fix: true,
+    });
+    expect(thread.host).toMatchObject({ threadId: `conflict:${KEY}`, entry: 'conflict' });
+    expect(typed()).toContain('Resolve the merge conflicts and push');
+    await threads.agentReply('A', thread.id, 'Merged main in.', true);
+    expect(operations()).toEqual([]);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'conflict' }]);
+  });
+
+  it('tells the session when the code host refuses the reply, and keeps it to post later', async () => {
+    const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Fix it',
+      fix: true,
+    });
+    github.refuse = true;
+    expect(await threads.agentReply('A', thread.id, 'Renamed it.', false)).toMatch(
+      /GitHub refused it: GitHub refused\. The owner can post it from sessionhub\./,
+    );
+    const reply = store.getThread(thread.id)!.messages.at(-1)!;
+    expect(reply).toMatchObject({ author: 'agent', postedToHost: false });
   });
 });

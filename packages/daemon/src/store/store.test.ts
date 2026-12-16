@@ -3,10 +3,58 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts';
-import { openDatabase } from './db.ts';
+import { openDatabase, type Database } from './db.ts';
 import { ACTIVITY_KEPT, Store } from './store.ts';
 
+/** Takes a database back to version 3, the version before the code host rename. */
+function toVersion3(db: Database): void {
+  db.exec(`
+    ALTER TABLE sessions DROP COLUMN created_worktree;
+    DROP TABLE host_items;
+    DROP TABLE host_item_marks;
+    DROP TABLE host_fixes;
+    DROP TABLE host_sends;
+    DROP TABLE host_questions;
+    DROP TABLE daemon_values;
+    DROP TABLE host_alerts;
+    ALTER TABLE sessions DROP COLUMN waiting_since;
+    ALTER TABLE threads DROP COLUMN fix;
+    DROP INDEX threads_host_ref;
+    ALTER TABLE threads RENAME COLUMN host_ref TO github;
+    CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
+    ALTER TABLE messages RENAME COLUMN host_id TO github_id;
+    PRAGMA user_version = 3;`);
+}
+
 describe('Store', () => {
+  it('moves review threads and comments from GitHub columns to neutral ones', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const fresh = new Store(openDatabase(file));
+    fresh.insertSession(sessionRecord({ id: 'a' }));
+    toVersion3(fresh.db);
+    fresh.db.exec(`
+      INSERT INTO threads (id, session_id, root, path, resolved, github, created_at) VALUES
+        (1, 'a', '/r', 'a.go', 0,
+         '{"prUrl":"https://github.com/acme/widgets/pull/2","threadId":"T1","outdated":false}', 1);
+      INSERT INTO messages (thread_id, author, author_name, body, at, posted, github_id) VALUES
+        (1, 'github', 'octocat', 'Why?', 1, 1, 'C1'),
+        (1, 'you', 'you', 'Because.', 2, 1, 'C2');`);
+    fresh.db.close();
+    const store = new Store(openDatabase(file));
+    const thread = store.getThread(1)!;
+    expect(thread.host).toEqual({
+      host: 'github',
+      hostName: 'GitHub',
+      prUrl: 'https://github.com/acme/widgets/pull/2',
+      threadId: 'T1',
+      outdated: false,
+    });
+    expect(thread.messages.map((message) => message.author)).toEqual(['host', 'you']);
+    expect(store.findHostThread('a', 'T1')).toBe(1);
+    expect(store.postedHostIds('T1')).toEqual(new Set(['C2']));
+    store.db.close();
+  });
+
   it('keeps sessions across a restart of the database', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const first = new Store(openDatabase(file));
@@ -51,6 +99,17 @@ describe('Store', () => {
     expect(store.getSession('a')!.attentionKind).toBeUndefined();
   });
 
+  it('keeps the start of a wait until a patch sets another state', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.updateSession('a', { state: 'waiting', attention: 'CI on #120', waitingSince: 5000 });
+    expect(store.getSession('a')).toMatchObject({ state: 'waiting', waitingSince: 5000 });
+    store.updateSession('a', { title: 'Other' });
+    expect(store.getSession('a')!.waitingSince).toBe(5000);
+    store.updateSession('a', { state: 'working', attention: null });
+    expect(store.getSession('a')!.waitingSince).toBeNull();
+  });
+
   it('keeps the previous diagram when a status report has none', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -71,20 +130,20 @@ describe('Store', () => {
       path: 'a.go',
       fromLine: 1,
       toLine: 2,
-      github: { prUrl: 'u', threadId: 'T1', outdated: false },
+      host: { host: 'github', hostName: 'GitHub', prUrl: 'u', threadId: 'T1', outdated: false },
     });
     const comment = {
       threadId,
-      author: 'github' as const,
+      author: 'host' as const,
       authorName: 'octocat',
       body: 'Why?',
-      githubId: 'C1',
+      hostId: 'C1',
       posted: true,
     };
     store.addMessage(comment);
     store.addMessage(comment);
     expect(store.getThread(threadId)!.messages).toHaveLength(1);
-    expect(store.findGithubThread('a', 'T1')).toBe(threadId);
+    expect(store.findHostThread('a', 'T1')).toBe(threadId);
   });
 
   it('lists threads where the owner wrote last as waiting for the agent', () => {
@@ -167,12 +226,9 @@ describe('openDatabase', () => {
     const store = new Store(openDatabase(file));
     store.insertSession(sessionRecord({ id: 'folder', title: 'widgets', cwd: '/work/widgets' }));
     store.insertSession(sessionRecord({ id: 'typed', title: 'Fix login', cwd: '/work/widgets' }));
-    // The database as version 2, the one before title_by, left it.
-    store.db.exec(
-      `ALTER TABLE sessions DROP COLUMN created_worktree;
-       ALTER TABLE sessions DROP COLUMN title_by;
-       PRAGMA user_version = 2`,
-    );
+    // The database as the version before title_by left it.
+    toVersion3(store.db);
+    store.db.exec('ALTER TABLE sessions DROP COLUMN title_by; PRAGMA user_version = 2');
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('folder')!.titleBy).toBe('folder');
@@ -237,7 +293,13 @@ describe('openDatabase', () => {
       path: 'a.go',
       fromLine: 1,
       toLine: 1,
-      github: { prUrl: 'https://github.com/acme/app/pull/1', threadId: 'T1', outdated: false },
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/app/pull/1',
+        threadId: 'T1',
+        outdated: false,
+      },
     });
     const first = addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Done' });
     store.markPosted(first, 'C2');
@@ -248,7 +310,7 @@ describe('openDatabase', () => {
       body: 'Done',
     });
     expect(() => store.markPosted(second, 'C2')).toThrow();
-    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(first)).toMatchObject({ postedToHost: true });
   });
 
   it('lists every descendant of a session, nearest first, and every ancestor', () => {

@@ -1,0 +1,201 @@
+import type { HostItem, HostState } from '@sessionhub/protocol';
+import type { ConversationFilter } from './conversation.ts';
+
+export type GitFilter = 'all' | 'waiting' | 'pr' | 'issue';
+
+export const filterLabels: Record<GitFilter, string> = {
+  all: 'All',
+  waiting: 'Waits for me',
+  pr: 'Pull requests',
+  issue: 'Issues',
+};
+
+export const gitFilters = Object.keys(filterLabels) as GitFilter[];
+
+/** The items that the filter shows, in the order of the list. */
+export function filterItems(items: HostItem[], filter: GitFilter): HostItem[] {
+  if (filter === 'waiting') return items.filter((item) => item.waiting.length > 0);
+  if (filter === 'pr' || filter === 'issue') return items.filter((item) => item.kind === filter);
+  return items;
+}
+
+/** How many entries wait for the owner on all the items. */
+export function waitingCount(items: HostItem[]): number {
+  return items.reduce((sum, item) => sum + item.waiting.length, 0);
+}
+
+export type ItemState = 'open' | 'draft' | 'merged' | 'closed' | 'unknown';
+
+/** The state of an item, or "unknown" before its first read. */
+export function itemState(item: HostItem): ItemState {
+  return item.pullRequest?.state ?? item.issue?.state ?? 'unknown';
+}
+
+export const stateLabels: Record<ItemState, string> = {
+  open: 'Open',
+  draft: 'Draft',
+  merged: 'Merged',
+  closed: 'Closed',
+  unknown: 'Not read yet',
+};
+
+/** The banner over an item: a merge conflict, a merged or a closed pull request or issue. */
+export function banner(
+  item: HostItem,
+): { tone: 'conflict' | 'merged' | 'closed'; text: string } | null {
+  const state = itemState(item);
+  const noun = item.kind === 'pr' ? 'pull request' : 'issue';
+  if (state === 'merged') return { tone: 'merged', text: `This ${noun} is merged.` };
+  if (state === 'closed') return { tone: 'closed', text: `This ${noun} is closed.` };
+  if (item.pullRequest?.mergeable === 'conflicting')
+    return {
+      tone: 'conflict',
+      text: `This branch has conflicts with ${item.pullRequest.baseRefName}. It cannot merge until they are resolved.`,
+    };
+  return null;
+}
+
+export type ItemTab = 'summary' | 'conversation' | 'conflicts' | 'commits' | 'checks' | 'pulls';
+
+export const itemTabLabels: Record<ItemTab, string> = {
+  summary: 'Summary',
+  conversation: 'Conversation',
+  conflicts: 'Conflicts',
+  commits: 'Commits',
+  checks: 'Checks',
+  pulls: 'Pull requests',
+};
+
+/** The tabs of an item. Conflicts shows only while the pull request has conflicts. */
+export function itemTabs(item: HostItem): ItemTab[] {
+  if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];
+  const tabs: ItemTab[] = ['summary', 'conversation'];
+  if (item.pullRequest?.mergeable === 'conflicting') tabs.push('conflicts');
+  tabs.push('commits', 'checks');
+  return tabs;
+}
+
+/** What a click on a row of the action list does. */
+export type RowAction =
+  | { kind: 'browser'; url: string }
+  | { kind: 'tab'; tab: ItemTab; filter?: ConversationFilter }
+  | null;
+
+export interface ActionRow {
+  id: 'waiting' | 'autoFixed' | 'issues' | 'merge' | 'checks';
+  label: string;
+  /** The state, such as "2 wait for you" or "Needs 1 approval". */
+  value: string;
+  /** What a click does, such as "Merge on GitHub". Null for a row that does nothing. */
+  hint: string | null;
+  tone: 'waiting' | 'fixed' | 'good' | 'bad' | 'neutral';
+  action: RowAction;
+}
+
+/** The action list at the top of the Summary of an item. */
+export function actionRows(item: HostItem): ActionRow[] {
+  const host = item.hostName;
+  const browse = { kind: 'browser' as const, url: item.url };
+  const waiting = item.waiting.length;
+  const fixed = item.autoFixed.length;
+  const entries = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
+  const rows: ActionRow[] = [
+    {
+      id: 'waiting',
+      label: 'Waits for you',
+      value: waiting === 0 ? 'Nothing' : entries(waiting),
+      hint: waiting === 0 ? null : 'Open them',
+      tone: waiting === 0 ? 'neutral' : 'waiting',
+      action: waiting === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'waiting' },
+    },
+    {
+      id: 'autoFixed',
+      label: 'Auto-fixed',
+      value: fixed === 0 ? 'Nothing' : entries(fixed),
+      hint: fixed === 0 ? null : 'Review them',
+      tone: fixed === 0 ? 'neutral' : 'fixed',
+      action: fixed === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'autoFixed' },
+    },
+  ];
+  const links = item.pullRequest?.issues ?? item.issue?.pullRequests ?? [];
+  if (links.length > 0)
+    rows.push({
+      id: 'issues',
+      label: item.kind === 'pr' ? 'Linked issues' : 'Pull requests',
+      value: links.map((link) => `#${link.number}`).join(', '),
+      hint: item.kind === 'pr' ? 'Open them below the title' : 'See them',
+      tone: 'neutral',
+      action: item.kind === 'issue' ? { kind: 'tab', tab: 'pulls' } : null,
+    });
+  const status = item.mergeStatus;
+  const pr = item.pullRequest;
+  if (status && pr) {
+    const merge: Record<typeof status.kind, Pick<ActionRow, 'hint' | 'tone' | 'action'>> = {
+      merged: { hint: null, tone: 'good', action: null },
+      closed: { hint: null, tone: 'neutral', action: null },
+      draft: { hint: `Mark it ready on ${host}`, tone: 'neutral', action: browse },
+      conflicts: {
+        hint: 'See the conflicts',
+        tone: 'bad',
+        action: { kind: 'tab', tab: 'conflicts' },
+      },
+      changes_requested: { hint: `See the review on ${host}`, tone: 'bad', action: browse },
+      failed_check: { hint: 'See the checks', tone: 'bad', action: { kind: 'tab', tab: 'checks' } },
+      needs_approval: { hint: `Ask for a review on ${host}`, tone: 'waiting', action: browse },
+      checks_running: {
+        hint: 'See the checks',
+        tone: 'neutral',
+        action: { kind: 'tab', tab: 'checks' },
+      },
+      ready: { hint: `Merge on ${host}`, tone: 'good', action: browse },
+    };
+    rows.push({ id: 'merge', label: 'Merge', value: status.text, ...merge[status.kind] });
+    const count = (state: string) => pr.checks.filter((check) => check.state === state).length;
+    const parts = [
+      count('failed') && `${count('failed')} failed`,
+      count('running') && `${count('running')} running`,
+      count('passed') && `${count('passed')} passed`,
+    ].filter(Boolean);
+    rows.push({
+      id: 'checks',
+      label: 'Checks',
+      value: parts.length === 0 ? 'None' : parts.join(', '),
+      hint: parts.length === 0 ? null : 'See the checks',
+      tone: count('failed')
+        ? 'bad'
+        : count('running')
+          ? 'neutral'
+          : parts.length
+            ? 'good'
+            : 'neutral',
+      action: parts.length === 0 ? null : { kind: 'tab', tab: 'checks' },
+    });
+  }
+  return rows;
+}
+
+/** The message for a host that the daemon cannot read, or null when every host reads. */
+export function hostProblem(hosts: HostState[]): string | null {
+  const broken = hosts.find((host) => host.error);
+  if (broken) return broken.error;
+  const limited = hosts.find((host) => host.rateLimitedUntil && host.rateLimitedUntil > Date.now());
+  if (limited)
+    return `${limited.hostName} limits requests until ${new Date(limited.rateLimitedUntil!).toLocaleTimeString()}. The list shows the last read.`;
+  return null;
+}
+
+/** Moves the selection of a list of `count` entries with the arrow keys, Home and End. */
+export function step(
+  key: string,
+  index: number,
+  count: number,
+  back: string,
+  forward: string,
+): number | null {
+  if (count === 0) return null;
+  if (key === back) return Math.max(0, index - 1);
+  if (key === forward) return Math.min(count - 1, index + 1);
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}

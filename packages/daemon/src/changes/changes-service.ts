@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
   ChangesView,
   DiffFile,
+  FileLocation,
   FileRole,
   PullRequestStatus,
   TestLink,
@@ -13,14 +14,14 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
-import { mergeGithubCopies, type AgentRunning } from './thread-copies.ts';
+import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
+import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
   diffText,
   filesOnRef,
   generatedByAttributes,
-  githubSlug,
   filesAt,
   remoteUrl,
   repoRoot,
@@ -28,7 +29,8 @@ import {
   untrackedFiles,
   type Base,
 } from '../git/git.ts';
-import { parsePullRequestUrl } from '../github/pull-requests.ts';
+import { slugOf } from '../hosts/code-host.ts';
+import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 
@@ -36,6 +38,8 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 export const TOO_BIG = 15;
 const MAX_UNTRACKED_BYTES = 1_000_000;
 const MAX_READ_BYTES = 8 * 1024 * 1024;
+/** The most paths that one `files.locate` request can name, so one request stays cheap. */
+const MAX_LOCATE_PATHS = 64;
 
 interface RootRef {
   root: string;
@@ -91,7 +95,7 @@ export function finished(workspace: Workspace): boolean {
   return workspace.isGit && workspace.changes.every((change) => change.kind === 'landed');
 }
 
-/** The branch that a pull request merges into, and its GitHub repository, such as "acme/widgets". */
+/** The branch that a pull request merges into, and the slug of its repository, such as "acme/widgets". */
 export interface PullRequestBase {
   branch: string;
   slug: string;
@@ -99,8 +103,8 @@ export interface PullRequestBase {
 
 /**
  * The session's pull request for this folder: the one whose branch is the branch of the
- * folder, in the GitHub repository of the folder, an open one before a merged one. Null
- * when the session has no such pull request, or GitHub polling is off.
+ * folder, in the code host repository of the folder, an open one before a merged one.
+ * Null when the session has no such pull request, or pull request polling is off.
  */
 export async function folderPullRequest(
   store: Store,
@@ -109,8 +113,9 @@ export async function folderPullRequest(
 ): Promise<{ url: string; number: number; slug: string; pr: PullRequestStatus } | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
-  const slug = githubSlug(await remoteUrl(root));
-  if (!slug) return null;
+  const repo = matchRemote(await remoteUrl(root));
+  if (!repo) return null;
+  const { slug } = repo;
   const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
   const matches = store
     .trackedPullRequests()
@@ -120,7 +125,8 @@ export async function folderPullRequest(
       return tracked.sessionId === sessionId &&
         pr?.headRefName === branch &&
         ref &&
-        `${ref.owner}/${ref.repo}`.toLowerCase() === slug
+        ref.host === repo.host &&
+        slugOf(ref) === slug
         ? [{ id: tracked.id, url: tracked.url, number: ref.number, slug, pr }]
         : [];
     })
@@ -259,6 +265,26 @@ export class ChangesService {
   }
 
   /**
+   * For each worktree that the session made, whose work is not finished, the changed files
+   * that no change explains. Such a worktree holds only the session's own work, so these
+   * files need an explanation whatever turn changed them.
+   */
+  async unexplainedWork(session: SessionRecord): Promise<Map<string, string[]>> {
+    const work = new Map<string, string[]>();
+    for (const ref of await this.roots(session)) {
+      if (ref.sessionId !== session.id || !ref.isGit) continue;
+      if ((await worktreeMaker(ref.root)) !== session.id) continue;
+      const workspace = await this.workspace(ref);
+      if (finished(workspace)) continue;
+      const files = workspace.changes
+        .filter((change) => change.kind === 'unexplained')
+        .flatMap((change) => change.files.map((file) => file.path));
+      if (files.length > 0) work.set(ref.root, files);
+    }
+    return work;
+  }
+
+  /**
    * The folder of the session that `root` names, as `view` lists it: the repository that
    * holds it, or outside git, the session folder that holds it. A relative `root` starts at the session's
    * folder. Without `root`, the folder of the session's own working directory. Throws when
@@ -284,13 +310,14 @@ export class ChangesService {
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
     // Folders whose work is finished go last, so the open work stays at the top.
     workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
+    // A comment, review text or conflict that the owner sent from the Git tab is not on code.
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
-      this.store.threadsOf(owner.id),
+      this.store.threadsOf(owner.id).filter((thread) => !thread.host?.entry),
     );
     return {
       sessionId: session.id,
       workspaces,
-      threads: mergeGithubCopies(this.store, all, session.id, this.running),
+      threads: mergeHostCopies(this.store, all, session.id, this.running),
     };
   }
 
@@ -310,6 +337,32 @@ export class ChangesService {
     if (!isInside(real, full) || target === null || !isInside(real, target + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
+  }
+
+  /**
+   * The regular files that `paths` name, each read from `cwd` and found in one of the
+   * session's folders, also through a symlink that stays inside that folder. Null for any
+   * other path.
+   */
+  async locate(
+    session: SessionRecord,
+    cwd: string,
+    paths: string[],
+  ): Promise<Array<FileLocation | null>> {
+    if (paths.length > MAX_LOCATE_PATHS)
+      throw new RpcError(`at most ${MAX_LOCATE_PATHS} paths at once`, 'invalid');
+    const roots = (await this.roots(session)).flatMap((ref) => {
+      const real = realPath(ref.root);
+      return real === null ? [] : [{ root: ref.root, real }];
+    });
+    // The deepest folder wins, so a file in a nested repository belongs to it.
+    roots.sort((a, b) => b.real.length - a.real.length);
+    return paths.map((path) => {
+      const target = realPath(resolve(cwd, path));
+      if (target === null || !isFile(target)) return null;
+      const owner = roots.find((candidate) => isInside(candidate.real, target));
+      return owner ? { root: owner.root, path: relative(owner.real, target) } : null;
+    });
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */

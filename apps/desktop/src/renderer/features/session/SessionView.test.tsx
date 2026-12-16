@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { changesView, fileContent } from '../../test/changes.ts';
+import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SessionView, type Tab } from './SessionView.tsx';
@@ -22,6 +23,8 @@ const view = (tab: Tab, onTab = vi.fn()) => (
     connectionEpoch={1}
     shellPlacement={[]}
     onShellPlacement={vi.fn()}
+    side={null}
+    onSide={vi.fn()}
   />
 );
 
@@ -42,6 +45,22 @@ describe('SessionView', () => {
     rerender(view('terminal'));
     rerender(view('changes'));
     expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
+  });
+
+  it('shows a dot on the Git tab while anything waits for the owner', async () => {
+    installBridge({
+      'terminals.list': () => [],
+      'git.get': () => ({
+        items: [prItem(5, { waiting: [waitingComment('a'), waitingComment('b')] }), issueItem(7)],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    renderWithQueries(view('terminal'));
+    expect(await screen.findByRole('img', { name: '2 things wait for you' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Git/ })).toContainElement(
+      screen.getByRole('img', { name: '2 things wait for you' }),
+    );
   });
 
   it('names the panel of each tab, and opens a tab on a click', async () => {

@@ -1,0 +1,181 @@
+import type { IssueDetail, PullRequestDetail, PullRequestStatus } from '@sessionhub/protocol';
+
+/** A repository on a code host. `slug` is "owner/repo" in lower case. */
+export interface RepoRef {
+  host: string;
+  slug: string;
+}
+
+/** A pull request on a code host, as its link names it. */
+export interface PullRequestRef {
+  host: string;
+  owner: string;
+  repo: string;
+  number: number;
+}
+
+/**
+ * A pull request or an issue on a code host. `kind` is null for a mention, such as `#5`,
+ * that does not say which of the two it names.
+ */
+export interface ItemRef extends PullRequestRef {
+  kind: 'pr' | 'issue' | null;
+}
+
+/**
+ * The same key for every link to one pull request or issue, such as `.../pull/5` and
+ * `.../pull/5/files`. A pull request and an issue of one repository never share a number.
+ */
+export function itemKey(ref: PullRequestRef): string {
+  return `${ref.host}:${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
+}
+
+/** The `owner/repo` slug of the repository of a pull request, in lower case. */
+export function slugOf(ref: PullRequestRef): string {
+  return `${ref.owner}/${ref.repo}`.toLowerCase();
+}
+
+/** What the daemon knows of a pull request after a read. */
+export interface PullRequestSnapshot {
+  kind: 'pr';
+  title: string;
+  /** The summary that the Overview and the Worktrees tab show. */
+  status: PullRequestStatus;
+  detail: PullRequestDetail;
+}
+
+/** What the daemon knows of an issue after a read. */
+export interface IssueSnapshot {
+  kind: 'issue';
+  title: string;
+  detail: IssueDetail;
+}
+
+export type ItemSnapshot = PullRequestSnapshot | IssueSnapshot;
+
+/**
+ * The result of a read for one item: its snapshot, `missing` when the host has no such
+ * item, or the error that failed the read of this item alone.
+ */
+export type ItemRead = ItemSnapshot | 'missing' | Error;
+
+/** The host cannot be reached at all, such as when its tool is missing or not logged in. */
+export class HostUnavailableError extends Error {}
+
+/** The description changed on the host after the owner started to edit it. */
+export class DescriptionChangedError extends Error {
+  constructor(hostName: string) {
+    super(
+      `The description changed on ${hostName} after you started to edit it. Your text is kept: copy it, then cancel to see the new description.`,
+    );
+  }
+}
+
+/** The host refuses requests until `until`, because of its rate limit. */
+export class RateLimitError extends Error {
+  readonly until: number;
+
+  constructor(message: string, until: number) {
+    super(message);
+    this.until = until;
+  }
+}
+
+/** A pull request whose head branch has the name that was asked for. */
+export interface PullRequestCandidate {
+  url: string;
+  number: number;
+  state: PullRequestStatus['state'];
+  headRefOid: string;
+  /** The owner of the repository that holds the head branch, lower case. */
+  headOwner: string | null;
+}
+
+/** A branch to look for in the repository `slug` of a host. */
+export interface BranchQuery {
+  slug: string;
+  branch: string;
+}
+
+export const queryKey = (query: BranchQuery) => `${query.slug}\0${query.branch}`;
+
+/** What happened to a remote branch that the daemon asked a host to delete. */
+export type BranchDeletion = 'deleted' | 'missing' | 'moved';
+
+/** The part of a code host that reads links and remotes. It needs no login and no network. */
+export interface HostLinks {
+  /** A short name, such as `github`. */
+  readonly id: string;
+  /** The name that people read, such as "GitHub". */
+  readonly displayName: string;
+  /**
+   * Matches a link to a pull request of this host anywhere in a text, with the owner, the
+   * repository and the number as groups 1 to 3. Has no flags.
+   */
+  readonly pullRequestLink: RegExp;
+  /** As `pullRequestLink`, for a link to an issue. */
+  readonly issueLink: RegExp;
+  /** Reads a link to a pull request of this host, or null for another link. */
+  parseUrl(url: string): PullRequestRef | null;
+  /** Reads a link to a pull request or an issue of this host, or null for another link. */
+  parseItemUrl(url: string): ItemRef | null;
+  /** The repository of a git remote URL of this host, or null. */
+  matchRemote(remoteUrl: string | null): RepoRef | null;
+  /**
+   * The repository of a remote URL that git can fetch from safely: only the plain HTTPS
+   * and SSH forms of this host. Null for each other URL.
+   */
+  matchFetchUrl(remoteUrl: string): RepoRef | null;
+}
+
+/**
+ * A service that holds repositories and pull requests, such as GitHub. The daemon reaches
+ * a host only through this interface, so that a new host needs no change outside its own
+ * folder and the lists of hosts.
+ */
+export interface CodeHost extends HostLinks {
+  /**
+   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few
+   * requests as the host allows. A ref of unknown kind reads as what the host holds.
+   * Rejects with `HostUnavailableError` or `RateLimitError` when the host cannot be read
+   * now, and with another error only when no item could be read at all.
+   */
+  fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
+  /**
+   * The owner's login on this host, as the last `fetchItems` learned it, so that the daemon
+   * can tell the owner's comments from other people's. Null before a read gave it.
+   */
+  viewer(): string | null;
+  /**
+   * The pull requests whose head branch is each queried branch, newest first, by
+   * `queryKey`. A repository that the host does not find gives no candidates. Rejects when
+   * the search fails.
+   */
+  findPullRequests(queries: BranchQuery[]): Promise<Map<string, PullRequestCandidate[]>>;
+  /** Posts `body` as a reply in the review thread `threadId`, and resolves with the id of the new comment. */
+  reply(threadId: string, body: string): Promise<string>;
+  /**
+   * The id of the newest comment in the review thread `threadId` with exactly this text, by
+   * the owner, made at `since` or later, that is not in `held`. Null when none is.
+   */
+  findOwnReply(
+    threadId: string,
+    body: string,
+    since: number,
+    held: Set<string>,
+  ): Promise<string | null>;
+  setResolved(threadId: string, resolved: boolean): Promise<void>;
+  /**
+   * Replaces the description of the pull request or issue `ref` with `body`, only when its
+   * description is still `expectedBody`. Rejects with `DescriptionChangedError` when it is
+   * not, and changes nothing then.
+   */
+  updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
+  /** Posts `body` as a new comment on the pull request or issue `ref`, and resolves with its id. */
+  addComment(ref: ItemRef, body: string): Promise<string>;
+  /**
+   * Deletes `branch` of the repository `slug`, only when its tip is `expectedOid`: `moved`
+   * when the tip is another commit, `missing` when the branch does not exist.
+   */
+  deleteBranch(slug: string, branch: string, expectedOid: string): Promise<BranchDeletion>;
+}

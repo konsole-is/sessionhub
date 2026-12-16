@@ -1,0 +1,423 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
+import { bridge, request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { when } from '../../components/format.ts';
+import { Icon } from '../../components/Icon.tsx';
+import { Markdown } from '../overview/Markdown.tsx';
+import { AskSession, askedThread } from './AskSession.tsx';
+import { Conversation, SessionQuestion } from './Conversation.tsx';
+import { conversationEntryId, type GitTarget } from './target.ts';
+import type { ConversationFilter } from './conversation.ts';
+import {
+  actionRows,
+  banner,
+  itemState,
+  itemTabLabels,
+  itemTabs,
+  stateLabels,
+  step,
+  type ActionRow,
+  type ItemTab,
+} from './git.ts';
+import styles from './Git.module.css';
+
+/** One pull request or issue: a banner, its header, and its tabs. */
+export function GitItem({
+  item,
+  items,
+  onOpenItem,
+  onOpenInChanges,
+  sessionId,
+  threads,
+  target,
+}: {
+  item: HostItem;
+  /** An entry of this item to open, such as the entry of a clicked notification. */
+  target?: GitTarget | null;
+  /** The session whose Git tab this is. */
+  sessionId: string;
+  /** The threads that carry the owner's questions and fix requests, from the Git view. */
+  threads: Thread[];
+  /** Every item of the list, so that a linked one opens in the tab. */
+  items: HostItem[];
+  onOpenItem: (key: string) => void;
+  onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
+}) {
+  const prefix = useId();
+  const tabs = itemTabs(item);
+  const [chosen, setChosen] = useState<ItemTab>('summary');
+  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
+  // A new target opens its tab once; the owner can move away after that.
+  const [opened, setOpened] = useState<number | null>(null);
+  if (target && target.nonce !== opened) {
+    setOpened(target.nonce);
+    if (target.entry) {
+      setConversationFilter('all');
+      setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
+    }
+  }
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const shown = target?.entry;
+    if (!shown || shown.kind === 'conflict') return;
+    const id = conversationEntryId(shown);
+    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
+      (element) => element.dataset.entry === id,
+    );
+    entry?.scrollIntoView?.({ block: 'center' });
+    entry?.focus();
+  }, [target]);
+  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
+    if (filter) setConversationFilter(filter);
+    setChosen(next);
+  };
+  const tab = tabs.includes(chosen) ? chosen : 'summary';
+  const notice = banner(item);
+  const state = itemState(item);
+  const links = item.pullRequest?.issues ?? [];
+
+  /** Opens a linked item in the tab when the list has it, else, or with Shift, in the browser. */
+  const openLink = (event: MouseEvent, link: HostItemLink) => {
+    event.preventDefault();
+    const listed = items.find((other) => other.url === link.url);
+    if (listed && !event.shiftKey) onOpenItem(listed.key);
+    else void bridge().openUrl(link.url);
+  };
+  const onTabKey = (event: KeyboardEvent, index: number) => {
+    const next = step(event.key, index, tabs.length, 'ArrowLeft', 'ArrowRight');
+    if (next === null) return;
+    event.preventDefault();
+    setChosen(tabs[next]!);
+    document.getElementById(`${prefix}-${tabs[next]}`)?.focus();
+  };
+
+  return (
+    <article ref={root} className={styles.item}>
+      {notice && (
+        <p className={styles.banner} data-tone={notice.tone} role="status">
+          {notice.text}
+        </p>
+      )}
+      <header className={styles.header}>
+        <h2>
+          <a
+            href={item.url}
+            onClick={(event) => {
+              event.preventDefault();
+              void bridge().openUrl(item.url);
+            }}
+          >
+            {item.title || item.url}
+          </a>{' '}
+          <span className={styles.muted}>#{item.number}</span>
+        </h2>
+        <p className={styles.meta}>
+          <span className={styles.state} data-state={state}>
+            {stateLabels[state]}
+          </span>{' '}
+          {item.repo}
+          {item.pullRequest &&
+            ` · ${item.pullRequest.headRefName} into ${item.pullRequest.baseRefName}`}
+          {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
+          {item.linkedOnly && ' · linked from a pull request'}
+        </p>
+        {links.length > 0 && (
+          <p className={styles.chips}>
+            {links.map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                className={styles.chip}
+                title={`${link.closes ? 'Closes' : 'Mentions'} this issue. Shift and a click open it in the browser.`}
+                onClick={(event) => openLink(event, link)}
+              >
+                {link.closes ? 'Closes' : 'Mentions'} #{link.number}
+                {link.title && ` ${link.title}`}
+              </a>
+            ))}
+          </p>
+        )}
+        <ErrorText error={item.error} />
+      </header>
+      <div className={styles.itemTabs} role="tablist" aria-label="Item views">
+        {tabs.map((id, index) => (
+          <button
+            key={id}
+            id={`${prefix}-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls={`${prefix}-panel`}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setChosen(id)}
+            onKeyDown={(event) => onTabKey(event, index)}
+          >
+            {itemTabLabels[id]}
+          </button>
+        ))}
+      </div>
+      <section id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${tab}`}>
+        {tab === 'summary' && <Summary item={item} onTab={openTab} />}
+        {tab === 'conversation' && (
+          <Conversation
+            item={item}
+            filter={conversationFilter}
+            sessionId={sessionId}
+            threads={threads}
+            onFilter={setConversationFilter}
+            {...(onOpenInChanges ? { onOpenInChanges } : {})}
+          />
+        )}
+        {tab === 'conflicts' && <Conflicts item={item} sessionId={sessionId} threads={threads} />}
+        {tab === 'commits' && <Commits item={item} />}
+        {tab === 'checks' && <Checks item={item} />}
+        {tab === 'pulls' && <PullRequests item={item} items={items} onOpenItem={onOpenItem} />}
+      </section>
+    </article>
+  );
+}
+
+function Summary({
+  item,
+  onTab,
+}: {
+  item: HostItem;
+  onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
+}) {
+  const run = (row: ActionRow) => {
+    if (row.action?.kind === 'browser') void bridge().openUrl(row.action.url);
+    else if (row.action?.kind === 'tab') onTab(row.action.tab, row.action.filter);
+  };
+  return (
+    <>
+      <ul className={styles.actions}>
+        {actionRows(item).map((row) => (
+          <li key={row.id}>
+            <button
+              type="button"
+              className={styles.action}
+              data-tone={row.tone}
+              disabled={!row.action}
+              onClick={() => run(row)}
+            >
+              <span className={styles.actionLabel}>{row.label}</span>
+              <span className={styles.actionValue}>{row.value}</span>
+              {row.hint && (
+                <span className={styles.actionHint}>
+                  {row.hint}
+                  {row.action?.kind === 'browser' && <Icon name="external" size={12} />}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Description item={item} />
+    </>
+  );
+}
+
+/**
+ * The description, rendered, with an editor. Save sends the text that the editor started
+ * from, so a description that changed on the host in the meantime is not overwritten; the
+ * editor then keeps the owner's text.
+ */
+export function Description({ item }: { item: HostItem }) {
+  const body = item.pullRequest?.body ?? item.issue?.body ?? null;
+  const [draft, setDraft] = useState<{ text: string; from: string } | null>(null);
+  const save = useAction();
+  if (body === null) return null;
+  if (draft)
+    return (
+      <form
+        className={styles.editor}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save
+            .run(() =>
+              request('git.updateDescription', {
+                key: item.key,
+                body: draft.text,
+                expectedBody: draft.from,
+              }),
+            )
+            .then((saved) => saved && setDraft(null));
+        }}
+      >
+        <label htmlFor={`${item.key}-description`}>Description</label>
+        <textarea
+          id={`${item.key}-description`}
+          value={draft.text}
+          rows={14}
+          onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+        />
+        <ErrorText error={save.error} />
+        <div className={styles.editorButtons}>
+          <Button type="submit" variant="primary" size="sm" disabled={save.busy}>
+            Save
+          </Button>
+          <Button size="sm" disabled={save.busy} onClick={() => setDraft(null)}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    );
+  return (
+    <div className={styles.description}>
+      {body.trim() ? <Markdown text={body} /> : <p className={styles.muted}>No description.</p>}
+      <Button size="sm" onClick={() => setDraft({ text: body, from: body })}>
+        Edit description
+      </Button>
+    </div>
+  );
+}
+
+function Conflicts({
+  item,
+  sessionId,
+  threads,
+}: {
+  item: HostItem;
+  sessionId: string;
+  threads: Thread[];
+}) {
+  const files = item.pullRequest?.conflictFiles;
+  const entry = { kind: 'conflict' as const, id: 'conflict' };
+  const question = item.waiting.find((waiting) => waiting.kind === 'conflict')?.question;
+  return (
+    <div className={styles.panel}>
+      <p>
+        {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
+        {files
+          ? 'These files have conflicts:'
+          : `${item.hostName} does not say which files have conflicts. Merge ${item.pullRequest?.baseRefName} into the branch to see them.`}
+      </p>
+      {files && (
+        <ul className={styles.files}>
+          {files.map((file) => (
+            <li key={file}>{file}</li>
+          ))}
+        </ul>
+      )}
+      {question && <SessionQuestion question={question} />}
+      <AskSession
+        item={item}
+        sessionId={sessionId}
+        entry={entry}
+        thread={askedThread(threads, item, entry)}
+      />
+    </div>
+  );
+}
+
+function Commits({ item }: { item: HostItem }) {
+  const pr = item.pullRequest;
+  if (!pr) return null;
+  return (
+    <div className={styles.panel}>
+      {pr.commits.length === 0 ? (
+        <p className={styles.muted}>No commits.</p>
+      ) : (
+        <ul className={styles.commits}>
+          {pr.commits.map((commit) => (
+            <li key={commit.oid}>
+              <span className={styles.oid}>{commit.oid.slice(0, 7)}</span>
+              <span className={styles.commitMessage}>{commit.message}</span>
+              <span className={styles.muted}>
+                {commit.author} · {when(commit.committedAt)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {pr.commitCount > pr.commits.length && (
+        <p className={styles.muted}>
+          The newest {pr.commits.length} of {pr.commitCount} commits.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const checkLabels = { passed: 'Passed', failed: 'Failed', running: 'Running' } as const;
+
+function Checks({ item }: { item: HostItem }) {
+  const checks = item.pullRequest?.checks ?? [];
+  const order = { failed: 0, running: 1, passed: 2 };
+  return (
+    <div className={styles.panel}>
+      {checks.length === 0 ? (
+        <p className={styles.muted}>No checks.</p>
+      ) : (
+        <ul className={styles.checks}>
+          {[...checks]
+            .sort((a, b) => order[a.state] - order[b.state])
+            .map((check, index) => (
+              <li key={`${check.name}-${index}`}>
+                <span className={styles.checkState} data-state={check.state}>
+                  {checkLabels[check.state]}
+                </span>
+                {check.url ? (
+                  <a
+                    href={check.url}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void bridge().openUrl(check.url!);
+                    }}
+                  >
+                    {check.name} <Icon name="external" size={12} />
+                  </a>
+                ) : (
+                  <span>{check.name}</span>
+                )}
+              </li>
+            ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PullRequests({
+  item,
+  items,
+  onOpenItem,
+}: {
+  item: HostItem;
+  items: HostItem[];
+  onOpenItem: (key: string) => void;
+}) {
+  const links = item.issue?.pullRequests ?? [];
+  return (
+    <div className={styles.panel}>
+      {links.length === 0 ? (
+        <p className={styles.muted}>No pull request closes or mentions this issue.</p>
+      ) : (
+        <ul className={styles.links}>
+          {links.map((link) => {
+            const listed = items.find((other) => other.url === link.url);
+            return (
+              <li key={link.url}>
+                <a
+                  href={link.url}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (listed && !event.shiftKey) onOpenItem(listed.key);
+                    else void bridge().openUrl(link.url);
+                  }}
+                >
+                  {link.repo}#{link.number}
+                  {link.title && ` ${link.title}`}
+                </a>{' '}
+                <span className={styles.muted}>{link.closes ? 'closes it' : 'mentions it'}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

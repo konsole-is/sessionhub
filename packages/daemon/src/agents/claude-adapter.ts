@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
-import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
+import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
 import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -89,14 +89,11 @@ function commentIdOf(prompt: string): number | null {
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
-/** A line that is only a pull request link. */
-const BARE_PULL_REQUEST_URL = new RegExp(`^${PULL_REQUEST_URL.source}$`);
-
 /** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
 function createdUrlIn(value: unknown, depth = 0): string | null {
   if (depth > 3 || value === null || value === undefined) return null;
   if (typeof value === 'string') {
-    if (BARE_PULL_REQUEST_URL.test(value.trim())) return value.trim();
+    if (isBarePullRequestUrl(value.trim())) return value.trim();
     try {
       return createdUrlIn(JSON.parse(value), depth + 1);
     } catch {
@@ -144,12 +141,10 @@ function openedPullRequest(payload: Payload): string | null {
         ? text
             .split('\n')
             .map((line) => line.trim())
-            .find((line) => BARE_PULL_REQUEST_URL.test(line))
+            .find((line) => isBarePullRequestUrl(line))
         : undefined;
     if (bare) return bare;
-    const urls = new Set(
-      [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))].map((match) => match[0]),
-    );
+    const urls = new Set(pullRequestUrlsIn(text));
     return urls.size === 1 ? [...urls][0]! : null;
   }
   if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
@@ -324,15 +319,27 @@ export class ClaudeAdapter {
         ) {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
-          // Claude Code sends this notice after the Stop that set a checkout attention.
-          if (session.attentionKind !== 'checkout') this.setState(session, 'idle');
+          // What the agent said with end_turn stands: a question still waits for the owner,
+          // and a wait on outside work goes on. Claude Code also sends this notice after the
+          // Stop that set a checkout attention.
+          if (
+            session.attentionKind !== 'question' &&
+            session.attentionKind !== 'checkout' &&
+            session.state !== 'waiting'
+          )
+            this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
           this.needsYou(session, truncate(payload.message, 160), event.at, null);
         }
         break;
       case 'Stop': {
-        this.setState(session, 'idle');
+        const said = this.turns?.turnEnd(session.id);
+        if (said?.waitingFor === 'answer' && said.question)
+          this.needsYou(session, truncate(said.question, 160), event.at, 'question');
+        else if (said?.waitingFor === 'external' && said.waitingOn)
+          this.waitOn(session, truncate(said.waitingOn, 160), event.at);
+        else this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
         const seen = this.turnComments.has(session.id);
         const commentId = this.turnComments.get(session.id) ?? null;
@@ -483,12 +490,26 @@ export class ClaudeAdapter {
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
-  /** `kind` is 'permission' when the owner answers with Allow or Deny. */
+  /** Shows the session as waiting on outside work, from `at` for WAIT_MS. */
+  private waitOn(session: SessionRecord, waitingOn: string, at: number): void {
+    if (!this.live(session)) return;
+    this.store.updateSession(session.id, {
+      state: 'waiting',
+      attention: waitingOn,
+      attentionKind: null,
+      waitingSince: at,
+    });
+  }
+
+  /**
+   * `kind` is 'permission' when the owner answers with Allow or Deny, and 'question' for a
+   * question that the agent asked with end_turn.
+   */
   private needsYou(
     session: SessionRecord,
     attention: string,
     at: number,
-    kind: 'permission' | null = 'permission',
+    kind: 'permission' | 'question' | null = 'permission',
   ): void {
     if (!this.live(session)) return;
     this.store.updateSession(session.id, {

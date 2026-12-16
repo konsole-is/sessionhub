@@ -1,6 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { LauncherEntry, Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
+import { changesFromOlderDaemon, configFromOlderDaemon } from './older-daemon.ts';
 
 export const keys = {
   sessions: ['sessions'] as const,
@@ -8,6 +9,7 @@ export const keys = {
   changes: (sessionId: string) => ['changes', sessionId] as const,
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
+  git: (sessionId: string) => ['git', sessionId] as const,
   file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
@@ -27,6 +29,10 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
+/** The pull requests and issues of a session and its child sessions. */
+export const useGit = (sessionId: string) =>
+  useQuery({ queryKey: keys.git(sessionId), queryFn: () => request('git.get', { sessionId }) });
+
 export const useWorktrees = (sessionId: string) =>
   useQuery({
     queryKey: keys.worktrees(sessionId),
@@ -39,12 +45,14 @@ export const useWorktrees = (sessionId: string) =>
  * With `active` false, the query keeps its data and does not refetch. When `active` turns true,
  * a query that went stale in the meantime refetches.
  */
+/** The query of a session's Changes view, for a read outside a component. */
+export const changesQuery = (sessionId: string) => ({
+  queryKey: keys.changes(sessionId),
+  queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
+});
+
 export const useChanges = (sessionId: string, active = true) =>
-  useQuery({
-    queryKey: keys.changes(sessionId),
-    queryFn: () => request('changes.get', { sessionId }),
-    enabled: active,
-  });
+  useQuery({ ...changesQuery(sessionId), enabled: active });
 
 export const useTerminals = (sessionId: string) =>
   useQuery({
@@ -72,8 +80,13 @@ export const useRestartStatus = () =>
 export const useInstallStatus = () =>
   useQuery({ queryKey: keys.install, queryFn: () => request('install.status', {}) });
 
-export const useConfig = () =>
-  useQuery({ queryKey: keys.config, queryFn: () => request('config.get', {}) });
+/** The query of the configuration, for useConfig and for a read outside a component. */
+export const configQuery = {
+  queryKey: keys.config,
+  queryFn: async () => configFromOlderDaemon(await request('config.get', {})),
+};
+
+export const useConfig = () => useQuery(configQuery);
 
 export const useLauncher = (query: string) =>
   useQuery({

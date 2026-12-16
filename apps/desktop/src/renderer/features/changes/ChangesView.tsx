@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
@@ -35,6 +35,30 @@ function locate(view: View, ref: FileRef | null): Located | null {
     }
   }
   return null;
+}
+
+/**
+ * The file at `path`: a changed file of a workspace whose root holds it, or of any workspace
+ * for a relative path. Else the path in the first workspace, which shows that it has no changes.
+ */
+function fileAt(view: View, path: string): FileRef | null {
+  for (const workspace of view.workspaces) {
+    const relative = path.startsWith(`${workspace.root}/`)
+      ? path.slice(workspace.root.length + 1)
+      : path.startsWith('/')
+        ? null
+        : path.replace(/^\.\//, '');
+    if (relative !== null && locate(view, { root: workspace.root, path: relative }))
+      return { root: workspace.root, path: relative };
+  }
+  const workspace =
+    view.workspaces.find((candidate) => path.startsWith(`${candidate.root}/`)) ??
+    view.workspaces[0];
+  if (!workspace) return null;
+  return {
+    root: workspace.root,
+    path: path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path,
+  };
 }
 
 function firstFile(view: View): FileRef | null {
@@ -95,7 +119,10 @@ export function ChangesView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
-  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
+    null,
+  );
+  const mainScroller = useRef<HTMLDivElement>(null);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -111,8 +138,14 @@ export function ChangesView({
   // to settle. A failed refetch uses up the request, so the view does not jump much later.
   if (view && (!isStale || error) && !isFetching && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
-    const thread = findFocusedThread(view.threads, focus);
-    if (thread) {
+    const file = focus.path ? fileAt(view, focus.path) : null;
+    const thread = focus.path ? null : findFocusedThread(view.threads, focus);
+    if (file) {
+      setSelected(file);
+      setTestPath(null);
+      setFocusedThread(null);
+      setScrollTarget(focus.line !== undefined ? { line: focus.line } : null);
+    } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
       const owner = locate(view, thread) ? null : testOwner(view, thread);
@@ -143,8 +176,16 @@ export function ChangesView({
         frame = requestAnimationFrame(attempt);
         return;
       }
-      const element = document.getElementById(`thread-${scrollTarget.threadId}`);
+      const element =
+        'threadId' in scrollTarget
+          ? document.getElementById(`thread-${scrollTarget.threadId}`)
+          : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
       if (element) element.scrollIntoView({ block: 'center' });
+      // A line that the diff hides shows in the whole file, which loads and then scrolls.
+      if (!element && 'line' in scrollTarget && mode === 'diff') {
+        setMode('file');
+        return;
+      }
       // A thread that is not there by now does not render, such as one in a test file that failed
       // to load. A later file load must not scroll to it.
       if (element || ++tries >= 120) setScrollTarget(null);
@@ -152,7 +193,7 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient]);
+  }, [scrollTarget, queryClient, mode]);
 
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
@@ -265,7 +306,7 @@ export function ChangesView({
           />
         )}
         {/* A click in the file view focuses it, so the keys that scroll start there. */}
-        <div className={styles.main} tabIndex={-1} data-main-scroller>
+        <div ref={mainScroller} className={styles.main} tabIndex={-1} data-main-scroller>
           <ErrorText error={error?.message ?? null} />
           {main}
         </div>

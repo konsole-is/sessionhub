@@ -70,3 +70,12 @@ export function worktreesChanged(
 ): void {
   for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('worktrees', id);
 }
+
+/** Tells the Git tab of a session and of each session above it, which lists its items. */
+export function gitChanged(
+  notifier: Notifier,
+  store: { ancestorsOf(id: string): string[] },
+  sessionId: string,
+): void {
+  for (const id of [sessionId, ...store.ancestorsOf(sessionId)]) notifier.changed('git', id);
+}

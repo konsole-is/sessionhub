@@ -29,6 +29,40 @@
   min-height: 0;
 }
 
+.strip[hidden] {
+  display: none;
+}
+
+/* The column right of the agent terminal: the phases or the strip of shells. */
+.side {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Fills the bar, so the tabs start at its left edge. */
+.sideTabs {
+  flex: 1;
+}
+
+.count {
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
+.phases {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
 /* A 1 px line between two panes, with a wider area to grab. */
 .resizer {
   position: relative;
@@ -147,6 +181,7 @@
 }
 
 .pane {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
@@ -173,4 +208,36 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Where a link in the terminal goes, beside the pointer. */
+.linkTip {
+  position: absolute;
+  z-index: 10;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.confirm {
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  color: var(--text-soft);
+}
+
+.confirmTitle {
+  margin: 0 0 var(--space-4);
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.confirmActions {
+  display: flex;
+  gap: var(--space-2);
 }

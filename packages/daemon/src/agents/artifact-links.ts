@@ -1,5 +1,5 @@
 import type { ArtifactKind } from '@sessionhub/protocol';
-import { PULL_REQUEST_URL } from '../github/pull-requests.ts';
+import { hostLinks } from '../hosts/links.ts';
 
 export interface FoundLink {
   kind: ArtifactKind;
@@ -12,16 +12,18 @@ const patterns: Array<{
   pattern: RegExp;
   title: (match: RegExpMatchArray) => string;
 }> = [
-  {
-    kind: 'pr',
-    pattern: new RegExp(PULL_REQUEST_URL.source, 'g'),
-    title: (match) => `${match[2]} #${match[3]}`,
-  },
-  {
-    kind: 'issue',
-    pattern: /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)/g,
-    title: (match) => `${match[2]} #${match[3]}`,
-  },
+  ...hostLinks.flatMap((host) => [
+    {
+      kind: 'pr' as const,
+      pattern: new RegExp(host.pullRequestLink.source, 'g'),
+      title: (match: RegExpMatchArray) => `${match[2]} #${match[3]}`,
+    },
+    {
+      kind: 'issue' as const,
+      pattern: new RegExp(host.issueLink.source, 'g'),
+      title: (match: RegExpMatchArray) => `${match[2]} #${match[3]}`,
+    },
+  ]),
   {
     kind: 'claude',
     pattern: /https:\/\/claude\.ai\/artifact\/[\w-]+/g,

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
+import { matchFetchUrl } from '../hosts/links.ts';
 
 /**
  * Settings that keep the repository's own configuration from running commands: an agent
@@ -485,12 +486,8 @@ export function currentBranch(root: string): Promise<string | null> {
 /** A branch name that is safe to put in a refspec: no colon, no "..", no leading dash. */
 const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
-/** An HTTPS or SSH URL of a repository on github.com. */
-const GITHUB_FETCH_URL =
-  /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)[\w.-]+\/[\w.-]+?(?:\.git)?\/?$/;
-
 /**
- * The bare repository in `mirrors` that holds the fetched branches of the GitHub
+ * The bare repository in `mirrors` that holds the fetched branches of the code host
  * repository `slug`, such as "acme/widgets". Null when `slug` names no repository.
  */
 function mirrorFor(mirrors: string, slug: string): string | null {
@@ -551,9 +548,9 @@ const FIRST_BACKOFF = 60_000;
 const MAX_BACKOFF = 30 * 60_000;
 
 /**
- * Fetches `branch` of the GitHub repository `slug` into its mirror in `mirrors`. The
- * repository at `root` gives only the URL of its origin, which must be one HTTPS or SSH
- * URL of `slug` on github.com, and git writes nothing into it. After a fetch that timed
+ * Fetches `branch` of the code host repository `slug` into its mirror in `mirrors`. The
+ * repository at `root` gives only the URL of its origin, which must be one plain HTTPS or
+ * SSH URL of `slug` on a known code host, and git writes nothing into it. After a fetch that timed
  * out, the mirror fetches nothing for up to 30 minutes.
  */
 export async function fetchBranch(
@@ -564,10 +561,10 @@ export async function fetchBranch(
 ): Promise<FetchResult> {
   if (!BRANCH.test(branch)) return 'skipped';
   const urls = (await tryGit(root, ['remote', 'get-url', '--all', 'origin']))?.split('\n');
-  if (urls?.length !== 1 || !GITHUB_FETCH_URL.test(urls[0]!)) return 'skipped';
+  if (urls?.length !== 1) return 'skipped';
   const url = urls[0]!;
   const mirror = mirrorFor(mirrors, slug);
-  if (!mirror || githubSlug(url) !== slug.toLowerCase()) return 'skipped';
+  if (!mirror || matchFetchUrl(url)?.slug !== slug.toLowerCase()) return 'skipped';
   if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
   const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(() =>
     fetchIntoMirror(mirrors, mirror, url, branch),
@@ -1113,13 +1110,6 @@ export async function generatedByAttributes(root: string, paths: string[]): Prom
 
 export function remoteUrl(root: string): Promise<string | null> {
   return tryGit(root, ['remote', 'get-url', 'origin']);
-}
-
-/** `owner/repo` of a GitHub remote URL, for SSH and HTTPS remotes. */
-export function githubSlug(url: string | null): string | null {
-  if (!url) return null;
-  const match = url.match(/(?:^|@|\/\/)github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {

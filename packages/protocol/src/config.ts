@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { DEFAULT_AGENT_INSTRUCTIONS, DEFAULT_AUTO_FIX_RULE } from './agent-instructions.ts';
+import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
 const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
@@ -20,9 +22,83 @@ export const agentConfigSchema = z.object({
   prompt: z.string().optional(),
 });
 
+const defaultWaits = { threads: true, comments: true, conflicts: true };
+
+const defaultNotifications = {
+  enabled: true,
+  sound: true,
+  soundName: 'chime' as const,
+  notWhileLooking: true,
+};
+
+/**
+ * Desktop notifications of review feedback. With auto-fix off, each new entry that waits for
+ * the owner notifies; with auto-fix on, only a question of a session does.
+ */
+const notificationsSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    sound: z.boolean().default(true),
+    soundName: z.enum(ALERT_SOUNDS).default('chime'),
+    /** No notification about a session that the owner looks at in the focused main window. */
+    notWhileLooking: z.boolean().default(true),
+  })
+  .default(() => ({ ...defaultNotifications }));
+
+/** Review feedback on the pull requests and issues of the sessions. */
+const reviewsSchema = z
+  .object({
+    /** The kinds of entries that wait for the owner, and that auto-fix sends. */
+    waits: z
+      .object({
+        threads: z.boolean().default(true),
+        comments: z.boolean().default(true),
+        conflicts: z.boolean().default(true),
+      })
+      .default(defaultWaits),
+    /** Send each new entry to the owning session to fix, with the owner's instructions. */
+    autoFix: z.boolean().default(false),
+    /** "idle": when the agent waits for input. "now": as soon as a read finds it. */
+    sendWhen: z.enum(['idle', 'now']).default('idle'),
+    instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
+    /** Added to the instructions of each agent session that starts while auto-fix is on. */
+    autoFixRule: z.string().default(DEFAULT_AUTO_FIX_RULE),
+    notifications: notificationsSchema,
+  })
+  // A new object for each parse, so that a change to one configuration reaches no other.
+  .default(() => ({
+    waits: { ...defaultWaits },
+    autoFix: false,
+    sendWhen: 'idle' as const,
+    instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+    autoFixRule: DEFAULT_AUTO_FIX_RULE,
+    notifications: { ...defaultNotifications },
+  }));
+
 /** The speech to text models that the app can download, by setting value. */
 export const speechModelIds = ['moonshine-base', 'parakeet-tdt-0.6b'] as const;
 export type SpeechModelId = (typeof speechModelIds)[number];
+
+/** The polling of one code host. */
+const hostPollSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    liveIntervalMinutes: z.number().positive().default(2),
+    idleIntervalMinutes: z.number().positive().default(15),
+  })
+  .default({ enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 });
+
+/**
+ * Moves the `github` block of a file from before the rename into `hosts.github`, when the
+ * file has no `hosts.github`.
+ */
+function renameGithubBlock(config: unknown): unknown {
+  if (!config || typeof config !== 'object' || !('github' in config)) return config;
+  const { github, ...rest } = config as Record<string, unknown>;
+  const hosts = (rest.hosts ?? {}) as Record<string, unknown>;
+  if (typeof hosts !== 'object' || 'github' in hosts) return rest;
+  return { ...rest, hosts: { ...hosts, github } };
+}
 
 function renameShellColumns(terminal: unknown): unknown {
   if (!terminal || typeof terminal !== 'object' || !('shellColumns' in terminal)) return terminal;
@@ -30,109 +106,120 @@ function renameShellColumns(terminal: unknown): unknown {
   return 'shellRows' in rest ? rest : { ...rest, shellRows: shellColumns };
 }
 
-export const configSchema = z.object({
-  /** Folders that the launcher searches for repositories. */
-  roots: z.array(z.string()).default(['~/Documents']),
-  /** How many folder levels below a root the launcher searches. */
-  scanDepth: z.number().int().min(1).max(6).default(3),
-  /** Folders that the launcher always lists, git repositories or not. */
-  pinned: z.array(z.string()).default([]),
-  agents: z.record(z.string(), agentConfigSchema).default({
-    claude: { command: 'claude', resume: 'claude --resume {id}', prompt: '-- {prompt}' },
-    codex: { command: 'codex', resume: 'codex resume {id}' },
-    gemini: { command: 'gemini', resume: null },
-  }),
-  defaultAgent: z.string().default('claude'),
-  /** `{file}` and `{line}` are replaced. */
-  editor: z.string().default('code -g {file}:{line}'),
-  /** `{dir}` is replaced. */
-  externalTerminal: z.string().default(defaultExternalTerminal),
-  /** Claude configuration folders whose sessions sessionhub reads. */
-  claudeConfigDirs: z.array(z.string()).default(['~/.claude']),
-  github: z
-    .object({
-      enabled: z.boolean().default(true),
-      liveIntervalMinutes: z.number().positive().default(2),
-      idleIntervalMinutes: z.number().positive().default(15),
-    })
-    .default({ enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 }),
-  // A file from before the rename can still hold shellColumns. It counts as shellRows when
-  // the file has no shellRows.
-  terminal: z.preprocess(
-    renameShellColumns,
-    z
-      .object({
-        fontSize: z.number().int().min(8).max(32).default(13),
-        /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
-        rightClick: z.enum(['paste', 'menu']).default('paste'),
-        scrollback: z.number().int().min(1000).max(200000).default(10000),
-        /**
-         * The most shell rows, stacked beside the agent terminal. More shells open as tabs in
-         * them.
-         */
-        shellRows: z.number().int().min(1).max(4).default(2),
-      })
-      .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000, shellRows: 2 }),
-  ),
-  /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
-  floatingPanelX11: z.boolean().default(true),
-  /**
-   * At the end of a turn, a Claude Code agent that changed files without explaining them,
-   * or without a status report, is asked to report before it stops, once a turn.
-   */
-  remindToReport: z.boolean().default(true),
-  speech: z
-    .object({
-      /** The model that turns speech into text, downloaded on first use. */
-      model: z.enum(speechModelIds).default('moonshine-base'),
-    })
-    .default({ model: 'moonshine-base' }),
-  /** Minimizing the main window shows the floating panel. */
-  panelOnMinimize: z.boolean().default(true),
-  /**
-   * The keys of the app's shortcuts, by action name, such as `"rename": "Alt+R"`. `Mod` is Ctrl
-   * on Linux and Command on macOS. `null` turns a shortcut off, and a missing action keeps its
-   * default. The daemon does not read it. The app ignores an unknown action name, a key that
-   * it cannot read, and a value that is neither a string nor null, so such a value never makes
-   * the file invalid.
-   */
-  shortcuts: z.record(z.string(), z.unknown()).default({}),
-  /** Where new sessions in a git repository start. */
-  worktrees: z
-    .object({
-      /** A new session in a main checkout starts in a new session worktree. */
-      startSessionsInWorktree: z.boolean().default(true),
-      /**
-       * The folder of a new session worktree. `{repo}` is the folder name of the main
-       * checkout, `{repoParent}` the folder that holds it, and `{id}` the session's short id.
-       */
-      path: z.string().min(1).default('{repoParent}/{repo}-{id}'),
-      /**
-       * Patterns, relative to the repository root and in git's syntax, of the ignored files
-       * of the main checkout that sessionhub copies into a new session worktree.
-       */
-      copyFiles: z.array(z.string()).default(['.env', '.env.*']),
-      /**
-       * Settings of single repositories, by the real path of their main checkout. A missing
-       * value follows the global one, and `copyFiles` adds to the global list.
-       */
-      repositories: z
-        .record(
-          z.string(),
-          z.object({
-            startSessionsInWorktree: z.boolean().optional(),
-            copyFiles: z.array(z.string()).optional(),
-          }),
-        )
-        .default({}),
-    })
-    .default({
-      startSessionsInWorktree: true,
-      path: '{repoParent}/{repo}-{id}',
-      copyFiles: ['.env', '.env.*'],
-      repositories: {},
+// A file from before the rename can still hold a `github` block. It counts as hosts.github
+// when the file has no hosts.github.
+export const configSchema = z.preprocess(
+  renameGithubBlock,
+  z.object({
+    /** Folders that the launcher searches for repositories. */
+    roots: z.array(z.string()).default(['~/Documents']),
+    /** How many folder levels below a root the launcher searches. */
+    scanDepth: z.number().int().min(1).max(6).default(3),
+    /** Folders that the launcher always lists, git repositories or not. */
+    pinned: z.array(z.string()).default([]),
+    agents: z.record(z.string(), agentConfigSchema).default({
+      claude: { command: 'claude', resume: 'claude --resume {id}', prompt: '-- {prompt}' },
+      codex: { command: 'codex', resume: 'codex resume {id}' },
+      gemini: { command: 'gemini', resume: null },
     }),
-});
+    defaultAgent: z.string().default('claude'),
+    /**
+     * The instructions that each agent session gets in its system prompt when sessionhub starts
+     * or reopens it, for agents that can take them.
+     */
+    agentInstructions: z.string().default(DEFAULT_AGENT_INSTRUCTIONS),
+    /** `{file}` and `{line}` are replaced. */
+    editor: z.string().default('code -g {file}:{line}'),
+    /** `{dir}` is replaced. */
+    externalTerminal: z.string().default(defaultExternalTerminal),
+    /** Claude configuration folders whose sessions sessionhub reads. */
+    claudeConfigDirs: z.array(z.string()).default(['~/.claude']),
+    /** The code hosts whose pull requests the daemon polls, by host id. */
+    hosts: z
+      .object({ github: hostPollSchema })
+      // A new object for each parse, so that a change to one configuration reaches no other.
+      .default(() => ({
+        github: { enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 },
+      })),
+    // A file from before the rename can still hold shellColumns. It counts as shellRows when
+    // the file has no shellRows.
+    terminal: z.preprocess(
+      renameShellColumns,
+      z
+        .object({
+          fontSize: z.number().int().min(8).max(32).default(13),
+          /** Right-click without a selection: "paste" pastes, "menu" does nothing. */
+          rightClick: z.enum(['paste', 'menu']).default('paste'),
+          scrollback: z.number().int().min(1000).max(200000).default(10000),
+          /**
+           * The most shell rows, stacked beside the agent terminal. More shells open as tabs in
+           * them.
+           */
+          shellRows: z.number().int().min(1).max(4).default(2),
+        })
+        .default({ fontSize: 13, rightClick: 'paste', scrollback: 10000, shellRows: 2 }),
+    ),
+    /** Linux only: run the app under XWayland, so the floating panel can stay on top. */
+    floatingPanelX11: z.boolean().default(true),
+    /**
+     * At the end of a turn, a Claude Code agent that changed files without explaining them,
+     * or without a status report, is asked to report before it stops, once a turn.
+     */
+    remindToReport: z.boolean().default(true),
+    speech: z
+      .object({
+        /** The model that turns speech into text, downloaded on first use. */
+        model: z.enum(speechModelIds).default('moonshine-base'),
+      })
+      .default({ model: 'moonshine-base' }),
+    reviews: reviewsSchema,
+    /** Minimizing the main window shows the floating panel. */
+    panelOnMinimize: z.boolean().default(true),
+    /**
+     * The keys of the app's shortcuts, by action name, such as `"rename": "Alt+R"`. `Mod` is Ctrl
+     * on Linux and Command on macOS. `null` turns a shortcut off, and a missing action keeps its
+     * default. The daemon does not read it. The app ignores an unknown action name, a key that
+     * it cannot read, and a value that is neither a string nor null, so such a value never makes
+     * the file invalid.
+     */
+    shortcuts: z.record(z.string(), z.unknown()).default({}),
+    /** Where new sessions in a git repository start. */
+    worktrees: z
+      .object({
+        /** A new session in a main checkout starts in a new session worktree. */
+        startSessionsInWorktree: z.boolean().default(true),
+        /**
+         * The folder of a new session worktree. `{repo}` is the folder name of the main
+         * checkout, `{repoParent}` the folder that holds it, and `{id}` the session's short id.
+         */
+        path: z.string().min(1).default('{repoParent}/{repo}-{id}'),
+        /**
+         * Patterns, relative to the repository root and in git's syntax, of the ignored files
+         * of the main checkout that sessionhub copies into a new session worktree.
+         */
+        copyFiles: z.array(z.string()).default(['.env', '.env.*']),
+        /**
+         * Settings of single repositories, by the real path of their main checkout. A missing
+         * value follows the global one, and `copyFiles` adds to the global list.
+         */
+        repositories: z
+          .record(
+            z.string(),
+            z.object({
+              startSessionsInWorktree: z.boolean().optional(),
+              copyFiles: z.array(z.string()).optional(),
+            }),
+          )
+          .default({}),
+      })
+      .default({
+        startSessionsInWorktree: true,
+        path: '{repoParent}/{repo}-{id}',
+        copyFiles: ['.env', '.env.*'],
+        repositories: {},
+      }),
+  }),
+);
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 export type Config = z.infer<typeof configSchema>;

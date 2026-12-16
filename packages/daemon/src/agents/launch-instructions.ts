@@ -1,0 +1,27 @@
+import { basename } from 'node:path';
+import { ClaudeInstructions } from './claude-instructions.ts';
+
+/**
+ * How an agent takes instructions for its system prompt when it starts. The daemon writes the
+ * instructions to a file, and puts the words that `args` gives into the start or resume command.
+ */
+export interface AgentInstructions {
+  /** The command-line words that hand the instructions in `file` to the agent. */
+  args(file: string): string[];
+}
+
+/** The agents that take instructions, by the name of their program. */
+const BY_PROGRAM: ReadonlyMap<string, AgentInstructions> = new Map([
+  ['claude', new ClaudeInstructions()],
+]);
+
+/** The name of the program that a command line runs: the file name of its first word. */
+export function programName(command: string): string {
+  const first = command.trim().split(/\s+/)[0] ?? '';
+  return basename(first.replaceAll(/^["']|["']$/g, ''));
+}
+
+/** How the agent that `command` starts takes instructions, or null when it takes none. */
+export function instructionsFor(command: string): AgentInstructions | null {
+  return BY_PROGRAM.get(programName(command)) ?? null;
+}

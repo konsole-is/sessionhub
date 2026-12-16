@@ -91,6 +91,11 @@ const bridge: Bridge = {
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
+  alerts: {
+    setShownSession: (sessionId) => ipcRenderer.send(channels.alertShownSession, sessionId),
+    onOpen: (listener) => subscribe(channels.alertOpen, listener),
+    onPlaySound: (listener) => subscribe(channels.alertPlaySound, listener),
+  },
   speech: {
     start: (model) => speechCall(channels.speechStart, model),
     pushAudio: (samples) => speechPort?.postMessage(samples),

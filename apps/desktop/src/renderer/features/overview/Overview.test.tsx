@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
@@ -34,6 +34,24 @@ describe('Overview', () => {
     show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Allow once' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
+  });
+
+  it('shows what a waiting session waits on, and for how long', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'waiting',
+            attention: 'CI on #120',
+            waitingSince: Date.now() - 12 * 60 * 1000,
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByRole('region', { name: 'Waiting' })).toHaveTextContent(
+      'Waiting on CI on #120 for 12m. The agent wakes up when it finishes.',
+    );
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
   it('offers Allow and Deny for a permission prompt, whatever its text', async () => {
@@ -232,6 +250,53 @@ describe('Overview', () => {
         expect(tab(/Artifacts/)).toHaveAttribute('tabindex', '0');
         expect(tab(/Activity/)).toHaveAttribute('tabindex', '-1');
       });
+    });
+
+    it('shows the artifact of a phase link in its tab, past a filter that hides it, and keeps the stored choices', async () => {
+      localStorage.setItem('sessionhub.overviewSideTab', 'activity');
+      localStorage.setItem('sessionhub.artifactFilter', 'pr');
+      const plan = {
+        ...withLists().artifacts[0]!,
+        id: 2,
+        kind: 'claude' as const,
+        title: 'Plan',
+        url: 'https://example.com/a/2',
+      };
+      const issue = {
+        ...plan,
+        id: 3,
+        kind: 'issue' as const,
+        title: 'Bug',
+        url: 'https://github.com/test/widgets-api/issues/3',
+      };
+      installBridge({
+        'overview.get': () => ({
+          ...withLists(),
+          artifacts: [...withLists().artifacts, plan, issue],
+          status: {
+            summary: 'Planning.',
+            phases: [
+              { title: 'Plan', state: 'doing', links: [{ kind: 'artifact', artifactId: 2 }] },
+            ],
+            diagram: null,
+            at: 1000,
+          },
+        }),
+      });
+      show();
+      const label = await screen.findByRole('link', { name: 'Plan' });
+      await userEvent.setup().click(label);
+      expect(screen.getByRole('tab', { name: /Artifacts/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Plan' }),
+        ).toHaveFocus(),
+      );
+      expect(localStorage.getItem('sessionhub.overviewSideTab')).toBe('activity');
+      expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('pr');
     });
 
     it('shows the artifacts first, with the size of each list on its tab', async () => {

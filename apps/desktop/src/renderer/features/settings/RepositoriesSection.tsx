@@ -64,6 +64,7 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
         onSave={(value) => setWorktrees('path', value)}
       />
       <TextAreaSetting
+        rows={3}
         label="Files to copy into a new worktree"
         hint="Patterns of files that git ignores, such as .env. Write one pattern on each line."
         value={patternsText(worktrees.copyFiles)}
@@ -134,6 +135,7 @@ function Repository({
         }
       />
       <TextAreaSetting
+        rows={3}
         label="More files to copy"
         hint="Patterns that sessionhub copies in addition to the global list. Write one pattern on each line."
         value={patternsText(entry?.copyFiles ?? [])}

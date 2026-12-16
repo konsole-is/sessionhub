@@ -23,6 +23,14 @@ const paths = {
       <path d="M4.5 5v6M11.5 11V7a2 2 0 0 0-2-2H7.5M9 3.5 7.5 5 9 6.5" />
     </>
   ),
+  issue: (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" />
+    </>
+  ),
+  file: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,
+  document: <path d="M4 2.5h8v11H4zM6 6h4M6 8.5h4M6 11h2.5" />,
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   external: <path d="M9 3h4v4M13 3L7.5 8.5M11.5 9.5V13H3V4.5h3.5" />,
   check: <path d="M3 8.5l3 3 7-7" />,

@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles } from '../git/git.ts';
 
@@ -7,6 +7,9 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
 /** The most file paths that a reminder names. */
 const NAMED_FILES = 5;
+
+/** How long the end of a turn waits for the work of earlier turns, by default. */
+const EARLIER_WORK_MS = 1200;
 
 /** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
 const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|_test\.(go|py))$|(^|\/)test_[^/]*\.py$/;
@@ -38,6 +41,16 @@ export interface TurnReportsOptions {
   roots: (sessionId: string) => Promise<string[]>;
   /** The files of `root` that an explanation or a test link of the session covers. */
   covered: (sessionId: string, root: string) => Set<string>;
+  /** The test files of `root` that a test link of the session holds. */
+  linkedTests: (sessionId: string, root: string) => Set<string>;
+  /**
+   * The files that no explanation covers in each folder whose changes are all the
+   * session's own work, such as a worktree that it made, whatever turn changed them.
+   * Without it, a reminder names only the files of the turn.
+   */
+  earlierWork?: (sessionId: string) => Promise<Map<string, string[]>>;
+  /** How long the end of a turn waits for earlierWork before it goes on without it. */
+  earlierWorkMs?: number | undefined;
 }
 
 function modifiedAt(path: string): number | null {
@@ -46,6 +59,16 @@ function modifiedAt(path: string): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the agent said with end_turn: whether it waits for an answer, on outside work, or
+ * for nothing, with the question or the line about the work.
+ */
+export interface TurnEnd {
+  waitingFor: 'answer' | 'nothing' | 'external';
+  question: string | null;
+  waitingOn: string | null;
 }
 
 async function uncommittedNow(root: string): Promise<Map<string, number | null>> {
@@ -57,11 +80,19 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
 /**
  * Follows each turn of the sessions, to remind an agent at the end of a turn when it
  * changed files that no explanation covers, opened a pull request without explaining it,
- * changed or linked tests without a coverage report, or changed files without a status
- * report.
+ * changed test files that no test link holds, changed or linked tests without a coverage
+ * report, changed files without a status report, or did not call end_turn. It also keeps
+ * what the agent said with end_turn until its next turn starts.
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
+  /** The files of earlier turns that a reminder named, by session, as "root\0path". */
+  private readonly named = new Map<string, Set<string>>();
+  /**
+   * The end_turn choice of each session. It is kept apart from the turn, because the agent
+   * can call end_turn after a reminder, when the turn already ended.
+   */
+  private readonly ends = new Map<string, TurnEnd>();
   private readonly options: TurnReportsOptions;
 
   constructor(options: TurnReportsOptions) {
@@ -81,6 +112,7 @@ export class TurnReports {
     });
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
+    this.ends.delete(sessionId);
     this.turns.set(sessionId, {
       startedAt: at,
       roots,
@@ -107,6 +139,26 @@ export class TurnReports {
   /** Forgets the turn of a session that ended without a stop. */
   forget(sessionId: string): void {
     this.turns.delete(sessionId);
+    this.named.delete(sessionId);
+    this.ends.delete(sessionId);
+  }
+
+  /** What the agent said with end_turn since its last turn started, or null. */
+  turnEnd(sessionId: string): TurnEnd | null {
+    return this.ends.get(sessionId) ?? null;
+  }
+
+  /** earlierWork of the session, or an empty map when it fails or is too slow. */
+  private async earlierWork(sessionId: string): Promise<Map<string, string[]>> {
+    const read = this.options.earlierWork;
+    if (!read) return new Map();
+    const none = new Map<string, string[]>();
+    return Promise.race([
+      read(sessionId).catch(() => none),
+      new Promise<Map<string, string[]>>((done) =>
+        setTimeout(done, this.options.earlierWorkMs ?? EARLIER_WORK_MS, none).unref(),
+      ),
+    ]);
   }
 
   notePullRequest(sessionId: string, url: string): void {
@@ -115,6 +167,22 @@ export class TurnReports {
 
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
+    if (tool === 'end_turn') {
+      const said = (args ?? {}) as {
+        waiting_for?: unknown;
+        question?: unknown;
+        waiting_on?: unknown;
+      };
+      const waitingFor =
+        said.waiting_for === 'answer' || said.waiting_for === 'external'
+          ? said.waiting_for
+          : 'nothing';
+      this.ends.set(sessionId, {
+        waitingFor,
+        question: typeof said.question === 'string' ? said.question.trim() : null,
+        waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
+      });
+    }
     const turn = this.turns.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
@@ -125,14 +193,19 @@ export class TurnReports {
 
   /**
    * Ends the turn of the session, and returns what the agent should report before it
-   * stops, or null when nothing is missing. `again` is true when the agent stops a second
-   * time after a reminder; then it is null, so a turn gets at most one reminder.
+   * stops, or null when nothing is missing. It also names the files of earlier turns that
+   * earlierWork lists, each file once in the life of the session. `again` is true when the
+   * agent stops a second time after a reminder; then it is null, so a turn gets at most one
+   * reminder.
    */
   async end(sessionId: string, again: boolean): Promise<string | null> {
     const turn = this.turns.get(sessionId);
     this.turns.delete(sessionId);
     if (!turn || again) return null;
+    const earlierWork = this.earlierWork(sessionId);
     const missing: string[] = [];
+    const missingKeys = new Set<string>();
+    const unlinkedTests: string[] = [];
     let changed = false;
     let testsChanged = false;
     const roots = await turn.roots.catch(() => new Map<string, RootStart>());
@@ -155,29 +228,75 @@ export class TurnReports {
         for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
           files.add(rel);
       if (files.size > 0) changed = true;
-      if ([...files].some((rel) => TEST_FILE.test(rel))) testsChanged = true;
+      const tests = [...files].filter((rel) => TEST_FILE.test(rel));
+      if (tests.length > 0) testsChanged = true;
+      const linked = this.options.linkedTests(sessionId, root);
+      // A deleted test file cannot be linked.
+      unlinkedTests.push(...tests.filter((rel) => !linked.has(rel) && existsSync(join(root, rel))));
       const covered = this.options.covered(sessionId, root);
-      for (const rel of files) if (!covered.has(rel)) missing.push(rel);
+      for (const rel of files)
+        if (!covered.has(rel)) {
+          missing.push(rel);
+          missingKeys.add(`${root}\0${rel}`);
+        }
+    }
+    const named = this.named.get(sessionId) ?? new Set<string>();
+    this.named.set(sessionId, named);
+    const earlier: string[] = [];
+    for (const [root, files] of await earlierWork) {
+      const covered = this.options.covered(sessionId, root);
+      for (const rel of files) {
+        const key = `${root}\0${rel}`;
+        if (covered.has(rel) || missingKeys.has(key) || named.has(key)) continue;
+        named.add(key);
+        earlier.push(rel);
+      }
     }
     const reasons: string[] = [];
     if (missing.length > 0) {
-      const named = missing.slice(0, NAMED_FILES).join(', ');
-      const more = missing.length > NAMED_FILES ? ` and ${missing.length - NAMED_FILES} more` : '';
       reasons.push(
-        `Files changed in this turn that no explanation covers: ${named}${more}. Call explain_changes to group them into reviewable changes.`,
+        `Files changed in this turn that no explanation covers: ${listed(missing)}.${
+          earlier.length > 0 ? '' : ' Call explain_changes to group them into reviewable changes.'
+        }`,
       );
-    } else if (turn.pullRequests.size > 0 && !turn.calls.has('explain_changes')) {
+    }
+    if (earlier.length > 0) {
+      reasons.push(
+        `Earlier turns changed files that no explanation covers: ${listed(earlier)}. Call explain_changes to group them into reviewable changes.`,
+      );
+    } else if (
+      missing.length === 0 &&
+      turn.pullRequests.size > 0 &&
+      !turn.calls.has('explain_changes')
+    ) {
       reasons.push(
         `This turn opened ${[...turn.pullRequests].join(', ')} but did not call explain_changes. If its files are in a folder outside this session, call declare_workspace for that folder first.`,
       );
     }
+    if (unlinkedTests.length > 0)
+      reasons.push(
+        `Test files changed in this turn that no test link holds: ${listed(unlinkedTests)}. Call link_tests to link each one to the code file that it tests.`,
+      );
     if ((testsChanged || turn.calls.has('link_tests')) && !turn.coverage)
       reasons.push(
         'This turn changed or linked tests but sent no coverage. Run those tests with coverage and pass the report as coverage_file to link_tests, or call report_coverage after a run of the full suite.',
       );
-    if ((changed || turn.pullRequests.size > 0) && !turn.calls.has('report_status'))
+    if (
+      (changed || earlier.length > 0 || turn.pullRequests.size > 0) &&
+      !turn.calls.has('report_status')
+    )
       reasons.push('Call report_status with a recap of the session.');
+    if (!this.ends.has(sessionId))
+      reasons.push(
+        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
+      );
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }
+}
+
+/** The first NAMED_FILES paths, and how many more there are. */
+function listed(paths: string[]): string {
+  const more = paths.length > NAMED_FILES ? ` and ${paths.length - NAMED_FILES} more` : '';
+  return `${paths.slice(0, NAMED_FILES).join(', ')}${more}`;
 }

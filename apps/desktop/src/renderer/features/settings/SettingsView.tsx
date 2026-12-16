@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AgentConfig, Config } from '@sessionhub/protocol';
+import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
@@ -12,12 +13,14 @@ import {
   NumberSetting,
   RadioSetting,
   SelectSetting,
+  TextAreaSetting,
   TextSetting,
   type SaveOutcome,
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
+import { ReviewAlertsSection } from './ReviewAlertsSection.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import styles from './Settings.module.css';
 
@@ -28,6 +31,7 @@ export type SectionId =
   | 'speech'
   | 'windows'
   | 'github'
+  | 'reviews'
   | 'repositories'
   | 'shortcuts';
 
@@ -38,6 +42,7 @@ const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'speech', label: 'Speech' },
   { id: 'windows', label: 'Windows' },
   { id: 'github', label: 'GitHub' },
+  { id: 'reviews', label: 'Review alerts' },
   { id: 'repositories', label: 'Repositories' },
   { id: 'shortcuts', label: 'Shortcuts' },
 ];
@@ -199,6 +204,15 @@ export function SettingsView({
           )}
           {props && section === 'windows' && <Windows {...props} />}
           {props && section === 'github' && <GitHub {...props} />}
+          {props && section === 'reviews' && (
+            <ReviewAlertsSection
+              reviews={props.config.reviews}
+              errors={errors}
+              onSave={(field, change) =>
+                save(field, (current) => ({ ...current, reviews: change(current.reviews) }))
+              }
+            />
+          )}
           {props && section === 'repositories' && <RepositoriesSection {...props} />}
           {props && section === 'shortcuts' && (
             <ShortcutsSection
@@ -298,6 +312,16 @@ function Agents({ config, save, errors }: SectionProps) {
   };
   return (
     <>
+      <TextAreaSetting
+        label="Instructions for each session"
+        hint="Added to the system prompt of each session that sessionhub starts, for agents that take them (Claude Code). They come before your global instructions. A change reaches a session when it starts or reopens."
+        value={config.agentInstructions}
+        defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
+        error={errors.agentInstructions}
+        onSave={(agentInstructions) =>
+          save('agentInstructions', (current) => ({ ...current, agentInstructions }))
+        }
+      />
       <p className={styles.hint}>
         sessionhub runs these commands. A change to a command asks for your approval first.
       </p>
@@ -461,30 +485,31 @@ function Windows({ config, save, errors }: SectionProps) {
 }
 
 function GitHub({ config, save, errors }: SectionProps) {
-  const setGithub = <K extends keyof Config['github']>(field: K, value: Config['github'][K]) =>
-    save(`github.${field}`, (current) => ({
+  type GithubPoll = Config['hosts']['github'];
+  const setGithub = <K extends keyof GithubPoll>(field: K, value: GithubPoll[K]) =>
+    save(`hosts.github.${field}`, (current) => ({
       ...current,
-      github: { ...current.github, [field]: value },
+      hosts: { ...current.hosts, github: { ...current.hosts.github, [field]: value } },
     }));
   return (
     <>
       <CheckSetting
         label="Check GitHub for the status of pull requests"
         hint="sessionhub reads it with gh."
-        checked={config.github.enabled}
-        error={errors['github.enabled']}
+        checked={config.hosts.github.enabled}
+        error={errors['hosts.github.enabled']}
         onSave={(value) => setGithub('enabled', value)}
       />
       <NumberSetting
         label="Minutes between checks of a running session"
-        value={config.github.liveIntervalMinutes}
-        error={errors['github.liveIntervalMinutes']}
+        value={config.hosts.github.liveIntervalMinutes}
+        error={errors['hosts.github.liveIntervalMinutes']}
         onSave={(value) => setGithub('liveIntervalMinutes', value)}
       />
       <NumberSetting
         label="Minutes between checks of other pull requests"
-        value={config.github.idleIntervalMinutes}
-        error={errors['github.idleIntervalMinutes']}
+        value={config.hosts.github.idleIntervalMinutes}
+        error={errors['hosts.github.idleIntervalMinutes']}
         onSave={(value) => setGithub('idleIntervalMinutes', value)}
       />
     </>

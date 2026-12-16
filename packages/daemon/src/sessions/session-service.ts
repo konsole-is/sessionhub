@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -10,8 +10,14 @@ import type {
   Session,
   Terminal,
 } from '@sessionhub/protocol';
-import { RpcError, resolveWorktreeSettings } from '@sessionhub/protocol';
+import {
+  agentInstructionsText,
+  RpcError,
+  resolveWorktreeSettings,
+  WAIT_MS,
+} from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
+import { instructionsFor } from '../agents/launch-instructions.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository } from '../git/git.ts';
 import {
@@ -21,6 +27,7 @@ import {
   worktreesChanged,
   type Notifier,
 } from '../notifier.ts';
+import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -59,6 +66,11 @@ export interface SessionServiceOptions {
    */
   gitHooksDir?: string;
   /**
+   * The folder of the files that hand each agent session its instructions. Without it, no
+   * agent gets instructions.
+   */
+  instructionsDir?: string;
+  /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
    * session worktree. The agent starts when the promise settles.
    */
@@ -88,7 +100,7 @@ function realPathOr(path: string): string {
 const PROCESSES_FRESH_MS = 2000;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
-const PROMPT_LIMIT_BYTES = 100 * 1024;
+export const PROMPT_LIMIT_BYTES = 100 * 1024;
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
@@ -159,6 +171,7 @@ export class SessionService {
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
+  private readonly instructionsDir: string | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -192,6 +205,7 @@ export class SessionService {
     this.seeMainCheckout = options.seeMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
+    this.instructionsDir = options.instructionsDir ?? null;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -293,7 +307,8 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
+      const start = agentConfig.command + this.instructionArgs(record.id, agentConfig.command);
+      const command = params.prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(
         now,
         command,
@@ -435,6 +450,7 @@ export class SessionService {
           this.inTurn(id, async () => {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.removeInstructions(id);
           }),
         ),
       );
@@ -584,6 +600,34 @@ export class SessionService {
     if (removed) changesChanged(this.notifier, this.store, sessionId);
   }
 
+  /**
+   * Archives each of the sessions that is known and still ended when its turn comes, and
+   * returns how many it archived. Unlike archive, it leaves the sessions that they started
+   * alone, so a session that still runs stays open.
+   */
+  async archiveEnded(sessionIds: string[]): Promise<number> {
+    const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
+    for (const id of ids) this.archiving.add(id);
+    let archived = 0;
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          this.inTurn(id, async () => {
+            if (this.store.getSession(id)?.state !== 'ended') return;
+            await this.stopNow(id);
+            this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.removeInstructions(id);
+            archived += 1;
+          }),
+        ),
+      );
+    } finally {
+      for (const id of ids) this.archiving.delete(id);
+    }
+    this.notifier.changed('sessions');
+    return archived;
+  }
+
   /** Runs work after the earlier stop, reopen or archive of the session settled. */
   private inTurn<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(sessionId) ?? Promise.resolve();
@@ -637,7 +681,10 @@ export class SessionService {
         needsReopen: false,
         endedAt: null,
       });
-      await this.startAgentTerminal(this.get(sessionId), resume);
+      await this.startAgentTerminal(
+        this.get(sessionId),
+        resume + this.instructionArgs(sessionId, resume),
+      );
     }
     for (const terminal of terminals) {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
@@ -906,13 +953,24 @@ export class SessionService {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
     const live = sessions.filter((session) =>
-      ['starting', 'working', 'needs_you', 'idle'].includes(session.state),
+      ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(session.state),
     );
+    // A session that waits on a question that it asked with end_turn, or whose wait on
+    // outside work ran out, ended its turn.
+    const betweenTurns = (session: Session) =>
+      session.state === 'idle' ||
+      (session.state === 'needs_you' &&
+        (session.attentionKind === 'question' || session.attentionKind === 'overdue'));
+    // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
-      (session) => session.state === 'working' || session.state === 'needs_you',
+      (session) =>
+        (session.state === 'working' ||
+          session.state === 'needs_you' ||
+          session.state === 'waiting') &&
+        !betweenTurns(session),
     );
     const shells = live.flatMap((session) => {
-      if (session.state !== 'idle' || !this.isClaudeCode(session.agent)) return [];
+      if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
       const pid = this.agentShellPid(session.id);
       return pid === null ? [] : [{ session, pid }];
     });
@@ -947,6 +1005,28 @@ export class SessionService {
     });
     this.processRead = { at: now, rows };
     return rows;
+  }
+
+  /**
+   * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
+   * needing the owner, because its agent did not set the wait again. Returns how many.
+   */
+  expireWaits(now: number): number {
+    let expired = 0;
+    for (const session of this.store.listSessions()) {
+      if (session.state !== 'waiting' || session.waitingSince == null) continue;
+      if (now - session.waitingSince < WAIT_MS) continue;
+      const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
+      this.store.updateSession(session.id, {
+        state: 'needs_you',
+        attention: text,
+        attentionKind: 'overdue',
+      });
+      this.store.addActivity(session.id, text, 'attention', now);
+      expired++;
+    }
+    if (expired > 0) this.notifier.changed('sessions');
+    return expired;
   }
 
   /**
@@ -1082,6 +1162,40 @@ export class SessionService {
   private agentConfig(agent: string): Config['agents'][string] | undefined {
     const agents = this.config().agents;
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
+  }
+
+  /**
+   * Writes the instructions of the settings for the session that `command` starts, and gives
+   * the shell-quoted words, with a space before them, that hand them to its agent. Empty when
+   * the agent takes no instructions, when they are empty, or when the file cannot be written:
+   * the agent then starts without them.
+   */
+  private instructionArgs(sessionId: string, command: string): string {
+    const instructions = instructionsFor(command);
+    if (!this.instructionsDir || !instructions) return '';
+    const file = join(this.instructionsDir, `${sessionId}.md`);
+    try {
+      const text = agentInstructionsText(this.config());
+      if (!text) {
+        rmSync(file, { force: true });
+        return '';
+      }
+      makePrivateDir(this.instructionsDir);
+      writeFileSync(file, `${text}\n`, { mode: 0o600 });
+    } catch (error) {
+      process.stderr.write(`cannot write the instructions of session ${sessionId}: ${error}\n`);
+      return '';
+    }
+    return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
+  }
+
+  private removeInstructions(sessionId: string): void {
+    if (!this.instructionsDir) return;
+    try {
+      rmSync(join(this.instructionsDir, `${sessionId}.md`), { force: true });
+    } catch {
+      // A file that stays holds only the owner's own settings, and the next start replaces it.
+    }
   }
 
   private shellCommand(): { shell: string; args: string[] } {

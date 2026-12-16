@@ -1,0 +1,279 @@
+import { run } from '../../git/run.ts';
+import {
+  HostUnavailableError,
+  itemKey,
+  RateLimitError,
+  type BranchDeletion,
+  type BranchQuery,
+  type CodeHost,
+  type ItemRead,
+  type ItemRef,
+  type PullRequestCandidate,
+  DescriptionChangedError,
+  slugOf,
+} from '../code-host.ts';
+import { findPullRequests } from './find-pull-requests.ts';
+import { toIssueSnapshot, type IssueNode } from './issues.ts';
+import { githubLinks } from './links.ts';
+import {
+  buildQuery,
+  fetchRemainingPages,
+  GraphqlError,
+  toSnapshot,
+  type GraphqlRunner,
+  type PullRequestNode,
+  type QueryResult,
+} from './pull-requests.ts';
+
+/** Pull requests per GraphQL query, to stay far below GitHub's limit of nodes per query. */
+const BATCH = 20;
+
+/** GitHub may date a comment by a clock that is ahead of or behind this machine's. */
+const CLOCK_SKEW = 60_000;
+
+const MINUTE = 60_000;
+
+/**
+ * Why gh cannot reach GitHub at all, from the error and the error output of a run of gh,
+ * or null when the failure belongs to the request.
+ */
+export function unavailableReason(error: unknown, stderr: string): string | null {
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT')
+    return 'sessionhub reads GitHub with the gh command line tool, which is not installed. Install gh, then run: gh auth login';
+  if (/gh auth login|not logged in|HTTP 401|Bad credentials/i.test(stderr))
+    return 'gh is not logged in to GitHub. Run: gh auth login';
+  return null;
+}
+
+/**
+ * When GitHub takes GraphQL requests again, from `gh api rate_limit`. A limit that still
+ * has requests left is a secondary limit, which GitHub lifts after a short wait.
+ */
+export async function rateLimitReset(): Promise<number> {
+  try {
+    const { stdout } = await run('gh', ['api', 'rate_limit'], { timeout: 30_000 });
+    const graphql = (
+      JSON.parse(stdout) as { resources?: { graphql?: { remaining: number; reset: number } } }
+    ).resources?.graphql;
+    if (graphql && graphql.remaining === 0) return graphql.reset * 1000;
+    return Date.now() + 2 * MINUTE;
+  } catch {
+    return Date.now() + 15 * MINUTE;
+  }
+}
+
+/**
+ * Runs a GraphQL request through the gh command line tool and its login. Rejects with
+ * `HostUnavailableError` when gh is missing or not logged in, and with `RateLimitError`
+ * when GitHub limits the request rate.
+ */
+export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
+  const args = ['api', 'graphql', '-f', `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) args.push('-f', `${key}=${value}`);
+  let stdout: string;
+  let stderr = '';
+  let failure: unknown = null;
+  try {
+    ({ stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024, timeout: 60_000 }));
+  } catch (error) {
+    // gh exits 1 when the answer holds errors, also when it holds data for the other parts.
+    stdout = (error as { stdout?: string }).stdout ?? '';
+    stderr = (error as { stderr?: string }).stderr ?? '';
+    failure = error;
+    const reason = unavailableReason(error, stderr);
+    if (reason) throw new HostUnavailableError(reason);
+  }
+  let parsed: {
+    data?: unknown;
+    errors?: Array<{ message: string; type?: string }>;
+    message?: string;
+  };
+  try {
+    parsed = JSON.parse(stdout) as typeof parsed;
+  } catch (error) {
+    if (/rate limit/i.test(stderr)) throw new RateLimitError(stderr.trim(), await rateLimitReset());
+    throw failure ?? error;
+  }
+  const limited =
+    parsed.errors?.some((error) => error.type === 'RATE_LIMITED') ||
+    (!parsed.data && /rate limit/i.test(`${parsed.message ?? ''} ${stderr}`));
+  if (limited) {
+    const message = parsed.errors?.[0]?.message ?? parsed.message ?? stderr.trim();
+    throw new RateLimitError(message, await rateLimitReset());
+  }
+  if (parsed.errors?.length) {
+    throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
+  }
+  if (parsed.data) return parsed.data;
+  throw failure ?? new Error('gh returned no data');
+};
+
+/** GitHub, through its GraphQL API. */
+export class GithubHost implements CodeHost {
+  readonly id = githubLinks.id;
+  readonly displayName = githubLinks.displayName;
+  readonly pullRequestLink = githubLinks.pullRequestLink;
+  readonly issueLink = githubLinks.issueLink;
+  readonly parseUrl = githubLinks.parseUrl;
+  readonly parseItemUrl = githubLinks.parseItemUrl;
+  readonly matchRemote = githubLinks.matchRemote;
+  readonly matchFetchUrl = githubLinks.matchFetchUrl;
+  private readonly graphql: GraphqlRunner;
+
+  constructor(graphql: GraphqlRunner = ghGraphql) {
+    this.graphql = graphql;
+  }
+
+  async fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>> {
+    const reads = new Map<string, ItemRead>();
+    for (let start = 0; start < refs.length; start += BATCH) {
+      const batch = refs.slice(start, start + BATCH);
+      let data: QueryResult;
+      try {
+        data = (await this.graphql(buildQuery(batch))) as QueryResult;
+      } catch (error) {
+        if (error instanceof GraphqlError && error.data) {
+          data = error.data as QueryResult;
+        } else if (error instanceof HostUnavailableError || error instanceof RateLimitError) {
+          if (reads.size === 0) throw error;
+          // The later items fail with the same error, so that the poll sees it next to the
+          // items that it did read, and asks the host nothing more.
+          for (const ref of refs.slice(start)) reads.set(itemKey(ref), error);
+          break;
+        } else {
+          for (const ref of batch) reads.set(itemKey(ref), error as Error);
+          continue;
+        }
+      }
+      if (data.viewer?.login) this.login = data.viewer.login;
+      for (const [index, ref] of batch.entries()) {
+        const entry = data[`pr${index}`];
+        const node = entry?.pullRequest ?? entry?.issue ?? entry?.item ?? null;
+        if (!node) {
+          reads.set(itemKey(ref), 'missing');
+          continue;
+        }
+        try {
+          if (entry?.issue || node.__typename === 'Issue') {
+            reads.set(itemKey(ref), toIssueSnapshot(node as IssueNode));
+          } else {
+            const pr = node as PullRequestNode;
+            await fetchRemainingPages(pr, this.graphql);
+            reads.set(itemKey(ref), toSnapshot(pr, Date.now(), ref));
+          }
+        } catch (error) {
+          reads.set(itemKey(ref), error as Error);
+        }
+      }
+    }
+    return reads;
+  }
+
+  /** The login that the last read of items gave. */
+  private login: string | null = null;
+
+  viewer(): string | null {
+    return this.login;
+  }
+
+  findPullRequests(queries: BranchQuery[]): Promise<Map<string, PullRequestCandidate[]>> {
+    return findPullRequests(this.graphql, queries);
+  }
+
+  async reply(threadId: string, body: string): Promise<string> {
+    const data = (await this.graphql(
+      `mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }`,
+      { thread: threadId, body },
+    )) as { addPullRequestReviewThreadReply: { comment: { id: string } } };
+    return data.addPullRequestReviewThreadReply.comment.id;
+  }
+
+  async findOwnReply(
+    threadId: string,
+    body: string,
+    since: number,
+    held: Set<string>,
+  ): Promise<string | null> {
+    const data = (await this.graphql(
+      `query($thread: ID!) { viewer { login } node(id: $thread) { ... on PullRequestReviewThread { comments(last: 100) { nodes { id body createdAt author { login } } } } } }`,
+      { thread: threadId },
+    )) as {
+      viewer: { login: string };
+      node: {
+        comments: {
+          nodes: Array<{
+            id: string;
+            body: string;
+            createdAt: string;
+            author: { login: string } | null;
+          }>;
+        };
+      } | null;
+    };
+    const match = data.node?.comments.nodes.findLast(
+      (comment) =>
+        !held.has(comment.id) &&
+        comment.body === body &&
+        comment.author?.login === data.viewer.login &&
+        Date.parse(comment.createdAt) >= since - CLOCK_SKEW,
+    );
+    return match?.id ?? null;
+  }
+
+  async setResolved(threadId: string, resolved: boolean): Promise<void> {
+    const mutation = resolved ? 'resolveReviewThread' : 'unresolveReviewThread';
+    await this.graphql(
+      `mutation($thread: ID!) { ${mutation}(input: { threadId: $thread }) { thread { id } } }`,
+      { thread: threadId },
+    );
+  }
+
+  /** The node id, kind and description of the pull request or issue `ref`. */
+  private async itemNode(ref: ItemRef): Promise<{ __typename: string; id: string; body: string }> {
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { issueOrPullRequest(number: ${ref.number}) { __typename ... on PullRequest { id body } ... on Issue { id body } } } }`,
+    )) as {
+      repository: {
+        issueOrPullRequest: { __typename: string; id: string; body: string } | null;
+      } | null;
+    };
+    const item = data.repository?.issueOrPullRequest;
+    if (!item) throw new Error(`${this.displayName} has no ${slugOf(ref)}#${ref.number}.`);
+    return item;
+  }
+
+  async addComment(ref: ItemRef, body: string): Promise<string> {
+    const item = await this.itemNode(ref);
+    const data = (await this.graphql(
+      `mutation($subject: ID!, $body: String!) { addComment(input: { subjectId: $subject, body: $body }) { commentEdge { node { id } } } }`,
+      { subject: item.id, body },
+    )) as { addComment: { commentEdge: { node: { id: string } } } };
+    return data.addComment.commentEdge.node.id;
+  }
+
+  async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
+    const item = await this.itemNode(ref);
+    if (item.body !== expectedBody) throw new DescriptionChangedError(this.displayName);
+    const update = item.__typename === 'PullRequest' ? 'updatePullRequest' : 'updateIssue';
+    const field = item.__typename === 'PullRequest' ? 'pullRequestId' : 'id';
+    await this.graphql(
+      `mutation($id: ID!, $body: String!) { ${update}(input: { ${field}: $id, body: $body }) { clientMutationId } }`,
+      { id: item.id, body },
+    );
+  }
+
+  /** Deletes through the API, which runs no program of the repository's configuration, as a `git push` would. */
+  async deleteBranch(slug: string, branch: string, expectedOid: string): Promise<BranchDeletion> {
+    const [owner, name] = slug.split('/');
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ref(qualifiedName: ${JSON.stringify(`refs/heads/${branch}`)}) { id target { oid } } } }`,
+    )) as { repository: { ref: { id: string; target: { oid: string } } | null } | null };
+    const remote = data.repository?.ref;
+    if (!remote) return 'missing';
+    if (remote.target.oid !== expectedOid) return 'moved';
+    await this.graphql(
+      `mutation { deleteRef(input: { refId: ${JSON.stringify(remote.id)} }) { clientMutationId } }`,
+    );
+    return 'deleted';
+  }
+}

@@ -85,14 +85,47 @@ describe('keepPhaseHistory', () => {
       {
         title: 'Worktrees',
         state: 'done',
+        links: [{ kind: 'pr', url: pr(51), number: 51 }],
         pullRequest: pr(51),
-        items: [{ title: 'Marker hook', state: 'done', pullRequest: pr(50) }],
+        items: [
+          {
+            title: 'Marker hook',
+            state: 'done',
+            links: [{ kind: 'pr', url: pr(50), number: 50 }],
+            pullRequest: pr(50),
+          },
+        ],
       },
     ]);
     expect(kept).toEqual([
       'the pull request of "Worktrees"',
       'the pull request of the step "Marker hook" of "Worktrees"',
     ]);
+  });
+
+  it('keeps a dropped pull request among the links, and lets the other links go', () => {
+    const issue = 'https://github.com/acme/widgets/issues/9';
+    const previous: Phase[] = [
+      {
+        title: 'Build',
+        state: 'doing',
+        links: [
+          { kind: 'issue', url: issue, number: 9 },
+          { kind: 'pr', url: pr(51), number: 51 },
+          { kind: 'file', path: 'src/a.ts' },
+        ],
+      },
+    ];
+    const next: Phase[] = [
+      { title: 'Build', state: 'doing', links: [{ kind: 'web', url: 'https://example.com/' }] },
+    ];
+    const { phases, kept } = keepPhaseHistory(previous, next);
+    expect(phases[0]!.links).toEqual([
+      { kind: 'web', url: 'https://example.com/' },
+      { kind: 'pr', url: pr(51), number: 51 },
+    ]);
+    expect(phases[0]!.pullRequest).toBe(pr(51));
+    expect(kept).toEqual(['the pull request of "Build"']);
   });
 
   it('counts a done step as kept when the new report moved it into another phase', () => {

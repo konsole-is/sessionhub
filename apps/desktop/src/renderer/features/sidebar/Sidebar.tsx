@@ -12,6 +12,8 @@ import type { GroupedSessions } from './grouping.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
+import { ClearEndedDialog } from './ClearEndedDialog.tsx';
+import logoUrl from '../../assets/logo.svg';
 import styles from './Sidebar.module.css';
 
 interface SidebarProps {
@@ -88,6 +90,8 @@ export function Sidebar({
   width,
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
+  // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
+  const [clearing, setClearing] = useState<string[] | null>(null);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
   // The zone holds the rows and the buttons below them, so the gear button ends the list.
@@ -112,7 +116,7 @@ export function Sidebar({
   return (
     <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
       <div className={styles.brand}>
-        <span className={styles.logo} aria-hidden="true" />
+        <img className={styles.logo} src={logoUrl} alt="" />
         sessionhub
         <button
           type="button"
@@ -154,14 +158,25 @@ export function Sidebar({
           ))}
           {grouped.ended.length > 0 && (
             <>
-              <button
-                type="button"
-                className={styles.section}
-                aria-expanded={showEnded}
-                onClick={() => setShowEnded(!showEnded)}
-              >
-                Ended <span className={styles.count}>{grouped.ended.length}</span>
-              </button>
+              <div className={styles.sectionRow}>
+                <button
+                  type="button"
+                  className={styles.section}
+                  aria-expanded={showEnded}
+                  onClick={() => setShowEnded(!showEnded)}
+                >
+                  Ended <span className={styles.count}>{grouped.ended.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.clear}
+                  aria-label="Clear the ended sessions"
+                  title="Archive every ended session"
+                  onClick={() => setClearing(grouped.ended.map((session) => session.id))}
+                >
+                  Clear
+                </button>
+              </div>
               {showEnded &&
                 grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
             </>
@@ -193,6 +208,7 @@ export function Sidebar({
           </button>
         </div>
       </div>
+      {clearing && <ClearEndedDialog sessionIds={clearing} onClose={() => setClearing(null)} />}
     </nav>
   );
 }

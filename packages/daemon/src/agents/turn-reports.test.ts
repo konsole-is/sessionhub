@@ -18,16 +18,83 @@ function repo(): { dir: string; git: (...args: string[]) => string } {
   return { dir, git };
 }
 
-/** A turn tracker for one session in `dir`, whose explanations cover `covered`. */
-function setup(dir: string, covered: string[] = []) {
+/**
+ * A turn tracker for one session in `dir`, whose explanations cover `covered` and whose test
+ * links hold the tests `linked`.
+ */
+function setup(dir: string, covered: string[] = [], linked: string[] = []) {
   const turns = new TurnReports({
     roots: async () => [dir],
     covered: () => new Set(covered),
+    linkedTests: () => new Set(linked),
   });
   return turns;
 }
 
+/** Ends the turn of s1 after the agent said with end_turn that it waits for nothing. */
+function endSaid(turns: TurnReports): Promise<string | null> {
+  turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+  return turns.end('s1', false);
+}
+
 describe('TurnReports', () => {
+  it('asks for end_turn when the turn did not call it', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toContain('Call end_turn');
+    expect(reminder).not.toContain('report_status');
+  });
+
+  it('asks for end_turn after the other reasons', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    const reminder = (await turns.end('s1', false))!;
+    expect(reminder.indexOf('report_status')).toBeLessThan(reminder.indexOf('end_turn'));
+  });
+
+  it('keeps the choice of a call after the turn ended, until the next turn starts', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    await turns.end('s1', false);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
+    expect(turns.turnEnd('s1')).toEqual({
+      waitingFor: 'answer',
+      question: 'Merge it?',
+      waitingOn: null,
+    });
+    await turns.start('s1', Date.now());
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
+  it('keeps the last choice of a turn', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'nothing', question: null, waitingOn: null });
+  });
+
+  it('keeps what an outside wait waits on', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'external', waiting_on: ' CI on #120 ' });
+    expect(turns.turnEnd('s1')).toEqual({
+      waitingFor: 'external',
+      question: null,
+      waitingOn: 'CI on #120',
+    });
+  });
+
+  it('forgets the choice when the session ends', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+    turns.forget('s1');
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
   it('names the changed files that no explanation covers, and asks for a status report', async () => {
     const { dir } = repo();
     const turns = setup(dir);
@@ -46,7 +113,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('finds files that a shell command changed, but not files changed before the turn', async () => {
@@ -85,7 +152,7 @@ describe('TurnReports', () => {
 
   it('asks for coverage when the turn changed a test file and sent none', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['restore_test.go']);
+    const turns = setup(dir, ['restore_test.go'], ['restore_test.go']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
     turns.noteCall('s1', 'link_tests');
@@ -106,22 +173,53 @@ describe('TurnReports', () => {
 
   it('is satisfied by a test link with a coverage file', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['restore.test.ts']);
+    const turns = setup(dir, ['restore.test.ts'], ['restore.test.ts']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.test.ts'), 'export {};\n');
     turns.noteCall('s1', 'link_tests', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('is satisfied by a coverage report of the full suite', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['test_restore.py']);
+    const turns = setup(dir, ['test_restore.py'], ['test_restore.py']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'test_restore.py'), 'def test_restore(): pass\n');
     turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
+  });
+
+  it('names the changed test files that no test link holds, and asks for link_tests', async () => {
+    const { dir } = repo();
+    const turns = setup(
+      dir,
+      ['restore.go', 'restore_test.go', 'backup_test.go'],
+      ['backup_test.go'],
+    );
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    writeFileSync(join(dir, 'backup_test.go'), 'package app\n');
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
+    expect(await turns.end('s1', false)).toBe(
+      'sessionhub: Test files changed in this turn that no test link holds: restore_test.go. Call link_tests to link each one to the code file that it tests. Then end your reply.',
+    );
+  });
+
+  it('does not ask to link a test file that the turn deleted', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'test');
+    const turns = setup(dir, ['restore_test.go']);
+    await turns.start('s1', Date.now());
+    rmSync(join(dir, 'restore_test.go'));
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not ask for coverage when the turn changed no test file and linked no test', async () => {
@@ -130,14 +228,14 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
     turns.noteCall('s1', 'report_status');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('is null for a turn that changed nothing', async () => {
     const { dir } = repo();
     const turns = setup(dir);
     await turns.start('s1', Date.now());
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('reminds once a turn: not when the agent stops again, and not after the turn ended', async () => {
@@ -146,7 +244,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
     expect(await turns.end('s1', true)).toBeNull();
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not count a change that was there before the turn, deleted or not', async () => {
@@ -158,7 +256,7 @@ describe('TurnReports', () => {
     writeFileSync(join(dir, 'draft.md'), 'draft\n');
     const turns = setup(dir);
     await turns.start('s1', Date.now());
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('counts a file that was changed before the turn and changed again in it', async () => {
@@ -183,7 +281,7 @@ describe('TurnReports', () => {
     mkdirSync(join(dir, 'plans'));
     writeFileSync(plan, '# Plan\n');
     turns.noteTool('s1', 'Write', { file_path: plan });
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('does not count commits that a pull brought in', async () => {
@@ -196,7 +294,7 @@ describe('TurnReports', () => {
     const turns = setup(dir);
     await turns.start('s1', Date.now());
     execFileSync('git', ['pull', '-q', '--ff-only'], { cwd: dir });
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('forgets the turn of a session that ended without a stop', async () => {
@@ -205,7 +303,7 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
     turns.forget('s1');
-    expect(await turns.end('s1', false)).toBeNull();
+    expect(await endSaid(turns)).toBeNull();
   });
 
   it('counts the uncommitted and committed files of a repository that joined in the turn', async () => {
@@ -214,7 +312,11 @@ describe('TurnReports', () => {
     // The branch of a new worktree starts at a commit of a remote branch.
     joined.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     const roots = [dir];
-    const turns = new TurnReports({ roots: async () => [...roots], covered: () => new Set() });
+    const turns = new TurnReports({
+      roots: async () => [...roots],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
     await turns.start('s1', Date.now());
     roots.push(joined.dir);
     writeFileSync(join(joined.dir, 'committed.go'), 'package app\n');
@@ -225,6 +327,101 @@ describe('TurnReports', () => {
     expect(reminder).toContain('committed.go');
     expect(reminder).toContain('loose.go');
     expect(reminder).not.toContain('restore.go');
+  });
+
+  describe('work of earlier turns', () => {
+    /** A tracker whose session left `earlier` unexplained in its worktree `root` before this turn. */
+    function withEarlier(
+      root: string,
+      earlier: () => string[],
+      options: { covered?: string[]; earlierWorkMs?: number } = {},
+    ) {
+      return new TurnReports({
+        roots: async () => [root],
+        covered: () => new Set(options.covered ?? []),
+        linkedTests: () => new Set(),
+        earlierWork: async () => new Map([[root, earlier()]]),
+        earlierWorkMs: options.earlierWorkMs,
+      });
+    }
+
+    it('names the unexplained files of earlier turns at the end of a turn that changed nothing', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go', 'backoff.go']);
+      await turns.start('s1', Date.now());
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('Earlier turns changed files that no explanation covers');
+      expect(reminder).toContain('retry.go, backoff.go');
+      expect(reminder).toContain('explain_changes');
+      expect(reminder).toContain('report_status');
+    });
+
+    it('names each earlier file once, in later turns only the new ones', async () => {
+      const { dir } = repo();
+      const earlier = ['retry.go'];
+      const turns = withEarlier(dir, () => earlier);
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', false)).toContain('retry.go');
+      await turns.start('s1', Date.now());
+      expect(await endSaid(turns)).toBeNull();
+      earlier.push('backoff.go');
+      await turns.start('s1', Date.now());
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('backoff.go');
+      expect(reminder).not.toContain('retry.go');
+    });
+
+    it('does not name an earlier file that an explanation covers', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go'], { covered: ['retry.go'] });
+      await turns.start('s1', Date.now());
+      expect(await endSaid(turns)).toBeNull();
+    });
+
+    it('names a file that this turn changed only as a file of this turn', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['restore.go']);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('no explanation covers: restore.go.');
+      expect(reminder).not.toContain('Earlier turns');
+    });
+
+    it('names the files of this turn and of earlier turns, and asks for one explanation', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go']);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('no explanation covers: backup.sh.');
+      expect(reminder).toContain(
+        'Earlier turns changed files that no explanation covers: retry.go.',
+      );
+      expect(reminder!.match(/explain_changes/g)).toHaveLength(1);
+    });
+
+    it('still names the files of this turn when the earlier work takes too long to read', async () => {
+      const { dir } = repo();
+      const turns = new TurnReports({
+        roots: async () => [dir],
+        covered: () => new Set(),
+        linkedTests: () => new Set(),
+        earlierWork: () => new Promise(() => {}),
+        earlierWorkMs: 20,
+      });
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('backup.sh');
+    });
+
+    it('does not name earlier files when the agent stops again after a reminder', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go']);
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', true)).toBeNull();
+    });
   });
 
   it('is null for a session whose turn it did not see start', async () => {

@@ -5,6 +5,7 @@ import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { session } from './test/fixtures.ts';
+import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import {
   defaultConfig,
@@ -26,6 +27,9 @@ vi.mock('@xterm/xterm', () => ({
       element.append(this.textarea);
     }
     attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     onData() {}
     onResize() {}
     focus() {
@@ -162,6 +166,33 @@ describe('App session actions', () => {
     expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Archive' }));
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
+  });
+
+  it('asks before it clears the ended sessions, and clears only the ones it asked about', async () => {
+    const { request } = setup(
+      [
+        session({ state: 'idle' }),
+        session({ id: 's2', title: 'Old fix', state: 'ended', endedAt: 2 }),
+        session({ id: 's3', title: 'Older fix', state: 'ended', endedAt: 1 }),
+      ],
+      { 'sessions.archiveEnded': () => 2 },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the ended sessions' }));
+    const dialog = screen.getByRole('dialog', { name: 'Clear 2 ended sessions?' });
+    expect(callsOf(request, 'sessions.archiveEnded')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    expect(request).toHaveBeenCalledWith('sessions.archiveEnded', { sessionIds: ['s2', 's3'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('clears nothing when the owner cancels', async () => {
+    const { request } = setup([session({ state: 'idle' }), session({ id: 's2', state: 'ended' })]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the ended sessions' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(callsOf(request, 'sessions.archiveEnded')).toHaveLength(0);
   });
 
   it('opens the session in the editor on Ctrl+Shift+E', async () => {
@@ -608,9 +639,9 @@ describe('App focus zones', () => {
     const user = userEvent.setup();
     await user.keyboard('{ArrowLeft}');
     expect(tab('Terminal')).toHaveFocus();
-    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
-    expect(tab('Changes')).toHaveFocus();
-    expect(tab('Changes')).toHaveAttribute('tabindex', '0');
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}');
+    expect(tab('Git')).toHaveFocus();
+    expect(tab('Git')).toHaveAttribute('tabindex', '0');
     expect(tab('Terminal')).toHaveAttribute('tabindex', '-1');
     expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true');
   });
@@ -745,6 +776,7 @@ describe('App focus zones', () => {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
       'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
     });
     const textarea = await agentTextarea();
     const user = userEvent.setup();
@@ -762,6 +794,16 @@ describe('App focus zones', () => {
       ),
     );
     expect(document.activeElement).not.toBe(screen.getByRole('tabpanel', { name: 'Changes' }));
+    await user.keyboard('{Control>}4{/Control}');
+    expect(await screen.findByRole('tab', { name: 'Git' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('tabpanel', { name: 'Git' })).toContainElement(
+        document.activeElement as HTMLElement,
+      ),
+    );
     await user.keyboard('{Control>}1{/Control}');
     expect(textarea).toHaveFocus();
     await user.keyboard('{Control>}2{/Control}r');
@@ -1356,7 +1398,7 @@ describe('App thread focus', () => {
     const githubThread = thread({
       id: 9,
       sessionId: 's2',
-      github: { prUrl, threadId: 'T9', outdated: false },
+      host: { host: 'github', hostName: 'GitHub', prUrl, threadId: 'T9', outdated: false },
     });
     setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
       'overview.get': () => overview,
@@ -1538,5 +1580,177 @@ describe('App push to talk', () => {
     fireEvent.keyDown(document.activeElement!, altV);
     await act(async () => {});
     expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
+  });
+});
+
+describe('App review alerts', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('tells the main process which session it shows', async () => {
+    const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await waitFor(() => expect(alerts.setShownSession).toHaveBeenLastCalledWith('s1'));
+  });
+
+  it('opens the entry of a clicked notification in the Git tab of its session', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        comments: [
+          {
+            id: 'IC_1',
+            author: { login: 'erin', bot: false },
+            body: 'Rename it.',
+            createdAt: 10,
+            editedAt: null,
+          },
+        ],
+      }),
+    });
+    const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
+      'git.get': ({ sessionId }) =>
+        sessionId === 's2'
+          ? { items: [item], hosts: [], threads: [] }
+          : { items: [], hosts: [], threads: [] },
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open({
+        sessionId: 's2',
+        key: item.key,
+        entry: { kind: 'comment', id: 'IC_1', threadId: null },
+        title: 'acme/widgets #5: erin commented',
+        body: 'Rename it.',
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+    const entry = await screen.findByRole('article', { name: 'erin commented' });
+    await waitFor(() => expect(entry).toHaveFocus());
+    expect(screen.getByRole('tab', { name: 'Conversation' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
+    expect(await screen.findByRole('tab', { name: 'Summary' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+});
+
+describe('App phase links', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  const withLinks = (links: NonNullable<Overview['status']>['phases'][number]['links']) =>
+    overviewOf({
+      status: {
+        summary: 'Working on it.',
+        phases: [{ title: 'Release', state: 'doing', links }],
+        diagram: null,
+        at: 1,
+      },
+    });
+
+  it.each(['backoff.go', '/work/widgets-api/backoff.go'])(
+    'opens a linked file in the Changes tab, by the path %s',
+    async (path) => {
+      setup([session({ id: 's1' })], {
+        'overview.get': () => withLinks([{ kind: 'file', path }]),
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({ changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])] }),
+            ],
+          }),
+        'files.read': () => ({ content: fileContent }),
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+      await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+      expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /backoff\.go/, current: true }),
+        ).toBeInTheDocument(),
+      );
+    },
+  );
+
+  it('opens a linked pull request in the Git tab', async () => {
+    const item = prItem(7, { url: prUrl, title: 'Retry restores' });
+    setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'git.get': () => ({ items: [prItem(5), item], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('link', { name: '#7' }));
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
+  });
+});
+
+describe('App side column of the terminal', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  const withPhasesAndShell = () =>
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(1),
+      'config.get': () => defaultConfig(),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            phases: [{ title: 'Build the column', state: 'doing' }],
+            diagram: null,
+            at: Date.now(),
+          },
+        }),
+      'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+  const switchSide = () =>
+    fireEvent.keyDown(document.activeElement ?? window, {
+      key: 'P',
+      code: 'KeyP',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+  it('switches between the phases and the shells on Ctrl+Shift+P', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    switchSide();
+    expect(await screen.findByRole('region', { name: 'Phases' })).toBeInTheDocument();
+    switchSide();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull());
+    expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
+  });
+
+  it('opens the Terminal tab when the shortcut comes from another tab', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    switchSide();
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(await screen.findByRole('region', { name: 'Phases' })).toBeVisible();
+  });
+
+  it('moves the focus from a shell to the agent terminal when the shells go out of view', async () => {
+    withPhasesAndShell();
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    const shellTextarea = await waitForTextarea(row);
+    act(() => shellTextarea.focus());
+    switchSide();
+    await screen.findByRole('region', { name: 'Phases' });
+    expect(await agentTextarea()).toHaveFocus();
   });
 });

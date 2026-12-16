@@ -68,3 +68,35 @@ describe('configSchema speech', () => {
     expect(configSchema.safeParse({ speech: { model: 'whisper' } }).success).toBe(false);
   });
 });
+
+describe('configSchema hosts.github', () => {
+  it('polls GitHub by default', () => {
+    expect(configSchema.parse({}).hosts.github).toEqual({
+      enabled: true,
+      liveIntervalMinutes: 2,
+      idleIntervalMinutes: 15,
+    });
+  });
+
+  it('gives each parse its own hosts block', () => {
+    const first = configSchema.parse({});
+    first.hosts.github.enabled = false;
+    expect(configSchema.parse({}).hosts.github.enabled).toBe(true);
+  });
+
+  it('reads the github block of a file from before the rename', () => {
+    const github = { enabled: false, liveIntervalMinutes: 5, idleIntervalMinutes: 30 };
+    const parsed = configSchema.parse({ github });
+    expect(parsed.hosts.github).toEqual(github);
+    expect(parsed).not.toHaveProperty('github');
+  });
+
+  it('keeps hosts.github over an old github block in the same file', () => {
+    const parsed = configSchema.parse({
+      github: { enabled: false },
+      hosts: { github: { enabled: true, liveIntervalMinutes: 3, idleIntervalMinutes: 20 } },
+    });
+    expect(parsed.hosts.github.liveIntervalMinutes).toBe(3);
+    expect(parsed.hosts.github.enabled).toBe(true);
+  });
+});

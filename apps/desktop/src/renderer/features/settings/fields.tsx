@@ -1,11 +1,5 @@
-import {
-  useId,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { Button } from '../../components/Button.tsx';
 import styles from './Settings.module.css';
 
 /**
@@ -37,7 +31,7 @@ function useDescription(hint: ReactNode | undefined, error: string | undefined) 
 }
 
 /**
- * A text field that saves on Enter, unless it is `multiline`, and when it loses the focus. Escape takes back an edit that
+ * A text field that saves on Enter and when it loses the focus. Escape takes back an edit that
  * is not saved yet, and then stops there. A save that the owner cancels puts the saved value
  * back. A refused value stays in the field, next to the reason.
  */
@@ -49,7 +43,6 @@ export function TextSetting({
   error,
   type = 'text',
   placeholder,
-  multiline = false,
 }: {
   label: string;
   value: string;
@@ -58,8 +51,6 @@ export function TextSetting({
   error?: string;
   type?: 'text' | 'number';
   placeholder?: string;
-  /** Shows a field of several lines, in which Enter starts a new line and does not save. */
-  multiline?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -80,41 +71,107 @@ export function TextSetting({
       if (outcome === 'cancelled') setDraft(value);
     });
   };
-  const control = {
-    value: draft,
-    placeholder,
-    spellCheck: false,
-    'aria-describedby': description.describedBy,
-    'aria-invalid': error ? true : undefined,
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setDraft(event.target.value),
-    onBlur: commit,
-    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (event.key === 'Enter' && !multiline) commit();
-      else if (event.key === 'Escape' && draft !== value) {
-        event.preventDefault();
-        setDraft(value);
-      }
-    },
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id} className={styles.label}>
+        {label}
+      </label>
+      <input
+        id={id}
+        className={styles.input}
+        type={type}
+        value={draft}
+        placeholder={placeholder}
+        spellCheck={false}
+        aria-describedby={description.describedBy}
+        aria-invalid={error ? true : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit();
+          else if (event.key === 'Escape' && draft !== value) {
+            event.preventDefault();
+            setDraft(value);
+          }
+        }}
+      />
+      {description.text}
+    </div>
+  );
+}
+
+/**
+ * A text box of several lines that saves when it loses the focus. Escape takes back an edit that
+ * is not saved yet. A save that the owner cancels puts the saved value back. With `defaultValue`,
+ * a value other than the default shows a button that saves the default. The button's accessible
+ * name holds the label, so that two such buttons in one section differ.
+ */
+export function TextAreaSetting({
+  label,
+  value,
+  onSave,
+  hint,
+  error,
+  defaultValue,
+  rows = 5,
+}: {
+  label: string;
+  value: string;
+  onSave: (text: string) => Promise<SaveOutcome>;
+  hint?: ReactNode;
+  error?: string;
+  defaultValue?: string;
+  rows?: number;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setDraft(value);
+  }
+  const description = useDescription(hint, error);
+  const save = (text: string) => {
+    if (text === value) return;
+    void onSave(text).then((outcome) => {
+      if (outcome === 'cancelled') setDraft(value);
+    });
   };
   return (
     <div className={styles.field}>
       <label htmlFor={id} className={styles.label}>
         {label}
       </label>
-      {multiline ? (
-        <textarea id={id} className={styles.input} rows={3} {...control} />
-      ) : (
-        <input id={id} className={styles.input} type={type} {...control} />
-      )}
+      <textarea
+        id={id}
+        className={`${styles.input} ${styles.instructions}`}
+        rows={rows}
+        value={draft}
+        aria-describedby={description.describedBy}
+        aria-invalid={error ? true : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => save(draft)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && draft !== value) {
+            event.preventDefault();
+            setDraft(value);
+          }
+        }}
+      />
       {description.text}
+      {defaultValue !== undefined && value !== defaultValue && (
+        <div>
+          <Button
+            size="sm"
+            aria-label={`Reset ${label.toLowerCase()} to the default`}
+            onClick={() => save(defaultValue)}
+          >
+            Reset to the default
+          </Button>
+        </div>
+      )}
     </div>
   );
-}
-
-/** A field of several lines that saves like TextSetting, except that Enter starts a new line. */
-export function TextAreaSetting(props: Omit<Parameters<typeof TextSetting>[0], 'multiline'>) {
-  return <TextSetting {...props} multiline />;
 }
 
 /** A number field that saves like TextSetting. Text that is not a number saves as NaN, which the schema refuses. */

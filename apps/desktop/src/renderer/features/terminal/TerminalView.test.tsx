@@ -2,12 +2,13 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type Terminal } from '@sessionhub/protocol';
+import { defaultConfig, type Overview, type Phase, type Terminal } from '@sessionhub/protocol';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import type { Placement } from './placement.ts';
+import type { Side } from './side.ts';
 import { TerminalView } from './TerminalView.tsx';
 
 vi.mock('@xterm/xterm', () => ({
@@ -21,6 +22,9 @@ vi.mock('@xterm/xterm', () => ({
       element.append(this.textarea);
     }
     attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     onData() {}
     onResize() {}
     focus() {
@@ -55,6 +59,7 @@ const shell = (number: number) =>
 function Harness() {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
+  const [side, setSide] = useState<Side | null>(null);
   return (
     <FocusZonesProvider value={zones}>
       <TerminalView
@@ -62,15 +67,35 @@ function Harness() {
         connectionEpoch={1}
         placement={placement}
         onPlacement={setPlacement}
+        side={side}
+        onSide={setSide}
       />
     </FocusZonesProvider>
   );
 }
 
-function setup(shells: number, shellRows?: number) {
+const twoPhases: Phase[] = [
+  { title: 'Plan the change', state: 'done' },
+  { title: 'Build the column', state: 'doing' },
+];
+/** The answers of the bridge for a session whose last status report has the phases given. */
+const withPhases = (phases: Phase[]) => ({
+  'overview.get': (): Overview => ({
+    session: session(),
+    status: { summary: 'Working', phases, diagram: null, at: Date.now() },
+    lastMessage: null,
+    children: [],
+    artifacts: [],
+    activity: [],
+  }),
+  'git.get': () => ({ items: [], hosts: [], threads: [] }),
+});
+
+function setup(shells: number, shellRows?: number, phases: Phase[] = []) {
   const config = defaultConfig();
   if (shellRows) config.terminal.shellRows = shellRows;
   const bridge = installBridge({
+    ...(phases.length > 0 ? withPhases(phases) : {}),
     'config.get': () => config,
     'terminals.list': () => [
       terminal({}),
@@ -85,9 +110,10 @@ function setup(shells: number, shellRows?: number) {
 }
 
 /** Renders the view with the shells given open, and closes a shell on terminals.close. */
-function setupClosable(shells: number[]) {
+function setupClosable(shells: number[], phases: Phase[] = []) {
   let open = shells;
   installBridge({
+    ...(phases.length > 0 ? withPhases(phases) : {}),
     'config.get': () => defaultConfig(),
     'terminals.list': () => [terminal({}), ...open.map(shell)],
     'terminals.attach': () => ({ buffer: '', end: 0 }),
@@ -290,7 +316,7 @@ describe('TerminalView sizes', () => {
     expect(width).toHaveAttribute('aria-valuenow', '60');
     drag(width, { x: 600 }, 100);
     expect(width).toHaveAttribute('aria-valuenow', '70');
-    expect(screen.getByRole('group', { name: 'Shells' }).style.flexGrow).toBe('0.3');
+    expect(screen.getByRole('group', { name: 'Shells' }).parentElement!.style.flexGrow).toBe('0.3');
     first.unmount();
     setup(1);
     expect(await screen.findByRole('separator', { name: 'Agent terminal width' })).toHaveAttribute(
@@ -384,5 +410,69 @@ describe('TerminalView sizes', () => {
       'aria-valuenow',
       '60',
     );
+  });
+});
+
+describe('TerminalView side column', () => {
+  const phasesRegion = () => screen.findByRole('region', { name: 'Phases' });
+  const sideTab = (name: RegExp) => screen.findByRole('tab', { name });
+
+  it('shows the phases, and no tab for shells, when the session has phases and no shells', async () => {
+    setup(0, undefined, twoPhases);
+    expect(within(await phasesRegion()).getByText('Plan the change')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Shells/ })).toBeNull();
+  });
+
+  it('shows the shells, and a Shells tab with their count, when shells are open', async () => {
+    setup(2, undefined, twoPhases);
+    expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
+  });
+
+  it('shows the phases on a click of their tab, and keeps the hidden shells running', async () => {
+    const { request } = setup(1, undefined, twoPhases);
+    await rows();
+    await userEvent.click(await sideTab(/^Phases$/));
+    expect(await phasesRegion()).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Shell', hidden: true })).not.toBeVisible();
+    expect(request).not.toHaveBeenCalledWith('terminals.detach', expect.anything());
+    await userEvent.click(await sideTab(/^Shells 1$/));
+    expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
+  });
+
+  it('shows the shells when a shell opens while the phases show', async () => {
+    const { client } = setupClosable([1], twoPhases);
+    await rows();
+    await userEvent.click(await sideTab(/^Phases$/));
+    await phasesRegion();
+    installBridge({
+      ...withPhases(twoPhases),
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({}), shell(1), shell(2)],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
+  });
+
+  it('shows the phases again when the last shell closes', async () => {
+    const { client, isOpen } = setupClosable([1], twoPhases);
+    const [top] = await rows();
+    act(() => within(top!).getByRole('button', { name: 'Close shell' }).click());
+    await waitFor(() => expect(isOpen(1)).toBe(false));
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    expect(await phasesRegion()).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Shells/ })).toBeNull();
+  });
+
+  it('keeps the column as it was, with no tabs, when the session has no phases', async () => {
+    setup(1);
+    expect(await rows()).toHaveLength(1);
+    expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
   });
 });

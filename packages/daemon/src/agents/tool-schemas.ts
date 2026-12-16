@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PULL_REQUEST_URL } from '../github/pull-requests.ts';
+import { hostLinks } from '../hosts/links.ts';
 
 /**
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
@@ -11,9 +11,30 @@ const title = z.string().min(1).max(200);
 const note = z.string().max(1000).optional();
 const pullRequest = z
   .string()
-  .regex(new RegExp(`^${PULL_REQUEST_URL.source}$`), 'a GitHub pull request URL')
+  .regex(
+    new RegExp(`^(?:${hostLinks.map((host) => host.pullRequestLink.source).join('|')})$`),
+    'a pull request URL',
+  )
   .optional()
-  .describe('The URL of the GitHub pull request that this is tied to, if any.');
+  .describe('The URL of a pull request that this is tied to. The same as one link in links.');
+/** A link of a phase or a step: a web address or a file path, without other URL schemes. */
+const links = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(2048)
+      .refine((text) => [...text].every((char) => char >= ' '), 'one line of text')
+      .refine(
+        (text) => !/^[a-z][a-z0-9+.-]+:/i.test(text) || /^https?:\/\//i.test(text),
+        'an https link or a file path',
+      ),
+  )
+  .max(20)
+  .optional()
+  .describe(
+    'Links of this phase or step: the URL of a pull request, an issue, an artifact or a web page, or the path of a file, relative to the repository root. The overview shows each as a label that opens it.',
+  );
 
 export const toolSchemas = {
   read_status: z.object({}),
@@ -32,8 +53,9 @@ export const toolSchemas = {
           state: phaseState,
           note,
           pull_request: pullRequest,
+          links,
           items: z
-            .array(z.object({ title, state: phaseState, note, pull_request: pullRequest }))
+            .array(z.object({ title, state: phaseState, note, pull_request: pullRequest, links }))
             .max(50)
             .optional()
             .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
@@ -42,7 +64,7 @@ export const toolSchemas = {
       .max(30)
       .optional()
       .describe(
-        'Optional phases of the work, in order. Call read_status first and change the phases it returns. A done phase or step, or a pull request link, that this report leaves out is kept.',
+        'Optional phases of the work, in order. Call read_status first and change the phases it returns. A done phase or step, or a pull request in links, that this report leaves out is kept.',
       ),
     diagram: z
       .string()
@@ -115,6 +137,10 @@ export const toolSchemas = {
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
+  ask_owner: z.object({
+    comment_id: z.number().int().positive(),
+    question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
+  }),
   spawn_session: z.object({
     cwd: z
       .string()
@@ -128,6 +154,15 @@ export const toolSchemas = {
       ),
     title: z.string().optional().describe('A short task name, not a branch name.'),
   }),
+  send_to_session: z.object({
+    text: z.string().describe('The message, at most 100 KB.'),
+    session_id: z
+      .string()
+      .optional()
+      .describe(
+        'The id of your parent session or of one of your direct child sessions. Leave it out to send to your parent.',
+      ),
+  }),
   declare_workspace: z.object({
     path: z.string().describe('Another folder this session changes.'),
     purpose: z.string().optional(),
@@ -139,13 +174,36 @@ export const toolSchemas = {
       .max(80)
       .describe('A few words that name the task of the session, such as "Retry failed restores".'),
   }),
+  end_turn: z.object({
+    waiting_for: z
+      .enum(['answer', 'nothing', 'external'])
+      .describe(
+        '"answer" when the turn ends with a question to the owner and you wait for the reply, "external" when you watch work outside the session and wake up when it finishes, such as a CI run, "nothing" otherwise.',
+      ),
+    question: z
+      .string()
+      .trim()
+      .max(160)
+      .optional()
+      .describe(
+        'The question that waits for the owner, in one short line. Required with "answer", not allowed otherwise.',
+      ),
+    waiting_on: z
+      .string()
+      .trim()
+      .max(160)
+      .optional()
+      .describe(
+        'The outside work that you watch, in one short line, such as "CI on #120". Required with "external", not allowed otherwise.',
+      ),
+  }),
 } as const;
 
 export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
   read_status:
-    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report; report_status ignores it.',
+    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:
     'Report what the session did and what comes next, for the sessionhub overview. It replaces the summary and phases, so call read_status first.',
   explain_changes:
@@ -154,11 +212,17 @@ export const toolDescriptions: Record<ToolName, string> = {
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
+  ask_owner:
+    'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
     'Start a child session in the folder cwd. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
+  send_to_session:
+    'Send a message to your parent session or to one of your direct child sessions. sessionhub types it into the agent of that session. read_status lists your parent and children with their ids.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
+  end_turn:
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends.',
 };
 
 export const serverInstructions = [
@@ -166,8 +230,10 @@ export const serverInstructions = [
   '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
-  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment.',
+  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
+  '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
+  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
 ].join('\n');

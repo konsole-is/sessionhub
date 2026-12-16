@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
+import { TurnReports } from './turn-reports.ts';
 
 function setup() {
   const store = memoryStore();
@@ -725,6 +726,122 @@ describe('ClaudeAdapter', () => {
     const { store, adapter } = setup();
     adapter.handle({ ...hook('Stop', {}), payload: {} });
     expect(store.listSessions()).toEqual([]);
+  });
+});
+
+describe('ClaudeAdapter at the end of a turn', () => {
+  const env = { sessionEnv: 'hosted' };
+
+  /** A hosted idle session whose turns a TurnReports follows. */
+  function turnSetup() {
+    const store = memoryStore();
+    const turns = new TurnReports({
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => SHELL,
+      turns,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Fix the bug' }, env));
+    return { store, adapter, turns };
+  }
+
+  const ask = { waiting_for: 'answer', question: 'Merge it?' };
+
+  it('shows a question from end_turn as needing the owner at Stop', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', ask);
+    adapter.handle(hook('PostToolUse', { tool_name: 'mcp__sessionhub__end_turn' }, env));
+    expect(store.getSession('hosted')!.state).toBe('working');
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Merge it?',
+      attentionKind: 'question',
+    });
+    expect(store.activityOf(['hosted']).map((entry) => entry.text)).toContain('Merge it?');
+  });
+
+  it('is idle at Stop when the turn waits for nothing, or did not say', () => {
+    const said = turnSetup();
+    said.turns.noteCall('hosted', 'end_turn', { waiting_for: 'nothing' });
+    said.adapter.handle(hook('Stop', {}, env));
+    expect(said.store.getSession('hosted')).toMatchObject({ state: 'idle', attention: null });
+
+    const silent = turnSetup();
+    silent.adapter.handle(hook('Stop', {}, env));
+    expect(silent.store.getSession('hosted')).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('applies a choice that came after the reminder', () => {
+    const { store, adapter, turns } = turnSetup();
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')!.state).toBe('idle');
+    turns.noteCall('hosted', 'end_turn', ask);
+    adapter.handle(hook('Stop', { stop_hook_active: true }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Merge it?',
+    });
+  });
+
+  it('keeps a question when Claude Code reports an idle prompt', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', ask);
+    adapter.handle(hook('Stop', {}, env));
+    adapter.handle(
+      hook('Notification', { notification_type: 'idle_prompt', message: 'Claude is waiting' }, env),
+    );
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Merge it?',
+    });
+  });
+
+  it('waits on outside work from end_turn at Stop, and keeps waiting on an idle prompt', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
+    adapter.handle(hook('Stop', {}, { ...env, at: 5000 }));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'waiting',
+      attention: 'CI on #120',
+      waitingSince: 5000,
+    });
+    adapter.handle(hook('Notification', { notification_type: 'idle_prompt' }, env));
+    expect(store.getSession('hosted')!.state).toBe('waiting');
+  });
+
+  it('ends a wait when the agent wakes up', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
+    adapter.handle(hook('Stop', {}, env));
+    adapter.handle(hook('PreToolUse', { tool_name: 'Bash' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'working',
+      attention: null,
+      waitingSince: null,
+    });
+  });
+
+  it('works again, without the question, when the owner answers', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', ask);
+    adapter.handle(hook('Stop', {}, env));
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Yes' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'working',
+      attention: null,
+      attentionKind: null,
+    });
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', attention: null });
   });
 });
 

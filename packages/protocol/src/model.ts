@@ -1,4 +1,15 @@
-export type SessionState = 'starting' | 'working' | 'needs_you' | 'idle' | 'ended' | 'archived';
+export type SessionState =
+  | 'starting'
+  | 'working'
+  | 'needs_you'
+  | 'idle'
+  /** The agent ended its turn and watches work outside the session, such as a CI run. */
+  | 'waiting'
+  | 'ended'
+  | 'archived';
+
+/** How long a wait on outside work lasts, unless the agent ends a later turn with one again. */
+export const WAIT_MS = 60 * 60 * 1000;
 
 export interface Session {
   id: string;
@@ -12,14 +23,21 @@ export interface Session {
   agentSessionId: string | null;
   configDir: string | null;
   transcriptPath: string | null;
-  /** What the session waits for, such as a permission prompt. */
+  /** What the session waits for, such as a permission prompt or a CI run. */
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a GitHub event, 'checkout' for files that changed in the main checkout of a session
-   * in a linked worktree. Null whenever `attention` is null. An older daemon leaves it out.
+   * a code host event, 'question' for a question that the agent asked, 'overdue' for a
+   * wait on outside work that ran out, and 'checkout' for files that changed in the main
+   * checkout of a session in a linked worktree. Null whenever `attention` is null. An older
+   * daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'checkout' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | null;
+  /**
+   * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
+   * every other state. An older daemon leaves it out.
+   */
+  waitingSince?: number | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
@@ -48,12 +66,28 @@ export interface Terminal {
 
 export type PhaseState = 'done' | 'doing' | 'waiting' | 'next';
 
+/**
+ * A link of a phase or a step: a pull request or an issue of a code host, an artifact of
+ * the session, a file, or a web page.
+ */
+export type PhaseLink =
+  | { kind: 'pr' | 'issue'; url: string; number: number }
+  | { kind: 'artifact'; artifactId: number }
+  /** A path relative to the repository of the session, or an absolute path. */
+  | { kind: 'file'; path: string }
+  | { kind: 'web'; url: string };
+
 /** One step of a phase. */
 export interface PhaseItem {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the GitHub pull request that the step is tied to. */
+  /** What the step links to. Reports from before links have none and may have `pullRequest`. */
+  links?: PhaseLink[] | undefined;
+  /**
+   * The URL of the first pull request of `links`, for an app of an earlier release, which
+   * shows no other link. Read `phaseLinks`, which gives the links of both shapes.
+   */
   pullRequest?: string | undefined;
 }
 
@@ -61,7 +95,9 @@ export interface Phase {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the GitHub pull request that the phase is tied to. */
+  /** As in a step. */
+  links?: PhaseLink[] | undefined;
+  /** As in a step. */
   pullRequest?: string | undefined;
   /** The steps of the phase, in order. Missing from reports without steps. */
   items?: PhaseItem[] | undefined;
@@ -190,6 +226,251 @@ export interface Overview {
   activity: Activity[];
 }
 
+/** A person or a bot on a code host. */
+export interface HostUser {
+  login: string;
+  bot: boolean;
+}
+
+/** A comment on a pull request, an issue or a review thread of a code host. */
+export interface HostComment {
+  /** The host's id of the comment. */
+  id: string;
+  author: HostUser;
+  /** Markdown source. */
+  body: string;
+  createdAt: number;
+  /** When its author last changed it, or null when no one did. */
+  editedAt: number | null;
+}
+
+/** A review of a pull request that has a summary text. */
+export interface HostReview {
+  id: string;
+  author: HostUser;
+  state: 'approved' | 'changes_requested' | 'commented' | 'dismissed' | 'pending';
+  /** Markdown source. */
+  body: string;
+  submittedAt: number;
+}
+
+/** A review thread on lines of a file of a pull request. */
+export interface HostReviewThread {
+  id: string;
+  path: string;
+  /** Lines in the new version of the file. Null when the host has no current position. */
+  startLine: number | null;
+  line: number | null;
+  resolved: boolean;
+  outdated: boolean;
+  comments: HostComment[];
+}
+
+export interface HostCommit {
+  oid: string;
+  /** The first line of the commit message. */
+  message: string;
+  author: string;
+  committedAt: number;
+}
+
+export interface HostCheck {
+  name: string;
+  state: 'passed' | 'failed' | 'running';
+  /** The page of the check on the host, or null when it has none. */
+  url: string | null;
+}
+
+/** A pull request or an issue that another item names. */
+export interface HostItemLink {
+  url: string;
+  /** "owner/repo". */
+  repo: string;
+  number: number;
+  /** Null when the host does not say. */
+  title: string | null;
+  /** True when the pull request closes the issue on merge, false for a mention. */
+  closes: boolean;
+}
+
+/** The full state of a pull request, as the code host gives it. */
+export interface PullRequestDetail {
+  state: PullRequestStatus['state'];
+  author: HostUser;
+  baseRefName: string;
+  headRefName: string;
+  headRefOid: string | null;
+  updatedAt: number;
+  /** The description, as markdown source. */
+  body: string;
+  reviewDecision: ReviewDecision;
+  /** The people whose latest review approves it. */
+  approvals: number;
+  /** The approvals that the base branch requires, or null when the host does not say. */
+  requiredApprovals: number | null;
+  mergeable: 'clean' | 'conflicting' | 'unknown';
+  /** The files with conflicts, or null when the host does not give them. */
+  conflictFiles: string[] | null;
+  /** Newest first, at most 100. */
+  commits: HostCommit[];
+  commitCount: number;
+  checks: HostCheck[];
+  /** Comments on the pull request as a whole, oldest first, at most the last 100. */
+  comments: HostComment[];
+  commentCount: number;
+  /** Reviews that have a summary text, oldest first. */
+  reviews: HostReview[];
+  threads: HostReviewThread[];
+  /** The issues that it closes, then those that its description mentions. */
+  issues: HostItemLink[];
+}
+
+/** The full state of an issue, as the code host gives it. */
+export interface IssueDetail {
+  state: 'open' | 'closed';
+  author: HostUser;
+  labels: string[];
+  updatedAt: number;
+  /** The description, as markdown source. */
+  body: string;
+  /** Oldest first, at most the last 100. */
+  comments: HostComment[];
+  commentCount: number;
+  /** The pull requests that close it, then those that mention it. */
+  pullRequests: HostItemLink[];
+}
+
+/**
+ * Something on a pull request or an issue that waits for the owner: a review thread whose
+ * last comment is someone else's, a comment or a review text that the owner has not
+ * read, or a merge conflict.
+ */
+export interface WaitingEntry {
+  kind: 'thread' | 'comment' | 'review' | 'conflict';
+  /**
+   * The id that `git.markRead` takes: the id of the comment or review, or of the last
+   * comment of a thread. "conflict" for a conflict.
+   */
+  id: string;
+  /** The id of the thread, for a thread. */
+  threadId: string | null;
+  /** Who wrote it, or null for a conflict. */
+  author: HostUser | null;
+  /** When it was written or last changed. */
+  at: number;
+  /** The question of the session, when the session handed the entry back with `ask_owner`. */
+  question?: string;
+  /** When the session asked `question`. */
+  askedAt?: number;
+}
+
+/** A desktop notification about review feedback that waits for the owner. */
+export interface GitAlert {
+  /** The session that owns the item. */
+  sessionId: string;
+  /** The key of the item, as HostItem has it. */
+  key: string;
+  /** The waiting entry: its kind, and the id that WaitingEntry has. */
+  entry: { kind: WaitingEntry['kind']; id: string; threadId: string | null };
+  /** Such as "acme/widgets #5: erin commented". */
+  title: string;
+  /** The start of the text, or the question of the session. */
+  body: string;
+}
+
+/**
+ * An entry that the session fixed on its own after auto-fix or Send to fix. It counts as
+ * Auto-fixed until the owner reviews it with "Looks right" or reopens it.
+ */
+export interface AutoFixedEntry {
+  /** The id that `git.reviewFix` takes. */
+  id: string;
+  /** The review thread of the entry, or null for a comment or a conflict. */
+  threadId: string | null;
+  /** When the session fixed it. */
+  at: number;
+}
+
+/** What a pull request needs before it can merge: the first thing that blocks it. */
+export interface MergeStatus {
+  kind:
+    | 'merged'
+    | 'closed'
+    | 'draft'
+    | 'conflicts'
+    | 'changes_requested'
+    | 'failed_check'
+    | 'needs_approval'
+    | 'checks_running'
+    | 'ready';
+  /** The text that the app shows, such as "Needs 1 approval". */
+  text: string;
+}
+
+/** A pull request or an issue on a code host that a session works on. */
+export interface HostItem {
+  /** One key per item, such as "github:acme/widgets#5". */
+  key: string;
+  url: string;
+  /** The id of its code host, such as "github". */
+  host: string;
+  /** The name of its code host that people read, such as "GitHub". */
+  hostName: string;
+  /** "owner/repo", as its link writes it. */
+  repo: string;
+  number: number;
+  kind: 'pr' | 'issue';
+  /** Empty before the first read. */
+  title: string;
+  /**
+   * The session that owns it: the newest session that registered it or found it as the
+   * pull request of its worktree. For an issue that only a pull request names, the owner
+   * of that pull request.
+   */
+  ownerSessionId: string;
+  /** The sessions of the asked tree that list it. */
+  sessionIds: string[];
+  /** True when it is listed only because a pull request of the session names it. */
+  linkedOnly: boolean;
+  /** When the daemon last read it, or null before the first read. */
+  fetchedAt: number | null;
+  /** Why the last read of this item failed, or null. */
+  error: string | null;
+  /** Set for a pull request after its first read. */
+  pullRequest: PullRequestDetail | null;
+  /** Set for an issue after its first read. */
+  issue: IssueDetail | null;
+  /** What waits for the owner, oldest first. Always empty for a linked item. */
+  waiting: WaitingEntry[];
+  /** What the session fixed on its own and the owner has not reviewed, oldest first. */
+  autoFixed: AutoFixedEntry[];
+  /** Set for a pull request after its first read. */
+  mergeStatus: MergeStatus | null;
+}
+
+/** How the daemon reaches a code host. */
+export interface HostState {
+  host: string;
+  hostName: string;
+  /** Why the daemon cannot read the host, such as a missing login, or null. */
+  error: string | null;
+  /** The host limits the request rate until this time, or null. */
+  rateLimitedUntil: number | null;
+  /** When a read of the host last worked, or null. */
+  readAt: number | null;
+}
+
+/** The pull requests and issues of a session and its child sessions. */
+export interface GitView {
+  items: HostItem[];
+  hosts: HostState[];
+  /**
+   * The threads that carry the owner's questions and fix requests on these items, one per
+   * review thread or entry, with the session's answers. Their `host.prUrl` is the item's url.
+   */
+  threads: Thread[];
+}
+
 export type DiffLineKind = 'add' | 'del' | 'ctx';
 
 export interface DiffLine {
@@ -289,9 +570,15 @@ export interface Workspace {
   coverageStale: boolean;
   /**
    * The pull request of the session for the branch of this folder. Null when there is
-   * none or GitHub polling is off; missing from an older daemon.
+   * none or pull request polling is off; missing from an older daemon.
    */
   pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
+}
+
+/** A file in a folder of a session: the folder's root, as the Changes view lists it, and the path in it. */
+export interface FileLocation {
+  root: string;
+  path: string;
 }
 
 export interface ChangesView {
@@ -300,7 +587,8 @@ export interface ChangesView {
   threads: Thread[];
 }
 
-export type MessageAuthor = 'you' | 'agent' | 'github';
+/** `host`: a comment on the code host. An older daemon sends `github` for it. */
+export type MessageAuthor = 'you' | 'agent' | 'host';
 
 export interface Message {
   id: number;
@@ -309,15 +597,31 @@ export interface Message {
   authorName: string;
   body: string;
   at: number;
-  postedToGithub: boolean;
+  /** The owner's message is posted on the code host too. */
+  postedToHost: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
 }
 
-export interface GithubThreadRef {
+/**
+ * A review thread on a code host that a sessionhub thread mirrors, or an entry of a pull
+ * request or issue that the owner asked the session about from the Git tab.
+ */
+export interface HostThreadRef {
+  /** The id of the code host, such as `github`. */
+  host: string;
+  /** The name of the code host that people read, such as "GitHub". */
+  hostName: string;
+  /** The pull request, or the issue of an `entry`. */
   prUrl: string;
+  /** The id of the review thread, or of the `entry`. */
   threadId: string;
   outdated: boolean;
+  /**
+   * Set when the thread carries a comment, a review text or the merge conflicts of `prUrl`,
+   * not a review thread on code. The Changes tab does not show such a thread.
+   */
+  entry?: 'comment' | 'review' | 'conflict';
 }
 
 export interface Thread {
@@ -329,11 +633,17 @@ export interface Thread {
   fromLine: number | null;
   toLine: number | null;
   resolved: boolean;
-  github: GithubThreadRef | null;
+  /** Set when the thread mirrors a review thread on a code host. */
+  host: HostThreadRef | null;
+  /**
+   * The owner sent it to fix from the Git tab: the daemon posts the session's reply on the
+   * code host, and resolves it there when the session resolves it.
+   */
+  fix: boolean;
   createdAt: number;
   messages: Message[];
   /**
-   * Set on a GitHub review thread in a Changes view: true when a reply now would be the
+   * Set on a review thread of a code host in a Changes view: true when a reply now would be the
    * first one that the session it goes to gets. That reply carries the reviewer's comment
    * and can be empty.
    */

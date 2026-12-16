@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
-import { GithubService } from '../github/github-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
@@ -19,8 +21,13 @@ function setup() {
   const notifier = quietNotifier();
   const config = () => defaultConfig();
   const sessions = new SessionService({ store, host: new TerminalHost(), notifier, config });
-  const github = new GithubService({ store, notifier, config, graphql: async () => ({}) });
-  const threads = new ThreadService({ store, sessions, github, notifier });
+  const reviews = new ReviewService({
+    store,
+    notifier,
+    config,
+    hosts: new HostRegistry([new GithubHost(async () => ({}))]),
+  });
+  const threads = new ThreadService({ store, sessions, reviews, notifier });
   const tools = new McpTools({
     store,
     sessions,
@@ -28,7 +35,7 @@ function setup() {
     changes: new ChangesService(store, () => false),
     notifier,
   });
-  return { store, tools, notifier };
+  return { store, tools, notifier, sessions };
 }
 
 describe('McpTools.resolveCaller', () => {
@@ -68,6 +75,46 @@ describe('McpTools.resolveCaller', () => {
 
 describe('McpTools.call', () => {
   const caller = { sessionEnv: 'a', parentPid: 0 };
+
+  it('records a turn that waits for an answer, and one that waits for nothing', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(
+      await tools.call(caller, 'end_turn', { waiting_for: 'answer', question: ' Merge it? ' }),
+    ).toContain('Merge it?');
+    expect(await tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).toContain('idle');
+  });
+
+  it('refuses an answer without a question, and a question without an answer', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'answer' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(
+      tools.call(caller, 'end_turn', { waiting_for: 'nothing', question: 'Merge it?' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await expect(
+      tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'x'.repeat(161) }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('records a turn that waits on outside work, and refuses a line without it', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(
+      await tools.call(caller, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' }),
+    ).toContain('CI on #120');
+    for (const args of [
+      { waiting_for: 'external' },
+      { waiting_for: 'external', question: 'Merge it?' },
+      { waiting_for: 'answer', question: 'Merge it?', waiting_on: 'CI on #120' },
+      { waiting_for: 'nothing', waiting_on: 'CI on #120' },
+    ])
+      await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
 
   it('refuses an unknown tool', async () => {
     const { store, tools } = setup();
@@ -364,6 +411,50 @@ describe('McpTools read_status', () => {
     { title: 'Window frames', state: 'next' },
   ];
 
+  it('returns the parent and the children with id, title and state', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'p', title: 'Release 2.0', state: 'working' }));
+    store.insertSession(sessionRecord({ id: 'a', title: 'Fix API', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Add tests', parentId: 'a' }));
+    store.insertSession(sessionRecord({ id: 'z', title: 'Old', parentId: 'a', state: 'archived' }));
+    await tools.call(caller, 'report_status', { summary: 'Fixing the API.' });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.parent).toEqual({ id: 'p', title: 'Release 2.0', state: 'working' });
+    expect(read.children).toEqual([{ id: 'c', title: 'Add tests', state: 'idle' }]);
+  });
+
+  it('leaves out the parent and the children when the session has none', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await tools.call(caller, 'report_status', { summary: 'Alone.' });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read).not.toHaveProperty('parent');
+    expect(read).not.toHaveProperty('children');
+  });
+
+  it('returns the family when the session has no status yet', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Add tests', parentId: 'a' }));
+    const reply = await tools.call(caller, 'read_status', {});
+    expect(reply).toMatch(/^No status yet/);
+    const family = JSON.parse(reply.slice(reply.indexOf('\n') + 1));
+    expect(family).toEqual({ children: [{ id: 'c', title: 'Add tests', state: 'idle' }] });
+  });
+
+  it('lets report_status take back what read_status returned, the family included', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'p' }));
+    store.insertSession(sessionRecord({ id: 'a', parentId: 'p' }));
+    await tools.call(caller, 'report_status', { summary: 'One', phases });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    await tools.call(caller, 'report_status', read);
+    expect(JSON.parse(await tools.call(caller, 'read_status', {}))).toMatchObject({
+      summary: 'One',
+      phases,
+    });
+  });
+
   it('says that there is no status before the first report', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -402,7 +493,7 @@ describe('McpTools read_status', () => {
     });
   });
 
-  it('keeps the pull request of a phase and of a step, and returns it as report_status takes it', async () => {
+  it('takes the pull request of a phase and of a step as one link, and returns it in links', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
     const linked = [
@@ -427,7 +518,75 @@ describe('McpTools read_status', () => {
       },
     ]);
     const read = JSON.parse(await tools.call(caller, 'read_status', {}));
-    expect(read.phases).toEqual(linked);
+    expect(read.phases).toEqual([
+      {
+        title: 'Fix the flaky tests',
+        state: 'doing',
+        links: ['https://github.com/acme/widgets/pull/7'],
+        items: [
+          {
+            title: 'Hook timing',
+            state: 'done',
+            links: ['https://github.com/acme/widgets/pull/8'],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('reads each link by its kind, and read_status gives the links back as they came', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const doc = store.addArtifact('a', {
+      kind: 'claude',
+      title: 'Plan',
+      url: 'https://example.com/a/1',
+    });
+    const report = store.addArtifact('a', {
+      kind: 'file',
+      title: 'Report',
+      path: '/tmp/report.md',
+    });
+    const links = [
+      'https://github.com/acme/widgets/pull/7',
+      'https://github.com/acme/widgets/issues/3',
+      'https://example.com/a/1',
+      '/tmp/report.md',
+      'https://example.com/docs',
+      'src/app.ts',
+    ];
+    await tools.call(caller, 'report_status', {
+      summary: 'Links.',
+      phases: [{ title: 'Build', state: 'doing', links }],
+    });
+    expect(store.getStatus('a')!.phases[0]).toEqual({
+      title: 'Build',
+      state: 'doing',
+      links: [
+        { kind: 'pr', url: links[0], number: 7 },
+        { kind: 'issue', url: links[1], number: 3 },
+        { kind: 'artifact', artifactId: doc.id },
+        { kind: 'artifact', artifactId: report.id },
+        { kind: 'web', url: 'https://example.com/docs' },
+        { kind: 'file', path: 'src/app.ts' },
+      ],
+      pullRequest: links[0],
+    });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.phases[0].links).toEqual(links);
+  });
+
+  it('refuses a link with a scheme other than http and https', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (const link of ['javascript:alert(1)', 'file:///etc/passwd', 'a\nb'])
+      await expect(
+        tools.call(caller, 'report_status', {
+          summary: 'x',
+          phases: [{ title: 'A', state: 'done', links: [link] }],
+        }),
+      ).rejects.toThrow();
+    expect(store.getStatus('a')).toBeNull();
   });
 
   it('refuses a pull request link that is not a GitHub pull request', async () => {
@@ -482,7 +641,7 @@ describe('McpTools read_status', () => {
     store.addArtifact('a', { kind: 'pr', title: 'Not linked', url: url(2) });
     const reply = await tools.call(caller, 'report_status', {
       summary: 'One',
-      phases: [{ title: 'Build', state: 'doing', pull_request: url(1) }],
+      phases: [{ title: 'Build', state: 'doing', links: [url(1)] }],
     });
     expect(reply).toContain(
       `No phase or step links these pull requests of the session: ${url(2)}.`,
@@ -542,5 +701,132 @@ describe('guidance on session worktrees', () => {
       expect(rule).not.toMatch(/(^|\s)[~.]?\/\w/);
       expect(rule).not.toMatch(/\b(feat|fix|chore|feature|bugfix)\//);
     }
+  });
+});
+
+describe('McpTools send_to_session', () => {
+  function family() {
+    const context = setup();
+    const { store, sessions } = context;
+    store.insertSession(sessionRecord({ id: 'p', title: 'Release 2.0' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Fix API', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'd', title: 'Fix UI', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'g', title: 'Grandchild', parentId: 'c' }));
+    store.insertSession(sessionRecord({ id: 'x', title: 'Other work' }));
+    vi.spyOn(sessions, 'refreshAgents').mockResolvedValue();
+    const send = vi.spyOn(sessions, 'sendToAgent').mockReturnValue(true);
+    return { ...context, send };
+  }
+  const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
+
+  it('sends to the parent when no session_id is given', async () => {
+    const { tools, send } = family();
+    const result = await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(send).toHaveBeenCalledWith('p', '[sessionhub message from session c "Fix API"]\nDone.');
+    expect(result).toBe('Sent the message to session p "Release 2.0".');
+  });
+
+  it('sends to a direct child by id', async () => {
+    const { tools, send } = family();
+    await tools.call(as('p'), 'send_to_session', { text: 'Add tests.', session_id: 'd' });
+    expect(send).toHaveBeenCalledWith(
+      'd',
+      '[sessionhub message from session p "Release 2.0"]\nAdd tests.',
+    );
+  });
+
+  it('sends to its parent by id', async () => {
+    const { tools, send } = family();
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.', session_id: 'p' });
+    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'));
+  });
+
+  it('refuses a session outside the family and lists the valid targets', async () => {
+    const { tools, send } = family();
+    const call = tools.call(as('c'), 'send_to_session', { text: 'Hi', session_id: 'x' });
+    await expect(call).rejects.toMatchObject({ code: 'invalid' });
+    const message = await call.catch((error: Error) => error.message);
+    expect(message).toContain('p "Release 2.0"');
+    expect(message).toContain('g "Grandchild"');
+    expect(message).not.toContain('Other work');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a grandchild, a sibling and an archived or ended child', async () => {
+    const { store, tools, send } = family();
+    store.insertSession(sessionRecord({ id: 'z', title: 'Old', parentId: 'p', state: 'archived' }));
+    store.insertSession(sessionRecord({ id: 'e', title: 'Gone', parentId: 'p', state: 'ended' }));
+    for (const [from, to] of [
+      ['p', 'g'],
+      ['c', 'd'],
+      ['p', 'z'],
+      ['p', 'e'],
+    ] as const) {
+      await expect(
+        tools.call(as(from), 'send_to_session', { text: 'Hi', session_id: to }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
+    const message = await tools
+      .call(as('p'), 'send_to_session', { text: 'Hi', session_id: 'z' })
+      .catch((error: Error) => error.message);
+    expect(message).not.toContain('Old');
+    expect(message).not.toContain('Gone');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a call without session_id from a session without a parent', async () => {
+    const { tools, send } = family();
+    await expect(tools.call(as('p'), 'send_to_session', { text: 'Hi' })).rejects.toThrow(
+      /no parent/,
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a call to an archived parent', async () => {
+    const { store, tools, send } = family();
+    store.updateSession('p', { state: 'archived' });
+    await expect(tools.call(as('c'), 'send_to_session', { text: 'Done.' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('fails and adds no activity when the target agent does not run', async () => {
+    const { store, tools, send } = family();
+    send.mockReturnValue(false);
+    await expect(tools.call(as('c'), 'send_to_session', { text: 'Done.' })).rejects.toThrow(
+      /does not run/,
+    );
+    expect(store.activityOf(['c', 'p'])).toEqual([]);
+  });
+
+  it('adds an activity line to both sessions', async () => {
+    const { store, tools } = family();
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(store.activityOf(['c']).map((entry) => entry.text)).toEqual([
+      'Sent a message to "Release 2.0"',
+    ]);
+    expect(store.activityOf(['p']).map((entry) => entry.text)).toEqual(['Message from "Fix API"']);
+  });
+
+  it('drops double quotes from the title in the header', async () => {
+    const { store, tools, send } = family();
+    store.updateSession('c', { title: 'Fix "the" API' });
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(send).toHaveBeenCalledWith(
+      'p',
+      '[sessionhub message from session c "Fix the API"]\nDone.',
+    );
+  });
+
+  it('refuses an empty text and a text over 100 KB', async () => {
+    const { tools, send } = family();
+    await expect(tools.call(as('c'), 'send_to_session', { text: '  ' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(
+      tools.call(as('c'), 'send_to_session', { text: 'a'.repeat(100 * 1024 + 1) }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(send).not.toHaveBeenCalled();
   });
 });

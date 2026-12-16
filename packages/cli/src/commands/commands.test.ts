@@ -223,7 +223,9 @@ describe('sessionhub mcp', () => {
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name).sort()).toEqual([
         'add_artifact',
+        'ask_owner',
         'declare_workspace',
+        'end_turn',
         'explain_changes',
         'link_tests',
         'name_session',
@@ -231,10 +233,12 @@ describe('sessionhub mcp', () => {
         'reply_to_comment',
         'report_coverage',
         'report_status',
+        'send_to_session',
         'spawn_session',
       ]);
       expect(client.getInstructions()).toContain('reply_to_comment');
       expect(client.getInstructions()).toContain('call read_status, then report_status');
+      expect(client.getInstructions()).toContain('End every turn with end_turn');
     } finally {
       await client.close();
     }
@@ -337,7 +341,7 @@ describe('sessionhub daemon', () => {
       join(env.HOME!, '.config', 'sessionhub', 'config.json'),
       JSON.stringify({
         agents: { dump: { command: `env > '${dump}'`, resume: null } },
-        github: { enabled: false },
+        hosts: { github: { enabled: false } },
       }),
     );
     const cli = (...args: string[]) =>

@@ -14,7 +14,9 @@ import type {
   StatusReport,
   TestLinkCheck,
   Thread,
-  GithubThreadRef,
+  HostThreadRef,
+  IssueDetail,
+  PullRequestDetail,
 } from '@sessionhub/protocol';
 import { json, type Database } from './db.ts';
 
@@ -32,6 +34,36 @@ export interface SessionRecord extends Session {
   titleBy: TitleBy;
   /** The worktree that sessionhub created for the session when it started, if it did. */
   createdWorktree: CreatedWorktree | null;
+}
+
+/** The last read of a pull request or an issue on a code host. */
+/** An entry that the session fixed on its own, and what the owner did with the fix. */
+export interface HostFix {
+  entryId: string;
+  /** The review thread of the entry, or null for a comment or a conflict. */
+  threadId: string | null;
+  fixedAt: number;
+  reviewedAt: number | null;
+  reopenedAt: number | null;
+}
+
+export interface HostItemRecord {
+  key: string;
+  /** Null before the first read of an item of unknown kind. */
+  kind: 'pr' | 'issue' | null;
+  title: string;
+  detail: PullRequestDetail | IssueDetail | null;
+  fetchedAt: number | null;
+  /** Why the last read failed, or null. */
+  error: string | null;
+  /** When the host last said that it has no such item, or null. */
+  missingAt: number | null;
+  /** Whether a read ever found it open. */
+  seenOpen: boolean;
+  /** The reads in a row that found it merged or closed. */
+  finalReads: number;
+  /** Whether its first read marked everything on it as read. */
+  baselined: boolean;
 }
 
 export interface TerminalRecord {
@@ -100,6 +132,7 @@ function toSession(row: Row): SessionRecord {
       row.attention === null
         ? null
         : ((str(row.attention_kind) ?? undefined) as SessionRecord['attentionKind']),
+    waitingSince: typeof row.waiting_since === 'number' ? row.waiting_since : null,
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
@@ -127,6 +160,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   transcriptPath: 'transcript_path',
   attention: 'attention',
   attentionKind: 'attention_kind',
+  waitingSince: 'waiting_since',
   needsReopen: 'needs_reopen',
   hooksSeen: 'hooks_seen',
   workspaces: 'workspaces',
@@ -166,7 +200,7 @@ function toMessage(row: Row): Message {
     authorName: row.author_name as string,
     body: row.body as string,
     at: row.at as number,
-    postedToGithub: row.posted === 1,
+    postedToHost: row.posted === 1,
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -207,9 +241,16 @@ export class Store {
       .run(...values);
   }
 
-  /** Clears attentionKind too when the patch clears attention. */
+  /**
+   * Clears attentionKind too when the patch clears attention, and waitingSince when the patch
+   * sets a state other than waiting.
+   */
   updateSession(id: string, patch: Partial<StoredSession>): void {
-    const full = patch.attention === null ? { ...patch, attentionKind: null } : patch;
+    const full = {
+      ...(patch.attention === null ? { attentionKind: null } : {}),
+      ...(patch.state !== undefined && patch.state !== 'waiting' ? { waitingSince: null } : {}),
+      ...patch,
+    };
     const entries = Object.entries({ ...full, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
       [keyof typeof sessionColumns, unknown]
     >;
@@ -441,10 +482,331 @@ export class Store {
     }));
   }
 
+  /** Pull request and issue artifacts with a link, of sessions that are not archived. */
+  trackedItems(): Array<{
+    id: number;
+    sessionId: string;
+    kind: 'pr' | 'issue';
+    url: string;
+    createdAt: number;
+    pr: PullRequestStatus | null;
+  }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr FROM artifacts a
+           JOIN sessions s ON s.id = a.session_id
+           WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND s.state != 'archived'`,
+        )
+        .all() as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      kind: row.kind as 'pr' | 'issue',
+      url: row.url as string,
+      createdAt: row.created_at as number,
+      pr: pullRequestStatus(row.pr),
+    }));
+  }
+
   setPullRequest(artifactId: number, title: string, pr: PullRequestStatus): void {
     this.db
       .prepare('UPDATE artifacts SET pr = ?, title = ? WHERE id = ?')
       .run(JSON.stringify(pr), title, artifactId);
+  }
+
+  // Code host items
+
+  hostItems(): Map<string, HostItemRecord> {
+    const rows = this.db.prepare('SELECT * FROM host_items').all() as Row[];
+    return new Map(
+      rows.map((row) => [
+        row.key as string,
+        {
+          key: row.key as string,
+          kind: (row.kind as 'pr' | 'issue' | null) ?? null,
+          title: row.title as string,
+          detail: json<PullRequestDetail | IssueDetail | null>(row.detail, null),
+          fetchedAt: (row.fetched_at as number | null) ?? null,
+          error: str(row.error),
+          missingAt: (row.missing_at as number | null) ?? null,
+          seenOpen: row.seen_open === 1,
+          finalReads: row.final_reads as number,
+          baselined: row.baselined === 1,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Keeps a read of an item. `final` is true when the read found it merged or closed. The
+   * read clears the error and the missing mark of the item.
+   */
+  saveHostItem(
+    key: string,
+    read: {
+      kind: 'pr' | 'issue';
+      title: string;
+      detail: PullRequestDetail | IssueDetail;
+      fetchedAt: number;
+      final: boolean;
+    },
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, kind, title, detail, fetched_at, seen_open, final_reads)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (key) DO UPDATE SET kind = ?2, title = ?3, detail = ?4, fetched_at = ?5,
+           error = NULL, missing_at = NULL, seen_open = max(seen_open, ?6),
+           final_reads = CASE WHEN ?6 = 1 THEN 0 ELSE final_reads + 1 END`,
+      )
+      .run(
+        key,
+        read.kind,
+        read.title,
+        JSON.stringify(read.detail),
+        read.fetchedAt,
+        read.final ? 0 : 1,
+        read.final ? 1 : 0,
+      );
+  }
+
+  /**
+   * Records that the session fixed the entry `entryId` of the item `key` on its own, and that
+   * it waits for the owner's review. A new fix of the same entry starts a new review.
+   */
+  recordHostFix(key: string, entryId: string, threadId: string | null, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_fixes (key, entry_id, thread_id, fixed_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, entry_id) DO UPDATE SET thread_id = excluded.thread_id,
+           fixed_at = excluded.fixed_at, reviewed_at = NULL, reopened_at = NULL`,
+      )
+      .run(key, entryId, threadId, at);
+  }
+
+  /** Marks the fix of an entry as reviewed by the owner, or as reopened when `reopen` is true. */
+  reviewHostFix(key: string, entryId: string, at: number, reopen: boolean): void {
+    this.db
+      .prepare(
+        `UPDATE host_fixes SET ${reopen ? 'reopened_at' : 'reviewed_at'} = ? WHERE key = ? AND entry_id = ?`,
+      )
+      .run(at, key, entryId);
+  }
+
+  /** The fixes of every item, by item key. */
+  hostFixes(): Map<string, HostFix[]> {
+    const fixes = new Map<string, HostFix[]>();
+    for (const row of this.db
+      .prepare('SELECT * FROM host_fixes ORDER BY fixed_at')
+      .all() as Row[]) {
+      const key = row.key as string;
+      fixes.set(key, [
+        ...(fixes.get(key) ?? []),
+        {
+          entryId: row.entry_id as string,
+          threadId: (row.thread_id as string | null) ?? null,
+          fixedAt: row.fixed_at as number,
+          reviewedAt: (row.reviewed_at as number | null) ?? null,
+          reopenedAt: (row.reopened_at as number | null) ?? null,
+        },
+      ]);
+    }
+    return fixes;
+  }
+
+  /** Replaces the description in the last read of the item `key`, after the owner saved it. */
+  setHostItemBody(key: string, body: string): void {
+    this.db
+      .prepare(`UPDATE host_items SET detail = json_set(detail, '$.body', ?) WHERE key = ?`)
+      .run(body, key);
+  }
+
+  /** Marks that the host has no such item, at `at`. */
+  setHostItemMissing(key: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, missing_at, error) VALUES (?1, ?2, NULL)
+         ON CONFLICT (key) DO UPDATE SET missing_at = ?2, error = NULL`,
+      )
+      .run(key, at);
+  }
+
+  /** Keeps why the last read of an item failed. Its last good read stays. */
+  setHostItemError(key: string, error: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, error) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET error = ?2`,
+      )
+      .run(key, error);
+  }
+
+  /**
+   * Deletes the reads, read marks, fixes, sends and questions of the items whose key is not
+   * in `keys`.
+   */
+  keepHostItems(keys: Set<string>): void {
+    const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
+    const tables = [
+      'host_items',
+      'host_item_marks',
+      'host_fixes',
+      'host_sends',
+      'host_questions',
+      'host_alerts',
+    ];
+    const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
+    this.transaction(() => {
+      for (const key of stale) for (const remove of removes) remove.run(key);
+    });
+  }
+
+  /** Records that auto-fix sent the entries `ids` of the item `key` to its session. */
+  addHostSends(key: string, ids: string[], at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at) VALUES (?, ?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
+  removeHostSend(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);
+  }
+
+  /**
+   * Records the entries that wait when auto-fix is turned on, by item key, in place of the
+   * ones recorded at an earlier turn-on, so that auto-fix sends only later entries.
+   */
+  replaceHostSkips(entries: Map<string, string[]>, at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 1)',
+    );
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM host_sends WHERE skipped = 1').run();
+      for (const [key, ids] of entries) for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  /**
+   * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
+   * waited when auto-fix was turned on.
+   */
+  hostSends(skipped = false): Map<string, Set<string>> {
+    const sends = new Map<string, Set<string>>();
+    const sql = `SELECT key, entry_id FROM host_sends${skipped ? '' : ' WHERE skipped = 0'}`;
+    for (const row of this.db.prepare(sql).all() as Row[]) {
+      const key = row.key as string;
+      sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
+    }
+    return sends;
+  }
+
+  /**
+   * Records the question that a session asked the owner about an entry of the item `key`.
+   * `ref` is the id of the review thread, of the comment or review, or "conflict".
+   */
+  setHostQuestion(key: string, ref: string, question: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_questions (key, ref, question, asked_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (key, ref) DO UPDATE SET question = excluded.question, asked_at = excluded.asked_at`,
+      )
+      .run(key, ref, question, at);
+  }
+
+  clearHostQuestion(key: string, ref: string): void {
+    this.db.prepare('DELETE FROM host_questions WHERE key = ? AND ref = ?').run(key, ref);
+  }
+
+  /** The questions of the sessions, by item key and then by ref. */
+  hostQuestions(): Map<string, Map<string, { text: string; at: number }>> {
+    const questions = new Map<string, Map<string, { text: string; at: number }>>();
+    for (const row of this.db.prepare('SELECT * FROM host_questions').all() as Row[]) {
+      const key = row.key as string;
+      const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
+      item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });
+      questions.set(key, item);
+    }
+    return questions;
+  }
+
+  /** Records the alerts `ids` of the item `key` as sent. */
+  addHostAlerts(key: string, ids: string[], at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_alerts (key, alert_id, at) VALUES (?, ?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  removeHostAlert(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_alerts WHERE key = ? AND alert_id = ?').run(key, id);
+  }
+
+  /** The ids of the alerts that were sent, by item key. */
+  hostAlerts(): Map<string, Set<string>> {
+    const alerts = new Map<string, Set<string>>();
+    for (const row of this.db.prepare('SELECT key, alert_id FROM host_alerts').all() as Row[]) {
+      const key = row.key as string;
+      alerts.set(key, (alerts.get(key) ?? new Set()).add(row.alert_id as string));
+    }
+    return alerts;
+  }
+
+  /** A value that the daemon keeps for itself, or null. */
+  value(name: string): string | null {
+    const row = this.db.prepare('SELECT value FROM daemon_values WHERE name = ?').get(name) as
+      Row | undefined;
+    return (row?.value as string | undefined) ?? null;
+  }
+
+  /** Sets a value that the daemon keeps for itself, or deletes it with null. */
+  setValue(name: string, value: string | null): void {
+    if (value === null) this.db.prepare('DELETE FROM daemon_values WHERE name = ?').run(name);
+    else
+      this.db
+        .prepare(
+          'INSERT INTO daemon_values (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value',
+        )
+        .run(name, value);
+  }
+
+  /** Marks the comments and reviews `ids` of the item `key` as read at `at`. */
+  markHostItemRead(key: string, ids: string[], at: number): void {
+    this.transaction(() => this.insertMarks(key, ids, at));
+  }
+
+  /** Marks the ids of everything on an item at its first read as read, once. */
+  baselineHostItem(key: string, ids: string[], at: number): void {
+    this.transaction(() => {
+      this.insertMarks(key, ids, at);
+      this.db.prepare('UPDATE host_items SET baselined = 1 WHERE key = ?').run(key);
+    });
+  }
+
+  private insertMarks(key: string, ids: string[], at: number): void {
+    const mark = this.db.prepare(
+      `INSERT INTO host_item_marks (key, entry_id, read_at) VALUES (?, ?, ?)
+       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = excluded.read_at`,
+    );
+    for (const id of ids) mark.run(key, id, at);
+  }
+
+  /** The owner's read marks of every item: by item key, the time each id was read. */
+  hostItemMarks(): Map<string, Map<string, number>> {
+    const marks = new Map<string, Map<string, number>>();
+    for (const row of this.db.prepare('SELECT * FROM host_item_marks').all() as Row[]) {
+      const key = row.key as string;
+      const item = marks.get(key) ?? new Map<string, number>();
+      item.set(row.entry_id as string, row.read_at as number);
+      marks.set(key, item);
+    }
+    return marks;
   }
 
   // Explanations
@@ -588,12 +950,12 @@ export class Store {
     path: string;
     fromLine: number | null;
     toLine: number | null;
-    github?: GithubThreadRef | null;
+    host?: HostThreadRef | null;
     resolved?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, github, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         input.sessionId,
@@ -602,16 +964,16 @@ export class Store {
         input.fromLine,
         input.toLine,
         input.resolved ? 1 : 0,
-        input.github ? JSON.stringify(input.github) : null,
+        input.host ? JSON.stringify(input.host) : null,
         Date.now(),
       );
     return Number(result.lastInsertRowid);
   }
 
-  findGithubThread(sessionId: string, threadId: string): number | null {
+  findHostThread(sessionId: string, threadId: string): number | null {
     const row = this.db
       .prepare(
-        `SELECT id FROM threads WHERE session_id = ? AND json_extract(github, '$.threadId') = ?`,
+        `SELECT id FROM threads WHERE session_id = ? AND json_extract(host_ref, '$.threadId') = ?`,
       )
       .get(sessionId, threadId) as Row | undefined;
     return (row?.id as number | undefined) ?? null;
@@ -621,14 +983,16 @@ export class Store {
     id: number,
     patch: {
       resolved?: boolean;
-      github?: GithubThreadRef;
+      host?: HostThreadRef;
       fromLine?: number | null;
       toLine?: number | null;
+      fix?: boolean;
     },
   ): void {
     const columns: Array<[string, string | number | null]> = [];
     if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
-    if (patch.github !== undefined) columns.push(['github', JSON.stringify(patch.github)]);
+    if (patch.fix !== undefined) columns.push(['fix', patch.fix ? 1 : 0]);
+    if (patch.host !== undefined) columns.push(['host_ref', JSON.stringify(patch.host)]);
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
     if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
     if (columns.length === 0) return;
@@ -646,11 +1010,11 @@ export class Store {
     at?: number;
     posted?: boolean;
     fromTranscript?: boolean;
-    githubId?: string | null;
+    hostId?: string | null;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, github_id)
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       )
       .run(
@@ -661,61 +1025,61 @@ export class Store {
         input.at ?? Date.now(),
         input.posted ? 1 : 0,
         input.fromTranscript ? 1 : 0,
-        input.githubId ?? null,
+        input.hostId ?? null,
       );
   }
 
   /**
-   * Marks a message as posted to GitHub with the id of its GitHub copy. A copy that a poll
+   * Marks a message as posted to the code host with the id of its copy there. A copy that a poll
    * already added to the thread is merged into the message.
    */
-  markPosted(messageId: number, githubId: string): void {
+  markPosted(messageId: number, hostId: string): void {
     this.transaction(() => {
       this.db
         .prepare(
-          `DELETE FROM messages WHERE github_id = ? AND id != ? AND author = 'github'
+          `DELETE FROM messages WHERE host_id = ? AND id != ? AND author = 'host'
            AND thread_id = (SELECT thread_id FROM messages WHERE id = ?)`,
         )
-        .run(githubId, messageId, messageId);
+        .run(hostId, messageId, messageId);
       this.db
-        .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
-        .run(githubId, messageId);
+        .prepare('UPDATE messages SET posted = 1, host_id = ? WHERE id = ?')
+        .run(hostId, messageId);
     });
   }
 
   /**
-   * The GitHub comment ids of the messages that were written here and posted, in every
-   * copy of one GitHub review thread.
+   * The code host comment ids of the messages that were written here and posted, in every
+   * copy of one review thread on a code host.
    */
-  postedGithubIds(githubThreadId: string): Set<string> {
+  postedHostIds(hostThreadId: string): Set<string> {
     const rows = this.db
       .prepare(
-        `SELECT m.github_id FROM messages m JOIN threads t ON t.id = m.thread_id
-         WHERE json_extract(t.github, '$.threadId') = ? AND m.author != 'github'
-         AND m.github_id IS NOT NULL`,
+        `SELECT m.host_id FROM messages m JOIN threads t ON t.id = m.thread_id
+         WHERE json_extract(t.host_ref, '$.threadId') = ? AND m.author != 'host'
+         AND m.host_id IS NOT NULL`,
       )
-      .all(githubThreadId) as Row[];
-    return new Set(rows.map((row) => row.github_id as string));
+      .all(hostThreadId) as Row[];
+    return new Set(rows.map((row) => row.host_id as string));
   }
 
-  /** Every copy of one GitHub review thread, in every session, oldest first. */
-  githubThreadCopies(githubThreadId: string): Thread[] {
+  /** Every copy of one review thread on a code host, in every session, oldest first. */
+  hostThreadCopies(hostThreadId: string): Thread[] {
     return (
       this.db
-        .prepare(`SELECT * FROM threads WHERE json_extract(github, '$.threadId') = ? ORDER BY id`)
-        .all(githubThreadId) as Row[]
+        .prepare(`SELECT * FROM threads WHERE json_extract(host_ref, '$.threadId') = ? ORDER BY id`)
+        .all(hostThreadId) as Row[]
     ).map((row) => this.toThread(row));
   }
 
-  /** The GitHub comment id of each message in these threads that has one, by message id. */
-  githubIdsOf(threadIds: number[]): Map<number, string> {
+  /** The code host comment id of each message in these threads that has one, by message id. */
+  hostIdsOf(threadIds: number[]): Map<number, string> {
     const rows = this.db
       .prepare(
-        `SELECT id, github_id FROM messages
-         WHERE github_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
+        `SELECT id, host_id FROM messages
+         WHERE host_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
       )
       .all(JSON.stringify(threadIds)) as Row[];
-    return new Map(rows.map((row) => [row.id as number, row.github_id as string]));
+    return new Map(rows.map((row) => [row.id as number, row.host_id as string]));
   }
 
   getMessage(messageId: number): Message | null {
@@ -759,7 +1123,8 @@ export class Store {
       fromLine: (row.from_line as number | null) ?? null,
       toLine: (row.to_line as number | null) ?? null,
       resolved: row.resolved === 1,
-      github: json<GithubThreadRef | null>(row.github, null),
+      host: json<HostThreadRef | null>(row.host_ref, null),
+      fix: row.fix === 1,
       createdAt: row.created_at as number,
       messages,
     };

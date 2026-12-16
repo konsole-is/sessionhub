@@ -20,7 +20,12 @@ import {
 import type { ConnectionState, DaemonInfo } from '../shared/bridge.ts';
 import { TerminalAttachments } from './terminal-attachments.ts';
 
-const NOTIFICATIONS: NotificationName[] = ['changed', 'terminal.data', 'terminal.exit'];
+const NOTIFICATIONS: NotificationName[] = [
+  'changed',
+  'terminal.data',
+  'terminal.exit',
+  'git.alert',
+];
 
 /**
  * The CLI of the workspace, run by the system Node. `make start` and `make dev` use it.

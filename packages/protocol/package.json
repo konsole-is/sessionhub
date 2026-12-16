@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./node": "./src/node.ts"
+    "./node": "./src/node.ts",
+    "./auto-fix": "./src/auto-fix-messages.ts",
+    "./agent-instructions": "./src/agent-instructions.ts"
   },
   "scripts": {
     "typecheck": "tsc"

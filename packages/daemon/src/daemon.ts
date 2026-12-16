@@ -12,7 +12,9 @@ import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
-import { ghGraphql, GithubService, type GraphqlRunner } from './github/github-service.ts';
+import { GithubHost } from './hosts/github/github-host.ts';
+import { HostRegistry } from './hosts/registry.ts';
+import { ReviewService } from './review/review-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
@@ -23,6 +25,8 @@ import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
 import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
+import { Alerts } from './review/alerts.ts';
+import { AutoFix } from './review/auto-fix.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
 import { drainSpool } from './spool.ts';
@@ -31,6 +35,8 @@ import { Store, type SessionRecord } from './store/store.ts';
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
+/** How often the daemon looks for waits on outside work that ran out. */
+const WAIT_CHECK_MS = 60_000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
 
@@ -50,11 +56,12 @@ export const FIRST_SNAPSHOT_WAIT_MS = 1200;
 export interface DaemonOptions {
   paths: Paths;
   env?: NodeJS.ProcessEnv;
-  graphql?: GraphqlRunner;
+  /** The code hosts to reach. Without it, GitHub through gh, or none when `pollHosts` is false. */
+  hosts?: HostRegistry;
   /** The command that runs the sessionhub CLI, written into Claude's hooks. */
   cliCommand?: CliCommand;
-  /** Starts GitHub polling. Tests turn it off. */
-  pollGithub?: boolean;
+  /** Starts the poll of the code hosts. Tests turn it off. */
+  pollHosts?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
   /** Lists the current folder of each process. Tests replace it. */
@@ -70,8 +77,10 @@ export class Daemon {
   readonly notifier = new Notifier();
   readonly sessions: SessionService;
   readonly threads: ThreadService;
+  private readonly autoFix: AutoFix;
+  private readonly alerts: Alerts;
   readonly changes: ChangesService;
-  readonly github: GithubService;
+  readonly reviews: ReviewService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -82,7 +91,7 @@ export class Daemon {
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
-  private readonly pollGithub: boolean;
+  private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
@@ -90,6 +99,8 @@ export class Daemon {
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
+  /** Looks once a minute for waits on outside work that ran out. */
+  private waitTimer: NodeJS.Timeout | null = null;
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -101,7 +112,7 @@ export class Daemon {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.pollGithub = options.pollGithub ?? true;
+    this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
@@ -123,29 +134,46 @@ export class Daemon {
         ]),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       claimWorktrees: (session) => this.worktrees.claim(session),
+      instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
     });
-    // The base branches that the poll fetches, one bare repository per GitHub repository.
+    // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
-    this.github = new GithubService({
+    const hosts = options.hosts ?? new HostRegistry(this.pollHosts ? [new GithubHost()] : []);
+    this.reviews = new ReviewService({
       store: this.store,
       notifier: this.notifier,
       config,
+      hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
-      ...(options.graphql ? { graphql: options.graphql } : {}),
     });
     this.threads = new ThreadService({
       store: this.store,
       sessions: this.sessions,
-      github: this.github,
+      reviews: this.reviews,
       notifier: this.notifier,
+    });
+    this.autoFix = new AutoFix({
+      store: this.store,
+      reviews: this.reviews,
+      threads: this.threads,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      config: () => this.config,
+    });
+    this.alerts = new Alerts({
+      store: this.store,
+      reviews: this.reviews,
+      notifier: this.notifier,
+      config: () => this.config,
+      send: (alert) => this.server.broadcast('git.alert', alert),
     });
     this.worktrees = new WorktreeService({
       store: this.store,
       notifier: this.notifier,
       config,
-      graphql: options.graphql ?? (this.pollGithub ? ghGraphql : null),
+      hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
-      pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
+      pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
@@ -170,6 +198,10 @@ export class Daemon {
           .filter((ref) => ref.isGit && ref.sessionId === sessionId)
           .map((ref) => ref.root);
       },
+      earlierWork: async (sessionId) => {
+        const session = this.store.getSession(sessionId);
+        return session ? this.changes.unexplainedWork(session) : new Map();
+      },
       covered: (sessionId, root) =>
         new Set([
           // The explanations of child sessions count, as a child can work in this folder.
@@ -181,6 +213,8 @@ export class Daemon {
           ),
           ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
         ]),
+      linkedTests: (sessionId, root) =>
+        new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
@@ -219,7 +253,13 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    if (this.pollGithub) this.github.start();
+    this.waitTimer = setInterval(() => this.sessions.expireWaits(Date.now()), WAIT_CHECK_MS);
+    this.waitTimer.unref();
+    if (this.pollHosts) {
+      this.reviews.start();
+      this.autoFix.start();
+      this.alerts.start();
+    }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
   }
 
@@ -229,6 +269,7 @@ export class Daemon {
       this.config = loadConfig(this.paths.config);
       this.launcher.invalidate();
       this.notifier.changed('sessions');
+      this.notifier.changed('git');
     } catch (error) {
       process.stderr.write(`kept the previous configuration: ${(error as Error).message}\n`);
     }
@@ -239,7 +280,8 @@ export class Daemon {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
-        this.github.stop();
+        if (this.waitTimer) clearInterval(this.waitTimer);
+        this.reviews.stop();
         this.sessions.beginStop();
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
@@ -364,6 +406,7 @@ export class Daemon {
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
       'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
@@ -404,9 +447,36 @@ export class Daemon {
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
+      'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
+      'git.reply': async ({ key, target, body }) => {
+        await this.reviews.reply(key, target, body);
+        return null;
+      },
+      'git.resolve': async ({ key, threadId, resolved }) => {
+        await this.reviews.resolve(key, threadId, resolved);
+        return null;
+      },
+      'git.reviewFix': async ({ key, id, reopen }) => {
+        await this.reviews.reviewFix(key, id, reopen);
+        return null;
+      },
+      'git.ask': (params) => this.threads.ask(params),
+      'git.updateDescription': async ({ key, body, expectedBody }) => {
+        await this.reviews.updateDescription(key, body, expectedBody);
+        return null;
+      },
+      'git.markRead': ({ key, ids }) => {
+        this.reviews.markRead(key, ids);
+        return null;
+      },
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
       }),
+      'files.locate': async ({ terminalId, paths }) => {
+        const terminal = this.store.getTerminal(terminalId);
+        if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
+        return this.changes.locate(this.sessions.get(terminal.sessionId), terminal.cwd, paths);
+      },
       'files.openInEditor': async ({ sessionId, root, path, line }) => (
         await this.openInEditor(sessionId, root, path, line),
         null
@@ -420,7 +490,9 @@ export class Daemon {
       'threads.reply': ({ threadId, body, sessionId }) =>
         this.threads.reply(threadId, body, sessionId),
       'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
-      'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
+      'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
+      // The name before the rename, for an app of the older release.
+      'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),
@@ -428,8 +500,10 @@ export class Daemon {
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
         this.launcher.invalidate();
-        // The file watch notices the write too, but only after its next poll.
+        // The file watch notices the write too, but only after its next poll. What waits in
+        // the Git tab follows the Review alerts.
         this.notifier.changed('sessions');
+        this.notifier.changed('git');
         return this.config;
       },
       'install.status': ({ configDir }) => {

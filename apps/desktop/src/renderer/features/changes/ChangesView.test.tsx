@@ -177,6 +177,45 @@ describe('ChangesView', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  describe('a file request with a line', () => {
+    const show = (line: number | undefined) => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(
+        <ChangesView
+          sessionId="s1"
+          focus={{ path: '/work/widgets-api/retry.go', ...(line ? { line } : {}), nonce: 1 }}
+        />,
+      );
+    };
+    const scrolledLine = () =>
+      (scrollIntoView.mock.contexts.at(-1) as HTMLElement | undefined)?.getAttribute('data-line');
+
+    it('scrolls to a line that the diff shows, and keeps the diff', async () => {
+      show(20);
+      await waitFor(() => expect(scrolledLine()).toBe('20'));
+      expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('shows the whole file for a line that the diff hides, and scrolls to it', async () => {
+      show(12);
+      await waitFor(() => expect(scrolledLine()).toBe('12'));
+      expect(screen.getByRole('button', { name: 'Whole file' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
+
+    it('scrolls nowhere without a line', async () => {
+      show(undefined);
+      await screen.findByRole('button', { name: 'Diff' });
+      await frames();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+
   it('scrolls to a thread that arrived while the view was hidden', async () => {
     let current = changesView();
     installBridge({
@@ -329,23 +368,29 @@ describe('ChangesView', () => {
   });
 
   it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
-    const message = (id: number, author: 'github' | 'you', body: string) => ({
+    const message = (id: number, author: 'host' | 'you', body: string) => ({
       id,
       threadId: 7,
       author,
       authorName: author,
       body,
       at: id,
-      postedToGithub: false,
+      postedToHost: false,
       fromTranscript: false,
     });
     const review = (sessionId: string, firstReply: boolean) =>
       thread({
         id: 7,
         sessionId,
-        github: { prUrl: 'https://github.com/acme/app/pull/2', threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: 'https://github.com/acme/app/pull/2',
+          threadId: 'T1',
+          outdated: false,
+        },
         // A message that the owner wrote to another copy, whose session stopped.
-        messages: [message(1, 'github', 'Why?'), message(2, 'you', 'Fix it')],
+        messages: [message(1, 'host', 'Why?'), message(2, 'you', 'Fix it')],
         firstReply,
       });
     let view = changesView({ sessionId: 'parent', threads: [review('child-b', true)] });

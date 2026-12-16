@@ -144,6 +144,77 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_by TEXT NOT NULL DEFAULT 'owner';
   UPDATE sessions SET title_by = 'folder'
     WHERE title = replace(cwd, rtrim(cwd, replace(cwd, '/', '')), '');`,
+  // Review threads and comments of any code host, not of GitHub alone. Every mirrored
+  // thread so far came from GitHub.
+  `ALTER TABLE threads RENAME COLUMN github TO host_ref;
+  DROP INDEX threads_github;
+  CREATE UNIQUE INDEX threads_host_ref ON threads (session_id, json_extract(host_ref, '$.threadId'));
+  UPDATE threads SET host_ref = json_set(host_ref, '$.host', 'github', '$.hostName', 'GitHub')
+    WHERE host_ref IS NOT NULL;
+  ALTER TABLE messages RENAME COLUMN github_id TO host_id;
+  UPDATE messages SET author = 'host' WHERE author = 'github';`,
+  // The last read of each pull request and issue that a session works on, by item key.
+  // An item belongs to no session here: the artifacts of the sessions name it.
+  `CREATE TABLE host_items (
+    key TEXT PRIMARY KEY,
+    kind TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    detail TEXT,
+    fetched_at INTEGER,
+    error TEXT,
+    missing_at INTEGER,
+    seen_open INTEGER NOT NULL DEFAULT 0,
+    final_reads INTEGER NOT NULL DEFAULT 0
+  );`,
+  // The owner's read marks on the comments and reviews of each item. The first read of an
+  // item marks everything on it as read, and sets baselined.
+  `ALTER TABLE host_items ADD COLUMN baselined INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE host_item_marks (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    PRIMARY KEY (key, entry_id)
+  );`,
+  // The entries that the session fixed on its own after auto-fix or Send to fix. One stays
+  // Auto-fixed until the owner reviews it (reviewed_at) or reopens it (reopened_at).
+  `CREATE TABLE host_fixes (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    thread_id TEXT,
+    fixed_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    reopened_at INTEGER,
+    PRIMARY KEY (key, entry_id)
+  );`,
+  // Threads that the owner sent to fix from the Git tab.
+  `ALTER TABLE threads ADD COLUMN fix INTEGER NOT NULL DEFAULT 0;`,
+  // What auto-fix sent to a session, so that a restart sends nothing twice; the questions that
+  // sessions handed back with ask_owner, by HostThreadRef id; and values of the daemon itself.
+  `CREATE TABLE host_sends (
+    key TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    -- 1 for an entry that waited when auto-fix was turned on, which auto-fix never sends.
+    skipped INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key, entry_id)
+  );
+  CREATE TABLE host_questions (
+    key TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    question TEXT NOT NULL,
+    asked_at INTEGER NOT NULL,
+    PRIMARY KEY (key, ref)
+  );
+  CREATE TABLE daemon_values (name TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // The desktop notifications that the daemon sent, so that none repeats.
+  `CREATE TABLE host_alerts (
+    key TEXT NOT NULL,
+    alert_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (key, alert_id)
+  );`,
+  // When the wait of a session on outside work started.
+  `ALTER TABLE sessions ADD COLUMN waiting_since INTEGER;`,
   `ALTER TABLE sessions ADD COLUMN created_worktree TEXT;`,
 ];
 

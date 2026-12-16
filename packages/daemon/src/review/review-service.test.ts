@@ -7,8 +7,10 @@ import { defaultConfig } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
-import { ghGraphql, GithubService } from './github-service.ts';
-import { toSnapshot, type PullRequestNode } from './pull-requests.ts';
+import { GithubHost, ghGraphql } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from './review-service.ts';
+import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
 
@@ -61,16 +63,22 @@ function setup(
   const queries: string[] = [];
   const fetches: Array<[string, string]> = [];
   const notifier = quietNotifier();
-  const github = new GithubService({
+  const github = new ReviewService({
     store,
     notifier,
-    config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
-    graphql:
-      runner ??
-      (async (query, variables = {}) => {
-        queries.push(query);
-        return answer(query, variables);
-      }),
+    config: () => ({
+      ...defaultConfig(),
+      hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+    }),
+    hosts: new HostRegistry([
+      new GithubHost(
+        runner ??
+          (async (query, variables = {}) => {
+            queries.push(query);
+            return answer(query, variables);
+          }),
+      ),
+    ]),
     fetchBase: async (root, branch) => {
       fetches.push([root, branch]);
       return 'fetched';
@@ -121,7 +129,7 @@ const oneThread = () => ({
 const messagesOf = (store: ReturnType<typeof memoryStore>, sessionId = 's') =>
   store.threadsOf(sessionId).flatMap((thread) => thread.messages.map((message) => message.body));
 
-describe('GithubService.poll', () => {
+describe('ReviewService.poll', () => {
   it('asks for at most 20 pull requests per query', async () => {
     const { store, github, queries } = setup((query) =>
       Object.fromEntries(
@@ -349,7 +357,13 @@ describe('GithubService.poll', () => {
         path: 'a.go',
         fromLine: 3,
         toLine: 3,
-        github: { prUrl: PR_URL, threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR_URL,
+          threadId: 'T1',
+          outdated: false,
+        },
       });
     }
     await github.poll(true);
@@ -426,7 +440,7 @@ describe('GithubService.poll', () => {
     await github.poll(true);
     const messages = (await viewThreads(store, 's'))[0]!.messages;
     expect(messages.map((message) => [message.author, message.body])).toEqual([
-      ['github', 'Why?'],
+      ['host', 'Why?'],
       ['you', 'Because.'],
     ]);
   });
@@ -490,14 +504,16 @@ describe('GithubService.poll', () => {
         store.addArtifact(id, { kind: 'pr', title: 'B', url: PR_URL });
       }
       const tried: string[] = [];
-      const github = new GithubService({
+      const github = new ReviewService({
         store,
         notifier: quietNotifier(),
         config: () => ({
           ...defaultConfig(),
-          github: { ...defaultConfig().github, enabled: true },
+          hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
         }),
-        graphql: async () => ({ pr0: { pullRequest: pullRequest() } }),
+        hosts: new HostRegistry([
+          new GithubHost(async () => ({ pr0: { pullRequest: pullRequest() } })),
+        ]),
         fetchBase: async (root, _branch, slug) => {
           tried.push(slug);
           return tried.length === 1 ? first : 'fetched';
@@ -532,14 +548,20 @@ describe('GithubService.poll', () => {
     const started: string[] = [];
     let release = () => {};
     const hung = new Promise<void>((done) => (release = done));
-    const github = new GithubService({
+    const github = new ReviewService({
       store,
       notifier: quietNotifier(),
-      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
-      graphql: async () =>
-        Object.fromEntries(
-          [0, 1, 2, 3].map((index) => [`pr${index}`, { pullRequest: pullRequest() }]),
+      config: () => ({
+        ...defaultConfig(),
+        hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+      }),
+      hosts: new HostRegistry([
+        new GithubHost(async () =>
+          Object.fromEntries(
+            [0, 1, 2, 3].map((index) => [`pr${index}`, { pullRequest: pullRequest() }]),
+          ),
         ),
+      ]),
       fetchBase: async (root) => {
         started.push(root);
         if (started.length === 1) await hung;
@@ -628,7 +650,7 @@ describe('GithubService.poll', () => {
   });
 });
 
-describe('GithubService.postReply', () => {
+describe('ReviewService.postReply', () => {
   function withThread() {
     let posted: Comment[] = [];
     let release: () => void = () => {};
@@ -656,7 +678,7 @@ describe('GithubService.postReply', () => {
     };
   }
 
-  async function ownMessage(store: ReturnType<typeof memoryStore>, github: GithubService) {
+  async function ownMessage(store: ReturnType<typeof memoryStore>, github: ReviewService) {
     await github.poll(true);
     const threadId = store.threadsOf('s')[0]!.id;
     return addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Because.' });
@@ -671,7 +693,7 @@ describe('GithubService.postReply', () => {
     release();
     await first;
     expect(mutations()).toBe(1);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
   });
 
   it('keeps one copy of a posted message when the next poll returns it', async () => {
@@ -693,7 +715,7 @@ describe('GithubService.postReply', () => {
         mutations++;
         throw new Error('timed out');
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return {
           viewer: { login: 'me' },
           node: {
@@ -718,7 +740,7 @@ describe('GithubService.postReply', () => {
     await expect(github.postReply(messageId)).rejects.toThrow(/timed out/);
     await github.postReply(messageId);
     expect(mutations).toBe(1);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
   });
 
   it('merges the copy that a poll added while the post was on its way', async () => {
@@ -731,7 +753,7 @@ describe('GithubService.postReply', () => {
     release();
     await post;
     expect(messagesOf(store)).toEqual(['Why?', 'Because.']);
-    expect(store.getMessage(messageId)).toMatchObject({ author: 'you', postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ author: 'you', postedToHost: true });
   });
 
   it('posts after a failed post when only another person wrote the same text', async () => {
@@ -741,7 +763,7 @@ describe('GithubService.postReply', () => {
         if (mutations++ === 0) throw new Error('timed out');
         return { addPullRequestReviewThreadReply: { comment: { id: 'C3' } } };
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return {
           viewer: { login: 'me' },
           node: {
@@ -776,7 +798,7 @@ describe('GithubService.postReply', () => {
     await expect(github.postReply(messageId)).rejects.toThrow(/timed out/);
     await github.postReply(messageId);
     expect(mutations).toBe(2);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
     expect(messagesOf(store)).toEqual(['Why?', 'Because.', 'Because.']);
   });
 
@@ -800,7 +822,7 @@ describe('GithubService.postReply', () => {
         });
         return { addPullRequestReviewThreadReply: { comment: { id } } };
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return { viewer: { login: 'me' }, node: { comments: { nodes: comments } } };
       return oneThread();
     });
@@ -819,8 +841,8 @@ describe('GithubService.postReply', () => {
     await expect(github.postReply(second)).rejects.toThrow(/network down/);
     await github.postReply(second);
     expect(mutations).toBe(3);
-    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
-    expect(store.getMessage(second)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(first)).toMatchObject({ postedToHost: true });
+    expect(store.getMessage(second)).toMatchObject({ postedToHost: true });
   });
 
   it('tells the view of the parent when a reply in a child is posted', async () => {
@@ -852,11 +874,14 @@ describe('GithubService.postReply', () => {
       data: { addPullRequestReviewThreadReply: null },
       errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }],
     };
-    const failing = new GithubService({
+    const failing = new ReviewService({
       store,
       notifier: quietNotifier(),
-      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
-      graphql: ghGraphql,
+      config: () => ({
+        ...defaultConfig(),
+        hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+      }),
+      hosts: new HostRegistry([new GithubHost(ghGraphql)]),
       fetchBase: async () => 'fetched',
     });
     await withFakeGh(refusal, 1, () =>

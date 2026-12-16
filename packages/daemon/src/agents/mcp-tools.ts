@@ -1,19 +1,20 @@
 import { statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
-import type { McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
+import { firstPullRequest, phaseLinks, RpcError } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { SessionService } from '../sessions/session-service.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
+import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
 export interface McpToolsOptions {
@@ -43,6 +44,45 @@ async function readCoverage(root: string, path: string) {
     readModulePath(root),
     detectFormat(text) === 'go' ? await repoFiles(root) : [],
   );
+}
+
+/**
+ * The parent and the direct children of a session that the owner still keeps: archived and
+ * ended sessions are left out.
+ */
+function familyOf(
+  store: Store,
+  session: SessionRecord,
+): { parent: SessionRecord | null; children: SessionRecord[] } {
+  const live = (candidate: SessionRecord | null | undefined): candidate is SessionRecord =>
+    !!candidate && candidate.state !== 'archived' && candidate.state !== 'ended';
+  const parent = session.parentId ? store.getSession(session.parentId) : null;
+  return {
+    parent: live(parent) ? parent : null,
+    children: store.childrenOf(session.id).filter(live),
+  };
+}
+
+/**
+ * The `parent` and `children` fields of read_status, each left out when empty, so that an
+ * agent finds the sessions that send_to_session reaches.
+ */
+function familyFields(store: Store, session: SessionRecord) {
+  const { parent, children } = familyOf(store, session);
+  const brief = ({ id, title, state }: SessionRecord) => ({ id, title, state });
+  return {
+    ...(parent ? { parent: brief(parent) } : {}),
+    ...(children.length > 0 ? { children: children.map(brief) } : {}),
+  };
+}
+
+/** The title without double quotes, so that it reads as one quoted string. */
+function plainTitle(session: SessionRecord): string {
+  return session.title.replaceAll('"', '');
+}
+
+function sessionLabel(session: SessionRecord): string {
+  return `${session.id} "${plainTitle(session)}"`;
 }
 
 /**
@@ -121,28 +161,40 @@ export class McpTools {
         return this.addArtifact(session, args);
       case 'reply_to_comment':
         return this.replyToComment(session, args);
+      case 'ask_owner':
+        return this.askOwner(session, args);
       case 'spawn_session':
         return this.spawnSession(session, args);
+      case 'send_to_session':
+        return this.sendToSession(session, args);
       case 'declare_workspace':
         return this.declareWorkspace(session, args);
       case 'name_session':
         return this.nameSession(session, args);
+      case 'end_turn':
+        return endTurn(args);
     }
   }
 
   /** The current report as JSON, in the shape that report_status takes. */
   private readStatus(session: SessionRecord): string {
     const status = this.store.getStatus(session.id);
-    if (!status) return 'No status yet. report_status writes the first one.';
+    const family = familyFields(this.store, session);
+    if (!status) {
+      const none = 'No status yet. report_status writes the first one.';
+      return Object.keys(family).length > 0 ? `${none}\n${JSON.stringify(family, null, 2)}` : none;
+    }
+    const artifacts = this.store.artifactsOf([session.id]);
     return JSON.stringify(
       {
         summary: status.summary,
         phases: status.phases.map((phase) => ({
-          ...toolStep(phase),
-          ...(phase.items ? { items: phase.items.map(toolStep) } : {}),
+          ...toolStep(phase, artifacts),
+          ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
         })),
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
         reportedAt: new Date(status.at).toISOString(),
+        ...family,
       },
       null,
       2,
@@ -153,19 +205,21 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
+    const artifacts = this.store.artifactsOf([session.id]);
     const reported = (args.phases ?? []).map((phase) => ({
-      ...modelStep(phase),
-      ...(phase.items ? { items: phase.items.map(modelStep) } : {}),
+      ...modelStep(phase, artifacts),
+      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
     const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
     const linked = new Set(
-      phases.flatMap((phase) => [phase, ...(phase.items ?? [])]).map((step) => step.pullRequest),
+      phases
+        .flatMap((phase) => [phase, ...(phase.items ?? [])])
+        .flatMap((step) => phaseLinks(step).map((link) => ('url' in link ? link.url : null))),
     );
-    const unlinked = this.store
-      .artifactsOf([session.id])
+    const unlinked = artifacts
       // Only those added since the last report, so that the note comes once, when the
       // pull request is new, and not in each reply of a long session.
       .filter(
@@ -185,7 +239,7 @@ export class McpTools {
         : []),
       ...(unlinked.length > 0
         ? [
-            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Give the phase or step that holds the work its pull_request.`,
+            `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Put each in the links of the phase or step that holds the work.`,
           ]
         : []),
     ].join('\n');
@@ -288,15 +342,21 @@ export class McpTools {
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
     overviewChanged(this.notifier, this.store, session.id);
+    if (args.kind === 'pr' || args.kind === 'issue')
+      gitChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
   }
 
   private replyToComment(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.reply_to_comment>,
-  ): string {
-    this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
-    return 'Reply recorded.';
+  ): Promise<string> {
+    return this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
+  }
+
+  private askOwner(session: SessionRecord, args: z.infer<typeof toolSchemas.ask_owner>): string {
+    this.threads.askOwner(session.id, args.comment_id, args.question);
+    return 'The owner sees your question in the Git tab.';
   }
 
   private async spawnSession(
@@ -313,6 +373,43 @@ export class McpTools {
       'agent',
     );
     return `Started session ${child.id} in ${child.cwd}.`;
+  }
+
+  private async sendToSession(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.send_to_session>,
+  ): Promise<string> {
+    if (!args.text.trim()) throw new RpcError('the message is empty', 'invalid');
+    if (Buffer.byteLength(args.text) > PROMPT_LIMIT_BYTES)
+      throw new RpcError(
+        `the message must not be larger than ${PROMPT_LIMIT_BYTES} bytes`,
+        'invalid',
+      );
+    const { parent, children } = familyOf(this.store, session);
+    const targets = parent ? [parent, ...children] : children;
+    const target = args.session_id
+      ? targets.find((candidate) => candidate.id === args.session_id)
+      : parent;
+    if (!target) {
+      const list = targets.map(sessionLabel).join(', ') || 'none';
+      const reason = args.session_id
+        ? `${args.session_id} is not your parent or one of your direct child sessions`
+        : 'this session has no parent that runs';
+      throw new RpcError(`${reason}. Sessions you can reach: ${list}.`, 'invalid');
+    }
+    await this.sessions.refreshAgents();
+    if (
+      !this.sessions.sendToAgent(
+        target.id,
+        `[sessionhub message from session ${sessionLabel(session)}]\n${args.text}`,
+      )
+    )
+      throw new RpcError(`the agent of session ${sessionLabel(target)} does not run`, 'invalid');
+    this.store.addActivity(session.id, `Sent a message to "${plainTitle(target)}"`);
+    this.store.addActivity(target.id, `Message from "${plainTitle(session)}"`);
+    overviewChanged(this.notifier, this.store, session.id);
+    overviewChanged(this.notifier, this.store, target.id);
+    return `Sent the message to session ${sessionLabel(target)}.`;
   }
 
   private nameSession(
@@ -350,24 +447,54 @@ type ToolStep = {
   state: PhaseState;
   note?: string | undefined;
   pull_request?: string | undefined;
+  links?: string[] | undefined;
 };
 
 /** A phase or step as report_status takes it, without its steps. */
-function toolStep({ title, state, note, pullRequest }: PhaseItem): ToolStep {
+function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
+  const links = phaseLinks(step).flatMap((link) => phaseLinkText(link, artifacts) ?? []);
   return {
-    title,
-    state,
-    ...(note === undefined ? {} : { note }),
-    ...(pullRequest === undefined ? {} : { pull_request: pullRequest }),
+    title: step.title,
+    state: step.state,
+    ...(step.note === undefined ? {} : { note: step.note }),
+    ...(links.length > 0 ? { links } : {}),
   };
 }
 
-/** A phase or step as the store keeps it, without its steps. */
-function modelStep({ title, state, note, pull_request }: ToolStep): PhaseItem {
+/**
+ * A phase or step as the store keeps it, without its steps. `pull_request` is one more
+ * link, after `links`, unless `links` has it.
+ */
+function modelStep(
+  { title, state, note, pull_request, links = [] }: ToolStep,
+  artifacts: Artifact[],
+): PhaseItem {
+  const texts = [...new Set([...links, ...(pull_request === undefined ? [] : [pull_request])])];
+  const read = texts.map((text) => readPhaseLink(text, artifacts));
+  const pullRequest = firstPullRequest(read);
   return {
     title,
     state,
     ...(note === undefined ? {} : { note }),
-    ...(pull_request === undefined ? {} : { pullRequest: pull_request }),
+    ...(read.length > 0 ? { links: read } : {}),
+    ...(pullRequest === undefined ? {} : { pullRequest }),
   };
+}
+
+/**
+ * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
+ * the turn ends, because the tools that the agent runs after this call show it as working.
+ */
+function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
+  const question = args.question ?? '';
+  const waitingOn = args.waiting_on ?? '';
+  if ((args.waiting_for === 'answer') !== Boolean(question))
+    throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
+  if ((args.waiting_for === 'external') !== Boolean(waitingOn))
+    throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
+  if (args.waiting_for === 'answer')
+    return `When the turn ends, the session waits for the owner: ${question}`;
+  if (args.waiting_for === 'external')
+    return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
+  return 'When the turn ends, the session is idle.';
 }

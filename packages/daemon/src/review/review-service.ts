@@ -1,0 +1,934 @@
+import type {
+  Config,
+  GitView,
+  HostItem,
+  HostState,
+  IssueDetail,
+  PullRequestDetail,
+  Thread,
+  WaitingEntry,
+} from '@sessionhub/protocol';
+import { RpcError } from '@sessionhub/protocol';
+import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
+import {
+  HostUnavailableError,
+  itemKey,
+  RateLimitError,
+  slugOf,
+  type CodeHost,
+  type ItemRead,
+  type PullRequestRef,
+  type PullRequestSnapshot,
+} from '../hosts/code-host.ts';
+import { repoKey } from '../hosts/links.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import { describeChanges } from './describe-changes.ts';
+import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import type { HostFix, HostItemRecord, Store } from '../store/store.ts';
+
+/** How many base branches the poll fetches at the same time. */
+const FETCH_CONCURRENCY = 3;
+
+/** A fetch of one base branch, for the folders and sessions of its pull requests. */
+interface BaseFetch {
+  slug: string;
+  branch: string;
+  roots: Set<string>;
+  sessionIds: Set<string>;
+}
+
+const MINUTE = 60_000;
+
+/** How the daemon last reached a code host. */
+type HostReach = Omit<HostState, 'host' | 'hostName'>;
+
+export interface ReviewServiceOptions {
+  store: Store;
+  notifier: Notifier;
+  config: () => Config;
+  /** The code hosts that hold the pull requests. */
+  hosts: HostRegistry;
+  /** Fetches the base branch `branch` of `slug`, with the origin URL of the folder `root`. Without it, the poll fetches nothing. */
+  fetchBase?: (root: string, branch: string, slug: string) => Promise<FetchResult>;
+}
+
+/**
+ * Reads the pull requests and issues that sessions work on from their code hosts, keeps
+ * the reads in the store, keeps the status of pull request artifacts current, and mirrors
+ * their review threads into sessionhub threads.
+ */
+export class ReviewService {
+  private readonly store: Store;
+  private readonly notifier: Notifier;
+  private readonly config: () => Config;
+  private readonly hosts: HostRegistry;
+  private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  /** The base fetches that wait for a free slot. */
+  private readonly fetchQueue: Array<[string, BaseFetch]> = [];
+  /** The keys of the base fetches that wait or run, so that a poll adds no second one. */
+  private readonly fetchKeys = new Set<string>();
+  /** The base fetches that run now. */
+  private readonly fetching = new Set<Promise<void>>();
+  /** How the daemon last reached each code host, by host id. */
+  private readonly reach = new Map<string, HostReach>();
+  /** The owner's login on each code host, by host id. */
+  private readonly viewers = new Map<string, string>();
+  /** Messages whose post to the code host has not returned yet. */
+  private readonly posting = new Set<number>();
+  /**
+   * Messages whose post failed, which the code host may still have taken, as after a timeout, with
+   * the time the first post started.
+   */
+  private readonly uncertain = new Map<number, number>();
+
+  constructor(options: ReviewServiceOptions) {
+    this.store = options.store;
+    this.notifier = options.notifier;
+    this.config = options.config;
+    this.hosts = options.hosts;
+    this.fetchBase = options.fetchBase ?? (async () => 'skipped');
+  }
+
+  start(): void {
+    this.timer = setInterval(() => void this.poll(false), MINUTE);
+    void this.poll(false);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /**
+   * Reads every pull request and issue that is due, or all of them when `force` is true,
+   * of every session or of the session `sessionId` alone. A host that limits the request
+   * rate is not asked again before the time it gave, also when `force` is true.
+   */
+  async poll(force: boolean, sessionId?: string): Promise<void> {
+    if (!this.config().hosts.github.enabled || this.running) return;
+    this.running = true;
+    const fetches = new Map<string, BaseFetch>();
+    const touched = new Set<string>();
+    try {
+      const now = Date.now();
+      const rows = this.store.hostItems();
+      const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
+        this.hosts.parseItemUrl(url),
+      );
+      this.store.keepHostItems(keep);
+      for (const id of this.uncertain.keys()) {
+        if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
+      }
+      const intervals = {
+        liveMinutes: this.config().hosts.github.liveIntervalMinutes,
+        idleMinutes: this.config().hosts.github.idleIntervalMinutes,
+      };
+      const live = (id: string) => {
+        const session = this.store.getSession(id);
+        return session !== null && session.state !== 'ended';
+      };
+      const due = [...members.values()].filter(
+        (member) =>
+          (!sessionId || member.sessions.has(sessionId)) &&
+          (force || isDue(member, rows.get(member.key), now, intervals, live)),
+      );
+      for (const [hostId, hostMembers] of Map.groupBy(due, (member) => member.ref.host)) {
+        const host = this.hosts.get(hostId);
+        const until = this.reach.get(hostId)?.rateLimitedUntil;
+        if (!host || (until && until > now)) continue;
+        const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
+        let reads = new Map<string, ItemRead>();
+        try {
+          reads = await host.fetchItems(hostMembers.map((member) => member.ref));
+        } catch (error) {
+          this.unreachable(host, error as Error);
+        }
+        const viewer = host.viewer();
+        if (viewer) this.viewers.set(hostId, viewer);
+        let blocked: Error | null = null;
+        for (const member of reads.size > 0 ? hostMembers : []) {
+          const read = reads.get(member.key);
+          if (read instanceof HostUnavailableError || read instanceof RateLimitError) {
+            blocked = read;
+            continue;
+          }
+          try {
+            if (await this.keepRead(host, member, rows.get(member.key), read, fetches))
+              for (const id of member.sessions.keys()) touched.add(id);
+          } catch (error) {
+            if (rows.get(member.key)?.error !== (error as Error).message)
+              for (const id of member.sessions.keys()) touched.add(id);
+            process.stderr.write(
+              `${host.displayName} update of ${member.url} failed: ${(error as Error).message}\n`,
+            );
+          }
+        }
+        if (blocked) this.unreachable(host, blocked);
+        else if (reads.size > 0)
+          this.reach.set(hostId, { error: null, rateLimitedUntil: null, readAt: Date.now() });
+        // A change of how the host is reached shows in the Git tab of each of its sessions.
+        if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
+          for (const member of members.values())
+            if (member.ref.host === hostId)
+              for (const id of member.sessions.keys()) touched.add(id);
+      }
+    } catch (error) {
+      process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
+    } finally {
+      this.running = false;
+    }
+    for (const id of touched) gitChanged(this.notifier, this.store, id);
+    this.askOwners();
+    // The Changes view diffs against the base branch, so keep it current: a merge of an
+    // earlier pull request then shows up without a manual fetch.
+    this.fetchBases(fetches);
+  }
+
+  /** Records why `host` cannot be read now. */
+  private unreachable(host: CodeHost, error: Error): void {
+    const reach = this.reach.get(host.id) ?? { error: null, rateLimitedUntil: null, readAt: null };
+    if (error instanceof RateLimitError) {
+      this.reach.set(host.id, { ...reach, rateLimitedUntil: error.until });
+      process.stderr.write(
+        `${host.displayName} limits requests until ${new Date(error.until).toISOString()}\n`,
+      );
+    } else {
+      this.reach.set(host.id, { ...reach, error: error.message });
+      process.stderr.write(`${host.displayName} poll failed: ${error.message}\n`);
+    }
+  }
+
+  /**
+   * Keeps one read of an item in the store, and resolves with whether the Git tab shows
+   * something new: another title or state, or the end of an error. A pull request with
+   * artifacts also updates their status and mirrors its review threads. Rejects, after it
+   * keeps the error, when the read failed.
+   */
+  private async keepRead(
+    host: CodeHost,
+    member: ItemMember,
+    previous: HostItemRecord | undefined,
+    read: ItemRead | undefined,
+    fetches: Map<string, BaseFetch>,
+  ): Promise<boolean> {
+    if (read === 'missing') {
+      this.store.setHostItemMissing(member.key, Date.now());
+      return previous?.missingAt == null;
+    }
+    if (read === undefined || read instanceof Error) {
+      const error = read ?? new Error(`${host.displayName} gave no answer`);
+      this.store.setHostItemError(member.key, error.message);
+      throw error;
+    }
+    const viewer = this.viewers.get(host.id);
+    const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
+    const options = this.waitingOptions(member.key);
+    const waitingBefore =
+      viewer && previous?.baselined && previous.detail
+        ? waitingEntries(previous.detail, viewer, marks, options)
+        : [];
+    const changed =
+      previous?.error != null ||
+      previous?.title !== read.title ||
+      JSON.stringify(previous?.detail) !== JSON.stringify(read.detail);
+    if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
+      // A conflict that comes back later is a new one, for auto-fix and for a question.
+      this.store.removeHostSend(member.key, 'conflict');
+      this.store.clearHostQuestion(member.key, 'conflict');
+      this.store.removeHostAlert(member.key, 'entry:conflict:conflict');
+    }
+    this.store.saveHostItem(member.key, {
+      kind: read.kind,
+      title: read.title,
+      detail: read.detail,
+      fetchedAt: Date.now(),
+      final: isFinal(read.detail),
+    });
+    if (viewer && !member.linkedOnly) {
+      if (!previous?.baselined) {
+        // What exists at the first read counts as read, so that an old pull request does
+        // not fill the counts.
+        this.store.baselineHostItem(member.key, entryIds(read.detail), Date.now());
+      } else {
+        const seen = new Set(waitingBefore.map((entry) => `${entry.kind}:${entry.id}`));
+        const fresh = waitingEntries(read.detail, viewer, marks, options).filter(
+          (entry) => !seen.has(`${entry.kind}:${entry.id}`),
+        );
+        if (fresh.length > 0)
+          this.store.addActivity(
+            member.ownerSessionId,
+            describeWaiting(fresh, `${member.ref.repo} #${member.ref.number}`),
+            'attention',
+          );
+      }
+    }
+    if (read.kind === 'pr' && member.artifacts.length > 0) {
+      for (const entry of member.artifacts) this.apply(entry, member.ref, read);
+      await this.mirror(
+        member.artifacts.map((entry) => entry.sessionId),
+        member.ref,
+        member.url,
+        read,
+        fetches,
+      );
+    }
+    return changed;
+  }
+
+  /**
+   * The pull requests and issues of the session `sessionId` and of its child sessions,
+   * and how the daemon reaches their code hosts.
+   */
+  gitView(sessionId: string): GitView {
+    if (!this.store.getSession(sessionId))
+      throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const fixes = this.store.hostFixes();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const items: HostItem[] = [];
+    for (const member of members.values()) {
+      const sessionIds = [...member.sessions.keys()].filter((id) => tree.has(id));
+      if (sessionIds.length === 0) continue;
+      const row = rows.get(member.key);
+      if (row?.kind === 'pr' && member.linkedOnly) continue;
+      const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
+      items.push({
+        key: member.key,
+        url: member.url,
+        host: member.ref.host,
+        hostName: this.hosts.get(member.ref)?.displayName ?? member.ref.host,
+        repo: `${member.ref.owner}/${member.ref.repo}`,
+        number: member.ref.number,
+        kind,
+        title: row?.title ?? '',
+        ownerSessionId: member.ownerSessionId,
+        sessionIds,
+        linkedOnly: member.linkedOnly,
+        fetchedAt: row?.fetchedAt ?? null,
+        error: row?.error ?? null,
+        pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
+        issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
+        waiting: this.waitingOf(member, row, marks),
+        autoFixed: (fixes.get(member.key) ?? [])
+          .filter((fix) => fix.reviewedAt === null && fix.reopenedAt === null)
+          .map((fix) => ({ id: fix.entryId, threadId: fix.threadId, at: fix.fixedAt })),
+        mergeStatus:
+          kind === 'pr' && row?.detail ? mergeStatus(row.detail as PullRequestDetail) : null,
+      });
+    }
+    items.sort(
+      (a, b) =>
+        Number(a.linkedOnly) - Number(b.linkedOnly) ||
+        members.get(b.key)!.addedAt - members.get(a.key)!.addedAt,
+    );
+    const enabled = this.config().hosts.github.enabled;
+    const hosts = [...new Set(items.map((item) => item.host))].map((id): HostState => {
+      const hostName = this.hosts.get(id)?.displayName ?? id;
+      const reach = this.reach.get(id) ?? { error: null, rateLimitedUntil: null, readAt: null };
+      return {
+        host: id,
+        hostName,
+        ...reach,
+        error: enabled ? reach.error : `Reading ${hostName} is turned off in Settings.`,
+      };
+    });
+    return { items, hosts, threads: this.askedThreads(tree, sessionId, items) };
+  }
+
+  /** Resolves once no base fetch waits or runs. */
+  async baseFetches(): Promise<void> {
+    while (this.fetching.size > 0) await Promise.all(this.fetching);
+  }
+
+  private apply(tracked: TrackedItem, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
+    const name = `${ref.repo} #${ref.number}`;
+    for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
+      this.store.addActivity(tracked.sessionId, event.text, event.tone);
+      if (event.attention) this.askOwner(tracked.sessionId, event.text);
+    }
+    this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
+    overviewChanged(this.notifier, this.store, tracked.sessionId);
+    changesChanged(this.notifier, this.store, tracked.sessionId);
+    this.notifier.changed('sessions');
+  }
+
+  /**
+   * Shows the session as wanting the owner, with `text`: an idle session waits for the
+   * owner, and an ended one keeps the text for when the owner looks. A working session
+   * keeps working.
+   */
+  private askOwner(sessionId: string, text: string): void {
+    const session = this.store.getSession(sessionId);
+    const look = { attention: text, attentionKind: 'review' as const };
+    if (session?.state === 'idle' && !session.needsReopen)
+      this.store.updateSession(session.id, { state: 'needs_you', ...look });
+    else if (
+      session &&
+      session.state !== 'archived' &&
+      (session.state === 'ended' || session.needsReopen)
+    )
+      this.store.updateSession(session.id, look);
+    else return;
+    this.notifier.changed('sessions');
+  }
+
+  /** What on an item waits for the owner. Nothing does on a linked item, or before the first read. */
+  private waitingOf(
+    member: ItemMember,
+    row: HostItemRecord | undefined,
+    marks: Map<string, Map<string, number>>,
+  ): WaitingEntry[] {
+    const viewer = this.viewers.get(member.ref.host);
+    if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
+    return waitingEntries(
+      row.detail,
+      viewer,
+      marks.get(member.key) ?? new Map(),
+      this.waitingOptions(member.key),
+    );
+  }
+
+  /** The reopens, sends and questions of the item `key`, and the kinds that wait. */
+  private waitingOptions(key: string): WaitingOptions {
+    return {
+      reopened: reopenedOf(this.store.hostFixes().get(key)),
+      waits: this.config().reviews.waits,
+      sent: this.store.hostSends().get(key) ?? new Set(),
+      questions: this.store.hostQuestions().get(key) ?? new Map(),
+    };
+  }
+
+  /**
+   * The entries that auto-fix can send, by owning session: those that wait for the owner
+   * and that auto-fix neither sent nor found waiting when it was turned on.
+   */
+  autoFixDue(): Map<string, Array<{ key: string; entries: WaitingEntry[] }>> {
+    const due = new Map<string, Array<{ key: string; entries: WaitingEntry[] }>>();
+    const sends = this.store.hostSends(true);
+    for (const { member, entries } of this.candidates()) {
+      const sent = sends.get(member.key);
+      const fresh = entries.filter((entry) => !sent?.has(entry.id));
+      if (fresh.length === 0) continue;
+      const owner = member.ownerSessionId;
+      due.set(owner, [...(due.get(owner) ?? []), { key: member.key, entries: fresh }]);
+    }
+    return due;
+  }
+
+  /** What waits for the owner on each item that a session owns, with what names the item. */
+  ownedWaiting(): Array<{
+    key: string;
+    sessionId: string;
+    label: string;
+    detail: PullRequestDetail | IssueDetail;
+    entries: WaitingEntry[];
+  }> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const found = [];
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      const entries = this.waitingOf(member, row, marks);
+      if (entries.length === 0 || !row?.detail) continue;
+      found.push({
+        key: member.key,
+        sessionId: member.ownerSessionId,
+        label: `${member.ref.owner}/${member.ref.repo} #${member.ref.number}`,
+        detail: row.detail,
+        entries,
+      });
+    }
+    return found;
+  }
+
+  /** True once a code host answered who the owner is, so that what waits on it is known. */
+  readOnce(): boolean {
+    return this.viewers.size > 0;
+  }
+
+  /** Records what waits now as found at the turn-on of auto-fix, which then never sends it. */
+  skipWaiting(): void {
+    const skips = new Map<string, string[]>();
+    for (const { member, entries } of this.candidates())
+      skips.set(
+        member.key,
+        entries.map((entry) => entry.id),
+      );
+    this.store.replaceHostSkips(skips, Date.now());
+  }
+
+  /** The entries of each owned item that would wait for the owner if auto-fix sent nothing. */
+  private candidates(): Array<{ member: ItemMember; entries: WaitingEntry[] }> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const found: Array<{ member: ItemMember; entries: WaitingEntry[] }> = [];
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      const viewer = this.viewers.get(member.ref.host);
+      if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
+      const entries = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
+        reopened: reopenedOf(this.store.hostFixes().get(member.key)),
+        waits: this.config().reviews.waits,
+      });
+      if (entries.length > 0) found.push({ member, entries });
+    }
+    return found;
+  }
+
+  /** Tells the views of the item `key` that it changed, after a write outside this service. */
+  touch(key: string): void {
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  /** Shows the owning session of the item `key` as wanting the owner for the session's question. */
+  questionAsked(key: string): void {
+    const member = this.memberOf(key);
+    if (!member) return;
+    this.settle(member);
+    this.askOwner(
+      member.ownerSessionId,
+      'The session asks you about review feedback in the Git tab',
+    );
+  }
+
+  /** How many entries wait for each owning session. */
+  private waitingByOwner(): Map<string, number> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const counts = new Map<string, number>();
+    for (const member of members.values()) {
+      const waiting = this.waitingOf(member, rows.get(member.key), marks).length;
+      if (waiting > 0)
+        counts.set(member.ownerSessionId, (counts.get(member.ownerSessionId) ?? 0) + waiting);
+    }
+    return counts;
+  }
+
+  /** Shows each owning session that has entries waiting, and wants the owner for nothing else, as wanting the owner. */
+  private askOwners(): void {
+    for (const [sessionId, count] of this.waitingByOwner()) {
+      if (this.store.getSession(sessionId)?.attention != null) continue;
+      this.askOwner(
+        sessionId,
+        `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`,
+      );
+    }
+  }
+
+  /**
+   * Marks comments and reviews of the item `key` as read. When nothing waits for its
+   * owning session any more, the session stops showing review feedback as wanting the
+   * owner.
+   */
+  markRead(key: string, ids: string[]): void {
+    this.store.markHostItemRead(key, ids, Date.now());
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  private memberOf(key: string): ItemMember | undefined {
+    return itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+      this.hosts.parseItemUrl(url),
+    ).members.get(key);
+  }
+
+  /**
+   * Tells the Git tabs of the item's sessions that it changed. When nothing waits for its
+   * owning session any more, the session stops showing review feedback as wanting the owner.
+   */
+  private settle(member: ItemMember): void {
+    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    const owner = this.store.getSession(member.ownerSessionId);
+    if (owner?.attentionKind !== 'review' || this.waitingByOwner().has(owner.id)) return;
+    this.store.updateSession(owner.id, {
+      attention: null,
+      ...(owner.state === 'needs_you' ? { state: 'idle' as const } : {}),
+    });
+    this.notifier.changed('sessions');
+  }
+
+  /** The listed item `key` and its code host. Rejects when the item is no longer listed. */
+  private listed(key: string): { member: ItemMember; host: CodeHost } {
+    const member = this.memberOf(key);
+    const host = member && this.hosts.get(member.ref.host);
+    if (!member || !host) throw new RpcError('This pull request or issue is no longer listed.');
+    return { member, host };
+  }
+
+  /** Reads the item again after a write, so the Git tab shows the host's new state at once. */
+  private async reread(member: ItemMember, host: CodeHost): Promise<void> {
+    try {
+      const reads = await host.fetchItems([member.ref]);
+      await this.keepRead(
+        host,
+        member,
+        this.store.hostItems().get(member.key),
+        reads.get(member.key),
+        new Map(),
+      );
+    } catch (error) {
+      // The write worked; the next poll brings the new state.
+      process.stderr.write(
+        `${host.displayName} read of ${member.url} failed: ${(error as Error).message}\n`,
+      );
+    }
+    this.settle(member);
+  }
+
+  /**
+   * Posts the owner's `body` on the code host: in a review thread, as a comment that quotes
+   * the start of the comment it answers, or as a comment on the item. The answered comment
+   * then counts as read.
+   */
+  async reply(
+    key: string,
+    target:
+      | { kind: 'thread'; threadId: string }
+      | { kind: 'comment'; commentId: string }
+      | { kind: 'item' },
+    body: string,
+  ): Promise<void> {
+    const { member, host } = this.listed(key);
+    if (!body.trim()) throw new RpcError('The reply is empty.');
+    if (target.kind === 'thread') await host.reply(target.threadId, body);
+    else if (target.kind === 'item') await host.addComment(member.ref, body);
+    else {
+      const detail = this.store.hostItems().get(key)?.detail;
+      // A review text cannot hold replies either, so it is answered as a comment is.
+      const answered = [
+        ...(detail?.comments ?? []),
+        ...(detail && 'reviews' in detail ? detail.reviews : []),
+      ].find((comment) => comment.id === target.commentId);
+      await host.addComment(
+        member.ref,
+        answered ? quoteStart(answered.author.login, answered.body, body) : body,
+      );
+      this.store.markHostItemRead(key, [target.commentId], Date.now());
+    }
+    await this.reread(member, host);
+  }
+
+  /** Resolves or unresolves the review thread `threadId` of the item `key` on its code host. */
+  async resolve(key: string, threadId: string, resolved: boolean): Promise<void> {
+    const { member, host } = this.listed(key);
+    await host.setResolved(threadId, resolved);
+    await this.reread(member, host);
+  }
+
+  /**
+   * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
+   * it shows as Auto-fixed until the owner reviews it.
+   */
+  recordFix(key: string, entryId: string, threadId: string | null): void {
+    this.store.recordHostFix(key, entryId, threadId, Date.now());
+    const member = this.memberOf(key);
+    if (member) this.settle(member);
+  }
+
+  /**
+   * Ends the owner's review of the Auto-fixed entry `id`. Reopen unresolves its review thread
+   * on the code host, and the thread then waits for the owner again.
+   */
+  async reviewFix(key: string, id: string, reopen: boolean): Promise<void> {
+    const { member, host } = this.listed(key);
+    const fix = this.store
+      .hostFixes()
+      .get(key)
+      ?.find((entry) => entry.entryId === id);
+    if (!fix) throw new RpcError('This entry is not Auto-fixed.');
+    if (reopen && fix.threadId) await host.setResolved(fix.threadId, false);
+    this.store.reviewHostFix(key, id, Date.now(), reopen);
+    if (reopen) await this.reread(member, host);
+    else this.settle(member);
+  }
+
+  /**
+   * Replaces the description of the item `key` on its code host with `body`, only when it is
+   * still `expectedBody` there, the description that the owner started to edit. Rejects with
+   * the host's message when it changed or the host refuses.
+   */
+  async updateDescription(key: string, body: string, expectedBody: string): Promise<void> {
+    const { member, host } = this.listed(key);
+    await host.updateDescription(member.ref, body, expectedBody);
+    this.store.setHostItemBody(key, body);
+    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+  }
+
+  /** Finds the folder of the session whose remote is the pull request's repository. */
+  private async rootFor(sessionId: string, ref: PullRequestRef): Promise<string | null> {
+    const session = this.store.getSession(sessionId);
+    if (!session) return null;
+    const wanted = repoKey({ host: ref.host, slug: slugOf(ref) });
+    for (const dir of [session.cwd, ...session.workspaces]) {
+      const root = await repoRoot(dir);
+      const repo = root ? this.hosts.matchRemote(await remoteUrl(root)) : null;
+      if (repo && repoKey(repo) === wanted) return root;
+    }
+    return null;
+  }
+
+  /**
+   * Mirrors the review threads of a pull request into each session that tracks it and has
+   * a folder of its repository, and adds a fetch of its base branch to `fetches`.
+   */
+  private async mirror(
+    sessionIds: string[],
+    ref: PullRequestRef,
+    prUrl: string,
+    snapshot: PullRequestSnapshot,
+    fetches: Map<string, BaseFetch>,
+  ): Promise<void> {
+    const slug = slugOf(ref);
+    const roots = new Set<string>();
+    const tracking: string[] = [];
+    for (const sessionId of new Set(sessionIds)) {
+      const root = await this.rootFor(sessionId, ref);
+      if (!root) continue;
+      roots.add(root);
+      tracking.push(sessionId);
+      this.syncThreads(sessionId, root, ref, prUrl, snapshot);
+      changesChanged(this.notifier, this.store, sessionId);
+    }
+    if (!snapshot.status.baseRefName || roots.size === 0) return;
+    const key = `${ref.host}:${slug}\0${snapshot.status.baseRefName}`;
+    const fetch = fetches.get(key) ?? {
+      slug,
+      branch: snapshot.status.baseRefName,
+      roots: new Set<string>(),
+      sessionIds: new Set<string>(),
+    };
+    for (const root of roots) fetch.roots.add(root);
+    for (const sessionId of tracking) fetch.sessionIds.add(sessionId);
+    fetches.set(key, fetch);
+  }
+
+  /**
+   * Fetches each base branch into the mirror of its repository, a few at a time, so one
+   * slow repository does not hold up the others. One folder that fetches is enough, since
+   * all folders of a repository share its mirror.
+   */
+  private fetchBases(fetches: Map<string, BaseFetch>): void {
+    for (const [key, fetch] of fetches) {
+      if (this.fetchKeys.has(key)) continue;
+      this.fetchKeys.add(key);
+      this.fetchQueue.push([key, fetch]);
+    }
+    while (this.fetching.size < FETCH_CONCURRENCY && this.fetchQueue.length > 0) {
+      const [key, fetch] = this.fetchQueue.shift()!;
+      const job = this.runBaseFetch(fetch)
+        .catch((error: Error) => {
+          process.stderr.write(`fetch of ${fetch.slug} ${fetch.branch} failed: ${error.message}\n`);
+        })
+        .finally(() => {
+          this.fetching.delete(job);
+          this.fetchKeys.delete(key);
+          this.fetchBases(new Map());
+        });
+      this.fetching.add(job);
+    }
+  }
+
+  private async runBaseFetch(fetch: BaseFetch): Promise<void> {
+    // Only a folder that cannot fetch moves on to the next one: a timeout or a network
+    // error would fail the same way in each folder of the repository.
+    let result: FetchResult = 'skipped';
+    for (const root of fetch.roots) {
+      result = await this.fetchBase(root, fetch.branch, fetch.slug);
+      if (result !== 'skipped') break;
+    }
+    if (result !== 'fetched') return;
+    for (const sessionId of fetch.sessionIds) changesChanged(this.notifier, this.store, sessionId);
+  }
+
+  private syncThreads(
+    sessionId: string,
+    root: string,
+    ref: PullRequestRef,
+    prUrl: string,
+    snapshot: PullRequestSnapshot,
+  ): void {
+    for (const thread of snapshot.detail.threads) {
+      const host = {
+        host: ref.host,
+        hostName: this.hosts.get(ref)?.displayName ?? ref.host,
+        prUrl,
+        threadId: thread.id,
+        outdated: thread.outdated,
+      };
+      let threadId = this.store.findHostThread(sessionId, thread.id);
+      const toLine = thread.line;
+      const fromLine = thread.startLine ?? thread.line;
+      if (threadId === null) {
+        threadId = this.store.createThread({
+          sessionId,
+          root,
+          path: thread.path,
+          fromLine,
+          toLine,
+          host,
+          resolved: thread.resolved,
+        });
+      } else {
+        this.store.updateThread(threadId, { resolved: thread.resolved, host, fromLine, toLine });
+      }
+      for (const comment of thread.comments) {
+        this.store.addMessage({
+          threadId,
+          author: 'host',
+          authorName: comment.author.login,
+          body: comment.body,
+          at: comment.createdAt,
+          posted: true,
+          hostId: comment.id,
+        });
+      }
+    }
+  }
+
+  /** The code host of a review thread, or null for an owner's own thread or an unreachable host. */
+  private hostOf(thread: { host: { prUrl: string } | null } | null): CodeHost | null {
+    const ref = thread?.host ? this.hosts.parseItemUrl(thread.host.prUrl) : null;
+    return ref ? this.hosts.get(ref) : null;
+  }
+
+  /** The key of the pull request or issue at `url`, or null when no code host knows it. */
+  keyOf(url: string): string | null {
+    const ref = this.hosts.parseItemUrl(url);
+    return ref ? itemKey(ref) : null;
+  }
+
+  /**
+   * The threads of the sessions in `tree` that the owner wrote in, on the items of a Git view:
+   * one per review thread or entry, the copy of `viewerId` first, else the copy with the most
+   * messages.
+   */
+  private askedThreads(tree: Set<string>, viewerId: string, items: HostItem[]): Thread[] {
+    const urls = new Set(items.map((item) => item.url));
+    const chosen = new Map<string, Thread>();
+    for (const sessionId of tree) {
+      for (const thread of this.store.threadsOf(sessionId)) {
+        if (!thread.host || !urls.has(thread.host.prUrl)) continue;
+        if (!thread.messages.some((message) => message.author === 'you')) continue;
+        const id = `${thread.host.prUrl}\0${thread.host.threadId}`;
+        const other = chosen.get(id);
+        const better =
+          !other ||
+          (other.sessionId !== viewerId &&
+            (thread.sessionId === viewerId || thread.messages.length > other.messages.length));
+        if (better) chosen.set(id, thread);
+      }
+    }
+    return [...chosen.values()].sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /**
+   * Posts a sessionhub message as a reply in its review thread on the code host. A call for
+   * a message that is already posted does nothing. Throws while an earlier post of the same
+   * message has not returned. A retry after a failed post can post a second reply if the
+   * first post reached the host but is no longer among the thread's last 100 comments, or if
+   * the daemon restarted in between.
+   */
+  async postReply(messageId: number): Promise<void> {
+    const message = this.store.getMessage(messageId);
+    if (!message) throw new RpcError(`no message ${messageId}`, 'not_found');
+    const thread = this.store.getThread(message.threadId);
+    const host = this.hostOf(thread);
+    if (!thread?.host || !host)
+      throw new RpcError('this thread is not a review thread of a code host', 'invalid');
+    if (thread.host.entry === 'conflict')
+      throw new RpcError('a merge conflict has no thread to post to', 'invalid');
+    if (message.postedToHost) return;
+    if (this.posting.has(messageId))
+      throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
+    this.posting.add(messageId);
+    const firstStart = this.uncertain.get(messageId);
+    try {
+      let posted: string;
+      if (thread.host.entry) {
+        // A comment or a review text cannot hold replies, so the answer is a new comment
+        // that quotes it.
+        const answered = thread.messages.find((entry) => entry.author === 'host');
+        const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
+        posted = await host.addComment(
+          ref,
+          answered ? quoteStart(answered.authorName, answered.body, message.body) : message.body,
+        );
+      } else {
+        const earlier =
+          firstStart === undefined
+            ? null
+            : await host.findOwnReply(
+                thread.host.threadId,
+                message.body,
+                firstStart,
+                this.store.postedHostIds(thread.host.threadId),
+              );
+        posted = earlier ?? (await host.reply(thread.host.threadId, message.body));
+      }
+      this.store.markPosted(messageId, posted);
+      this.uncertain.delete(messageId);
+    } catch (error) {
+      this.uncertain.set(messageId, firstStart ?? Date.now());
+      throw error;
+    } finally {
+      this.posting.delete(messageId);
+    }
+    changesChanged(this.notifier, this.store, thread.sessionId);
+    gitChanged(this.notifier, this.store, thread.sessionId);
+  }
+
+  /** Resolves a review thread on its code host. An entry that is not on code has nothing to resolve. */
+  async setResolved(threadId: number, resolved: boolean): Promise<void> {
+    const thread = this.store.getThread(threadId);
+    const host = this.hostOf(thread);
+    if (!thread?.host || thread.host.entry || !host) return;
+    await host.setResolved(thread.host.threadId, resolved);
+  }
+}
+
+/** The activity line for entries that start to wait for the owner on the item `name`. */
+function describeWaiting(entries: WaitingEntry[], name: string): string {
+  if (entries.length > 1) return `${entries.length} new things wait for you on ${name}`;
+  const [entry] = entries;
+  const who = entry!.author?.login ?? 'someone';
+  if (entry!.kind === 'conflict') return `${name} has merge conflicts`;
+  if (entry!.kind === 'thread') return `${who} wrote in a review thread on ${name}`;
+  if (entry!.kind === 'review') return `${who} reviewed ${name}`;
+  return `${who} commented on ${name}`;
+}
+
+/** The review threads that the owner reopened after a fix, with the time of the reopen. */
+function reopenedOf(fixes: HostFix[] | undefined): Map<string, number> {
+  const reopened = new Map<string, number>();
+  for (const fix of fixes ?? [])
+    if (fix.threadId && fix.reopenedAt !== null) reopened.set(fix.threadId, fix.reopenedAt);
+  return reopened;
+}
+
+/**
+ * The text of a reply to a comment that is not on code: the comment it answers cannot hold
+ * replies on the host, so the reply quotes the author and the first line of that comment.
+ */
+export function quoteStart(author: string, answered: string, body: string): string {
+  const first = answered.trim().split('\n')[0]!.trim();
+  const start = first.length > 80 ? `${first.slice(0, 80).trimEnd()}…` : first;
+  return `> @${author}: ${start}\n\n${body}`;
+}

@@ -1,9 +1,14 @@
 import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
+import { useGit } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
+import { GitView } from '../git/GitView.tsx';
+import type { GitTarget } from '../git/target.ts';
+import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import type { Placement } from '../terminal/placement.ts';
+import type { Side } from '../terminal/side.ts';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
 import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
@@ -11,12 +16,13 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
 
-export type Tab = 'terminal' | 'overview' | 'changes';
+export type Tab = 'terminal' | 'overview' | 'changes' | 'git';
 
 export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
   { id: 'overview', label: 'Overview', shortcut: 'tab2' },
   { id: 'changes', label: 'Changes', shortcut: 'tab3' },
+  { id: 'git', label: 'Git', shortcut: 'tab4' },
 ];
 
 interface SessionViewProps {
@@ -26,8 +32,15 @@ interface SessionViewProps {
   onTab: (tab: Tab) => void;
   focus: ThreadFocus | null;
   onFocusHandled: () => void;
+  /** An entry for the Git tab to open. */
+  gitTarget?: GitTarget | null;
   onShowSession: (sessionId: string) => void;
-  onOpenThreads: (prUrl: string) => void;
+  /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
+  onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
+  /** Opens a pull request or an issue in the Git tab, by its URL. */
+  onOpenGitItem?: (url: string) => void;
+  /** Opens a file in the Changes tab, at a line when it has one. */
+  onOpenFile?: (path: string, line?: number) => void;
   connectionEpoch: number;
   shell: ShellControl;
   actions?: Ref<SessionActions>;
@@ -35,6 +48,9 @@ interface SessionViewProps {
   /** Where the shells of the session show, kept while the view closes. */
   shellPlacement: Placement;
   onShellPlacement: (placement: Placement) => void;
+  /** What the column right of the agent terminal shows, kept while the view closes. */
+  side: Side | null;
+  onSide: (side: Side | null) => void;
 }
 
 /** One session: its header, and its terminal, overview and changes as tabs. */
@@ -45,14 +61,19 @@ export function SessionView({
   onTab,
   focus,
   onFocusHandled,
+  gitTarget = null,
   onShowSession,
   onOpenThreads,
+  onOpenGitItem,
+  onOpenFile,
   connectionEpoch,
   shell,
   actions,
   onOpenSettings,
   shellPlacement,
   onShellPlacement,
+  side,
+  onSide,
 }: SessionViewProps) {
   const prefix = useId();
   const shortcuts = useShortcuts();
@@ -69,6 +90,8 @@ export function SessionView({
     setShownTab(tab);
     setRovingTab(tab);
   }
+  // The Git tab pulses while anything of the session or its children waits for the owner.
+  const waiting = waitingCount(useGit(session.id).data?.items ?? []);
   const tabRow = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
@@ -118,6 +141,13 @@ export function SessionView({
             onFocus={() => setRovingTab(item.id)}
           >
             {item.label}
+            {item.id === 'git' && waiting > 0 && (
+              <span
+                className={styles.waitDot}
+                role="img"
+                aria-label={`${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`}
+              />
+            )}
           </button>
         ))}
       </div>
@@ -129,6 +159,10 @@ export function SessionView({
             connectionEpoch={connectionEpoch}
             placement={shellPlacement}
             onPlacement={onShellPlacement}
+            side={side}
+            onSide={onSide}
+            {...(onOpenGitItem ? { onOpenGitItem } : {})}
+            {...(onOpenFile ? { onOpenFile } : {})}
           />
         </div>
         <div {...panel('overview')} ref={tab === 'overview' ? openPanel : undefined}>
@@ -137,6 +171,8 @@ export function SessionView({
               sessionId={session.id}
               onShowSession={onShowSession}
               onOpenThreads={onOpenThreads}
+              {...(onOpenGitItem ? { onOpenGitItem } : {})}
+              {...(onOpenFile ? { onOpenFile } : {})}
             />
           )}
         </div>
@@ -149,6 +185,11 @@ export function SessionView({
               onFocusHandled={onFocusHandled}
               visible={tab === 'changes'}
             />
+          )}
+        </div>
+        <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
+          {tab === 'git' && (
+            <GitView sessionId={session.id} onOpenInChanges={onOpenThreads} target={gitTarget} />
           )}
         </div>
       </div>

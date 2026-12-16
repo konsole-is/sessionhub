@@ -16,6 +16,7 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
+import { otherSide, type Side } from './features/terminal/side.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
@@ -32,6 +33,8 @@ import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
 import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
+import { playAlertSound } from './features/alerts/sounds.ts';
+import type { GitTarget } from './features/git/target.ts';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -73,11 +76,20 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
+  // The entry that the Git tab of a session opens, such as that of a clicked notification.
+  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
     (sessionId: string) => (placement: Placement) =>
       setPlacements((all) => ({ ...all, [sessionId]: placement })),
+    [],
+  );
+  // What the column right of the agent terminal shows, for each session.
+  const [sides, setSides] = useState<Record<string, Side | null>>({});
+  const sideOf = useCallback(
+    (sessionId: string) => (side: Side | null) =>
+      setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
   const shortcuts = useShortcuts();
@@ -109,6 +121,12 @@ export function App() {
   };
 
   const openId = selected?.id ?? null;
+  // The main process shows no notification about this session while the window has the focus.
+  const shownId = view === 'session' ? openId : null;
+  useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
+  // A clicked notification opens its entry once: the owner who leaves the Git tab or the
+  // session and comes back sees the tab as they left it.
+  if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: navigationOrder(grouped),
     current: openId,
@@ -117,6 +135,21 @@ export function App() {
   });
 
   useEffect(() => bridge().onShowSession(select), []);
+  useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
+  useEffect(
+    () =>
+      bridge().alerts.onOpen((alert) => {
+        select(alert.sessionId);
+        setTab('git');
+        setGitTarget({
+          sessionId: alert.sessionId,
+          key: alert.key,
+          entry: alert.entry,
+          nonce: Date.now(),
+        });
+      }),
+    [],
+  );
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -160,6 +193,7 @@ export function App() {
       if (plain && zone.kind === 'tabs') return true;
       const target = nextZone(zone, move, {
         shellRows: zones.shellRowCount(),
+        phases: zones.has({ kind: 'phases' }),
         tab,
         lastShellRow: zones.lastShellRow(),
       });
@@ -239,8 +273,8 @@ export function App() {
       // A tab shortcut also moves the focus, so it does not stay in a hidden terminal.
       if (action === 'tab1') {
         if (!goToZone(agentZone)) setTab('terminal');
-      } else if (action === 'tab2' || action === 'tab3') {
-        const next = action === 'tab2' ? 'overview' : 'changes';
+      } else if (action === 'tab2' || action === 'tab3' || action === 'tab4') {
+        const next = action === 'tab2' ? 'overview' : action === 'tab3' ? 'changes' : 'git';
         if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
         else {
           pendingZone.current = panelZone;
@@ -248,7 +282,14 @@ export function App() {
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
-      else if (action === 'editor') header?.openEditor();
+      else if (action === 'phases' && selected && !selected.outside) {
+        // The side that has the focus goes out of view, so the focus goes to the agent.
+        const from = zones.zoneOf(document.activeElement)?.kind;
+        if (from === 'shell' || from === 'phases') goToZone(agentZone);
+        setTab('terminal');
+        const id = selected.id;
+        setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));
+      } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
@@ -336,10 +377,25 @@ export function App() {
                 onTab={setTab}
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
+                gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
                 onShowSession={select}
-                onOpenThreads={(prUrl) => {
+                onOpenThreads={(prUrl, hostThreadId) => {
                   setTab('changes');
-                  setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
+                  setFocus({
+                    sessionId: selected.id,
+                    focus: { prUrl, ...(hostThreadId ? { hostThreadId } : {}), nonce: Date.now() },
+                  });
+                }}
+                onOpenGitItem={(url) => {
+                  setTab('git');
+                  setGitTarget({ sessionId: selected.id, url, nonce: Date.now() });
+                }}
+                onOpenFile={(path, line) => {
+                  setTab('changes');
+                  setFocus({
+                    sessionId: selected.id,
+                    focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
+                  });
                 }}
                 connectionEpoch={connection.epoch}
                 shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
@@ -347,6 +403,8 @@ export function App() {
                 onOpenSettings={openSettings}
                 shellPlacement={placements[selected.id] ?? noPlacement}
                 onShellPlacement={placeShellsOf(selected.id)}
+                side={sides[selected.id] ?? null}
+                onSide={sideOf(selected.id)}
               />
             ) : (
               <div className={styles.empty}>
