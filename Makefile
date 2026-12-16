@@ -59,11 +59,13 @@ check: lint lint-promises typecheck test build ## Run everything that CI runs.
 .PHONY: dev
 dev: node_modules/.modules.yaml ## Run the desktop app with hot reload.
 	scripts/dev-sandbox.sh --check
+	scripts/dev-launcher.sh --refresh
 	$(DESKTOP) electron-vite dev
 
 .PHONY: start
 start: node_modules/.modules.yaml build ## Build the desktop app and run it.
 	scripts/dev-sandbox.sh --check
+	scripts/dev-launcher.sh --refresh
 	$(DESKTOP) electron-vite preview --skipBuild
 
 .PHONY: dev-launcher
