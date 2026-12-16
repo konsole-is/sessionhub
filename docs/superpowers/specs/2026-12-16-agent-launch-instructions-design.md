@@ -50,7 +50,7 @@ The owner does not want to change the global instructions, because they still ap
 
 ## Calls made by Claude
 
-- The owner said "editable text plus the generic auto-fix rule, user editable in settings". I read that as two editable texts: the general one, and the auto-fix rule. If only the general text was meant to be editable, the rule becomes a constant.
+- Two editable texts: the general one, and the auto-fix rule. The rule is a text of its own, because it goes into the prompt only while auto-fix is on. It is editable, because the workflows that conflict with auto-fix are the owner's own, such as a plugin skill that sessionhub cannot know by name. The shipped default stays generic.
 - The flag lives in code behind the interface, not in an `agents` template. So an `agents` block that the owner wrote before this change needs no edit. A setting that turns it off for one agent is left out until someone needs it.
 - One file per session, so that one session's start never reads a file that another start is writing.
 - The auto-fix messages do not repeat the rule. They already end with the owner's review instructions, which say how to answer.
