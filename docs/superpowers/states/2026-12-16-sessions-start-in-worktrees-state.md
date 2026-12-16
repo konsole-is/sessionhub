@@ -29,7 +29,7 @@ status: consumer-wave
 | #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
 | #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               | #112 → feat/sessions-start-in-worktrees | self-merged |
 | #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    | #110 → feat/sessions-start-in-worktrees | self-merged |
-| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | in-progress |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             | #111 → feat/sessions-start-in-worktrees | self-merged |
 
 ## Contracts
 
@@ -43,6 +43,7 @@ status: consumer-wave
 
 ## Bubble-up log
 
+- 2026-12-16: #111 (#104) self-merged after Copilot round 8 (clean, balanced effort). Rounds 6-7 added: reservations read before and after the process scan; outer worktree kept when another registered worktree is inside it ('holds-worktree'); the session's marked sibling worktrees claimed before removal; branch kept when another worktree has it checked out. Amend the spec's cleanup section with these. #114 must merge the feature branch (now with #111) and put #111's cleanup wait before the refusal check in inAdmission.
 - 2026-12-16: #112 (#102) self-merged after Copilot round 7. Declined, with a thread reply: Codex folds the case of project paths on Windows only, and sessionhub ships for Linux and macOS only. If Windows support comes, the Codex lookup must fold ASCII case. #114 must merge the feature branch (now holding #112's preparers) before it merges, which answers its round-4 thread about `preparerFor` returning null.
 - 2026-12-16: #110's read-limit test flaked on macOS in #112's CI (the 50 ms limit also hit the test's real git reads). Fixed in follow-up #121 (`test/sessions-start-in-worktrees--watch-test-flake`, Towards #103), self-merged. Test-only; no code change.
 - 2026-12-16: Owner decision: no branch-name parameter on `spawn_session`. Instead its description, its `cwd` field and the skill's "Session worktrees" section say which folder to pass: your own worktree to share your branch, the main checkout to get a separate session worktree; and that two sessions editing one worktree at once can overwrite each other. Lands in #114 (#100). Amend the spec's "When sessionhub creates a worktree" section at the integration checkpoint.
