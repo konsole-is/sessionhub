@@ -1160,6 +1160,105 @@ describe('daemon over its socket', () => {
     );
   });
 
+  describe('agent instructions', () => {
+    let claude: string;
+    const instructionsFile = (sessionId: string) =>
+      join(paths.stateDir, 'agent-instructions', `${sessionId}.md`);
+    const argsOf = async (sessionId: string) => {
+      const [terminal] = await client.request('terminals.list', { sessionId });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+      const line = daemon.host
+        .buffer(terminal!.id)
+        .split('\n')
+        .find((text) => text.startsWith('args: '))!;
+      return JSON.parse(line.slice('args: '.length).trim()) as string[];
+    };
+    const setReviews = async (patch: Partial<Config['reviews']>) => {
+      const config = await client.request('config.get', {});
+      await client.request('config.set', {
+        config: { ...config, reviews: { ...config.reviews, ...patch } },
+      });
+    };
+
+    beforeEach(async () => {
+      // A program named claude that is the fake agent, so that the Claude side is used.
+      claude = join(home, 'bin', 'claude');
+      mkdirSync(join(home, 'bin'));
+      writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+        mode: 0o755,
+      });
+      await setConfig({
+        agents: {
+          claude: { command: claude, resume: `${claude} --resume {id}`, prompt: '-- {prompt}' },
+          fake: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+        },
+        agentInstructions: 'Report to the hub.',
+      });
+    });
+
+    it('hands Claude a file with the general text, and leaves the auto-fix rule out while auto-fix is off', async () => {
+      await setReviews({ autoFix: false, autoFixRule: 'No review loops.' });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      const file = instructionsFile(session.id);
+      expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
+      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n');
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    });
+
+    it('puts the file before the prompt arguments', async () => {
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'claude',
+        prompt: 'Say hello.',
+      });
+      expect(await argsOf(session.id)).toEqual([
+        '--append-system-prompt-file',
+        instructionsFile(session.id),
+        '--',
+        'Say hello.',
+      ]);
+    });
+
+    it('writes the settings of the moment again when the session reopens, with the rule while auto-fix is on', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      await client.request('sessions.stop', { sessionId: session.id });
+      await setReviews({ autoFix: true, autoFixRule: 'No review loops.' });
+      daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      const file = instructionsFile(session.id);
+      expect(await argsOf(session.id)).toEqual([
+        '--resume',
+        'abc',
+        '--append-system-prompt-file',
+        file,
+      ]);
+      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n\nNo review loops.\n');
+    });
+
+    it('adds nothing when the instructions are empty', async () => {
+      await setConfig({ agentInstructions: '  ' });
+      await setReviews({ autoFix: false });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      expect(await argsOf(session.id)).toEqual([]);
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+
+    it('adds nothing for an agent that takes no instructions', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'fake' });
+      expect(await argsOf(session.id)).toEqual([]);
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+
+    it('deletes the file when the session is archived', async () => {
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      expect(existsSync(instructionsFile(session.id))).toBe(true);
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+  });
+
   it('puts the prompt after the arguments of the agent prompt template', async () => {
     await setConfig({
       agents: {

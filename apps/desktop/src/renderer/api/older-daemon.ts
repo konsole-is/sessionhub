@@ -1,4 +1,8 @@
 import type { ChangesView, Config, Message, Thread } from '@sessionhub/protocol';
+import {
+  DEFAULT_AGENT_INSTRUCTIONS,
+  DEFAULT_AUTO_FIX_RULE,
+} from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
@@ -38,16 +42,23 @@ export function changesFromOlderDaemon(view: ChangesView): ChangesView {
 
 type Reviews = Config['reviews'];
 
-/** The Review alerts of a configuration that a daemon of an earlier release sends, in part or not at all. */
-type OlderReviews = Omit<Reviews, 'notifications'> & Partial<Pick<Reviews, 'notifications'>>;
+/**
+ * The Review alerts of a configuration that a daemon of an earlier release sends, in part or not
+ * at all.
+ */
+type OlderReviews = Omit<Reviews, 'notifications' | 'autoFixRule'> &
+  Partial<Pick<Reviews, 'notifications' | 'autoFixRule'>>;
 
 /**
- * A configuration with the Review alerts of this release, also from a daemon of a release
- * before them, which sends none or no notification settings. A save then writes them into
- * the file.
+ * A configuration with the Review alerts and agent instructions of this release, also from a
+ * daemon of a release before them, which sends some of them or none. A save then writes them
+ * into the file.
  */
 export function configFromOlderDaemon(
-  config: Omit<Config, 'reviews'> & { reviews?: OlderReviews },
+  config: Omit<Config, 'reviews' | 'agentInstructions'> & {
+    reviews?: OlderReviews;
+    agentInstructions?: string;
+  },
 ): Config {
   const reviews = config.reviews ?? {
     waits: { threads: true, comments: true, conflicts: true },
@@ -57,8 +68,10 @@ export function configFromOlderDaemon(
   };
   return {
     ...config,
+    agentInstructions: config.agentInstructions ?? DEFAULT_AGENT_INSTRUCTIONS,
     reviews: {
       ...reviews,
+      autoFixRule: reviews.autoFixRule ?? DEFAULT_AUTO_FIX_RULE,
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

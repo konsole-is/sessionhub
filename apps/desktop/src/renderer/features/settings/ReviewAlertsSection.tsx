@@ -5,9 +5,16 @@ import {
   autoFixMessages,
   DEFAULT_REVIEW_INSTRUCTIONS,
 } from '@sessionhub/protocol/auto-fix';
+import { DEFAULT_AUTO_FIX_RULE } from '@sessionhub/protocol/agent-instructions';
 import { playAlertSound, soundNames } from '../alerts/sounds.ts';
 import { Button } from '../../components/Button.tsx';
-import { CheckSetting, RadioSetting, SelectSetting, type SaveOutcome } from './fields.tsx';
+import {
+  CheckSetting,
+  RadioSetting,
+  SelectSetting,
+  TextAreaSetting,
+  type SaveOutcome,
+} from './fields.tsx';
 import styles from './Settings.module.css';
 
 type Reviews = Config['reviews'];
@@ -37,8 +44,10 @@ export function ReviewAlertsSection({
       ...current,
       waits: { ...current.waits, [kind]: value },
     }));
-  const set = <K extends 'autoFix' | 'sendWhen' | 'instructions'>(field: K, value: Reviews[K]) =>
-    onSave(`reviews.${field}`, (current) => ({ ...current, [field]: value }));
+  const set = <K extends 'autoFix' | 'sendWhen' | 'instructions' | 'autoFixRule'>(
+    field: K,
+    value: Reviews[K],
+  ) => onSave(`reviews.${field}`, (current) => ({ ...current, [field]: value }));
   return (
     <>
       <fieldset className={styles.fieldset}>
@@ -86,6 +95,14 @@ export function ReviewAlertsSection({
         value={reviews.instructions}
         error={errors['reviews.instructions']}
         onSave={(value) => set('instructions', value)}
+      />
+      <TextAreaSetting
+        label="Rule for sessions while auto-fix is on"
+        hint="Added to the instructions of each session that starts or reopens while auto-fix is on, so that its own workflows leave review feedback to auto-fix."
+        value={reviews.autoFixRule}
+        defaultValue={DEFAULT_AUTO_FIX_RULE}
+        error={errors['reviews.autoFixRule']}
+        onSave={(value) => set('autoFixRule', value)}
       />
       <Notifications reviews={reviews} onSave={onSave} errors={errors} />
     </>

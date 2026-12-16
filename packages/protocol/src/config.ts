@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_AGENT_INSTRUCTIONS, DEFAULT_AUTO_FIX_RULE } from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
@@ -60,6 +61,8 @@ const reviewsSchema = z
     /** "idle": when the agent waits for input. "now": as soon as a read finds it. */
     sendWhen: z.enum(['idle', 'now']).default('idle'),
     instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
+    /** Added to the instructions of each agent session that starts while auto-fix is on. */
+    autoFixRule: z.string().default(DEFAULT_AUTO_FIX_RULE),
     notifications: notificationsSchema,
   })
   // A new object for each parse, so that a change to one configuration reaches no other.
@@ -68,6 +71,7 @@ const reviewsSchema = z
     autoFix: false,
     sendWhen: 'idle' as const,
     instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+    autoFixRule: DEFAULT_AUTO_FIX_RULE,
     notifications: { ...defaultNotifications },
   }));
 
@@ -119,6 +123,11 @@ export const configSchema = z.preprocess(
       gemini: { command: 'gemini', resume: null },
     }),
     defaultAgent: z.string().default('claude'),
+    /**
+     * The instructions that each agent session gets in its system prompt when sessionhub starts
+     * or reopens it, for agents that can take them.
+     */
+    agentInstructions: z.string().default(DEFAULT_AGENT_INSTRUCTIONS),
     /** `{file}` and `{line}` are replaced. */
     editor: z.string().default('code -g {file}:{line}'),
     /** `{dir}` is replaced. */
