@@ -8,7 +8,7 @@ feature_worktree: .claude/worktrees/speech-to-text-prompts
 sub_pr_approval: autonomous
 sub_pr_review_loop: off
 sub_pr_target: feature-branch
-status: foundational-wave
+status: consumer-wave
 ---
 
 # Speech to text prompts: orchestration state
@@ -22,20 +22,20 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## PRs / worktrees
 
-| Issue | Branch                                    | Worktree path                                          | PR (to base)                   | Status      |
-| ----- | ----------------------------------------- | ------------------------------------------------------ | ------------------------------ | ----------- |
-| #66   | feat/speech-to-text-prompts--shared-types | .claude/worktrees/speech-to-text-prompts--shared-types | to feat/speech-to-text-prompts | not-started |
-| #67   | feat/speech-to-text-prompts--engine       | .claude/worktrees/speech-to-text-prompts--engine       | to feat/speech-to-text-prompts | not-started |
-| #68   | feat/speech-to-text-prompts--ui           | .claude/worktrees/speech-to-text-prompts--ui           | to feat/speech-to-text-prompts | not-started |
+| Issue | Branch                                    | Worktree path                                    | PR (to base)                       | Status      |
+| ----- | ----------------------------------------- | ------------------------------------------------ | ---------------------------------- | ----------- |
+| #66   | feat/speech-to-text-prompts--shared-types | (removed)                                        | #70 to feat/speech-to-text-prompts | self-merged |
+| #67   | feat/speech-to-text-prompts--engine       | .claude/worktrees/speech-to-text-prompts--engine | to feat/speech-to-text-prompts     | in-progress |
+| #68   | feat/speech-to-text-prompts--ui           | .claude/worktrees/speech-to-text-prompts--ui     | to feat/speech-to-text-prompts     | in-progress |
 
 ## Contracts
 
-| Name                    | Realization       | Realized in | Status  |
-| ----------------------- | ----------------- | ----------- | ------- |
-| `speech-bridge`         | pre-merge stub PR | #66         | pending |
-| `speech-config`         | pre-merge stub PR | #66         | pending |
-| `push-to-talk-shortcut` | pre-merge stub PR | #66         | pending |
-| `speech-models-dir`     | data-only         | n/a         | locked  |
+| Name                    | Realization       | Realized in | Status |
+| ----------------------- | ----------------- | ----------- | ------ |
+| `speech-bridge`         | pre-merge stub PR | #70         | locked |
+| `speech-config`         | pre-merge stub PR | #70         | locked |
+| `push-to-talk-shortcut` | pre-merge stub PR | #70         | locked |
+| `speech-models-dir`     | data-only         | n/a         | locked |
 
 ## Bubble-up log
 
@@ -43,9 +43,8 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## Pending snapshot
 
-1. Build #66 (Tasks 1 and 2) in its worktree, open the PR into the feature branch, review it locally, merge.
-2. Fan out #67 and #68 in parallel worktrees off the updated feature branch.
-3. Review and merge each, then open the integration PR with `Closes #64`.
+1. #67 and #68 build in parallel worktrees. Review each PR locally (spec pass, then quality), check CI, squash-merge, close its issue.
+2. Run the feature checkpoint, then open the integration PR with `Closes #64`.
 
 ## Resume checklist
 

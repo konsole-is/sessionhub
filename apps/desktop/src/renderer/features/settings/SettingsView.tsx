@@ -17,14 +17,17 @@ import {
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
+import { SpeechSection } from './SpeechSection.tsx';
 import styles from './Settings.module.css';
 
-export type SectionId = 'general' | 'agents' | 'terminal' | 'windows' | 'github' | 'shortcuts';
+export type SectionId =
+  'general' | 'agents' | 'terminal' | 'speech' | 'windows' | 'github' | 'shortcuts';
 
 const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'general', label: 'General' },
   { id: 'agents', label: 'Agents' },
   { id: 'terminal', label: 'Terminal' },
+  { id: 'speech', label: 'Speech' },
   { id: 'windows', label: 'Windows' },
   { id: 'github', label: 'GitHub' },
   { id: 'shortcuts', label: 'Shortcuts' },
@@ -173,6 +176,18 @@ export function SettingsView({
           {props && section === 'general' && <General {...props} />}
           {props && section === 'agents' && <Agents {...props} />}
           {props && section === 'terminal' && <Terminal {...props} />}
+          {props && section === 'speech' && (
+            <SpeechSection
+              model={props.config.speech.model}
+              error={errors['speech.model']}
+              onSave={(model) =>
+                save('speech.model', (current) => ({
+                  ...current,
+                  speech: { ...current.speech, model },
+                }))
+              }
+            />
+          )}
           {props && section === 'windows' && <Windows {...props} />}
           {props && section === 'github' && <GitHub {...props} />}
           {props && section === 'shortcuts' && (

@@ -44,6 +44,10 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+// jsdom has no microphone. No test records real audio.
+vi.mock('./features/speech/recorder.ts', () => ({
+  openRecorder: vi.fn(async () => ({ close: vi.fn() })),
+}));
 
 const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {
   const bridge = installBridge({
@@ -1260,5 +1264,104 @@ describe('App thread focus', () => {
     await user.click(screen.getByRole('textbox', { name: /on line 5/ }));
     await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+});
+
+describe('App push to talk', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const altSpace = { key: ' ', code: 'Space', altKey: true };
+
+  const listening = async () => {
+    const bridge = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => defaultConfig(),
+    });
+    const textarea = await agentTextarea();
+    const reached = vi.fn();
+    textarea.addEventListener('keydown', reached);
+    textarea.addEventListener('keyup', reached);
+    const kept = !fireEvent.keyDown(textarea, altSpace);
+    await waitFor(() => expect(bridge.speech.speech.start).toHaveBeenCalled());
+    await act(async () => bridge.speech.ready());
+    await screen.findByText('Listening');
+    return { ...bridge, textarea, reached, kept };
+  };
+
+  it('keeps Alt+Space from the terminal and starts listening', async () => {
+    const { reached, kept, speech } = await listening();
+    expect(kept).toBe(true);
+    expect(reached).not.toHaveBeenCalled();
+    expect(speech.speech.start).toHaveBeenCalledWith('moonshine-base');
+  });
+
+  it('keeps the repeats of a held Alt+Space from the terminal and starts once', async () => {
+    const { textarea, reached, speech } = await listening();
+    expect(fireEvent.keyDown(textarea, { ...altSpace, repeat: true })).toBe(false);
+    expect(reached).not.toHaveBeenCalled();
+    expect(speech.speech.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops listening on the keyup of Alt, and keeps that keyup from the terminal', async () => {
+    const { textarea, reached, speech } = await listening();
+    expect(fireEvent.keyUp(textarea, { key: 'Alt', code: 'AltLeft' })).toBe(false);
+    expect(reached).not.toHaveBeenCalled();
+    expect(speech.speech.stop).toHaveBeenCalled();
+    expect(screen.getByText('Transcribing')).toBeInTheDocument();
+  });
+
+  it('stops listening when the window loses the focus', async () => {
+    const { speech } = await listening();
+    fireEvent.blur(window);
+    expect(speech.speech.stop).toHaveBeenCalled();
+  });
+
+  it('lets a keyup reach the terminal when nothing listens', async () => {
+    setup([session({ state: 'idle' })], liveTerminals());
+    const textarea = await agentTextarea();
+    expect(fireEvent.keyUp(textarea, { key: 'Alt', code: 'AltLeft' })).toBe(true);
+  });
+
+  it('types the final text into the agent terminal without Enter', async () => {
+    const { textarea, speech, request } = await listening();
+    fireEvent.keyUp(textarea, { key: ' ', code: 'Space' });
+    act(() => speech.emit({ type: 'final', text: 'run the tests' }));
+    await waitFor(() =>
+      expect(callsOf(request, 'terminals.write')).toEqual([
+        ['terminals.write', { terminalId: 'agent', data: 'run the tests ' }],
+      ]),
+    );
+  });
+
+  it('opens the Terminal tab when listening starts from another tab', async () => {
+    const { speech } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf(),
+      'config.get': () => defaultConfig(),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Overview/ }));
+    fireEvent.keyDown(document.body, altSpace);
+    expect(screen.getByRole('tab', { name: /Terminal/ })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(speech.speech.start).toHaveBeenCalled());
+  });
+
+  it('does not listen while Settings shows', async () => {
+    const { speech } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => defaultConfig(),
+    });
+    await agentTextarea();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'Settings' });
+    fireEvent.keyDown(document.activeElement!, altSpace);
+    await act(async () => {});
+    expect(speech.speech.requestMicrophone).not.toHaveBeenCalled();
   });
 });
