@@ -72,36 +72,37 @@ const key = (patch: Partial<KeyInput>): KeyInput => ({
   metaKey: false,
   ...patch,
 });
-const altSpace = key({ key: ' ', code: 'Space', altKey: true });
+const altV = key({ key: 'v', code: 'KeyV', altKey: true });
 
 describe('isTalkKey', () => {
   const map = buildShortcutMap({}, 'other');
 
-  it('matches Alt+Space by default', () => {
-    expect(isTalkKey(altSpace, map)).toBe(true);
+  it('matches Alt+V by default', () => {
+    expect(isTalkKey(altV, map)).toBe(true);
   });
 
-  it('does not match Space without Alt', () => {
-    expect(isTalkKey(key({ key: ' ', code: 'Space' }), map)).toBe(false);
+  it('does not match V without Alt, or Alt+Space', () => {
+    expect(isTalkKey(key({ key: 'v', code: 'KeyV' }), map)).toBe(false);
+    expect(isTalkKey(key({ key: ' ', code: 'Space', altKey: true }), map)).toBe(false);
   });
 
   it('does not match a key that an input method is composing', () => {
-    expect(isTalkKey({ ...altSpace, isComposing: true }, map)).toBe(false);
+    expect(isTalkKey({ ...altV, isComposing: true }, map)).toBe(false);
   });
 
   it('leaves the key to a text field', () => {
-    expect(isTalkKey({ ...altSpace, inTextField: true }, map)).toBe(false);
+    expect(isTalkKey({ ...altV, inTextField: true }, map)).toBe(false);
   });
 
   it('matches nothing when the shortcut is off', () => {
-    expect(isTalkKey(altSpace, buildShortcutMap({ pushToTalk: null }, 'other'))).toBe(false);
+    expect(isTalkKey(altV, buildShortcutMap({ pushToTalk: null }, 'other'))).toBe(false);
   });
 });
 
 describe('releasesTalk', () => {
   it('counts the keyup of the key and of its modifier', () => {
     const map = buildShortcutMap({}, 'other');
-    expect(releasesTalk(key({ key: ' ', code: 'Space' }), map)).toBe(true);
+    expect(releasesTalk(key({ key: 'v', code: 'KeyV' }), map)).toBe(true);
     expect(releasesTalk(key({ key: 'Alt', code: 'AltLeft' }), map)).toBe(true);
     expect(releasesTalk(key({ key: 'Alt', code: 'AltRight' }), map)).toBe(true);
   });
@@ -124,6 +125,6 @@ describe('releasesTalk', () => {
 
   it('counts nothing when the shortcut is off', () => {
     const map = buildShortcutMap({ pushToTalk: null }, 'other');
-    expect(releasesTalk(key({ key: ' ', code: 'Space' }), map)).toBe(false);
+    expect(releasesTalk(key({ key: 'v', code: 'KeyV' }), map)).toBe(false);
   });
 });

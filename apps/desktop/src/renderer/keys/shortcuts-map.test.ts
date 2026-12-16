@@ -44,7 +44,7 @@ describe('defaultShortcuts', () => {
       moveDown: 'Shift+ArrowDown',
       nextShellTab: 'Mod+PageDown',
       prevShellTab: 'Mod+PageUp',
-      pushToTalk: 'Alt+Space',
+      pushToTalk: 'Alt+V',
       letterTerminal: 'T',
       letterRename: 'R',
       letterArchive: 'A',
@@ -53,12 +53,13 @@ describe('defaultShortcuts', () => {
     });
   });
 
-  it('differs on macOS only for the launcher, rename and archive', () => {
+  it('differs on macOS only for the launcher, rename, archive and push to talk', () => {
     expect(defaultShortcuts('mac')).toEqual({
       ...defaultShortcuts('other'),
       launcher: 'Mod+K',
       rename: 'Ctrl+Alt+R',
       archive: 'Ctrl+Alt+A',
+      pushToTalk: 'Ctrl+Alt+V',
     });
   });
 });

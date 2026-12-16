@@ -78,8 +78,8 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     moveDown: 'Shift+ArrowDown',
     nextShellTab: 'Mod+PageDown',
     prevShellTab: 'Mod+PageUp',
-    // Held while the owner speaks. Option+Space on macOS.
-    pushToTalk: 'Alt+Space',
+    // Held while the owner speaks. GNOME takes Alt+Space for its window menu.
+    pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     letterTerminal: 'T',
     letterRename: 'R',
     letterArchive: 'A',

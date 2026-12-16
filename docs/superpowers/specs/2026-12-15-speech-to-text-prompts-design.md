@@ -107,7 +107,7 @@ The silero VAD model is downloaded with either one.
 
 ### Push to talk and the button
 
-- A new shortcut, `pushToTalk`, is listed in Settings with the other shortcuts. Its default is `Alt+Space` on every platform (Option+Space on macOS). The owner chose it on 2026-12-15 because it is easy to hold. Some Linux desktops open the window menu on `Alt+Space`. There the owner turns that off in the desktop, or picks another key in Settings.
+- A new shortcut, `pushToTalk`, is listed in Settings with the other shortcuts. Its default is `Alt+V`, and `Ctrl+Alt+V` on macOS, where Option and a letter types a character. The first default, `Alt+Space`, never reached the app on Ubuntu, because GNOME opens its window menu on it. The owner chose `Alt+V` on 2026-12-16 because it is easy to hold with one hand, and GNOME, bash and the agents do not use it on Linux.
 - Keydown of the shortcut starts listening. Repeated keydown events of a held key are ignored. A keyup of any key of the shortcut stops listening. If the window loses focus during listening, listening stops as if the key were released, because the keyup never comes.
 - Only the shortcut's own keydown and keyup are kept from the terminal. Other keys reach the terminal as usual.
 - The agent terminal pane shows a microphone button in a corner. A click starts listening. A second click stops it. The button shows the state: idle, downloading, listening, and transcribing.
