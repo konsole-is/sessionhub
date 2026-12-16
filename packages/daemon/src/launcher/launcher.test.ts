@@ -172,8 +172,12 @@ describe('Launcher.repositories', () => {
     const root = join(home, 'inside');
     mkdirSync(root);
     git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', dir, 'vendor/self');
-    symlinkSync(join(dir, 'vendor'), join(root, 'vendor'));
+    // The scan skips a folder called vendor, so the link has another name.
+    symlinkSync(join(dir, 'vendor'), join(root, 'deps'));
     const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
+    expect((await launcher.search('self')).map((entry) => entry.path)).toEqual([
+      join(root, 'deps/self'),
+    ]);
     expect(await launcher.repositories()).toEqual([]);
   });
 
