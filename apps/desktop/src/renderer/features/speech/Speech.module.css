@@ -1,3 +1,7 @@
+.mic {
+  flex: none;
+}
+
 .mic[data-state='listening'] {
   background: var(--surface-hover);
   color: var(--text);
@@ -12,12 +16,16 @@
 .controls {
   position: relative;
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: var(--space-2);
 }
 
 .overlay {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
   gap: var(--space-2);
   height: 22px;
@@ -33,6 +41,9 @@
 
 .label {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   align-items: center;
   gap: 6px;
   color: var(--text-soft);
@@ -47,12 +58,17 @@
   white-space: nowrap;
 }
 
-/* 48 bars of 3 px with gaps of 2 px. */
+/*
+ * 48 bars of 3 px with gaps of 2 px. In a narrow pane it shrinks from the left, so the newest
+ * bars stay in view.
+ */
 .wave {
   display: flex;
+  flex: 0 1 238px;
+  justify-content: flex-end;
   align-items: center;
   gap: 2px;
-  width: 238px;
+  min-width: 0;
   height: 16px;
   overflow: hidden;
 }
@@ -74,6 +90,7 @@
 }
 
 .clock {
+  flex: none;
   min-width: 28px;
   color: var(--text-muted);
   font-family: var(--font-mono);
@@ -83,6 +100,7 @@
 }
 
 .spinner {
+  flex: none;
   width: 9px;
   height: 9px;
   border: 1.5px solid currentColor;
@@ -105,6 +123,7 @@
 
 .download {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: var(--space-2);
 }
