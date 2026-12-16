@@ -99,6 +99,8 @@ export interface Methods {
   'sessions.reopenAll': { params: Record<string, never>; result: number };
   'sessions.takeOver': { params: { sessionId: string }; result: Session };
   'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };
+  /** Answers a question of the agent with one of its answer options, by index. */
+  'sessions.choose': { params: { sessionId: string; option: number }; result: boolean };
   'terminals.list': { params: { sessionId: string }; result: Terminal[] };
   'terminals.openShell': { params: { sessionId: string }; result: Terminal };
   'terminals.close': { params: { terminalId: string }; result: null };
