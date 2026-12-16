@@ -14,7 +14,7 @@ export default tseslint.config(
     files: [
       'packages/*/src/**/*.ts',
       'packages/*/test/**/*.ts',
-      'apps/desktop/src/{main,preload,shared,cli}/**/*.ts',
+      'apps/desktop/src/{main,preload,shared,cli,speech}/**/*.ts',
     ],
     languageOptions: {
       parser: tseslint.parser,
