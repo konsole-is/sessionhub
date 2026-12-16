@@ -9,6 +9,7 @@ export type ActionId =
   | 'tab4'
   | 'shell'
   | 'closeShell'
+  | 'phases'
   | 'prevSession'
   | 'nextSession'
   | 'editor'
@@ -66,6 +67,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     // Ctrl also on macOS, which keeps Command+` for its windows.
     shell: 'Ctrl+`',
     closeShell: 'Mod+Shift+W',
+    phases: 'Mod+Shift+P',
     prevSession: 'Alt+ArrowUp',
     nextSession: 'Alt+ArrowDown',
     editor: 'Mod+Shift+E',
