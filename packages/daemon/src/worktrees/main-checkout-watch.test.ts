@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionRecord } from '../store/store.ts';
@@ -8,7 +8,7 @@ import {
   readMainCheckout,
   type MainCheckoutState,
 } from './main-checkout-watch.ts';
-import { testRepo } from './test-repo.ts';
+import { testRepo, withFilteredSubmodule } from './test-repo.ts';
 
 /** A repository "widgets" with the linked worktree widgets-s, and a session "s" that works in it. */
 function testRepoWithSession(patch: Partial<SessionRecord> = {}) {
@@ -278,6 +278,13 @@ describe('MainCheckoutWatch', () => {
     // This check waits for every read before it, and adds one read of its own.
     expect(await check()).toBeNull();
     expect(reads() - before).toBe(3);
+  });
+
+  it('runs no clean filter that a submodule of the main checkout configures', async () => {
+    const { home, dir, git } = testRepo();
+    const marker = withFilteredSubmodule(home, dir, git, dir);
+    await readMainCheckout(dir);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('gives up a read that never ends, and keeps the last snapshot', async () => {

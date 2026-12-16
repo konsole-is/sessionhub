@@ -77,7 +77,7 @@ export interface SessionServiceOptions {
   seeMainCheckout?: (session: SessionRecord) => Promise<void>;
   /** Drops the watch of the main checkout of an archived session. */
   forgetMainCheckout?: (sessionId: string) => void;
-  /** Lists the current folder of each process. Tests replace it. */
+  /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
@@ -566,7 +566,7 @@ export class SessionService {
     const reservedBefore = reserved();
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
-    const folders = await this.processFolders();
+    const folders = await this.processFolders().catch(() => null);
     const sessionUses = this.store
       .listSessions()
       .some(
@@ -575,9 +575,12 @@ export class SessionService {
           other.state !== 'archived' &&
           sessionUsesFolder(other, folder),
       );
-    const processUses = folders.some((dir) => isWithin(folder, dir));
+    const processUses = folders?.some((dir) => isWithin(folder, dir)) ?? false;
     const reservedUses = reservedBefore || reserved();
-    const result = await removeUnusedWorktree(created, sessionUses || reservedUses || processUses);
+    const result = await removeUnusedWorktree(
+      created,
+      sessionUses || reservedUses || processUses || folders === null,
+    );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
     if (removed) {
@@ -598,6 +601,11 @@ export class SessionService {
       this.store.addActivity(sessionId, `Kept the ${what}, because sessionhub was opening it`);
     else if (processUses)
       this.store.addActivity(sessionId, `Kept the ${what}, because a process works in it`);
+    else if (folders === null)
+      this.store.addActivity(
+        sessionId,
+        `Kept the ${what}, because sessionhub could not list the folders that processes work in`,
+      );
     else
       this.store.addActivity(
         sessionId,

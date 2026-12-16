@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
 import { isWithin, realOrSame } from './folders-in-use.ts';
@@ -7,8 +8,8 @@ import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 /**
  * Removes a session worktree and its branch when the session left no trace in it: HEAD is
  * still the base commit, nothing is uncommitted (ignored files aside), the branch is still
- * `created.branch`, checked out there and without an upstream, and `inUseByOtherSession` is
- * false. Never forces a removal. 'kept' means that nothing changed. It returns 'branch-kept'
+ * `created.branch`, checked out there and without an upstream, no submodule is checked
+ * out in it, and `inUseByOtherSession` is false. Never forces a removal. 'kept' means that nothing changed. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when another worktree of the repository is inside the folder.
  */
@@ -99,5 +100,18 @@ async function isUnused(
     `refs/heads/${branch}`,
   ]);
   if (upstream !== '') return false;
-  return (await tryGit(path, ['status', '--porcelain', '--untracked-files=all'], env)) === '';
+  if (await holdsSubmodule(path)) return false;
+  // A changed file of a submodule would show only through the submodule's own filters.
+  const status = ['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=dirty'];
+  return (await tryGit(path, status, env)) === '';
+}
+
+/** Whether a submodule is checked out in the worktree `path`, or git cannot list them. */
+async function holdsSubmodule(path: string): Promise<boolean> {
+  const staged = await tryGit(path, ['ls-files', '--stage', '-z']);
+  if (staged === null) return true;
+  return staged
+    .split('\0')
+    .filter((entry) => entry.startsWith('160000 '))
+    .some((entry) => existsSync(join(path, entry.slice(entry.indexOf('\t') + 1), '.git')));
 }

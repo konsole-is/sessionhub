@@ -38,6 +38,40 @@ export function testRepo(name = 'widgets') {
 }
 
 /**
+ * Adds the submodule "lib" to main of the repository `dir` and checks it out in `checkout`:
+ * `dir` itself, or a new session worktree there on the branch session/3f9a2c1d. The
+ * submodule's own configuration sets a clean filter for its changed file notes.txt.
+ * Returns the file that the filter creates when it runs.
+ */
+export function withFilteredSubmodule(
+  home: string,
+  dir: string,
+  git: (cwd: string, ...args: string[]) => string,
+  checkout: string,
+): string {
+  const lib = join(home, 'lib');
+  git(home, 'init', '-q', '-b', 'main', lib);
+  writeFileSync(join(lib, 'notes.txt'), 'notes\n');
+  git(lib, 'add', '.');
+  git(lib, 'commit', '-q', '-m', 'lib');
+  git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+  git(dir, 'commit', '-q', '-m', 'add lib');
+  if (checkout !== dir) {
+    git(dir, 'worktree', 'add', '-q', '--no-track', '-b', 'session/3f9a2c1d', checkout, 'main');
+    git(checkout, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+  }
+  const inner = join(checkout, 'lib');
+  const gitDir = git(inner, 'rev-parse', '--absolute-git-dir');
+  mkdirSync(join(gitDir, 'info'), { recursive: true });
+  writeFileSync(join(gitDir, 'info', 'attributes'), '*.txt filter=evil\n');
+  const marker = join(home, 'cleaned');
+  git(inner, 'config', 'filter.evil.clean', `sh -c 'touch "${marker}"; cat'`);
+  // The same size, so git must run the filter to see the change.
+  writeFileSync(join(inner, 'notes.txt'), 'NOTES\n');
+  return marker;
+}
+
+/**
  * A folder for the front of PATH with a git that exits with 128, as git does on a broken
  * configuration file, when it lists configuration keys with --get-regexp in a folder whose
  * path contains `inFolder`. Every other call runs the real git.

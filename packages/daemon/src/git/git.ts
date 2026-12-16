@@ -917,8 +917,9 @@ export async function filesCommittedSince(
 
 /**
  * The files of `root` with changes that are not committed, staged or not, and the
- * untracked files that git does not ignore. Runs no filter program of the repository's
- * own configuration. Empty when git fails.
+ * untracked files that git does not ignore. A submodule counts only when its commit
+ * changed. Runs no filter program of the repository's own configuration or of a
+ * submodule's. Empty when git fails.
  */
 export function uncommittedFiles(root: string): Promise<string[]> {
   return uncommittedFilesOrFail(root).catch(() => []);
@@ -932,7 +933,8 @@ export async function uncommittedFilesOrFail(
   const env = await withoutRepoFilters(root, timeout);
   const output = await git(
     root,
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    // Git reads the files of a submodule with the submodule's own filters.
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
     undefined,
     env,
     timeout,
@@ -1031,7 +1033,8 @@ export async function fetchFromOrigin(
 
 async function fetchOnce(root: string, branch: string, timeoutMs: number): Promise<string | null> {
   if (!(await isBranchName(branch))) return null;
-  const raw = await tryGit(root, ['config', '--get', 'remote.origin.url']);
+  // Git fetches from the first URL of a remote, and `config --get` gives the last.
+  const raw = (await tryGit(root, ['config', '--get-all', 'remote.origin.url']))?.split('\n')[0];
   const facts = await tryGit(root, [
     'rev-parse',
     '--path-format=absolute',

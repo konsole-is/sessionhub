@@ -3,7 +3,8 @@ import { readdirSync, readlinkSync, realpathSync } from 'node:fs';
 
 /**
  * The current folder of each process of the machine that the daemon may read, but its
- * own: from /proc on Linux and from `lsof` elsewhere. Empty when neither can be read.
+ * own: from /proc on Linux and from `lsof` elsewhere. Rejects when it cannot list the
+ * processes.
  */
 export async function processFolders(): Promise<string[]> {
   return process.platform === 'linux' ? foldersFromProc() : foldersFromLsof();
@@ -11,12 +12,7 @@ export async function processFolders(): Promise<string[]> {
 
 function foldersFromProc(): string[] {
   const folders: string[] = [];
-  let entries: string[];
-  try {
-    entries = readdirSync('/proc');
-  } catch {
-    return folders;
-  }
+  const entries = readdirSync('/proc');
   for (const entry of entries) {
     if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
     try {
@@ -29,13 +25,14 @@ function foldersFromProc(): string[] {
 }
 
 function foldersFromLsof(): Promise<string[]> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(
       'lsof',
       ['-w', '-n', '-d', 'cwd', '-F', 'pn'],
       { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 },
-      (_error, stdout) => {
+      (error, stdout) => {
         // lsof exits 1 when it could not read some processes, with the rest in stdout.
+        if (error && !stdout) return reject(error);
         const folders: string[] = [];
         let pid = 0;
         for (const line of (stdout ?? '').split('\n')) {

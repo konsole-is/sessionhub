@@ -993,6 +993,16 @@ describe('fetchFromOrigin', () => {
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
     ]);
 
+  it('fetches from the first URL of origin, as git does, when origin has two', async () => {
+    const repo = withOrigin();
+    const tip = repo.push();
+    const backup = join(repo.home, 'backup.git');
+    repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, backup);
+    repo.git(repo.dir, 'config', '--add', 'remote.origin.url', backup);
+    expect(await fetchFromOrigin(repo.dir, 'main', 10_000)).toBe(tip);
+    expect(repo.originMain()).toBe(tip);
+  });
+
   it('leaves origin/<branch> at the newer commit when two fetches of one repository overlap', async () => {
     const repo = withOrigin();
     const older = repo.push();

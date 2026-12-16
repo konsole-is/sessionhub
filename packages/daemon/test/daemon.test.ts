@@ -1415,6 +1415,21 @@ describe('daemon over its socket', () => {
       expect(listed.map((worktree) => worktree.path)).toEqual([realpathSync(sibling)]);
     });
 
+    it('keeps the worktree when sessionhub cannot list the folders of processes', async () => {
+      await restartDaemon(() => {}, {
+        processFolders: () => Promise.reject(new Error('cannot read /proc')),
+      });
+      const created = sessionWorktree('noscan0s');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(created.path)).toBe(true);
+      expect(branchExists(created.branch)).toBe(true);
+      expect(activity(session.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because sessionhub could not list the folders that processes work in`,
+      );
+    });
+
     it('starts a new session in the worktree only after its cleanup ended', async () => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { deleteBranchAt, removeUnusedWorktree } from './remove-unused.ts';
-import { gitThatCannotListConfig, testRepo } from './test-repo.ts';
+import { gitThatCannotListConfig, testRepo, withFilteredSubmodule } from './test-repo.ts';
 
 describe('removeUnusedWorktree', () => {
   const homes: string[] = [];
@@ -46,6 +46,22 @@ describe('removeUnusedWorktree', () => {
     }
     expect(existsSync(created.path)).toBe(true);
     expect(branchExists()).toBe(true);
+  });
+
+  it('runs no clean filter that a submodule of the worktree configures, and keeps the worktree', async () => {
+    const repo = testRepo();
+    homes.push(repo.home);
+    const path = join(repo.home, 'widgets-3f9a2c1d');
+    const marker = withFilteredSubmodule(repo.home, repo.dir, repo.git, path);
+    const created: CreatedWorktree = {
+      path,
+      branch: 'session/3f9a2c1d',
+      baseCommit: repo.git(repo.dir, 'rev-parse', 'main'),
+      baseRef: 'main',
+    };
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(path)).toBe(true);
   });
 
   it('keeps a worktree with a commit', async () => {

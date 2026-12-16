@@ -64,7 +64,7 @@ export interface DaemonOptions {
   pollHosts?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
-  /** Lists the current folder of each process. Tests replace it. */
+  /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Reads the main checkout of a session in a linked worktree. Tests make it slow. */
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
