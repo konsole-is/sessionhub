@@ -8,8 +8,8 @@ declare function registerProcessor(
   processor: new () => AudioWorkletProcessor & { process(inputs: Float32Array[][]): boolean },
 ): void;
 
-/** The samples of about 100 ms that each message carries. */
-const MESSAGE_SAMPLES = Math.round(sampleRate / 10);
+/** The samples of about 50 ms that each message carries. */
+const MESSAGE_SAMPLES = Math.round(sampleRate / 20);
 
 /** Posts the mono samples of its input to its port as Float32Array messages. */
 class RecorderProcessor extends AudioWorkletProcessor {
