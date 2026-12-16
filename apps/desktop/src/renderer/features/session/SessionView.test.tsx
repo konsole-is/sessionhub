@@ -51,6 +51,7 @@ describe('SessionView', () => {
       'git.get': () => ({
         items: [prItem(5, { waiting: [waitingComment('a'), waitingComment('b')] }), issueItem(7)],
         hosts: [],
+        threads: [],
       }),
     });
     renderWithQueries(view('terminal'));

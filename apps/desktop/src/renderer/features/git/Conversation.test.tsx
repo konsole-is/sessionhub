@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { GitView as GitViewData, HostItem } from '@sessionhub/protocol';
+import type { GitView as GitViewData, HostItem, Thread } from '@sessionhub/protocol';
+import { thread as changesThread } from '../../test/changes.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { prItem, pullRequestDetail } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -52,8 +53,9 @@ function show(
   data: HostItem,
   handlers: Parameters<typeof installBridge>[0] = {},
   onOpenInChanges = vi.fn(),
+  threads: Thread[] = [],
 ) {
-  const view: GitViewData = { items: [data], hosts: [] };
+  const view: GitViewData = { items: [data], hosts: [], threads };
   const bridge = installBridge({ 'git.get': () => view, ...handlers });
   renderWithQueries(<GitView sessionId="s1" onOpenInChanges={onOpenInChanges} />);
   return { bridge, onOpenInChanges };
@@ -241,5 +243,153 @@ describe('Conversation', () => {
       { key: 'github:acme/widgets#5', id: 'C1', reopen: false },
       { key: 'github:acme/widgets#5', id: 'C1', reopen: true },
     ]);
+  });
+});
+
+const PR = 'https://github.com/acme/widgets/pull/5';
+
+/** A thread that carries the owner's messages to the session about an entry of PR. */
+const asked = (entryId: string, patch: Partial<Thread> = {}, kind?: 'comment' | 'conflict') =>
+  changesThread({
+    id: 40,
+    host: {
+      host: 'github',
+      hostName: 'GitHub',
+      prUrl: PR,
+      threadId: entryId,
+      outdated: false,
+      ...(kind ? { entry: kind } : {}),
+    },
+    messages: [
+      {
+        id: 1,
+        threadId: 40,
+        author: 'host',
+        authorName: 'erin',
+        body: 'Looks useful.',
+        at: 1,
+        postedToHost: true,
+        fromTranscript: false,
+      },
+      {
+        id: 2,
+        threadId: 40,
+        author: 'you',
+        authorName: 'You',
+        body: 'Is it?',
+        at: 2,
+        postedToHost: false,
+        fromTranscript: false,
+      },
+      {
+        id: 3,
+        threadId: 40,
+        author: 'agent',
+        authorName: 'Claude',
+        body: 'Yes, it is.',
+        at: 3,
+        postedToHost: false,
+        fromTranscript: false,
+      },
+    ],
+    ...patch,
+  });
+
+describe('Ask the session and Send to fix', () => {
+  it('asks the session about a comment, and needs a question', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return asked('IC_1', {}, 'comment');
+      },
+    });
+    await openConversation();
+    const box = entry('erin commented');
+    await user.click(within(box).getByRole('button', { name: 'Ask the session' }));
+    expect(within(box).getByRole('button', { name: 'Ask' })).toBeDisabled();
+    await user.type(
+      within(box).getByRole('textbox', { name: 'Question for the session' }),
+      'Is it?',
+    );
+    await user.click(within(box).getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0]).toEqual({
+      key: 'github:acme/widgets#5',
+      sessionId: 's1',
+      entry: { kind: 'comment', id: 'IC_1' },
+      body: 'Is it?',
+      fix: false,
+    });
+  });
+
+  it('sends a review thread to fix without a note', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return asked('T1', { fix: true });
+      },
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0]).toMatchObject({ entry: { kind: 'thread', id: 'T1' }, body: '', fix: true });
+  });
+
+  it('shows the private answer with a button that posts it to the code host', async () => {
+    const user = userEvent.setup();
+    const posts: unknown[] = [];
+    show(
+      item(),
+      {
+        'threads.postToHost': (params) => {
+          posts.push(params);
+          return asked('IC_1', {}, 'comment');
+        },
+      },
+      vi.fn(),
+      [asked('IC_1', {}, 'comment')],
+    );
+    await openConversation();
+    const answer = within(entry('erin commented')).getByLabelText('With the session');
+    expect(answer).toHaveTextContent('Only you see this.');
+    expect(answer).toHaveTextContent('Yes, it is.');
+    await user.click(within(answer).getByRole('button', { name: 'Post to GitHub' }));
+    await waitFor(() => expect(posts).toEqual([{ messageId: 3 }]));
+  });
+
+  it('shows a thread sent to fix as waiting, with no post button', async () => {
+    show(item(), {}, vi.fn(), [
+      asked('T1', { fix: true, messages: asked('T1').messages.slice(0, 2) }),
+    ]);
+    await openConversation();
+    const answer = within(entry('src/export.ts lines 10-12')).getByLabelText('With the session');
+    expect(answer).toHaveTextContent('Sent to fix. The answer is posted on GitHub.');
+    expect(within(answer).getByRole('status')).toHaveTextContent(
+      'Waiting for the session to answer.',
+    );
+    expect(within(answer).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('sends merge conflicts to fix from the Conflicts tab', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) }), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return asked(`conflict:github:acme/widgets#5`, { fix: true }, 'conflict');
+      },
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.queryByRole('button', { name: 'Ask the session' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send to fix' }));
+    await user.click(screen.getByRole('button', { name: 'Send to fix' }));
+    await waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0]).toMatchObject({ entry: { kind: 'conflict', id: 'conflict' }, fix: true });
   });
 });

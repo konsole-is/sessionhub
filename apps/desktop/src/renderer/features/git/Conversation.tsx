@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { HostComment, HostItem } from '@sessionhub/protocol';
+import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
+import { AskSession, askedThread, type AskEntry } from './AskSession.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -29,8 +30,12 @@ export function Conversation({
   filter,
   onFilter,
   onOpenInChanges,
+  sessionId,
+  threads,
 }: {
   item: HostItem;
+  sessionId: string;
+  threads: Thread[];
   filter: ConversationFilter;
   onFilter: (filter: ConversationFilter) => void;
   /** Shows a review thread on code in the Changes tab. */
@@ -75,6 +80,8 @@ export function Conversation({
               <Entry
                 item={item}
                 entry={entry}
+                sessionId={sessionId}
+                threads={threads}
                 {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
               />
             </li>
@@ -90,9 +97,13 @@ function Entry({
   item,
   entry,
   onOpenInChanges,
+  sessionId,
+  threads,
 }: {
   item: HostItem;
   entry: ConversationEntry;
+  sessionId: string;
+  threads: Thread[];
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const action = useAction();
@@ -112,6 +123,7 @@ function Entry({
             },
           ];
   const thread = entry.kind === 'thread' ? entry.thread : null;
+  const ask: AskEntry = { kind: entry.kind, id: entry.id };
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
 
   return (
@@ -211,6 +223,12 @@ function Entry({
         )}
       </div>
       <ErrorText error={action.error} />
+      <AskSession
+        item={item}
+        sessionId={sessionId}
+        entry={ask}
+        thread={askedThread(threads, item, ask)}
+      />
       <Reply
         item={item}
         target={

@@ -5,12 +5,14 @@ import type {
   HostState,
   IssueDetail,
   PullRequestDetail,
+  Thread,
   WaitingEntry,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
   HostUnavailableError,
+  itemKey,
   RateLimitError,
   slugOf,
   type CodeHost,
@@ -335,7 +337,7 @@ export class ReviewService {
         error: enabled ? reach.error : `Reading ${hostName} is turned off in Settings.`,
       };
     });
-    return { items, hosts };
+    return { items, hosts, threads: this.askedThreads(tree, sessionId, items) };
   }
 
   /** Resolves once no base fetch waits or runs. */
@@ -688,8 +690,38 @@ export class ReviewService {
 
   /** The code host of a review thread, or null for an owner's own thread or an unreachable host. */
   private hostOf(thread: { host: { prUrl: string } | null } | null): CodeHost | null {
-    const ref = thread?.host ? this.hosts.parseUrl(thread.host.prUrl) : null;
+    const ref = thread?.host ? this.hosts.parseItemUrl(thread.host.prUrl) : null;
     return ref ? this.hosts.get(ref) : null;
+  }
+
+  /** The key of the pull request or issue at `url`, or null when no code host knows it. */
+  keyOf(url: string): string | null {
+    const ref = this.hosts.parseItemUrl(url);
+    return ref ? itemKey(ref) : null;
+  }
+
+  /**
+   * The threads of the sessions in `tree` that the owner wrote in, on the items of a Git view:
+   * one per review thread or entry, the copy of `viewerId` first, else the copy with the most
+   * messages.
+   */
+  private askedThreads(tree: Set<string>, viewerId: string, items: HostItem[]): Thread[] {
+    const urls = new Set(items.map((item) => item.url));
+    const chosen = new Map<string, Thread>();
+    for (const sessionId of tree) {
+      for (const thread of this.store.threadsOf(sessionId)) {
+        if (!thread.host || !urls.has(thread.host.prUrl)) continue;
+        if (!thread.messages.some((message) => message.author === 'you')) continue;
+        const id = `${thread.host.prUrl}\0${thread.host.threadId}`;
+        const other = chosen.get(id);
+        const better =
+          !other ||
+          (other.sessionId !== viewerId &&
+            (thread.sessionId === viewerId || thread.messages.length > other.messages.length));
+        if (better) chosen.set(id, thread);
+      }
+    }
+    return [...chosen.values()].sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /**
@@ -706,25 +738,37 @@ export class ReviewService {
     const host = this.hostOf(thread);
     if (!thread?.host || !host)
       throw new RpcError('this thread is not a review thread of a code host', 'invalid');
+    if (thread.host.entry === 'conflict')
+      throw new RpcError('a merge conflict has no thread to post to', 'invalid');
     if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
-      const earlier =
-        firstStart === undefined
-          ? null
-          : await host.findOwnReply(
-              thread.host.threadId,
-              message.body,
-              firstStart,
-              this.store.postedHostIds(thread.host.threadId),
-            );
-      this.store.markPosted(
-        messageId,
-        earlier ?? (await host.reply(thread.host.threadId, message.body)),
-      );
+      let posted: string;
+      if (thread.host.entry) {
+        // A comment or a review text cannot hold replies, so the answer is a new comment
+        // that quotes it.
+        const answered = thread.messages.find((entry) => entry.author === 'host');
+        const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
+        posted = await host.addComment(
+          ref,
+          answered ? quoteStart(answered.authorName, answered.body, message.body) : message.body,
+        );
+      } else {
+        const earlier =
+          firstStart === undefined
+            ? null
+            : await host.findOwnReply(
+                thread.host.threadId,
+                message.body,
+                firstStart,
+                this.store.postedHostIds(thread.host.threadId),
+              );
+        posted = earlier ?? (await host.reply(thread.host.threadId, message.body));
+      }
+      this.store.markPosted(messageId, posted);
       this.uncertain.delete(messageId);
     } catch (error) {
       this.uncertain.set(messageId, firstStart ?? Date.now());
@@ -733,12 +777,14 @@ export class ReviewService {
       this.posting.delete(messageId);
     }
     changesChanged(this.notifier, this.store, thread.sessionId);
+    gitChanged(this.notifier, this.store, thread.sessionId);
   }
 
+  /** Resolves a review thread on its code host. An entry that is not on code has nothing to resolve. */
   async setResolved(threadId: number, resolved: boolean): Promise<void> {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
-    if (!thread?.host || !host) return;
+    if (!thread?.host || thread.host.entry || !host) return;
     await host.setResolved(thread.host.threadId, resolved);
   }
 }

@@ -393,6 +393,11 @@ export interface HostState {
 export interface GitView {
   items: HostItem[];
   hosts: HostState[];
+  /**
+   * The threads that carry the owner's questions and fix requests on these items, one per
+   * review thread or entry, with the session's answers. Their `host.prUrl` is the item's url.
+   */
+  threads: Thread[];
 }
 
 export type DiffLineKind = 'add' | 'del' | 'ctx';
@@ -521,15 +526,25 @@ export interface Message {
   fromTranscript: boolean;
 }
 
-/** A review thread on a code host that a sessionhub thread mirrors. */
+/**
+ * A review thread on a code host that a sessionhub thread mirrors, or an entry of a pull
+ * request or issue that the owner asked the session about from the Git tab.
+ */
 export interface HostThreadRef {
   /** The id of the code host, such as `github`. */
   host: string;
   /** The name of the code host that people read, such as "GitHub". */
   hostName: string;
+  /** The pull request, or the issue of an `entry`. */
   prUrl: string;
+  /** The id of the review thread, or of the `entry`. */
   threadId: string;
   outdated: boolean;
+  /**
+   * Set when the thread carries a comment, a review text or the merge conflicts of `prUrl`,
+   * not a review thread on code. The Changes tab does not show such a thread.
+   */
+  entry?: 'comment' | 'review' | 'conflict';
 }
 
 export interface Thread {
@@ -543,6 +558,11 @@ export interface Thread {
   resolved: boolean;
   /** Set when the thread mirrors a review thread on a code host. */
   host: HostThreadRef | null;
+  /**
+   * The owner sent it to fix from the Git tab: the daemon posts the session's reply on the
+   * code host, and resolves it there when the session resolves it.
+   */
+  fix: boolean;
   createdAt: number;
   messages: Message[];
   /**

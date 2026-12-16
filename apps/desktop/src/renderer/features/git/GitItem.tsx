@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import type { HostItem, HostItemLink } from '@sessionhub/protocol';
+import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -7,6 +7,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
+import { AskSession, askedThread } from './AskSession.tsx';
 import { Conversation } from './Conversation.tsx';
 import type { ConversationFilter } from './conversation.ts';
 import {
@@ -28,8 +29,14 @@ export function GitItem({
   items,
   onOpenItem,
   onOpenInChanges,
+  sessionId,
+  threads,
 }: {
   item: HostItem;
+  /** The session whose Git tab this is. */
+  sessionId: string;
+  /** The threads that carry the owner's questions and fix requests, from the Git view. */
+  threads: Thread[];
   /** Every item of the list, so that a linked one opens in the tab. */
   items: HostItem[];
   onOpenItem: (key: string) => void;
@@ -134,11 +141,13 @@ export function GitItem({
           <Conversation
             item={item}
             filter={conversationFilter}
+            sessionId={sessionId}
+            threads={threads}
             onFilter={setConversationFilter}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         )}
-        {tab === 'conflicts' && <Conflicts item={item} />}
+        {tab === 'conflicts' && <Conflicts item={item} sessionId={sessionId} threads={threads} />}
         {tab === 'commits' && <Commits item={item} />}
         {tab === 'checks' && <Checks item={item} />}
         {tab === 'pulls' && <PullRequests item={item} items={items} onOpenItem={onOpenItem} />}
@@ -242,8 +251,17 @@ export function Description({ item }: { item: HostItem }) {
   );
 }
 
-function Conflicts({ item }: { item: HostItem }) {
+function Conflicts({
+  item,
+  sessionId,
+  threads,
+}: {
+  item: HostItem;
+  sessionId: string;
+  threads: Thread[];
+}) {
   const files = item.pullRequest?.conflictFiles;
+  const entry = { kind: 'conflict' as const, id: 'conflict' };
   return (
     <div className={styles.panel}>
       <p>
@@ -259,6 +277,12 @@ function Conflicts({ item }: { item: HostItem }) {
           ))}
         </ul>
       )}
+      <AskSession
+        item={item}
+        sessionId={sessionId}
+        entry={entry}
+        thread={askedThread(threads, item, entry)}
+      />
     </div>
   );
 }

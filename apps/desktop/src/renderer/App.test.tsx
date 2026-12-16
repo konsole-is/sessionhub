@@ -745,7 +745,7 @@ describe('App focus zones', () => {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
       'changes.get': () => changesView({ workspaces: [] }),
-      'git.get': () => ({ items: [], hosts: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
     });
     const textarea = await agentTextarea();
     const user = userEvent.setup();

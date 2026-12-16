@@ -12,6 +12,7 @@ function toVersion3(db: Database): void {
     DROP TABLE host_items;
     DROP TABLE host_item_marks;
     DROP TABLE host_fixes;
+    ALTER TABLE threads DROP COLUMN fix;
     DROP INDEX threads_host_ref;
     ALTER TABLE threads RENAME COLUMN host_ref TO github;
     CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));

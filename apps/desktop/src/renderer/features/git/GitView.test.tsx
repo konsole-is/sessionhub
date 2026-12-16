@@ -14,7 +14,7 @@ const github: HostState = {
   rateLimitedUntil: null,
   readAt: 1,
 };
-const view = (items: HostItem[], hosts = [github]): GitViewData => ({ items, hosts });
+const view = (items: HostItem[], hosts = [github]): GitViewData => ({ items, hosts, threads: [] });
 
 function show(data: GitViewData, handlers: Parameters<typeof installBridge>[0] = {}) {
   const bridge = installBridge({ 'git.get': () => data, ...handlers });

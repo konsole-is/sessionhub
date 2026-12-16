@@ -40,6 +40,7 @@ describe('fromOlderDaemon', () => {
       outdated: true,
     });
     expect(thread).not.toHaveProperty('github');
+    expect(thread.fix).toBe(false);
     expect(thread.messages.map((m) => [m.author, m.postedToHost])).toEqual([
       ['host', true],
       ['you', false],
@@ -50,6 +51,7 @@ describe('fromOlderDaemon', () => {
   it('keeps a thread in the names of this release as it is', () => {
     const current: Thread = {
       ...base,
+      fix: true,
       host: {
         host: 'github',
         hostName: 'GitHub',

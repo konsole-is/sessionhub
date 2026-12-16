@@ -141,6 +141,21 @@ export interface Methods {
    * Reopen, which unresolves its thread on the code host so that it waits for the owner again.
    */
   'git.reviewFix': { params: { key: string; id: string; reopen: boolean }; result: null };
+  /**
+   * Sends an entry of the item `key` to a session of the view of `sessionId`: a question
+   * that the session answers in private, or, with `fix`, a request to make the change, whose
+   * answer the daemon posts on the code host.
+   */
+  'git.ask': {
+    params: {
+      key: string;
+      sessionId: string;
+      entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
+      body: string;
+      fix: boolean;
+    };
+    result: Thread;
+  };
   'git.updateDescription': {
     params: { key: string; body: string; expectedBody: string };
     result: null;

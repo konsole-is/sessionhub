@@ -1,14 +1,24 @@
-import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
+import type { CreateThreadParams, HostItem, Thread } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import type { ReviewService } from '../review/review-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
-import { changesChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
 
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
+
+/** What the owner sends from the Git tab: an entry of the item `key`, to ask about or to fix. */
+export interface AskParams {
+  key: string;
+  /** The session whose Git tab the owner uses. */
+  sessionId: string;
+  entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
+  body: string;
+  fix: boolean;
+}
 
 export interface ThreadServiceOptions {
   store: Store;
@@ -104,11 +114,121 @@ export class ThreadService {
   }
 
   /**
+   * Sends an entry of a pull request or issue from the Git tab to a session that holds the
+   * item. A review thread goes to its copy in that session. A comment, a review text or the
+   * merge conflicts go to a thread of their own, which the Changes tab does not show. A
+   * question asks the session not to change code. With `fix` the session's reply is posted
+   * on the code host, and its `resolved: true` resolves the entry.
+   */
+  async ask(params: AskParams): Promise<Thread> {
+    if (!params.fix && !params.body.trim()) throw new RpcError('the question is empty', 'invalid');
+    await this.sessions.refreshAgents();
+    const item = this.reviews.gitView(params.sessionId).items.find((i) => i.key === params.key);
+    if (!item) throw new RpcError('This pull request or issue is no longer listed.', 'not_found');
+    const body = params.body.trim() || 'Fix this.';
+    const hostName = item.hostName;
+    const instruction = !params.fix
+      ? 'Answer with reply_to_comment. Do not change code unless I ask you to.'
+      : params.entry.kind === 'conflict'
+        ? 'Resolve the merge conflicts and push, then answer with reply_to_comment and resolved: true.'
+        : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
+    if (params.entry.kind === 'thread') {
+      const copy = this.store
+        .hostThreadCopies(params.entry.id)
+        .find((thread) => thread.host?.prUrl === item.url);
+      if (!copy)
+        throw new RpcError(
+          'no session has this review thread yet; wait for the next read of the pull request',
+          'invalid',
+        );
+      const target = this.replyTarget(copy.id, params.sessionId);
+      const thread = this.get(target);
+      this.checkReply(thread, body);
+      if (this.copiesOf(thread).some((other) => other.resolved))
+        await this.reviews.setResolved(target, false);
+      return this.store.transaction(() => {
+        this.store.updateThread(target, { fix: params.fix });
+        return this.addAndSend(target, body, instruction);
+      });
+    }
+    const kind = params.entry.kind;
+    const sessionId = this.entrySession(item, params.sessionId);
+    const threadKey = params.entry.kind === 'conflict' ? `conflict:${item.key}` : params.entry.id;
+    const quote = this.entryText(item, params.entry);
+    return this.store.transaction(() => {
+      let threadId = this.store.findHostThread(sessionId, threadKey);
+      if (threadId === null) {
+        threadId = this.store.createThread({
+          sessionId,
+          root: this.sessions.get(sessionId).cwd,
+          path: '',
+          fromLine: null,
+          toLine: null,
+          host: {
+            host: item.host,
+            hostName,
+            prUrl: item.url,
+            threadId: threadKey,
+            outdated: false,
+            entry: kind,
+          },
+        });
+        this.store.addMessage({
+          threadId,
+          author: 'host',
+          authorName: quote.author,
+          body: quote.text,
+          at: quote.at,
+          posted: true,
+          hostId: threadKey,
+        });
+      }
+      this.store.updateThread(threadId, { fix: params.fix, resolved: false });
+      return this.addAndSend(threadId, body, instruction);
+    });
+  }
+
+  /**
+   * The session that gets an entry of `item`: of the sessions in the view of `viewerId` that
+   * hold the item, the viewer first, and one with a running agent before one without.
+   */
+  private entrySession(item: HostItem, viewerId: string): string {
+    const order = [...new Set([viewerId, item.ownerSessionId, ...item.sessionIds])].filter((id) =>
+      item.sessionIds.includes(id),
+    );
+    const sessionId = order.find((id) => this.sessions.agentRunning(id)) ?? order[0];
+    if (!sessionId) throw new RpcError(NO_TRACKING_SESSION, 'invalid');
+    return sessionId;
+  }
+
+  /** The text that a thread for an entry starts with, as the code host shows it. */
+  private entryText(
+    item: HostItem,
+    entry: AskParams['entry'],
+  ): { author: string; text: string; at: number } {
+    const detail = item.pullRequest ?? item.issue;
+    if (entry.kind === 'conflict')
+      return {
+        author: item.hostName,
+        text: item.mergeStatus?.text ?? 'This pull request has merge conflicts.',
+        at: Date.now(),
+      };
+    if (entry.kind === 'review') {
+      const review = item.pullRequest?.reviews.find((r) => r.id === entry.id);
+      if (!review) throw new RpcError('this review is not on the pull request', 'not_found');
+      return { author: review.author.login, text: review.body, at: review.submittedAt };
+    }
+    const comment = detail?.comments.find((c) => c.id === entry.id);
+    if (!comment) throw new RpcError('this comment is not on the item', 'not_found');
+    return { author: comment.author.login, text: comment.body, at: comment.createdAt };
+  }
+
+  /**
    * Call it inside a transaction: it types the message last and throws when the
    * message cannot reach the agent, so the rollback leaves no message that the agent
    * did not get.
    */
-  private addAndSend(threadId: number, body: string): Thread {
+  private addAndSend(threadId: number, body: string, instruction?: string): Thread {
     const thread = this.get(threadId);
     const firstToAgent = !thread.messages.some((message) => message.author === 'you');
     const reviewer = thread.host
@@ -119,6 +239,7 @@ export class ThreadService {
       thread,
       body,
       reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      instruction,
     );
     this.store.addMessage({
       threadId,
@@ -139,17 +260,53 @@ export class ThreadService {
     return this.get(threadId);
   }
 
-  /** The agent's answer through reply_to_comment. */
-  agentReply(sessionId: string, threadId: number, text: string, resolve: boolean): Thread {
+  /**
+   * The agent's answer through reply_to_comment, and what the agent is told back. An
+   * owner's thread, or a comment, review text or conflict from the Git tab, is resolved with
+   * `resolve`; a comment or review text then counts as read. On a thread sent to fix the
+   * answer is posted on the code host, and `resolve` resolves a review thread there and
+   * records the entry as fixed. When the post fails, the answer stays for the owner to post.
+   */
+  async agentReply(
+    sessionId: string,
+    threadId: number,
+    text: string,
+    resolve: boolean,
+  ): Promise<string> {
     const thread = this.get(threadId);
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const session = this.sessions.get(sessionId);
     const name = session.agent === 'claude' ? 'Claude' : session.agent;
     this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
-    if (resolve && !thread.host) this.store.updateThread(threadId, { resolved: true });
+    const host = thread.host;
+    const entry = host?.entry;
+    const key = host ? this.reviews.keyOf(host.prUrl) : null;
+    let answer = 'Reply recorded.';
+    if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
+    if (resolve && key && (entry === 'comment' || entry === 'review'))
+      this.reviews.markRead(key, [host!.threadId]);
+    if (thread.fix && host) {
+      const reply = this.get(threadId)
+        .messages.filter((m) => m.author === 'agent')
+        .at(-1)!;
+      try {
+        if (entry !== 'conflict') await this.reviews.postReply(reply.id);
+        if (resolve && !entry) await this.resolve(threadId, true);
+      } catch (error) {
+        answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
+      }
+      if (resolve && key) {
+        this.reviews.recordFix(
+          key,
+          entry === 'conflict' ? 'conflict' : host.threadId,
+          entry ? null : host.threadId,
+        );
+        this.store.updateThread(threadId, { fix: false });
+      }
+    }
     this.changed(sessionId);
-    return this.get(threadId);
+    return answer;
   }
 
   /** On a code host thread it resolves the thread on the host and marks every copy of it. */
@@ -177,6 +334,7 @@ export class ThreadService {
 
   private changed(sessionId: string): void {
     changesChanged(this.notifier, this.store, sessionId);
+    gitChanged(this.notifier, this.store, sessionId);
   }
 
   private get(threadId: number): Thread {

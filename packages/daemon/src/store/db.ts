@@ -186,6 +186,8 @@ const migrations: string[] = [
     reopened_at INTEGER,
     PRIMARY KEY (key, entry_id)
   );`,
+  // Threads that the owner sent to fix from the Git tab.
+  `ALTER TABLE threads ADD COLUMN fix INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Database = DatabaseSync;

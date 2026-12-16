@@ -853,10 +853,12 @@ export class Store {
       host?: HostThreadRef;
       fromLine?: number | null;
       toLine?: number | null;
+      fix?: boolean;
     },
   ): void {
     const columns: Array<[string, string | number | null]> = [];
     if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
+    if (patch.fix !== undefined) columns.push(['fix', patch.fix ? 1 : 0]);
     if (patch.host !== undefined) columns.push(['host_ref', JSON.stringify(patch.host)]);
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
     if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
@@ -989,6 +991,7 @@ export class Store {
       toLine: (row.to_line as number | null) ?? null,
       resolved: row.resolved === 1,
       host: json<HostThreadRef | null>(row.host_ref, null),
+      fix: row.fix === 1,
       createdAt: row.created_at as number,
       messages,
     };
