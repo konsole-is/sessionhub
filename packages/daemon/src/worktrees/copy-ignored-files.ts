@@ -1,10 +1,46 @@
 import { cpSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, matchesGlob, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { git, ignoredFiles } from '../git/git.ts';
 
 /** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
 function segments(pattern: string): string[] {
   return pattern.replace(/^\//, '').replace(/\/$/, '').split('/');
+}
+
+/**
+ * True when the folder name `name` matches the segment `glob` of a git pattern. As in git,
+ * `*` and `?` also match a leading dot.
+ */
+function segmentMatches(name: string, glob: string): boolean {
+  let source = '';
+  for (let index = 0; index < glob.length; index++) {
+    const char = glob[index]!;
+    if (char === '*') source += '.*';
+    else if (char === '?') source += '.';
+    else if (char === '\\' && index + 1 < glob.length) source += escape(glob[++index]!);
+    else if (char === '[') {
+      const end = glob.indexOf(']', index + 2);
+      if (end === -1) source += '\\[';
+      else {
+        const inside = glob
+          .slice(index + 1, end)
+          .replace(/^!/, '^')
+          .replaceAll('\\', '\\\\');
+        source += `[${inside}]`;
+        index = end;
+      }
+    } else source += escape(char);
+  }
+  try {
+    return new RegExp(`^${source}$`, 's').test(name);
+  } catch {
+    // A class that git reads and a RegExp does not: look into the folder.
+    return true;
+  }
+}
+
+function escape(char: string): string {
+  return char.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 }
 
 /**
@@ -18,11 +54,11 @@ function looksInto(pattern: string, folder: string): boolean {
   const plain = pattern.replace(/^\\/, '');
   const parts = segments(folder);
   if (!plain.replace(/\/$/, '').includes('/'))
-    return parts.some((part) => matchesGlob(part, plain.replace(/\/$/, '')));
+    return parts.some((part) => segmentMatches(part, plain.replace(/\/$/, '')));
   const wanted = segments(plain);
   for (let index = 0; index < Math.min(wanted.length, parts.length); index++) {
     if (wanted[index] === '**') return true;
-    if (!matchesGlob(parts[index]!, wanted[index]!)) return false;
+    if (!segmentMatches(parts[index]!, wanted[index]!)) return false;
   }
   return true;
 }

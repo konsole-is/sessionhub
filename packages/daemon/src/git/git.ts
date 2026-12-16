@@ -1,8 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
@@ -157,7 +166,7 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
  * configuration defines, so that a diff or a hash of the working tree runs none of its
  * programs. Filters of the user's global configuration, such as Git LFS, stay.
  */
-async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+export async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   const names = new Set(
     (await configEntries(root, '^filter\\.'))
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
@@ -181,10 +190,14 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   return env;
 }
 
-/** The trimmed output of a git call, or null when git fails. */
-export async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+/** The trimmed output of git, or null when git fails. */
+export async function tryGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
   try {
-    return (await git(cwd, args)).trim();
+    return (await git(cwd, args, undefined, env)).trim();
   } catch {
     return null;
   }
@@ -564,6 +577,58 @@ function removeLeftovers(mirror: string): void {
   for (const folder of folders) remove(join(objects, folder), 'tmp_obj_');
 }
 
+/**
+ * Fetches `branch` of the remote `origin` into `refs/remotes/origin/<branch>` of the bare
+ * repository `gitDir`, whose configuration sessionhub wrote, with `env` from mirrorEnv.
+ * Git reads no configuration of another repository, so it runs only the user's own
+ * programs. Allows HTTPS and SSH, and local paths with `allowFile`, asks for no password,
+ * and starts no gc. Rejects when the fetch fails, and with a GitTimeout after `timeout` ms.
+ */
+async function fetchWithOwnConfig(
+  gitDir: string,
+  env: NodeJS.ProcessEnv,
+  branch: string,
+  options: { timeout: number; filter?: string; allowFile?: boolean },
+): Promise<void> {
+  const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
+    .then((out) => out.trim())
+    .catch(() => '');
+  const ssh: string[] = [];
+  if (!env.GIT_SSH_COMMAND && !configuredSsh) {
+    // Git ranks core.sshCommand above GIT_SSH, and GIT_SSH_COMMAND above both.
+    if (env.GIT_SSH) env.GIT_SSH_COMMAND = shellQuote(env.GIT_SSH);
+    else ssh.push('-c', 'core.sshCommand=ssh -o BatchMode=yes');
+  }
+  await runGit(
+    [
+      ...NO_REPO_COMMANDS,
+      '-c',
+      'protocol.allow=never',
+      '-c',
+      'protocol.https.allow=always',
+      '-c',
+      'protocol.ssh.allow=always',
+      ...(options.allowFile ? ['-c', 'protocol.file.allow=always'] : []),
+      ...ssh,
+      '-c',
+      'core.askPass=',
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'maintenance.auto=false',
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      ...(options.filter ? [`--filter=${options.filter}`] : []),
+      'origin',
+      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+    ],
+    gitDir,
+    { env, timeout: options.timeout },
+  );
+}
+
 async function fetchIntoMirror(
   mirrors: string,
   mirror: string,
@@ -589,42 +654,10 @@ async function fetchIntoMirror(
     await config('remote.origin.promisor', 'true');
     await config('remote.origin.partialclonefilter', 'blob:none');
     const first = (await mirroredTip(mirror, branch)) === null;
-    const configuredSsh = await git(mirror, ['config', '--get', 'core.sshCommand'], undefined, env)
-      .then((out) => out.trim())
-      .catch(() => '');
-    const ssh: string[] = [];
-    if (!env.GIT_SSH_COMMAND && !configuredSsh) {
-      // Git ranks core.sshCommand above GIT_SSH, and GIT_SSH_COMMAND above both.
-      if (env.GIT_SSH) env.GIT_SSH_COMMAND = shellQuote(env.GIT_SSH);
-      else ssh.push('-c', 'core.sshCommand=ssh -o BatchMode=yes');
-    }
-    await runGit(
-      [
-        ...NO_REPO_COMMANDS,
-        '-c',
-        'protocol.allow=never',
-        '-c',
-        'protocol.https.allow=always',
-        '-c',
-        'protocol.ssh.allow=always',
-        ...ssh,
-        '-c',
-        'core.askPass=',
-        '-c',
-        'gc.auto=0',
-        '-c',
-        'maintenance.auto=false',
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-recurse-submodules',
-        '--filter=blob:none',
-        'origin',
-        `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-      ],
-      mirror,
-      { env, timeout: first ? 10 * 60_000 : 60_000 },
-    );
+    await fetchWithOwnConfig(mirror, env, branch, {
+      timeout: first ? 10 * 60_000 : 60_000,
+      filter: 'blob:none',
+    });
     backoff.delete(mirror);
     await git(
       mirror,
@@ -860,34 +893,50 @@ export async function ignoredFiles(root: string, inside: string | null = null): 
 }
 
 /**
- * Fetches `branch` from the remote `origin` of `root` into its remote-tracking branch.
- * Resolves false when the fetch fails or takes longer than `timeoutMs`. Writes no
- * FETCH_HEAD and asks for no password.
+ * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
+ * it, and returns its commit. Git runs in a new bare repository that holds only the URL,
+ * so the configuration of `root` runs no program, and the objects go straight into `root`.
+ * Null when the fetch fails or takes longer than `timeoutMs`.
  */
 export async function fetchFromOrigin(
   root: string,
   branch: string,
   timeoutMs: number,
-): Promise<boolean> {
-  if (!BRANCH.test(branch)) return false;
+): Promise<string | null> {
+  if (!BRANCH.test(branch)) return null;
+  const raw = await tryGit(root, ['config', '--get', 'remote.origin.url']);
+  const facts = await tryGit(root, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+    '--show-object-format',
+  ]);
+  const [common, format] = facts?.split('\n') ?? [];
+  if (!raw || !common || !format) return null;
+  // A URL without a scheme or a host is a path, relative to the main checkout.
+  const url = /^[a-z][a-z0-9+.-]*:\/\/|^[^/]+:/i.test(raw) ? raw : resolve(root, raw);
+  const scratch = mkdtempSync(join(tmpdir(), 'sessionhub-fetch-'));
   try {
-    await runGit(
-      [
-        ...NO_REPO_COMMANDS,
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-write-fetch-head',
-        '--no-recurse-submodules',
-        'origin',
-        branch,
-      ],
-      root,
-      { env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }), timeout: timeoutMs },
-    );
-    return true;
+    await git(scratch, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, '.']);
+    const env = mirrorEnv(scratch, { GIT_TERMINAL_PROMPT: '0' });
+    env.GIT_OBJECT_DIRECTORY = join(common, 'objects');
+    await git(scratch, ['config', 'remote.origin.url', url], undefined, env);
+    // The commits that root has already, so that the fetch sends only what is new.
+    const haves = [`refs/remotes/origin/${branch}`, 'HEAD'];
+    for (const [index, ref] of haves.entries()) {
+      const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+      if (commit) await git(scratch, ['update-ref', `refs/haves/${index}`, commit], undefined, env);
+    }
+    await fetchWithOwnConfig(scratch, env, branch, { timeout: timeoutMs, allowFile: true });
+    const tip = (
+      await git(scratch, ['rev-parse', '--verify', `refs/remotes/origin/${branch}`], undefined, env)
+    ).trim();
+    await git(root, ['update-ref', `refs/remotes/origin/${branch}`, tip]);
+    return tip;
   } catch {
-    return false;
+    return null;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 

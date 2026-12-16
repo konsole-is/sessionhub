@@ -335,6 +335,52 @@ describe('createSessionWorktree', () => {
     const repo = testRepo();
     expect((await create(repo)).trustError).toBeNull();
   });
+
+  it('runs no filter program of the repository while it checks out the worktree', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
+    const marker = join(repo.home, 'smudged');
+    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${marker}"; cat'`);
+    repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
+    const result = await create(repo);
+    expect(readFileSync(join(result.created.path, 'notes.txt'), 'utf8')).toBe('notes\n');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('runs no ssh command that the repository configures when it fetches', async () => {
+    const repo = testRepo();
+    const marker = join(repo.home, 'ssh-ran');
+    repo.git(repo.dir, 'remote', 'add', 'origin', 'ssh://git@127.0.0.1:1/widgets.git');
+    repo.git(repo.dir, 'config', 'core.sshCommand', `sh -c 'touch "${marker}"; exit 1'`);
+    const result = await create(repo);
+    expect(result.created.baseRef).toBe('main');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('leaves the fetched branch in the main checkout as origin/<default branch>', async () => {
+    const repo = testRepo();
+    const remoteTip = addOrigin(repo);
+    await create(repo);
+    expect(repo.git(repo.dir, 'rev-parse', 'origin/main')).toBe(remoteTip);
+  });
+
+  it('matches a name that starts with a dot with *, as git does', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.config/\n' });
+    mkdirSync(join(repo.dir, '.config'));
+    writeFileSync(join(repo.dir, '.config/.env'), 'A=1\n');
+    const result = await create(repo, { settings: settings({ copyFiles: ['*/.env'] }) });
+    expect(result.copied).toEqual(['.config/.env']);
+  });
+
+  it('leaves no branch behind when git cannot make the worktree folder', async () => {
+    const repo = testRepo();
+    writeFileSync(join(repo.home, 'blocker'), 'a file, not a folder\n');
+    await expect(
+      create(repo, { settings: settings({ path: '{repoParent}/blocker/{repo}-{id}' }) }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+  });
 });
 
 describe('writeSessionMarker', () => {

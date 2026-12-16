@@ -7,7 +7,7 @@ import {
 } from '@sessionhub/protocol';
 import { preparerFor, type WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { expandHome } from '../config.ts';
-import { defaultBranch, fetchFromOrigin, git, tryGit } from '../git/git.ts';
+import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
@@ -67,17 +67,20 @@ export async function createSessionWorktree(
     const base = await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
     made = await inTurn(mainCheckout, async () => {
       const { path, branch } = await freeName(sessionId, mainCheckout, settings.path);
-      await git(mainCheckout, [
-        'worktree',
-        'add',
-        '--quiet',
-        '--no-track',
-        '-b',
-        branch,
-        path,
-        base.commit,
-      ]);
-      return { path, branch, baseCommit: base.commit };
+      const attempt = { path, branch, baseCommit: base.commit };
+      try {
+        await git(
+          mainCheckout,
+          ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, base.commit],
+          undefined,
+          await withoutRepoFilters(mainCheckout),
+        );
+      } catch (error) {
+        // Git can create the branch, or a part of the folder, before it fails.
+        await removeCreatedWorktree(mainCheckout, attempt);
+        throw error;
+      }
+      return attempt;
     });
     const path = realpathSync(made.path);
     await writeSessionMarker(path, sessionId);
@@ -100,7 +103,7 @@ export async function createSessionWorktree(
       trustError,
     };
   } catch (error) {
-    if (made) await removeCreated(mainCheckout, made);
+    if (made) await removeCreatedWorktree(mainCheckout, made);
     const message = error instanceof Error ? error.message : String(error);
     throw new RpcError(
       `could not create a worktree for the session: ${message}`,
@@ -171,10 +174,8 @@ async function resolveSessionBase(mainCheckout: string, timeoutMs: number): Prom
   const name = (await defaultBranch(mainCheckout))?.replace(/^origin\//, '') ?? null;
   let reason = 'the repository has no origin';
   if (name && (await tryGit(mainCheckout, ['remote', 'get-url', 'origin'])) !== null) {
-    if (await fetchFromOrigin(mainCheckout, name, timeoutMs)) {
-      const commit = await commitOf(`origin/${name}`);
-      if (commit) return { commit, ref: `origin/${name}`, note: `origin/${name}` };
-    }
+    const commit = await fetchFromOrigin(mainCheckout, name, timeoutMs);
+    if (commit) return { commit, ref: `origin/${name}`, note: `origin/${name}` };
     reason = `the fetch of ${name} from origin failed`;
   }
   if (name) {
@@ -242,14 +243,17 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 }
 
 /**
- * Removes a worktree and a branch that a failed creation made. Neither holds work yet:
- * the folder holds the checkout and the copied files, and the branch is still at its base.
+ * Removes the session worktree `made` of the main checkout `mainCheckout`, or the part of
+ * it that exists, right after sessionhub created it, when the start of its session fails.
+ * Call it only before the session runs: it deletes the folder when git does not remove it.
+ * The branch goes only while it is still at its base commit. Never throws.
  */
-async function removeCreated(
+export async function removeCreatedWorktree(
   mainCheckout: string,
-  made: { path: string; branch: string; baseCommit: string },
+  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
 ): Promise<void> {
-  if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path])) === null) {
+  const env = await withoutRepoFilters(mainCheckout);
+  if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     // The copied files are ignored, so git keeps a worktree only when it is broken.
     const common = await tryGit(mainCheckout, [
       'rev-parse',
@@ -257,9 +261,13 @@ async function removeCreated(
       '--git-common-dir',
     ]);
     const gitDir = privateGitFolder(made.path);
-    rmSync(made.path, { recursive: true, force: true });
-    if (common && gitDir && dirname(gitDir) === join(common, 'worktrees'))
-      rmSync(gitDir, { recursive: true, force: true });
+    try {
+      rmSync(made.path, { recursive: true, force: true });
+      if (common && gitDir && dirname(gitDir) === join(common, 'worktrees'))
+        rmSync(gitDir, { recursive: true, force: true });
+    } catch {
+      // A parent of the folder is a file, so there is no folder.
+    }
   }
   // Deletes the branch only while it is still at its base.
   await tryGit(mainCheckout, ['update-ref', '-d', `refs/heads/${made.branch}`, made.baseCommit]);
