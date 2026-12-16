@@ -150,6 +150,15 @@ export const toolSchemas = {
       ),
     title: z.string().optional().describe('A short task name, not a branch name.'),
   }),
+  send_to_session: z.object({
+    text: z.string().describe('The message, at most 100 KB.'),
+    session_id: z
+      .string()
+      .optional()
+      .describe(
+        'The id of your parent session or of one of your direct child sessions. Leave it out to send to your parent.',
+      ),
+  }),
   declare_workspace: z.object({
     path: z.string().describe('Another folder this session changes.'),
     purpose: z.string().optional(),
@@ -195,6 +204,8 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
     'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
+  send_to_session:
+    'Send a message to your parent session or to one of your direct child sessions. sessionhub types it into the agent of that session. read_status lists your parent and children with their ids.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
@@ -208,6 +219,7 @@ export const serverInstructions = [
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
+  '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, else "nothing".',

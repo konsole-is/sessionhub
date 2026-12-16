@@ -33,7 +33,7 @@ function setup() {
     changes: new ChangesService(store, () => false),
     notifier,
   });
-  return { store, tools, notifier };
+  return { store, tools, notifier, sessions };
 }
 
 describe('McpTools.resolveCaller', () => {
@@ -586,5 +586,132 @@ describe('McpTools read_status', () => {
     expect(reply).not.toContain(url(1));
     const later = await tools.call(caller, 'report_status', { summary: 'Two', phases: [] });
     expect(later).toBe('Status recorded.');
+  });
+});
+
+describe('McpTools send_to_session', () => {
+  function family() {
+    const context = setup();
+    const { store, sessions } = context;
+    store.insertSession(sessionRecord({ id: 'p', title: 'Release 2.0' }));
+    store.insertSession(sessionRecord({ id: 'c', title: 'Fix API', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'd', title: 'Fix UI', parentId: 'p' }));
+    store.insertSession(sessionRecord({ id: 'g', title: 'Grandchild', parentId: 'c' }));
+    store.insertSession(sessionRecord({ id: 'x', title: 'Other work' }));
+    vi.spyOn(sessions, 'refreshAgents').mockResolvedValue();
+    const send = vi.spyOn(sessions, 'sendToAgent').mockReturnValue(true);
+    return { ...context, send };
+  }
+  const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
+
+  it('sends to the parent when no session_id is given', async () => {
+    const { tools, send } = family();
+    const result = await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(send).toHaveBeenCalledWith('p', '[sessionhub message from session c "Fix API"]\nDone.');
+    expect(result).toBe('Sent the message to session p "Release 2.0".');
+  });
+
+  it('sends to a direct child by id', async () => {
+    const { tools, send } = family();
+    await tools.call(as('p'), 'send_to_session', { text: 'Add tests.', session_id: 'd' });
+    expect(send).toHaveBeenCalledWith(
+      'd',
+      '[sessionhub message from session p "Release 2.0"]\nAdd tests.',
+    );
+  });
+
+  it('sends to its parent by id', async () => {
+    const { tools, send } = family();
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.', session_id: 'p' });
+    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'));
+  });
+
+  it('refuses a session outside the family and lists the valid targets', async () => {
+    const { tools, send } = family();
+    const call = tools.call(as('c'), 'send_to_session', { text: 'Hi', session_id: 'x' });
+    await expect(call).rejects.toMatchObject({ code: 'invalid' });
+    const message = await call.catch((error: Error) => error.message);
+    expect(message).toContain('p "Release 2.0"');
+    expect(message).toContain('g "Grandchild"');
+    expect(message).not.toContain('Other work');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a grandchild, a sibling and an archived or ended child', async () => {
+    const { store, tools, send } = family();
+    store.insertSession(sessionRecord({ id: 'z', title: 'Old', parentId: 'p', state: 'archived' }));
+    store.insertSession(sessionRecord({ id: 'e', title: 'Gone', parentId: 'p', state: 'ended' }));
+    for (const [from, to] of [
+      ['p', 'g'],
+      ['c', 'd'],
+      ['p', 'z'],
+      ['p', 'e'],
+    ] as const) {
+      await expect(
+        tools.call(as(from), 'send_to_session', { text: 'Hi', session_id: to }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
+    const message = await tools
+      .call(as('p'), 'send_to_session', { text: 'Hi', session_id: 'z' })
+      .catch((error: Error) => error.message);
+    expect(message).not.toContain('Old');
+    expect(message).not.toContain('Gone');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a call without session_id from a session without a parent', async () => {
+    const { tools, send } = family();
+    await expect(tools.call(as('p'), 'send_to_session', { text: 'Hi' })).rejects.toThrow(
+      /no parent/,
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a call to an archived parent', async () => {
+    const { store, tools, send } = family();
+    store.updateSession('p', { state: 'archived' });
+    await expect(tools.call(as('c'), 'send_to_session', { text: 'Done.' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('fails and adds no activity when the target agent does not run', async () => {
+    const { store, tools, send } = family();
+    send.mockReturnValue(false);
+    await expect(tools.call(as('c'), 'send_to_session', { text: 'Done.' })).rejects.toThrow(
+      /does not run/,
+    );
+    expect(store.activityOf(['c', 'p'])).toEqual([]);
+  });
+
+  it('adds an activity line to both sessions', async () => {
+    const { store, tools } = family();
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(store.activityOf(['c']).map((entry) => entry.text)).toEqual([
+      'Sent a message to "Release 2.0"',
+    ]);
+    expect(store.activityOf(['p']).map((entry) => entry.text)).toEqual(['Message from "Fix API"']);
+  });
+
+  it('drops double quotes from the title in the header', async () => {
+    const { store, tools, send } = family();
+    store.updateSession('c', { title: 'Fix "the" API' });
+    await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+    expect(send).toHaveBeenCalledWith(
+      'p',
+      '[sessionhub message from session c "Fix the API"]\nDone.',
+    );
+  });
+
+  it('refuses an empty text and a text over 100 KB', async () => {
+    const { tools, send } = family();
+    await expect(tools.call(as('c'), 'send_to_session', { text: '  ' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(
+      tools.call(as('c'), 'send_to_session', { text: 'a'.repeat(100 * 1024 + 1) }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(send).not.toHaveBeenCalled();
   });
 });

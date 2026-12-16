@@ -43,7 +43,7 @@ export interface SessionServiceOptions {
 const PROCESSES_FRESH_MS = 2000;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
-const PROMPT_LIMIT_BYTES = 100 * 1024;
+export const PROMPT_LIMIT_BYTES = 100 * 1024;
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {

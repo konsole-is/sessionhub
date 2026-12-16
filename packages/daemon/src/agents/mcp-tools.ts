@@ -10,7 +10,7 @@ import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { SessionService } from '../sessions/session-service.ts';
+import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
@@ -44,6 +44,32 @@ async function readCoverage(root: string, path: string) {
     readModulePath(root),
     detectFormat(text) === 'go' ? await repoFiles(root) : [],
   );
+}
+
+/**
+ * The parent and the direct children of a session that the owner still keeps: archived and
+ * ended sessions are left out.
+ */
+export function familyOf(
+  store: Store,
+  session: SessionRecord,
+): { parent: SessionRecord | null; children: SessionRecord[] } {
+  const live = (candidate: SessionRecord | null | undefined): candidate is SessionRecord =>
+    !!candidate && candidate.state !== 'archived' && candidate.state !== 'ended';
+  const parent = session.parentId ? store.getSession(session.parentId) : null;
+  return {
+    parent: live(parent) ? parent : null,
+    children: store.childrenOf(session.id).filter(live),
+  };
+}
+
+/** The title without double quotes, so that it reads as one quoted string. */
+function plainTitle(session: SessionRecord): string {
+  return session.title.replaceAll('"', '');
+}
+
+function sessionLabel(session: SessionRecord): string {
+  return `${session.id} "${plainTitle(session)}"`;
 }
 
 function isFolder(path: string): boolean {
@@ -134,6 +160,8 @@ export class McpTools {
         return this.askOwner(session, args);
       case 'spawn_session':
         return this.spawnSession(session, args);
+      case 'send_to_session':
+        return this.sendToSession(session, args);
       case 'declare_workspace':
         return this.declareWorkspace(session, args);
       case 'name_session':
@@ -335,6 +363,43 @@ export class McpTools {
       'agent',
     );
     return `Started session ${child.id} in ${child.cwd}.`;
+  }
+
+  private async sendToSession(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.send_to_session>,
+  ): Promise<string> {
+    if (!args.text.trim()) throw new RpcError('the message is empty', 'invalid');
+    if (Buffer.byteLength(args.text) > PROMPT_LIMIT_BYTES)
+      throw new RpcError(
+        `the message must not be larger than ${PROMPT_LIMIT_BYTES} bytes`,
+        'invalid',
+      );
+    const { parent, children } = familyOf(this.store, session);
+    const targets = parent ? [parent, ...children] : children;
+    const target = args.session_id
+      ? targets.find((candidate) => candidate.id === args.session_id)
+      : parent;
+    if (!target) {
+      const list = targets.map(sessionLabel).join(', ') || 'none';
+      const reason = args.session_id
+        ? `${args.session_id} is not your parent or one of your direct child sessions`
+        : 'this session has no parent that runs';
+      throw new RpcError(`${reason}. Sessions you can reach: ${list}.`, 'invalid');
+    }
+    await this.sessions.refreshAgents();
+    if (
+      !this.sessions.sendToAgent(
+        target.id,
+        `[sessionhub message from session ${sessionLabel(session)}]\n${args.text}`,
+      )
+    )
+      throw new RpcError(`the agent of session ${sessionLabel(target)} does not run`, 'invalid');
+    this.store.addActivity(session.id, `Sent a message to "${plainTitle(target)}"`);
+    this.store.addActivity(target.id, `Message from "${plainTitle(session)}"`);
+    overviewChanged(this.notifier, this.store, session.id);
+    overviewChanged(this.notifier, this.store, target.id);
+    return `Sent the message to session ${sessionLabel(target)}.`;
   }
 
   private nameSession(

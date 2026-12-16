@@ -234,6 +234,7 @@ describe('sessionhub mcp', () => {
         'report_coverage',
         'report_status',
         'spawn_session',
+        'send_to_session',
       ]);
       expect(client.getInstructions()).toContain('reply_to_comment');
       expect(client.getInstructions()).toContain('call read_status, then report_status');
