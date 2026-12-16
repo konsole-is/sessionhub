@@ -6,9 +6,10 @@ import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts'
 import { openDatabase, type Database } from './db.ts';
 import { ACTIVITY_KEPT, Store } from './store.ts';
 
-/** Takes a database back to the version before the code host rename. */
-function undoHostRename(db: Database): void {
+/** Takes a database back to version 3, the version before the code host rename. */
+function toVersion3(db: Database): void {
   db.exec(`
+    DROP TABLE host_items;
     DROP INDEX threads_host_ref;
     ALTER TABLE threads RENAME COLUMN host_ref TO github;
     CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
@@ -21,7 +22,7 @@ describe('Store', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const fresh = new Store(openDatabase(file));
     fresh.insertSession(sessionRecord({ id: 'a' }));
-    undoHostRename(fresh.db);
+    toVersion3(fresh.db);
     fresh.db.exec(`
       INSERT INTO threads (id, session_id, root, path, resolved, github, created_at) VALUES
         (1, 'a', '/r', 'a.go', 0,
@@ -185,13 +186,9 @@ describe('openDatabase', () => {
     const store = new Store(openDatabase(file));
     store.insertSession(sessionRecord({ id: 'folder', title: 'widgets', cwd: '/work/widgets' }));
     store.insertSession(sessionRecord({ id: 'typed', title: 'Fix login', cwd: '/work/widgets' }));
-    const version = (store.db.prepare('PRAGMA user_version').get() as { user_version: number })
-      .user_version;
     // The database as the version before title_by left it.
-    undoHostRename(store.db);
-    store.db.exec(
-      `ALTER TABLE sessions DROP COLUMN title_by; PRAGMA user_version = ${version - 2}`,
-    );
+    toVersion3(store.db);
+    store.db.exec('ALTER TABLE sessions DROP COLUMN title_by; PRAGMA user_version = 2');
     store.db.close();
     const reopened = new Store(openDatabase(file));
     expect(reopened.getSession('folder')!.titleBy).toBe('folder');

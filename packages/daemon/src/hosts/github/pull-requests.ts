@@ -1,5 +1,28 @@
-import type { CheckSummary, ReviewDecision } from '@sessionhub/protocol';
-import type { PullRequestRef, PullRequestSnapshot, ReviewThread } from '../code-host.ts';
+import type {
+  CheckSummary,
+  HostCheck,
+  HostReview,
+  HostReviewThread,
+  ReviewDecision,
+} from '@sessionhub/protocol';
+import type { ItemRef, PullRequestRef, PullRequestSnapshot } from '../code-host.ts';
+import {
+  commentFields,
+  conversationFields,
+  linkFields,
+  toComment,
+  toConversation,
+  toLink,
+  toUser,
+  uniqueLinks,
+  userFields,
+  type CommentNode,
+  type ConversationNode,
+  type LinkNode,
+  type UserNode,
+} from './comments.ts';
+import { issueFields, type IssueNode } from './issues.ts';
+import { mentionsIn } from './mentions.ts';
 
 /** A link to a pull request on github.com, anywhere in a text. */
 export const PULL_REQUEST_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
@@ -33,25 +56,42 @@ export class GraphqlError extends Error {
 }
 
 const page = 'pageInfo { hasNextPage endCursor }';
-const commentFields = 'id body createdAt author { login }';
 const threadFields = `id isResolved isOutdated path line startLine
   comments(first: 50) { ${page} nodes { ${commentFields} } }`;
 
 const fields = `
   id title state isDraft reviewDecision baseRefName headRefName headRefOid
+  body updatedAt mergeable ${userFields}
+  baseRef { branchProtectionRule { requiredApprovingReviewCount }
+    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
+  latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
-    ... on CheckRun { name status conclusion }
-    ... on StatusContext { context state }
+    ... on CheckRun { name status conclusion detailsUrl }
+    ... on StatusContext { context state targetUrl }
   } } } } } }
+  history: commits(last: 100) { totalCount nodes { commit {
+    oid messageHeadline committedDate author { name user { login } }
+  } } }
+  ${conversationFields}
+  reviews(last: 100) { nodes { id state body submittedAt createdAt ${userFields} } }
+  closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
-/** One GraphQL query for several pull requests, one alias each. */
-export function buildQuery(refs: PullRequestRef[]): string {
+/** The field of a repository that reads an item of each kind, with its own fields. */
+function itemField(ref: ItemRef): string {
+  if (ref.kind === 'pr') return `pullRequest(number: ${ref.number}) { ${fields} }`;
+  if (ref.kind === 'issue') return `issue: issue(number: ${ref.number}) { ${issueFields} }`;
+  return `item: issueOrPullRequest(number: ${ref.number}) { __typename
+    ... on PullRequest { ${fields} } ... on Issue { ${issueFields} } }`;
+}
+
+/** One GraphQL query for several pull requests and issues, one alias each. */
+export function buildQuery(refs: ItemRef[]): string {
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { ${fields} } }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref)} }`,
   );
   return `query { ${parts.join('\n')} }`;
 }
@@ -61,20 +101,15 @@ interface CheckNode {
   name?: string;
   status?: string;
   conclusion?: string | null;
+  detailsUrl?: string | null;
   context?: string;
   state?: string;
+  targetUrl?: string | null;
 }
 
 interface PageInfo {
   hasNextPage: boolean;
   endCursor: string | null;
-}
-
-interface CommentNode {
-  id: string;
-  body: string;
-  createdAt: string;
-  author: { login: string } | null;
 }
 
 interface ThreadNode {
@@ -88,8 +123,41 @@ interface ThreadNode {
 }
 
 export interface PullRequestNode {
+  __typename?: 'PullRequest';
   id?: string;
   title: string;
+  body?: string;
+  updatedAt?: string;
+  author?: UserNode | null;
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  baseRef?: {
+    branchProtectionRule: { requiredApprovingReviewCount: number | null } | null;
+    rules?: { nodes: Array<{ parameters: { requiredApprovingReviewCount?: number } | null }> };
+  } | null;
+  latestOpinionatedReviews?: { nodes: Array<{ state: string; author: UserNode | null }> };
+  history?: {
+    totalCount: number;
+    nodes: Array<{
+      commit: {
+        oid: string;
+        messageHeadline: string;
+        committedDate: string;
+        author: { name: string | null; user: { login: string } | null } | null;
+      };
+    }>;
+  };
+  comments?: ConversationNode;
+  reviews?: {
+    nodes: Array<{
+      id: string;
+      state: string;
+      body: string;
+      submittedAt: string | null;
+      createdAt: string;
+      author: UserNode | null;
+    }>;
+  };
+  closingIssuesReferences?: { nodes: LinkNode[] };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
   baseRefName: string;
@@ -103,7 +171,14 @@ export interface PullRequestNode {
 }
 
 /** The result of `buildQuery`: one entry per alias, null for a repository GitHub did not find. */
-export type QueryResult = Record<string, { pullRequest: PullRequestNode | null } | null>;
+export type QueryResult = Record<
+  string,
+  {
+    pullRequest?: PullRequestNode | null;
+    issue?: IssueNode | null;
+    item?: PullRequestNode | IssueNode | null;
+  } | null
+>;
 
 /**
  * Adds the review threads and comments past the first page of `node`, so a pull request
@@ -177,7 +252,50 @@ const decisions: Record<string, ReviewDecision> = {
   REVIEW_REQUIRED: 'review_required',
 };
 
-export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullRequestSnapshot {
+const reviewStates: Record<string, HostReview['state']> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes_requested',
+  COMMENTED: 'commented',
+  DISMISSED: 'dismissed',
+  PENDING: 'pending',
+};
+
+function toCheck(node: CheckNode): HostCheck {
+  if (node.__typename === 'CheckRun') {
+    const state =
+      node.status !== 'COMPLETED'
+        ? 'running'
+        : node.conclusion && failing.has(node.conclusion)
+          ? 'failed'
+          : 'passed';
+    return { name: node.name ?? 'check', state, url: node.detailsUrl ?? null };
+  }
+  const state =
+    node.state === 'PENDING' || node.state === 'EXPECTED'
+      ? 'running'
+      : node.state && failing.has(node.state)
+        ? 'failed'
+        : 'passed';
+  return { name: node.context ?? 'status', state, url: node.targetUrl ?? null };
+}
+
+/** The approvals that the base branch requires: the most that a protection rule or a ruleset asks. */
+function requiredApprovals(node: PullRequestNode): number | null {
+  const counts = [
+    node.baseRef?.branchProtectionRule?.requiredApprovingReviewCount,
+    ...(node.baseRef?.rules?.nodes ?? []).map(
+      (rule) => rule.parameters?.requiredApprovingReviewCount,
+    ),
+  ].filter((count): count is number => typeof count === 'number');
+  return counts.length > 0 ? Math.max(...counts) : null;
+}
+
+/** `owner` and `repo` of the pull request, which mentions of `#5` refer to. */
+export function toSnapshot(
+  node: PullRequestNode,
+  fetchedAt: number,
+  repo: { owner: string; repo: string } = { owner: '', repo: '' },
+): PullRequestSnapshot {
   const state =
     node.state === 'MERGED'
       ? 'merged'
@@ -186,28 +304,26 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
         : node.isDraft
           ? 'draft'
           : 'open';
-  const checks = summarizeChecks(
-    node.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [],
-  );
-  const threads: ReviewThread[] = node.reviewThreads.nodes.map((thread) => ({
+  const contexts = node.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+  const checks = summarizeChecks(contexts);
+  const threads: HostReviewThread[] = node.reviewThreads.nodes.map((thread) => ({
     id: thread.id,
     path: thread.path,
     startLine: thread.startLine,
     line: thread.line,
     resolved: thread.isResolved,
     outdated: thread.isOutdated,
-    comments: thread.comments.nodes.map((comment) => ({
-      id: comment.id,
-      body: comment.body,
-      author: comment.author?.login ?? 'ghost',
-      createdAt: Date.parse(comment.createdAt),
-    })),
+    comments: thread.comments.nodes.map(toComment),
   }));
+  const reviewDecision = node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null;
+  const history = node.history?.nodes ?? [];
+  const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
   return {
+    kind: 'pr',
     title: node.title,
     status: {
       state,
-      reviewDecision: node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null,
+      reviewDecision,
       checks,
       unresolvedThreads: threads.filter((thread) => !thread.resolved).length,
       fetchedAt,
@@ -215,6 +331,48 @@ export function toSnapshot(node: PullRequestNode, fetchedAt: number): PullReques
       headRefName: node.headRefName,
       headRefOid: node.headRefOid ?? null,
     },
-    threads,
+    detail: {
+      state,
+      author: toUser(node.author),
+      baseRefName: node.baseRefName,
+      headRefName: node.headRefName,
+      headRefOid: node.headRefOid ?? null,
+      updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
+      body: node.body ?? '',
+      reviewDecision,
+      approvals: (node.latestOpinionatedReviews?.nodes ?? []).filter(
+        (review) => review.state === 'APPROVED',
+      ).length,
+      requiredApprovals: requiredApprovals(node),
+      mergeable:
+        node.mergeable === 'MERGEABLE'
+          ? 'clean'
+          : node.mergeable === 'CONFLICTING'
+            ? 'conflicting'
+            : 'unknown',
+      conflictFiles: null,
+      commits: history
+        .map(({ commit }) => ({
+          oid: commit.oid,
+          message: commit.messageHeadline,
+          author: commit.author?.user?.login ?? commit.author?.name ?? 'unknown',
+          committedAt: Date.parse(commit.committedDate),
+        }))
+        .reverse(),
+      commitCount: node.history?.totalCount ?? history.length,
+      checks: contexts.map(toCheck),
+      ...toConversation(node.comments),
+      reviews: (node.reviews?.nodes ?? [])
+        .filter((review) => review.body.trim() !== '')
+        .map((review) => ({
+          id: review.id,
+          author: toUser(review.author),
+          state: reviewStates[review.state] ?? 'commented',
+          body: review.body,
+          submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
+        })),
+      threads,
+      issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
+    },
   };
 }

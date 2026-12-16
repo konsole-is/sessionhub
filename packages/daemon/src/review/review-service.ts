@@ -1,18 +1,28 @@
-import type { Config } from '@sessionhub/protocol';
+import type {
+  Config,
+  GitView,
+  HostItem,
+  HostState,
+  IssueDetail,
+  PullRequestDetail,
+} from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
-  pullRequestKey,
+  HostUnavailableError,
+  RateLimitError,
   slugOf,
   type CodeHost,
+  type ItemRead,
   type PullRequestRef,
   type PullRequestSnapshot,
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { describeChanges } from './describe-changes.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { Store } from '../store/store.ts';
+import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import type { HostItemRecord, Store } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -27,7 +37,8 @@ interface BaseFetch {
 
 const MINUTE = 60_000;
 
-type Tracked = ReturnType<Store['trackedPullRequests']>[number];
+/** How the daemon last reached a code host. */
+type HostReach = Omit<HostState, 'host' | 'hostName'>;
 
 export interface ReviewServiceOptions {
   store: Store;
@@ -40,8 +51,9 @@ export interface ReviewServiceOptions {
 }
 
 /**
- * Keeps the status of linked pull requests current and mirrors their review threads
- * into sessionhub threads.
+ * Reads the pull requests and issues that sessions work on from their code hosts, keeps
+ * the reads in the store, keeps the status of pull request artifacts current, and mirrors
+ * their review threads into sessionhub threads.
  */
 export class ReviewService {
   private readonly store: Store;
@@ -57,8 +69,8 @@ export class ReviewService {
   private readonly fetchKeys = new Set<string>();
   /** The base fetches that run now. */
   private readonly fetching = new Set<Promise<void>>();
-  /** When the code host last returned no pull request for an artifact, by artifact id. */
-  private readonly missingAt = new Map<number, number>();
+  /** How the daemon last reached each code host, by host id. */
+  private readonly reach = new Map<string, HostReach>();
   /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
   /**
@@ -85,94 +97,203 @@ export class ReviewService {
     this.timer = null;
   }
 
-  /** Fetches every pull request that is due, or all of them when `force` is true. */
+  /**
+   * Reads every pull request and issue that is due, or all of them when `force` is true,
+   * of every session or of the session `sessionId` alone. A host that limits the request
+   * rate is not asked again before the time it gave, also when `force` is true.
+   */
   async poll(force: boolean, sessionId?: string): Promise<void> {
     if (!this.config().hosts.github.enabled || this.running) return;
     this.running = true;
     const fetches = new Map<string, BaseFetch>();
+    const touched = new Set<string>();
     try {
       const now = Date.now();
-      const tracked = this.store.trackedPullRequests();
-      const ids = new Set(tracked.map((entry) => entry.id));
-      for (const id of this.missingAt.keys()) if (!ids.has(id)) this.missingAt.delete(id);
+      const rows = this.store.hostItems();
+      const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
+        this.hosts.parseItemUrl(url),
+      );
+      this.store.keepHostItems(keep);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
-      const due = tracked.filter((entry) => {
-        if (sessionId && entry.sessionId !== sessionId) return false;
-        if (this.hosts.parseUrl(entry.url) === null) return false;
-        if (force) return true;
-        if (!entry.pr) {
-          const missing = this.missingAt.get(entry.id);
-          return (
-            missing === undefined ||
-            now - missing >= this.config().hosts.github.idleIntervalMinutes * MINUTE
-          );
-        }
-        // A pull request from before headRefOid was stored is fetched once more for it: the
-        // Worktrees tab matches a worktree to its pull request by that commit.
-        if (entry.pr.state === 'merged' || entry.pr.state === 'closed')
-          return entry.pr.headRefOid === undefined;
-        const session = this.store.getSession(entry.sessionId);
-        const live = session && session.state !== 'ended';
-        const minutes =
-          live || entry.pr.checks.running > 0
-            ? this.config().hosts.github.liveIntervalMinutes
-            : this.config().hosts.github.idleIntervalMinutes;
-        return now - entry.pr.fetchedAt >= minutes * MINUTE;
-      });
-      const keyOf = (entry: Tracked) => {
-        const ref = this.hosts.parseUrl(entry.url);
-        return ref ? pullRequestKey(ref) : null;
+      const intervals = {
+        liveMinutes: this.config().hosts.github.liveIntervalMinutes,
+        idleMinutes: this.config().hosts.github.idleIntervalMinutes,
       };
-      const byKey = Map.groupBy(due, (entry) => keyOf(entry)!);
-      const refs = [...byKey.values()].map((entries) => this.hosts.parseUrl(entries[0]!.url)!);
-      for (const [hostId, hostRefs] of Map.groupBy(refs, (ref) => ref.host)) {
-        const host = this.hosts.get(hostId)!;
-        let reads;
+      const live = (id: string) => {
+        const session = this.store.getSession(id);
+        return session !== null && session.state !== 'ended';
+      };
+      const due = [...members.values()].filter(
+        (member) =>
+          (!sessionId || member.sessions.has(sessionId)) &&
+          (force || isDue(member, rows.get(member.key), now, intervals, live)),
+      );
+      for (const [hostId, hostMembers] of Map.groupBy(due, (member) => member.ref.host)) {
+        const host = this.hosts.get(hostId);
+        const until = this.reach.get(hostId)?.rateLimitedUntil;
+        if (!host || (until && until > now)) continue;
+        const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
+        let reads: Map<string, ItemRead>;
         try {
-          reads = await host.fetchPullRequests(hostRefs);
+          reads = await host.fetchItems(hostMembers.map((member) => member.ref));
         } catch (error) {
-          process.stderr.write(`${host.displayName} poll failed: ${(error as Error).message}\n`);
-          continue;
+          reads = new Map();
+          this.unreachable(host, error as Error);
         }
-        for (const ref of hostRefs) {
-          const key = pullRequestKey(ref);
-          const entries = byKey.get(key)!;
-          const url = entries[0]!.url;
-          const read = reads.get(key);
-          if (read === 'missing') {
-            for (const entry of entries) this.missingAt.set(entry.id, now);
+        let blocked: Error | null = null;
+        for (const member of reads.size > 0 ? hostMembers : []) {
+          const read = reads.get(member.key);
+          if (read instanceof HostUnavailableError || read instanceof RateLimitError) {
+            blocked = read;
             continue;
           }
           try {
-            if (read === undefined || read instanceof Error) throw read ?? new Error('no answer');
-            for (const entry of entries) {
-              this.missingAt.delete(entry.id);
-              this.apply(entry, ref, read);
-            }
-            await this.mirror(
-              tracked.filter((entry) => keyOf(entry) === key).map((entry) => entry.sessionId),
-              ref,
-              url,
-              read,
-              fetches,
-            );
+            if (await this.keepRead(host, member, rows.get(member.key), read, fetches))
+              for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
+            if (rows.get(member.key)?.error !== (error as Error).message)
+              for (const id of member.sessions.keys()) touched.add(id);
             process.stderr.write(
-              `${host.displayName} update of ${url} failed: ${(error as Error).message}\n`,
+              `${host.displayName} update of ${member.url} failed: ${(error as Error).message}\n`,
             );
           }
         }
+        if (blocked) this.unreachable(host, blocked);
+        else if (reads.size > 0)
+          this.reach.set(hostId, { error: null, rateLimitedUntil: null, readAt: Date.now() });
+        // A change of how the host is reached shows in the Git tab of each of its sessions.
+        if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
+          for (const member of members.values())
+            if (member.ref.host === hostId)
+              for (const id of member.sessions.keys()) touched.add(id);
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
     } finally {
       this.running = false;
     }
+    for (const id of touched) gitChanged(this.notifier, this.store, id);
     // The Changes view diffs against the base branch, so keep it current: a merge of an
     // earlier pull request then shows up without a manual fetch.
     this.fetchBases(fetches);
+  }
+
+  /** Records why `host` cannot be read now. */
+  private unreachable(host: CodeHost, error: Error): void {
+    const reach = this.reach.get(host.id) ?? { error: null, rateLimitedUntil: null, readAt: null };
+    if (error instanceof RateLimitError) {
+      this.reach.set(host.id, { ...reach, rateLimitedUntil: error.until });
+      process.stderr.write(
+        `${host.displayName} limits requests until ${new Date(error.until).toISOString()}\n`,
+      );
+    } else {
+      this.reach.set(host.id, { ...reach, error: error.message });
+      process.stderr.write(`${host.displayName} poll failed: ${error.message}\n`);
+    }
+  }
+
+  /**
+   * Keeps one read of an item in the store, and resolves with whether the Git tab shows
+   * something new: another title or state, or the end of an error. A pull request with
+   * artifacts also updates their status and mirrors its review threads. Rejects, after it
+   * keeps the error, when the read failed.
+   */
+  private async keepRead(
+    host: CodeHost,
+    member: ItemMember,
+    previous: HostItemRecord | undefined,
+    read: ItemRead | undefined,
+    fetches: Map<string, BaseFetch>,
+  ): Promise<boolean> {
+    if (read === 'missing') {
+      this.store.setHostItemMissing(member.key, Date.now());
+      return previous?.missingAt == null;
+    }
+    if (read === undefined || read instanceof Error) {
+      const error = read ?? new Error(`${host.displayName} gave no answer`);
+      this.store.setHostItemError(member.key, error.message);
+      throw error;
+    }
+    const changed =
+      previous?.error != null ||
+      previous?.title !== read.title ||
+      JSON.stringify(previous?.detail) !== JSON.stringify(read.detail);
+    this.store.saveHostItem(member.key, {
+      kind: read.kind,
+      title: read.title,
+      detail: read.detail,
+      fetchedAt: Date.now(),
+      final: isFinal(read.detail),
+    });
+    if (read.kind === 'pr' && member.artifacts.length > 0) {
+      for (const entry of member.artifacts) this.apply(entry, member.ref, read);
+      await this.mirror(
+        member.artifacts.map((entry) => entry.sessionId),
+        member.ref,
+        member.url,
+        read,
+        fetches,
+      );
+    }
+    return changed;
+  }
+
+  /**
+   * The pull requests and issues of the session `sessionId` and of its child sessions,
+   * and how the daemon reaches their code hosts.
+   */
+  gitView(sessionId: string): GitView {
+    if (!this.store.getSession(sessionId))
+      throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const items: HostItem[] = [];
+    for (const member of members.values()) {
+      const sessionIds = [...member.sessions.keys()].filter((id) => tree.has(id));
+      if (sessionIds.length === 0) continue;
+      const row = rows.get(member.key);
+      if (row?.kind === 'pr' && member.linkedOnly) continue;
+      const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
+      items.push({
+        key: member.key,
+        url: member.url,
+        host: member.ref.host,
+        hostName: this.hosts.get(member.ref)?.displayName ?? member.ref.host,
+        repo: `${member.ref.owner}/${member.ref.repo}`,
+        number: member.ref.number,
+        kind,
+        title: row?.title ?? '',
+        ownerSessionId: member.ownerSessionId,
+        sessionIds,
+        linkedOnly: member.linkedOnly,
+        fetchedAt: row?.fetchedAt ?? null,
+        error: row?.error ?? null,
+        pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
+        issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
+      });
+    }
+    items.sort(
+      (a, b) =>
+        Number(a.linkedOnly) - Number(b.linkedOnly) ||
+        members.get(b.key)!.addedAt - members.get(a.key)!.addedAt,
+    );
+    const enabled = this.config().hosts.github.enabled;
+    const hosts = [...new Set(items.map((item) => item.host))].map((id): HostState => {
+      const hostName = this.hosts.get(id)?.displayName ?? id;
+      const reach = this.reach.get(id) ?? { error: null, rateLimitedUntil: null, readAt: null };
+      return {
+        host: id,
+        hostName,
+        ...reach,
+        error: enabled ? reach.error : `Reading ${hostName} is turned off in Settings.`,
+      };
+    });
+    return { items, hosts };
   }
 
   /** Resolves once no base fetch waits or runs. */
@@ -180,7 +301,7 @@ export class ReviewService {
     while (this.fetching.size > 0) await Promise.all(this.fetching);
   }
 
-  private apply(tracked: Tracked, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
+  private apply(tracked: TrackedItem, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
     const name = `${ref.repo} #${ref.number}`;
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
@@ -296,7 +417,7 @@ export class ReviewService {
     prUrl: string,
     snapshot: PullRequestSnapshot,
   ): void {
-    for (const thread of snapshot.threads) {
+    for (const thread of snapshot.detail.threads) {
       const host = {
         host: ref.host,
         hostName: this.hosts.get(ref)?.displayName ?? ref.host,
@@ -324,7 +445,7 @@ export class ReviewService {
         this.store.addMessage({
           threadId,
           author: 'host',
-          authorName: comment.author,
+          authorName: comment.author.login,
           body: comment.body,
           at: comment.createdAt,
           posted: true,

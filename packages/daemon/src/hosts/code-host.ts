@@ -1,4 +1,4 @@
-import type { PullRequestStatus } from '@sessionhub/protocol';
+import type { IssueDetail, PullRequestDetail, PullRequestStatus } from '@sessionhub/protocol';
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {
@@ -14,8 +14,19 @@ export interface PullRequestRef {
   number: number;
 }
 
-/** The same key for every link to one pull request, such as `.../pull/5` and `.../pull/5/files`. */
-export function pullRequestKey(ref: PullRequestRef): string {
+/**
+ * A pull request or an issue on a code host. `kind` is null for a mention, such as `#5`,
+ * that does not say which of the two it names.
+ */
+export interface ItemRef extends PullRequestRef {
+  kind: 'pr' | 'issue' | null;
+}
+
+/**
+ * The same key for every link to one pull request or issue, such as `.../pull/5` and
+ * `.../pull/5/files`. A pull request and an issue of one repository never share a number.
+ */
+export function itemKey(ref: PullRequestRef): string {
   return `${ref.host}:${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
 }
 
@@ -24,39 +35,42 @@ export function slugOf(ref: PullRequestRef): string {
   return `${ref.owner}/${ref.repo}`.toLowerCase();
 }
 
-export interface ReviewComment {
-  /** The host's id of the comment. */
-  id: string;
-  body: string;
-  author: string;
-  createdAt: number;
-}
-
-/** A review thread on lines of a file of a pull request. */
-export interface ReviewThread {
-  /** The host's id of the thread. */
-  id: string;
-  path: string;
-  /** Lines in the new version of the file. Null when the host has no current position. */
-  startLine: number | null;
-  line: number | null;
-  resolved: boolean;
-  outdated: boolean;
-  comments: ReviewComment[];
-}
-
 /** What the daemon knows of a pull request after a read. */
 export interface PullRequestSnapshot {
+  kind: 'pr';
   title: string;
+  /** The summary that the Overview and the Worktrees tab show. */
   status: PullRequestStatus;
-  threads: ReviewThread[];
+  detail: PullRequestDetail;
 }
 
+/** What the daemon knows of an issue after a read. */
+export interface IssueSnapshot {
+  kind: 'issue';
+  title: string;
+  detail: IssueDetail;
+}
+
+export type ItemSnapshot = PullRequestSnapshot | IssueSnapshot;
+
 /**
- * The result of a read for one pull request: its snapshot, `missing` when the host has no
- * such pull request, or the error that failed the read of this pull request alone.
+ * The result of a read for one item: its snapshot, `missing` when the host has no such
+ * item, or the error that failed the read of this item alone.
  */
-export type PullRequestRead = PullRequestSnapshot | 'missing' | Error;
+export type ItemRead = ItemSnapshot | 'missing' | Error;
+
+/** The host cannot be reached at all, such as when its tool is missing or not logged in. */
+export class HostUnavailableError extends Error {}
+
+/** The host refuses requests until `until`, because of its rate limit. */
+export class RateLimitError extends Error {
+  readonly until: number;
+
+  constructor(message: string, until: number) {
+    super(message);
+    this.until = until;
+  }
+}
 
 /** A pull request whose head branch has the name that was asked for. */
 export interface PullRequestCandidate {
@@ -94,6 +108,8 @@ export interface HostLinks {
   readonly issueLink: RegExp;
   /** Reads a link to a pull request of this host, or null for another link. */
   parseUrl(url: string): PullRequestRef | null;
+  /** Reads a link to a pull request or an issue of this host, or null for another link. */
+  parseItemUrl(url: string): ItemRef | null;
   /** The repository of a git remote URL of this host, or null. */
   matchRemote(remoteUrl: string | null): RepoRef | null;
   /**
@@ -110,10 +126,12 @@ export interface HostLinks {
  */
 export interface CodeHost extends HostLinks {
   /**
-   * Reads the pull requests `refs`, by `pullRequestKey`. Rejects only when no pull request
-   * could be read at all.
+   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few
+   * requests as the host allows. A ref of unknown kind reads as what the host holds.
+   * Rejects with `HostUnavailableError` or `RateLimitError` when the host cannot be read
+   * now, and with another error only when no item could be read at all.
    */
-  fetchPullRequests(refs: PullRequestRef[]): Promise<Map<string, PullRequestRead>>;
+  fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
   /**
    * The pull requests whose head branch is each queried branch, newest first, by
    * `queryKey`. A repository that the host does not find gives no candidates. Rejects when

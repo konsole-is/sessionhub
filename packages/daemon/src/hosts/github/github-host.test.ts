@@ -1,0 +1,140 @@
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { issueNode, prNode } from '../../../test/github-answers.ts';
+import { HostUnavailableError, RateLimitError, type ItemRef } from '../code-host.ts';
+import { GithubHost, ghGraphql, unavailableReason } from './github-host.ts';
+
+const ref = (number: number, kind: ItemRef['kind']): ItemRef => ({
+  host: 'github',
+  owner: 'acme',
+  repo: 'widgets',
+  number,
+  kind,
+});
+
+/** Puts a fake gh first on PATH, which prints `stdout` and `stderr` and exits with `status`. */
+async function withFakeGh<T>(
+  output: { stdout?: string; stderr?: string; status: number },
+  body: () => Promise<T>,
+): Promise<T> {
+  const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
+  writeFileSync(join(bin, 'out'), output.stdout ?? '');
+  writeFileSync(join(bin, 'err'), output.stderr ?? '');
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\nif [ "$2" = rate_limit ]; then echo '{"resources":{"graphql":{"remaining":0,"reset":1900000000}}}'; exit 0; fi\ncat '${join(bin, 'out')}'\ncat '${join(bin, 'err')}' >&2\nexit ${output.status}\n`,
+  );
+  chmodSync(join(bin, 'gh'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    return await body();
+  } finally {
+    process.env.PATH = path;
+  }
+}
+
+describe('GithubHost.fetchItems', () => {
+  it('reads a pull request, an issue, and a mention that GitHub says is an issue', async () => {
+    const host = new GithubHost(async () => ({
+      pr0: { pullRequest: prNode() },
+      pr1: { issue: issueNode() },
+      pr2: { item: { ...issueNode(), title: 'Mentioned' } },
+    }));
+    const reads = await host.fetchItems([ref(5, 'pr'), ref(7, 'issue'), ref(8, null)]);
+    expect(
+      [...reads.values()].map(
+        (read) => typeof read === 'object' && 'kind' in read && [read.kind, read.title],
+      ),
+    ).toEqual([
+      ['pr', 'Add widget export'],
+      ['issue', 'Export widgets'],
+      ['issue', 'Mentioned'],
+    ]);
+  });
+
+  it('reads a mention that GitHub says is a pull request as a pull request', async () => {
+    const host = new GithubHost(async () => ({ pr0: { item: prNode() } }));
+    const read = (await host.fetchItems([ref(8, null)])).get('github:acme/widgets#8');
+    expect(read).toMatchObject({ kind: 'pr', title: 'Add widget export' });
+  });
+
+  it('rejects with the error of a host that cannot be read before any batch', async () => {
+    const host = new GithubHost(async () => {
+      throw new RateLimitError('API rate limit exceeded', 5000);
+    });
+    await expect(host.fetchItems([ref(5, 'pr')])).rejects.toBeInstanceOf(RateLimitError);
+  });
+
+  it('keeps the reads of earlier batches and gives the later items the rate limit', async () => {
+    let call = 0;
+    const host = new GithubHost(async (query) => {
+      if (call++ > 0) throw new RateLimitError('API rate limit exceeded', 5000);
+      return Object.fromEntries(
+        [...query.matchAll(/(pr\d+):/g)].map((match) => [match[1], { pullRequest: prNode() }]),
+      );
+    });
+    const refs = Array.from({ length: 25 }, (_, index) => ref(index + 1, 'pr'));
+    const reads = [...(await host.fetchItems(refs)).values()];
+    expect(reads.filter((read) => typeof read === 'object' && 'kind' in read)).toHaveLength(20);
+    expect(reads.filter((read) => read instanceof RateLimitError)).toHaveLength(5);
+  });
+});
+
+describe('ghGraphql', () => {
+  it('says how to log in when gh is not logged in', async () => {
+    const error = await withFakeGh(
+      {
+        stderr: 'To get started with GitHub CLI, please run:  gh auth login\n',
+        status: 4,
+      },
+      () => ghGraphql('query { viewer { login } }').catch((reason: unknown) => reason),
+    );
+    expect(error).toBeInstanceOf(HostUnavailableError);
+    expect((error as Error).message).toBe('gh is not logged in to GitHub. Run: gh auth login');
+  });
+
+  it('gives the time that GitHub lifts its rate limit', async () => {
+    const error = await withFakeGh(
+      {
+        stdout: JSON.stringify({
+          errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }],
+        }),
+        status: 1,
+      },
+      () => ghGraphql('query { viewer { login } }').catch((reason: unknown) => reason),
+    );
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect((error as RateLimitError).until).toBe(1_900_000_000_000);
+  });
+
+  it('keeps the errors of one request as a GraphQL error', async () => {
+    const error = await withFakeGh(
+      {
+        stdout: JSON.stringify({
+          data: { pr0: null },
+          errors: [{ type: 'NOT_FOUND', message: 'gone' }],
+        }),
+        status: 1,
+      },
+      () => ghGraphql('query { viewer { login } }').catch((reason: unknown) => reason),
+    );
+    expect(error).not.toBeInstanceOf(HostUnavailableError);
+    expect(error).not.toBeInstanceOf(RateLimitError);
+    expect((error as Error).message).toBe('gone');
+  });
+});
+
+describe('unavailableReason', () => {
+  it('says that gh is missing when it cannot start', () => {
+    expect(unavailableReason({ code: 'ENOENT' }, '')).toMatch(
+      /gh command line tool, which is not installed/,
+    );
+  });
+
+  it('reads a failure of one request as no reason', () => {
+    expect(unavailableReason({ code: 1 }, 'gh: Could not resolve to a Repository')).toBeNull();
+  });
+});

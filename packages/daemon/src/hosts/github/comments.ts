@@ -1,0 +1,77 @@
+import type { HostComment, HostItemLink, HostUser } from '@sessionhub/protocol';
+
+export const userFields = 'author { login __typename }';
+export const commentFields = `id body createdAt lastEditedAt ${userFields}`;
+/** The last comments of an issue or a pull request, and how many it has. */
+export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } }`;
+/** A pull request or an issue that another item names. */
+export const linkFields = 'number url title repository { nameWithOwner }';
+
+export interface UserNode {
+  login: string;
+  __typename?: string;
+}
+
+export interface CommentNode {
+  id: string;
+  body: string;
+  createdAt: string;
+  lastEditedAt?: string | null;
+  author: UserNode | null;
+}
+
+export interface ConversationNode {
+  totalCount?: number;
+  nodes: CommentNode[];
+}
+
+export interface LinkNode {
+  number: number;
+  url: string;
+  title?: string | null;
+  repository?: { nameWithOwner: string } | null;
+}
+
+/** A deleted account has no author, and GitHub shows it as "ghost". */
+export function toUser(node: UserNode | null | undefined): HostUser {
+  return { login: node?.login ?? 'ghost', bot: node?.__typename === 'Bot' };
+}
+
+export function toComment(node: CommentNode): HostComment {
+  return {
+    id: node.id,
+    author: toUser(node.author),
+    body: node.body,
+    createdAt: Date.parse(node.createdAt),
+    editedAt: node.lastEditedAt ? Date.parse(node.lastEditedAt) : null,
+  };
+}
+
+export function toConversation(node: ConversationNode | null | undefined): {
+  comments: HostComment[];
+  commentCount: number;
+} {
+  const comments = (node?.nodes ?? []).map(toComment);
+  return { comments, commentCount: node?.totalCount ?? comments.length };
+}
+
+export function toLink(node: LinkNode, closes: boolean): HostItemLink {
+  return {
+    url: node.url,
+    repo: node.repository?.nameWithOwner ?? node.url.split('/').slice(3, 5).join('/'),
+    number: node.number,
+    title: node.title ?? null,
+    closes,
+  };
+}
+
+/** `links` without a second link to the same item. The first one stays. */
+export function uniqueLinks(links: HostItemLink[]): HostItemLink[] {
+  const seen = new Set<string>();
+  return links.filter((link) => {
+    const key = `${link.repo}#${link.number}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

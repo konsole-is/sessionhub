@@ -173,6 +173,173 @@ export interface Overview {
   activity: Activity[];
 }
 
+/** A person or a bot on a code host. */
+export interface HostUser {
+  login: string;
+  bot: boolean;
+}
+
+/** A comment on a pull request, an issue or a review thread of a code host. */
+export interface HostComment {
+  /** The host's id of the comment. */
+  id: string;
+  author: HostUser;
+  /** Markdown source. */
+  body: string;
+  createdAt: number;
+  /** When its author last changed it, or null when no one did. */
+  editedAt: number | null;
+}
+
+/** A review of a pull request that has a summary text. */
+export interface HostReview {
+  id: string;
+  author: HostUser;
+  state: 'approved' | 'changes_requested' | 'commented' | 'dismissed' | 'pending';
+  /** Markdown source. */
+  body: string;
+  submittedAt: number;
+}
+
+/** A review thread on lines of a file of a pull request. */
+export interface HostReviewThread {
+  id: string;
+  path: string;
+  /** Lines in the new version of the file. Null when the host has no current position. */
+  startLine: number | null;
+  line: number | null;
+  resolved: boolean;
+  outdated: boolean;
+  comments: HostComment[];
+}
+
+export interface HostCommit {
+  oid: string;
+  /** The first line of the commit message. */
+  message: string;
+  author: string;
+  committedAt: number;
+}
+
+export interface HostCheck {
+  name: string;
+  state: 'passed' | 'failed' | 'running';
+  /** The page of the check on the host, or null when it has none. */
+  url: string | null;
+}
+
+/** A pull request or an issue that another item names. */
+export interface HostItemLink {
+  url: string;
+  /** "owner/repo". */
+  repo: string;
+  number: number;
+  /** Null when the host does not say. */
+  title: string | null;
+  /** True when the pull request closes the issue on merge, false for a mention. */
+  closes: boolean;
+}
+
+/** The full state of a pull request, as the code host gives it. */
+export interface PullRequestDetail {
+  state: PullRequestStatus['state'];
+  author: HostUser;
+  baseRefName: string;
+  headRefName: string;
+  headRefOid: string | null;
+  updatedAt: number;
+  /** The description, as markdown source. */
+  body: string;
+  reviewDecision: ReviewDecision;
+  /** The people whose latest review approves it. */
+  approvals: number;
+  /** The approvals that the base branch requires, or null when the host does not say. */
+  requiredApprovals: number | null;
+  mergeable: 'clean' | 'conflicting' | 'unknown';
+  /** The files with conflicts, or null when the host does not give them. */
+  conflictFiles: string[] | null;
+  /** Newest first, at most 100. */
+  commits: HostCommit[];
+  commitCount: number;
+  checks: HostCheck[];
+  /** Comments on the pull request as a whole, oldest first, at most the last 100. */
+  comments: HostComment[];
+  commentCount: number;
+  /** Reviews that have a summary text, oldest first. */
+  reviews: HostReview[];
+  threads: HostReviewThread[];
+  /** The issues that it closes, then those that its description mentions. */
+  issues: HostItemLink[];
+}
+
+/** The full state of an issue, as the code host gives it. */
+export interface IssueDetail {
+  state: 'open' | 'closed';
+  author: HostUser;
+  labels: string[];
+  updatedAt: number;
+  /** The description, as markdown source. */
+  body: string;
+  /** Oldest first, at most the last 100. */
+  comments: HostComment[];
+  commentCount: number;
+  /** The pull requests that close it, then those that mention it. */
+  pullRequests: HostItemLink[];
+}
+
+/** A pull request or an issue on a code host that a session works on. */
+export interface HostItem {
+  /** One key per item, such as "github:acme/widgets#5". */
+  key: string;
+  url: string;
+  /** The id of its code host, such as "github". */
+  host: string;
+  /** The name of its code host that people read, such as "GitHub". */
+  hostName: string;
+  /** "owner/repo", as its link writes it. */
+  repo: string;
+  number: number;
+  kind: 'pr' | 'issue';
+  /** Empty before the first read. */
+  title: string;
+  /**
+   * The session that owns it: the newest session that registered it or found it as the
+   * pull request of its worktree. For an issue that only a pull request names, the owner
+   * of that pull request.
+   */
+  ownerSessionId: string;
+  /** The sessions of the asked tree that list it. */
+  sessionIds: string[];
+  /** True when it is listed only because a pull request of the session names it. */
+  linkedOnly: boolean;
+  /** When the daemon last read it, or null before the first read. */
+  fetchedAt: number | null;
+  /** Why the last read of this item failed, or null. */
+  error: string | null;
+  /** Set for a pull request after its first read. */
+  pullRequest: PullRequestDetail | null;
+  /** Set for an issue after its first read. */
+  issue: IssueDetail | null;
+}
+
+/** How the daemon reaches a code host. */
+export interface HostState {
+  host: string;
+  hostName: string;
+  /** Why the daemon cannot read the host, such as a missing login, or null. */
+  error: string | null;
+  /** The host limits the request rate until this time, or null. */
+  rateLimitedUntil: number | null;
+  /** When a read of the host last worked, or null. */
+  readAt: number | null;
+}
+
+/** The pull requests and issues of a session and its child sessions. */
+export interface GitView {
+  items: HostItem[];
+  hosts: HostState[];
+}
+
 export type DiffLineKind = 'add' | 'del' | 'ctx';
 
 export interface DiffLine {

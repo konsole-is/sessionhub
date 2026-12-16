@@ -153,6 +153,19 @@ const migrations: string[] = [
     WHERE host_ref IS NOT NULL;
   ALTER TABLE messages RENAME COLUMN github_id TO host_id;
   UPDATE messages SET author = 'host' WHERE author = 'github';`,
+  // The last read of each pull request and issue that a session works on, by item key.
+  // An item belongs to no session here: the artifacts of the sessions name it.
+  `CREATE TABLE host_items (
+    key TEXT PRIMARY KEY,
+    kind TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    detail TEXT,
+    fetched_at INTEGER,
+    error TEXT,
+    missing_at INTEGER,
+    seen_open INTEGER NOT NULL DEFAULT 0,
+    final_reads INTEGER NOT NULL DEFAULT 0
+  );`,
 ];
 
 export type Database = DatabaseSync;

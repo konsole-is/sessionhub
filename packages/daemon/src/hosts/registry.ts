@@ -1,4 +1,4 @@
-import type { CodeHost, PullRequestRef, RepoRef } from './code-host.ts';
+import type { CodeHost, ItemRef, PullRequestRef, RepoRef } from './code-host.ts';
 
 /** The code hosts that the daemon can reach, by id. */
 export class HostRegistry {
@@ -20,6 +20,20 @@ export class HostRegistry {
       if (ref) return ref;
     }
     return null;
+  }
+
+  /** Reads a link to a pull request or an issue of a reachable host, or null for another link. */
+  parseItemUrl(url: string): ItemRef | null {
+    for (const host of this.hosts.values()) {
+      const ref = host.parseItemUrl(url);
+      if (ref) return ref;
+    }
+    return null;
+  }
+
+  /** Every reachable host. */
+  all(): CodeHost[] {
+    return [...this.hosts.values()];
   }
 
   /** The repository of a git remote URL of a reachable host, or null. */

@@ -14,6 +14,8 @@ import type {
   TestLinkCheck,
   Thread,
   HostThreadRef,
+  IssueDetail,
+  PullRequestDetail,
 } from '@sessionhub/protocol';
 import { json, type Database } from './db.ts';
 
@@ -29,6 +31,24 @@ export type TitleBy = 'folder' | 'agent' | 'owner';
 export interface SessionRecord extends Session {
   ancestors: number[];
   titleBy: TitleBy;
+}
+
+/** The last read of a pull request or an issue on a code host. */
+export interface HostItemRecord {
+  key: string;
+  /** Null before the first read of an item of unknown kind. */
+  kind: 'pr' | 'issue' | null;
+  title: string;
+  detail: PullRequestDetail | IssueDetail | null;
+  fetchedAt: number | null;
+  /** Why the last read failed, or null. */
+  error: string | null;
+  /** When the host last said that it has no such item, or null. */
+  missingAt: number | null;
+  /** Whether a read ever found it open. */
+  seenOpen: boolean;
+  /** The reads in a row that found it merged or closed. */
+  finalReads: number;
 }
 
 export interface TerminalRecord {
@@ -436,10 +456,121 @@ export class Store {
     }));
   }
 
+  /** Pull request and issue artifacts with a link, of sessions that are not archived. */
+  trackedItems(): Array<{
+    id: number;
+    sessionId: string;
+    kind: 'pr' | 'issue';
+    url: string;
+    createdAt: number;
+    pr: PullRequestStatus | null;
+  }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr FROM artifacts a
+           JOIN sessions s ON s.id = a.session_id
+           WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND s.state != 'archived'`,
+        )
+        .all() as Row[]
+    ).map((row) => ({
+      id: row.id as number,
+      sessionId: row.session_id as string,
+      kind: row.kind as 'pr' | 'issue',
+      url: row.url as string,
+      createdAt: row.created_at as number,
+      pr: pullRequestStatus(row.pr),
+    }));
+  }
+
   setPullRequest(artifactId: number, title: string, pr: PullRequestStatus): void {
     this.db
       .prepare('UPDATE artifacts SET pr = ?, title = ? WHERE id = ?')
       .run(JSON.stringify(pr), title, artifactId);
+  }
+
+  // Code host items
+
+  hostItems(): Map<string, HostItemRecord> {
+    const rows = this.db.prepare('SELECT * FROM host_items').all() as Row[];
+    return new Map(
+      rows.map((row) => [
+        row.key as string,
+        {
+          key: row.key as string,
+          kind: (row.kind as 'pr' | 'issue' | null) ?? null,
+          title: row.title as string,
+          detail: json<PullRequestDetail | IssueDetail | null>(row.detail, null),
+          fetchedAt: (row.fetched_at as number | null) ?? null,
+          error: str(row.error),
+          missingAt: (row.missing_at as number | null) ?? null,
+          seenOpen: row.seen_open === 1,
+          finalReads: row.final_reads as number,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Keeps a read of an item. `final` is true when the read found it merged or closed. The
+   * read clears the error and the missing mark of the item.
+   */
+  saveHostItem(
+    key: string,
+    read: {
+      kind: 'pr' | 'issue';
+      title: string;
+      detail: PullRequestDetail | IssueDetail;
+      fetchedAt: number;
+      final: boolean;
+    },
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, kind, title, detail, fetched_at, seen_open, final_reads)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (key) DO UPDATE SET kind = ?2, title = ?3, detail = ?4, fetched_at = ?5,
+           error = NULL, missing_at = NULL, seen_open = max(seen_open, ?6),
+           final_reads = CASE WHEN ?6 = 1 THEN 0 ELSE final_reads + 1 END`,
+      )
+      .run(
+        key,
+        read.kind,
+        read.title,
+        JSON.stringify(read.detail),
+        read.fetchedAt,
+        read.final ? 0 : 1,
+        read.final ? 1 : 0,
+      );
+  }
+
+  /** Marks that the host has no such item, at `at`. */
+  setHostItemMissing(key: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, missing_at, error) VALUES (?1, ?2, NULL)
+         ON CONFLICT (key) DO UPDATE SET missing_at = ?2, error = NULL`,
+      )
+      .run(key, at);
+  }
+
+  /** Keeps why the last read of an item failed. Its last good read stays. */
+  setHostItemError(key: string, error: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO host_items (key, error) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET error = ?2`,
+      )
+      .run(key, error);
+  }
+
+  /** Deletes the reads of the items whose key is not in `keys`. */
+  keepHostItems(keys: Set<string>): void {
+    const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
+    const remove = this.db.prepare('DELETE FROM host_items WHERE key = ?');
+    this.transaction(() => {
+      for (const key of stale) remove.run(key);
+    });
   }
 
   // Explanations

@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  GitView,
   InstallStatus,
   LauncherEntry,
   Overview,
@@ -111,6 +112,7 @@ export interface Methods {
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
+  'git.get': { params: { sessionId: string }; result: GitView };
   'files.read': { params: ReadFileParams; result: { content: string } };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
@@ -148,7 +150,7 @@ export type ParamsOf<M extends MethodName> = Methods[M]['params'];
 export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
-export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees';
+export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
