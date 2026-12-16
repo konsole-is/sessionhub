@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionRecord } from '../store/store.ts';
@@ -13,29 +13,55 @@ function setup(patch: Partial<SessionRecord> = {}) {
   git(dir, 'worktree', 'add', '-q', worktree, '-b', 'session/s');
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 's', cwd: worktree, state: 'working', ...patch }));
-  /** While set, each read of the main checkout waits for it. */
-  let hold: Promise<void> | null = null;
+  /** While gated, each read of the main checkout waits until the test releases it. */
+  let gated = false;
+  const waiting: Array<() => void> = [];
+  let arrived = 0;
+  const arrivals: Array<{ count: number; done: () => void }> = [];
   const watch = new MainCheckoutWatch({
     store,
     notifier: quietNotifier(),
     readMainCheckout: async (main) => {
       const state = await readMainCheckout(main);
-      await hold;
+      if (gated) {
+        const released = new Promise<void>((done) => waiting.push(done));
+        arrived++;
+        for (const arrival of arrivals.filter((item) => item.count <= arrived)) arrival.done();
+        await released;
+      }
       return state;
     },
   });
   const check = () => watch.check(store.getSession('s')!);
-  /** Makes the next reads wait until the returned function runs. */
-  const slow = () => {
-    let release = () => {};
-    hold = new Promise((done) => (release = done));
-    return () => {
-      hold = null;
-      release();
-    };
+  const gate = () => (gated = true);
+  /** Resolves once `count` reads in all have come to the gate. */
+  const readsWaiting = (count: number) =>
+    new Promise<void>((done) => {
+      if (arrived >= count) done();
+      else arrivals.push({ count, done });
+    });
+  const releaseRead = () => waiting.shift()!();
+  const ungate = () => {
+    gated = false;
+    for (const release of waiting.splice(0)) release();
   };
-  return { dir, git, worktree, store, watch, check, slow, session: () => store.getSession('s')! };
+  return {
+    dir,
+    git,
+    worktree,
+    store,
+    watch,
+    check,
+    gate,
+    readsWaiting,
+    releaseRead,
+    ungate,
+    session: () => store.getSession('s')!,
+  };
 }
+
+/** Lets every promise callback that waits for no input or output run. */
+const settle = () => new Promise((done) => setImmediate(done));
 
 describe('MainCheckoutWatch', () => {
   it('gives no warning on first sight', async () => {
@@ -141,49 +167,48 @@ describe('MainCheckoutWatch', () => {
   });
 
   it('answers null at the time limit, and gives the cut-off warning once on the next check', async () => {
-    const { dir, watch, store, check, slow } = setup();
+    const { dir, watch, store, check, gate, ungate } = setup();
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    const release = slow();
+    gate();
     const started = Date.now();
     expect(await watch.check(store.getSession('s')!, 50)).toBeNull();
     expect(Date.now() - started).toBeLessThan(1000);
-    release();
+    ungate();
     expect(await check()).toContain('notes.txt');
     expect(await check()).toBeNull();
   });
 
   it('gives a cut-off warning within the limit when each read is slower than the limit', async () => {
-    const { dir, watch, store, check, slow } = setup();
+    const { dir, watch, store, check, gate, readsWaiting, releaseRead, ungate } = setup();
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    const release = slow();
+    gate();
     expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
-    // The cut-off read finishes, and later reads stay slow.
-    release();
-    await new Promise((done) => setTimeout(done, 100));
-    const releaseLater = slow();
+    await readsWaiting(1);
+    releaseRead();
+    await settle();
     const started = Date.now();
     expect(await watch.check(store.getSession('s')!, 20)).toContain('notes.txt');
     expect(Date.now() - started).toBeLessThan(1000);
-    releaseLater();
+    ungate();
   });
 
   it('gives a cut-off warning once, to a check that comes while a later check reads', async () => {
-    const { dir, watch, store, check, slow } = setup();
+    const { dir, watch, store, check, gate, readsWaiting, releaseRead, ungate } = setup();
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    const releaseFirst = slow();
+    gate();
     expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
     expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
-    // The first read finishes; the read of the second check stays slow.
-    releaseFirst();
-    const releaseSecond = slow();
-    await new Promise((done) => setTimeout(done, 100));
+    // The read of the first check finishes; the read of the second check waits.
+    await readsWaiting(1);
+    releaseRead();
+    await readsWaiting(2);
     const started = Date.now();
     expect(await watch.check(store.getSession('s')!, 20)).toContain('notes.txt');
     expect(Date.now() - started).toBeLessThan(1000);
-    releaseSecond();
+    ungate();
     expect(await check()).toBeNull();
   });
 
@@ -211,16 +236,26 @@ describe('MainCheckoutWatch', () => {
   });
 
   it('gives a cut-off warning together with a new one', async () => {
-    const { dir, watch, store, check, slow } = setup();
+    const { dir, watch, store, check, gate, readsWaiting, ungate } = setup();
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    const release = slow();
+    gate();
     await watch.check(store.getSession('s')!, 50);
-    release();
+    await readsWaiting(1);
     writeFileSync(join(dir, 'later.txt'), 'later\n');
+    ungate();
     const warning = await check();
     expect(warning).toContain('notes.txt');
     expect(warning).toContain('later.txt');
+  });
+
+  it('warns when a dangling symlink in the main checkout points somewhere else', async () => {
+    const { dir, check } = setup();
+    symlinkSync('missing-a', join(dir, 'link'));
+    await check();
+    rmSync(join(dir, 'link'));
+    symlinkSync('missing-b', join(dir, 'link'));
+    expect(await check()).toContain('link');
   });
 
   it('marks the session as needing the owner, with the attention kind checkout', async () => {

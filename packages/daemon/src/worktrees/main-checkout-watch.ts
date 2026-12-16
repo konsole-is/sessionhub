@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { lstatSync, readlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { headCommitOrFail, repository, uncommittedFilesOrFail } from '../git/git.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
@@ -10,8 +10,8 @@ const NAMED_FILES = 5;
 /** The main checkout as one read saw it. */
 export interface MainCheckoutState {
   head: string | null;
-  /** Each uncommitted file with its modification time, null for a deleted file. */
-  uncommitted: Map<string, number | null>;
+  /** Each uncommitted file with a value that changes when the file changes, null for a deleted file. */
+  uncommitted: Map<string, string | null>;
 }
 
 export interface MainCheckoutWatchOptions {
@@ -21,9 +21,11 @@ export interface MainCheckoutWatchOptions {
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
 }
 
-function modifiedAt(path: string): number | null {
+/** A value that changes when the file at `path` changes, also when a symlink points elsewhere. */
+function fingerprint(path: string): string | null {
   try {
-    return statSync(path).mtimeMs;
+    const stats = lstatSync(path);
+    return stats.isSymbolicLink() ? `${stats.mtimeMs} ${readlinkSync(path)}` : `${stats.mtimeMs}`;
   } catch {
     return null;
   }
@@ -31,9 +33,9 @@ function modifiedAt(path: string): number | null {
 
 /** Reads a main checkout. Rejects when git fails. */
 export async function readMainCheckout(main: string): Promise<MainCheckoutState> {
-  const uncommitted = new Map<string, number | null>();
+  const uncommitted = new Map<string, string | null>();
   for (const rel of await uncommittedFilesOrFail(main))
-    uncommitted.set(rel, modifiedAt(join(main, rel)));
+    uncommitted.set(rel, fingerprint(join(main, rel)));
   return { head: await headCommitOrFail(main), uncommitted };
 }
 
