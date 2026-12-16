@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import type { Thread } from '@sessionhub/protocol';
+import { fromOlderDaemon } from './older-daemon.ts';
+
+const base = {
+  id: 1,
+  sessionId: 's',
+  root: '/r',
+  path: 'a.go',
+  fromLine: 1,
+  toLine: 1,
+  resolved: false,
+  createdAt: 0,
+};
+
+const message = {
+  id: 1,
+  threadId: 1,
+  authorName: 'octocat',
+  body: 'Why?',
+  at: 1,
+  fromTranscript: false,
+};
+
+describe('fromOlderDaemon', () => {
+  it('reads the GitHub names of a daemon from the release before', () => {
+    const thread = fromOlderDaemon({
+      ...base,
+      github: { prUrl: 'https://github.com/acme/widgets/pull/2', threadId: 'T1', outdated: true },
+      messages: [
+        { ...message, author: 'github', postedToGithub: true },
+        { ...message, id: 2, author: 'you', postedToGithub: false },
+      ],
+    });
+    expect(thread.host).toEqual({
+      host: 'github',
+      hostName: 'GitHub',
+      prUrl: 'https://github.com/acme/widgets/pull/2',
+      threadId: 'T1',
+      outdated: true,
+    });
+    expect(thread).not.toHaveProperty('github');
+    expect(thread.messages.map((m) => [m.author, m.postedToHost])).toEqual([
+      ['host', true],
+      ['you', false],
+    ]);
+    expect(thread.messages[0]).not.toHaveProperty('postedToGithub');
+  });
+
+  it('keeps a thread in the names of this release as it is', () => {
+    const current: Thread = {
+      ...base,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/2',
+        threadId: 'T1',
+        outdated: false,
+      },
+      messages: [{ ...message, author: 'host', postedToHost: true }],
+    };
+    expect(fromOlderDaemon(current)).toEqual(current);
+  });
+
+  it('gives an own comment thread no host', () => {
+    const thread = fromOlderDaemon({
+      ...base,
+      github: null,
+      messages: [{ ...message, author: 'you', postedToGithub: false }],
+    });
+    expect(thread.host).toBeNull();
+  });
+});

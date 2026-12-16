@@ -1356,7 +1356,7 @@ describe('App thread focus', () => {
     const githubThread = thread({
       id: 9,
       sessionId: 's2',
-      github: { prUrl, threadId: 'T9', outdated: false },
+      host: { host: 'github', hostName: 'GitHub', prUrl, threadId: 'T9', outdated: false },
     });
     setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
       'overview.get': () => overview,

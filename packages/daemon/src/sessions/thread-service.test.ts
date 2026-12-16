@@ -115,16 +115,22 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
         path: 'a.go',
         fromLine: 3,
         toLine: 3,
-        github: { prUrl: PR_URL, threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR_URL,
+          threadId: 'T1',
+          outdated: false,
+        },
       });
       store.addMessage({
         threadId,
-        author: 'github',
+        author: 'host',
         authorName: 'octocat',
         body: 'Why?',
         at: 1,
         posted: true,
-        githubId: 'C1',
+        hostId: 'C1',
       });
       return [sessionId, threadId];
     }),
@@ -216,8 +222,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('B');
     const [thread] = await view('A');
     await threads.reply(thread!.id, 'Fix it', 'A');
-    expect(authorsIn('B')).toEqual(['github', 'you']);
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('B')).toEqual(['host', 'you']);
+    expect(authorsIn('A')).toEqual(['host']);
     expect(host.written.map(([terminal]) => terminal)).toEqual(['term-B']);
     expect(thread!.id).toBe(copyOf['A']);
   });
@@ -284,8 +290,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     stop('B');
     reopen('C');
     await threads.reply(thread!.id, 'Fix it', 'A');
-    expect(authorsIn('C')).toEqual(['github', 'you']);
-    expect(authorsIn('B')).toEqual(['github']);
+    expect(authorsIn('C')).toEqual(['host', 'you']);
+    expect(authorsIn('B')).toEqual(['host']);
   });
 
   it('does not send a reply to a running session outside the view', async () => {
@@ -298,7 +304,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       `comment ${copyOf['X']} is not in this view`,
     );
     await expect(threads.reply(copyOf['A']!, 'Fix it', 'A')).rejects.toThrow(/no running session/);
-    expect(authorsIn('X')).toEqual(['github']);
+    expect(authorsIn('X')).toEqual(['host']);
   });
 
   it('takes the session of the thread as the viewer when the request names none', async () => {
@@ -309,8 +315,8 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('A');
     reopen('B');
     await threads.reply(copyOf['B']!, 'Fix it');
-    expect(authorsIn('B')).toEqual(['github', 'you']);
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('B')).toEqual(['host', 'you']);
+    expect(authorsIn('A')).toEqual(['host']);
   });
 
   it('refuses a viewer that is no session', async () => {
@@ -353,7 +359,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     reopen('A');
     github.refuse = true;
     await expect(threads.reply(copyOf['A']!, 'Look again', 'A')).rejects.toThrow('GitHub refused');
-    expect(authorsIn('A')).toEqual(['github']);
+    expect(authorsIn('A')).toEqual(['host']);
     expect(host.written).toEqual([]);
     expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
   });

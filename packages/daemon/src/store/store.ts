@@ -13,7 +13,7 @@ import type {
   StatusReport,
   TestLinkCheck,
   Thread,
-  GithubThreadRef,
+  HostThreadRef,
 } from '@sessionhub/protocol';
 import { json, type Database } from './db.ts';
 
@@ -161,7 +161,7 @@ function toMessage(row: Row): Message {
     authorName: row.author_name as string,
     body: row.body as string,
     at: row.at as number,
-    postedToGithub: row.posted === 1,
+    postedToHost: row.posted === 1,
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -583,12 +583,12 @@ export class Store {
     path: string;
     fromLine: number | null;
     toLine: number | null;
-    github?: GithubThreadRef | null;
+    host?: HostThreadRef | null;
     resolved?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, github, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         input.sessionId,
@@ -597,16 +597,16 @@ export class Store {
         input.fromLine,
         input.toLine,
         input.resolved ? 1 : 0,
-        input.github ? JSON.stringify(input.github) : null,
+        input.host ? JSON.stringify(input.host) : null,
         Date.now(),
       );
     return Number(result.lastInsertRowid);
   }
 
-  findGithubThread(sessionId: string, threadId: string): number | null {
+  findHostThread(sessionId: string, threadId: string): number | null {
     const row = this.db
       .prepare(
-        `SELECT id FROM threads WHERE session_id = ? AND json_extract(github, '$.threadId') = ?`,
+        `SELECT id FROM threads WHERE session_id = ? AND json_extract(host_ref, '$.threadId') = ?`,
       )
       .get(sessionId, threadId) as Row | undefined;
     return (row?.id as number | undefined) ?? null;
@@ -616,14 +616,14 @@ export class Store {
     id: number,
     patch: {
       resolved?: boolean;
-      github?: GithubThreadRef;
+      host?: HostThreadRef;
       fromLine?: number | null;
       toLine?: number | null;
     },
   ): void {
     const columns: Array<[string, string | number | null]> = [];
     if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
-    if (patch.github !== undefined) columns.push(['github', JSON.stringify(patch.github)]);
+    if (patch.host !== undefined) columns.push(['host_ref', JSON.stringify(patch.host)]);
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
     if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
     if (columns.length === 0) return;
@@ -641,11 +641,11 @@ export class Store {
     at?: number;
     posted?: boolean;
     fromTranscript?: boolean;
-    githubId?: string | null;
+    hostId?: string | null;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, github_id)
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       )
       .run(
@@ -656,61 +656,61 @@ export class Store {
         input.at ?? Date.now(),
         input.posted ? 1 : 0,
         input.fromTranscript ? 1 : 0,
-        input.githubId ?? null,
+        input.hostId ?? null,
       );
   }
 
   /**
-   * Marks a message as posted to GitHub with the id of its GitHub copy. A copy that a poll
+   * Marks a message as posted to the code host with the id of its copy there. A copy that a poll
    * already added to the thread is merged into the message.
    */
-  markPosted(messageId: number, githubId: string): void {
+  markPosted(messageId: number, hostId: string): void {
     this.transaction(() => {
       this.db
         .prepare(
-          `DELETE FROM messages WHERE github_id = ? AND id != ? AND author = 'github'
+          `DELETE FROM messages WHERE host_id = ? AND id != ? AND author = 'host'
            AND thread_id = (SELECT thread_id FROM messages WHERE id = ?)`,
         )
-        .run(githubId, messageId, messageId);
+        .run(hostId, messageId, messageId);
       this.db
-        .prepare('UPDATE messages SET posted = 1, github_id = ? WHERE id = ?')
-        .run(githubId, messageId);
+        .prepare('UPDATE messages SET posted = 1, host_id = ? WHERE id = ?')
+        .run(hostId, messageId);
     });
   }
 
   /**
-   * The GitHub comment ids of the messages that were written here and posted, in every
-   * copy of one GitHub review thread.
+   * The code host comment ids of the messages that were written here and posted, in every
+   * copy of one review thread on a code host.
    */
-  postedGithubIds(githubThreadId: string): Set<string> {
+  postedHostIds(hostThreadId: string): Set<string> {
     const rows = this.db
       .prepare(
-        `SELECT m.github_id FROM messages m JOIN threads t ON t.id = m.thread_id
-         WHERE json_extract(t.github, '$.threadId') = ? AND m.author != 'github'
-         AND m.github_id IS NOT NULL`,
+        `SELECT m.host_id FROM messages m JOIN threads t ON t.id = m.thread_id
+         WHERE json_extract(t.host_ref, '$.threadId') = ? AND m.author != 'host'
+         AND m.host_id IS NOT NULL`,
       )
-      .all(githubThreadId) as Row[];
-    return new Set(rows.map((row) => row.github_id as string));
+      .all(hostThreadId) as Row[];
+    return new Set(rows.map((row) => row.host_id as string));
   }
 
-  /** Every copy of one GitHub review thread, in every session, oldest first. */
-  githubThreadCopies(githubThreadId: string): Thread[] {
+  /** Every copy of one review thread on a code host, in every session, oldest first. */
+  hostThreadCopies(hostThreadId: string): Thread[] {
     return (
       this.db
-        .prepare(`SELECT * FROM threads WHERE json_extract(github, '$.threadId') = ? ORDER BY id`)
-        .all(githubThreadId) as Row[]
+        .prepare(`SELECT * FROM threads WHERE json_extract(host_ref, '$.threadId') = ? ORDER BY id`)
+        .all(hostThreadId) as Row[]
     ).map((row) => this.toThread(row));
   }
 
-  /** The GitHub comment id of each message in these threads that has one, by message id. */
-  githubIdsOf(threadIds: number[]): Map<number, string> {
+  /** The code host comment id of each message in these threads that has one, by message id. */
+  hostIdsOf(threadIds: number[]): Map<number, string> {
     const rows = this.db
       .prepare(
-        `SELECT id, github_id FROM messages
-         WHERE github_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
+        `SELECT id, host_id FROM messages
+         WHERE host_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(?))`,
       )
       .all(JSON.stringify(threadIds)) as Row[];
-    return new Map(rows.map((row) => [row.id as number, row.github_id as string]));
+    return new Map(rows.map((row) => [row.id as number, row.host_id as string]));
   }
 
   getMessage(messageId: number): Message | null {
@@ -754,7 +754,7 @@ export class Store {
       fromLine: (row.from_line as number | null) ?? null,
       toLine: (row.to_line as number | null) ?? null,
       resolved: row.resolved === 1,
-      github: json<GithubThreadRef | null>(row.github, null),
+      host: json<HostThreadRef | null>(row.host_ref, null),
       createdAt: row.created_at as number,
       messages,
     };

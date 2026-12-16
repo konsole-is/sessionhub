@@ -329,23 +329,29 @@ describe('ChangesView', () => {
   });
 
   it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
-    const message = (id: number, author: 'github' | 'you', body: string) => ({
+    const message = (id: number, author: 'host' | 'you', body: string) => ({
       id,
       threadId: 7,
       author,
       authorName: author,
       body,
       at: id,
-      postedToGithub: false,
+      postedToHost: false,
       fromTranscript: false,
     });
     const review = (sessionId: string, firstReply: boolean) =>
       thread({
         id: 7,
         sessionId,
-        github: { prUrl: 'https://github.com/acme/app/pull/2', threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: 'https://github.com/acme/app/pull/2',
+          threadId: 'T1',
+          outdated: false,
+        },
         // A message that the owner wrote to another copy, whose session stopped.
-        messages: [message(1, 'github', 'Why?'), message(2, 'you', 'Fix it')],
+        messages: [message(1, 'host', 'Why?'), message(2, 'you', 'Fix it')],
         firstReply,
       });
     let view = changesView({ sessionId: 'parent', threads: [review('child-b', true)] });

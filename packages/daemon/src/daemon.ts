@@ -377,7 +377,9 @@ export class Daemon {
       'threads.reply': ({ threadId, body, sessionId }) =>
         this.threads.reply(threadId, body, sessionId),
       'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
-      'threads.postToGithub': ({ messageId }) => this.threads.postToGithub(messageId),
+      'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
+      // The name before the rename, for an app of the older release.
+      'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'config.get': () => this.config,

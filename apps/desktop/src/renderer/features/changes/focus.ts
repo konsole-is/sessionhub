@@ -12,7 +12,7 @@ export function findFocusedThread(threads: Thread[], focus: ThreadFocus): Thread
   if (focus.threadId !== undefined)
     return threads.find((thread) => thread.id === focus.threadId) ?? null;
   if (focus.prUrl) {
-    const ofPr = threads.filter((thread) => thread.github?.prUrl === focus.prUrl);
+    const ofPr = threads.filter((thread) => thread.host?.prUrl === focus.prUrl);
     return ofPr.find((thread) => !thread.resolved) ?? ofPr[0] ?? null;
   }
   return null;

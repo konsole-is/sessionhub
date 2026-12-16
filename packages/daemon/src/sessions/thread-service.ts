@@ -17,7 +17,7 @@ export interface ThreadServiceOptions {
   notifier: Notifier;
 }
 
-/** Comment threads on code: the owner's own and those mirrored from GitHub. */
+/** Comment threads on code: the owner's own and those mirrored from code hosts. */
 export class ThreadService {
   private readonly store: Store;
   private readonly sessions: SessionService;
@@ -48,21 +48,21 @@ export class ThreadService {
   }
 
   /**
-   * Adds the owner's message and types it into the session. On a GitHub thread the
+   * Adds the owner's message and types it into the session. On a code host thread the
    * first message also carries the reviewer's comment, so the agent sees it. On a
-   * GitHub thread the reply goes to a copy of the thread in the session with the id
+   * code host thread the reply goes to a copy of the thread in the session with the id
    * viewerId or in one of its descendant sessions, and the result is that copy. Without
    * viewerId, the session of the thread is the viewer. The thread must be in the session
-   * with the id viewerId or in one of its descendants. A resolved GitHub thread is first
-   * reopened on GitHub, and when GitHub refuses, nothing reaches the session.
+   * with the id viewerId or in one of its descendants. A resolved code host thread is
+   * first reopened on its host, and when the host refuses, nothing reaches the session.
    */
   async reply(threadId: number, body: string, viewerId?: string): Promise<Thread> {
     await this.sessions.refreshAgents();
     const target = this.replyTarget(threadId, viewerId);
     const thread = this.get(target);
     this.checkReply(thread, body);
-    // The next poll copies the resolved mark from GitHub, which would close it here again.
-    if (thread.github && this.copiesOf(thread).some((copy) => copy.resolved))
+    // The next poll copies the resolved mark from the code host, which would close it here again.
+    if (thread.host && this.copiesOf(thread).some((copy) => copy.resolved))
       await this.reviews.setResolved(target, false);
     return this.store.transaction(() => this.addAndSend(target, body));
   }
@@ -80,9 +80,9 @@ export class ThreadService {
     ]);
     if (!shown.has(thread.sessionId))
       throw new RpcError(`comment ${threadId} is not in this view`, 'invalid');
-    if (!thread.github) return threadId;
+    if (!thread.host) return threadId;
     const copies = this.store
-      .githubThreadCopies(thread.github.threadId)
+      .hostThreadCopies(thread.host.threadId)
       .filter((copy) => shown.has(copy.sessionId));
     const target = replyCopy(copies, viewerId, (id) => this.sessions.agentRunning(id));
     if (!target) throw new RpcError(NO_TRACKING_SESSION, 'invalid');
@@ -92,8 +92,7 @@ export class ThreadService {
   /** Throws when `body` is empty where it must not be, or when the session is outside. */
   private checkReply(thread: Thread, body: string): void {
     const firstToAgent = !thread.messages.some((message) => message.author === 'you');
-    const reviewer =
-      thread.github && thread.messages.some((message) => message.author === 'github');
+    const reviewer = thread.host && thread.messages.some((message) => message.author === 'host');
     if (!body.trim() && !(reviewer && firstToAgent))
       throw new RpcError('the message is empty', 'invalid');
     if (this.sessions.get(thread.sessionId).outside) {
@@ -112,8 +111,8 @@ export class ThreadService {
   private addAndSend(threadId: number, body: string): Thread {
     const thread = this.get(threadId);
     const firstToAgent = !thread.messages.some((message) => message.author === 'you');
-    const reviewer = thread.github
-      ? thread.messages.find((message) => message.author === 'github')
+    const reviewer = thread.host
+      ? thread.messages.find((message) => message.author === 'host')
       : undefined;
     this.checkReply(thread, body);
     const text = formatComment(
@@ -131,9 +130,7 @@ export class ThreadService {
     for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
     if (!this.sessions.sendToAgent(thread.sessionId, text)) {
       throw new RpcError(
-        thread.github
-          ? NO_TRACKING_SESSION
-          : 'the session has no running terminal; reopen it first',
+        thread.host ? NO_TRACKING_SESSION : 'the session has no running terminal; reopen it first',
         'invalid',
       );
     }
@@ -150,15 +147,15 @@ export class ThreadService {
     const session = this.sessions.get(sessionId);
     const name = session.agent === 'claude' ? 'Claude' : session.agent;
     this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
-    if (resolve && !thread.github) this.store.updateThread(threadId, { resolved: true });
+    if (resolve && !thread.host) this.store.updateThread(threadId, { resolved: true });
     this.changed(sessionId);
     return this.get(threadId);
   }
 
-  /** On a GitHub thread it resolves the thread on GitHub and marks every copy of it. */
+  /** On a code host thread it resolves the thread on the host and marks every copy of it. */
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
-    if (thread.github) await this.reviews.setResolved(threadId, resolved);
+    if (thread.host) await this.reviews.setResolved(threadId, resolved);
     const copies = this.copiesOf(thread);
     this.store.transaction(() => {
       for (const copy of copies) this.store.updateThread(copy.id, { resolved });
@@ -167,15 +164,15 @@ export class ThreadService {
     return this.get(threadId);
   }
 
-  async postToGithub(messageId: number): Promise<Thread> {
+  async postToHost(messageId: number): Promise<Thread> {
     await this.reviews.postReply(messageId);
     const message = this.store.getMessage(messageId)!;
     return this.get(message.threadId);
   }
 
-  /** Every copy of a GitHub thread in every session, or the thread alone. */
+  /** Every copy of a code host thread in every session, or the thread alone. */
   private copiesOf(thread: Thread): Thread[] {
-    return thread.github ? this.store.githubThreadCopies(thread.github.threadId) : [thread];
+    return thread.host ? this.store.hostThreadCopies(thread.host.threadId) : [thread];
   }
 
   private changed(sessionId: string): void {

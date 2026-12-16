@@ -16,7 +16,7 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a GitHub event. Null whenever `attention` is null. An older daemon leaves it out.
+   * a code host event. Null whenever `attention` is null. An older daemon leaves it out.
    */
   attentionKind?: 'permission' | 'review' | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
@@ -52,7 +52,7 @@ export interface PhaseItem {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the GitHub pull request that the step is tied to. */
+  /** The URL of the pull request that the step is tied to. */
   pullRequest?: string | undefined;
 }
 
@@ -60,7 +60,7 @@ export interface Phase {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the GitHub pull request that the phase is tied to. */
+  /** The URL of the pull request that the phase is tied to. */
   pullRequest?: string | undefined;
   /** The steps of the phase, in order. Missing from reports without steps. */
   items?: PhaseItem[] | undefined;
@@ -272,7 +272,7 @@ export interface Workspace {
   coverageStale: boolean;
   /**
    * The pull request of the session for the branch of this folder. Null when there is
-   * none or GitHub polling is off; missing from an older daemon.
+   * none or pull request polling is off; missing from an older daemon.
    */
   pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
 }
@@ -283,7 +283,8 @@ export interface ChangesView {
   threads: Thread[];
 }
 
-export type MessageAuthor = 'you' | 'agent' | 'github';
+/** `host`: a comment on the code host. An older daemon sends `github` for it. */
+export type MessageAuthor = 'you' | 'agent' | 'host';
 
 export interface Message {
   id: number;
@@ -292,12 +293,18 @@ export interface Message {
   authorName: string;
   body: string;
   at: number;
-  postedToGithub: boolean;
+  /** The owner's message is posted on the code host too. */
+  postedToHost: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
 }
 
-export interface GithubThreadRef {
+/** A review thread on a code host that a sessionhub thread mirrors. */
+export interface HostThreadRef {
+  /** The id of the code host, such as `github`. */
+  host: string;
+  /** The name of the code host that people read, such as "GitHub". */
+  hostName: string;
   prUrl: string;
   threadId: string;
   outdated: boolean;
@@ -312,11 +319,12 @@ export interface Thread {
   fromLine: number | null;
   toLine: number | null;
   resolved: boolean;
-  github: GithubThreadRef | null;
+  /** Set when the thread mirrors a review thread on a code host. */
+  host: HostThreadRef | null;
   createdAt: number;
   messages: Message[];
   /**
-   * Set on a GitHub review thread in a Changes view: true when a reply now would be the
+   * Set on a review thread of a code host in a Changes view: true when a reply now would be the
    * first one that the session it goes to gets. That reply carries the reviewer's comment
    * and can be empty.
    */

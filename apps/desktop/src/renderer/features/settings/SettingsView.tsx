@@ -451,30 +451,31 @@ function Windows({ config, save, errors }: SectionProps) {
 }
 
 function GitHub({ config, save, errors }: SectionProps) {
-  const setGithub = <K extends keyof Config['github']>(field: K, value: Config['github'][K]) =>
-    save(`github.${field}`, (current) => ({
+  type GithubPoll = Config['hosts']['github'];
+  const setGithub = <K extends keyof GithubPoll>(field: K, value: GithubPoll[K]) =>
+    save(`hosts.github.${field}`, (current) => ({
       ...current,
-      github: { ...current.github, [field]: value },
+      hosts: { ...current.hosts, github: { ...current.hosts.github, [field]: value } },
     }));
   return (
     <>
       <CheckSetting
         label="Check GitHub for the status of pull requests"
         hint="sessionhub reads it with gh."
-        checked={config.github.enabled}
-        error={errors['github.enabled']}
+        checked={config.hosts.github.enabled}
+        error={errors['hosts.github.enabled']}
         onSave={(value) => setGithub('enabled', value)}
       />
       <NumberSetting
         label="Minutes between checks of a running session"
-        value={config.github.liveIntervalMinutes}
-        error={errors['github.liveIntervalMinutes']}
+        value={config.hosts.github.liveIntervalMinutes}
+        error={errors['hosts.github.liveIntervalMinutes']}
         onSave={(value) => setGithub('liveIntervalMinutes', value)}
       />
       <NumberSetting
         label="Minutes between checks of other pull requests"
-        value={config.github.idleIntervalMinutes}
-        error={errors['github.idleIntervalMinutes']}
+        value={config.hosts.github.idleIntervalMinutes}
+        error={errors['hosts.github.idleIntervalMinutes']}
         onSave={(value) => setGithub('idleIntervalMinutes', value)}
       />
     </>

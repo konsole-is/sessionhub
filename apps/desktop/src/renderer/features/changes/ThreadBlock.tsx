@@ -18,23 +18,23 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
 }
 
 /**
- * A comment thread as a chat with the session. A GitHub review thread works the
- * same way, and adds posting to GitHub and resolving there.
+ * A comment thread as a chat with the session. A review thread of a code host works the
+ * same way, and adds posting to the code host and resolving there.
  */
 export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
-  const github = thread.github;
+  const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const resolve = useAction();
   // A daemon older than firstReply does not send it.
   const firstReply =
     thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
-  const waitingForFirstReply = github !== null && firstReply;
+  const waitingForFirstReply = host !== null && firstReply;
   // The owner's message reached the session, and its reply is still to come.
   const replyComing = !thread.resolved && thread.messages.at(-1)?.author === 'you';
-  const resolveLabel = github
+  const resolveLabel = host
     ? thread.resolved
-      ? 'Unresolve on GitHub'
-      : 'Resolve on GitHub'
+      ? `Unresolve on ${host.hostName}`
+      : `Resolve on ${host.hostName}`
     : thread.resolved
       ? 'Reopen'
       : 'Resolve';
@@ -46,9 +46,9 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
       data-resolved={thread.resolved}
     >
       <div className={styles.threadHeader}>
-        <span>{github ? 'GitHub review' : 'Comment'}</span>
+        <span>{host ? `${host.hostName} review` : 'Comment'}</span>
         <span className={styles.muted}>· {rangeLabel(thread)}</span>
-        {github?.outdated && <Badge>outdated</Badge>}
+        {host?.outdated && <Badge>outdated</Badge>}
         {thread.resolved && <Badge tone="done">resolved</Badge>}
         <Button
           size="sm"
@@ -66,10 +66,10 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
       <ErrorText error={resolve.error} />
       <MessageList
         messages={thread.messages}
-        {...(github
+        {...(host
           ? {
-              onPostToGithub: (message) =>
-                request('threads.postToGithub', { messageId: message.id }),
+              hostName: host.hostName,
+              onPostToHost: (message) => request('threads.postToHost', { messageId: message.id }),
             }
           : {})}
       />

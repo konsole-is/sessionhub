@@ -13,7 +13,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
-import { mergeGithubCopies, type AgentRunning } from './thread-copies.ts';
+import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
@@ -292,7 +292,7 @@ export class ChangesService {
     return {
       sessionId: session.id,
       workspaces,
-      threads: mergeGithubCopies(this.store, all, session.id, this.running),
+      threads: mergeHostCopies(this.store, all, session.id, this.running),
     };
   }
 

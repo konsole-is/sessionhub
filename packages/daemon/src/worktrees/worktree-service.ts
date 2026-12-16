@@ -311,7 +311,7 @@ export class WorktreeService {
   private async detect(claimed: Claimed[]): Promise<void> {
     const config = this.config();
     const hosts = this.hosts;
-    if (!config.github.enabled || !hosts) return;
+    if (!config.hosts.github.enabled || !hosts) return;
     const now = Date.now();
     const askedKey = (host: string, query: BranchQuery) => `${host}:${queryKey(query)}`;
     const wanted: Array<{
@@ -332,7 +332,7 @@ export class WorktreeService {
         .filter(
           ({ host, query }) =>
             now - (this.askedAt.get(askedKey(host, query)) ?? 0) >=
-            config.github.idleIntervalMinutes * MINUTE,
+            config.hosts.github.idleIntervalMinutes * MINUTE,
         );
       if (due.length === 0) continue;
       const pushRemote = await pushRemoteOf(entry.worktree.path, branch);
@@ -397,7 +397,7 @@ export class WorktreeService {
   ): Promise<Omit<WorktreeRemoval, 'movedSessions'>> {
     const ref = this.hosts?.parseUrl(url);
     const host = ref ? this.hosts?.get(ref) : null;
-    if (!ref || !host || !this.config().github.enabled)
+    if (!ref || !host || !this.config().hosts.github.enabled)
       return { remoteDeleted: false, message: null };
     try {
       const result = await host.deleteBranch(`${ref.owner}/${ref.repo}`, branch, headRefOid);

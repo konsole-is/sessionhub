@@ -81,7 +81,7 @@ export const thread = (patch: Partial<Thread> = {}): Thread => ({
   fromLine: 20,
   toLine: 20,
   resolved: false,
-  github: null,
+  host: null,
   createdAt: 0,
   messages: [],
   ...patch,

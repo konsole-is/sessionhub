@@ -217,7 +217,7 @@ describe('WorktreeService.list', () => {
 
   it('asks GitHub nothing when GitHub is turned off', async () => {
     const { pushCommit, service, session, graphql, config } = setup();
-    config.github.enabled = false;
+    config.hosts.github.enabled = false;
     pushCommit();
     await service.list(session());
     expect(graphql).not.toHaveBeenCalled();

@@ -119,8 +119,8 @@ export interface Methods {
   };
   'threads.create': { params: CreateThreadParams; result: Thread };
   /**
-   * `sessionId` is the session whose Changes view the reply comes from. On a GitHub review
-   * thread it picks which session's copy gets the reply. Without it, the session of the
+   * `sessionId` is the session whose Changes view the reply comes from. On a review thread of a
+   * code host it picks which session's copy gets the reply. Without it, the session of the
    * thread is the viewer.
    */
   'threads.reply': {
@@ -128,6 +128,9 @@ export interface Methods {
     result: Thread;
   };
   'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
+  /** Posts the owner's message as a reply on the code host. */
+  'threads.postToHost': { params: { messageId: number }; result: Thread };
+  /** The name of `threads.postToHost` before the rename, for an app of the older release. */
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };

@@ -337,7 +337,7 @@ describe('sessionhub daemon', () => {
       join(env.HOME!, '.config', 'sessionhub', 'config.json'),
       JSON.stringify({
         agents: { dump: { command: `env > '${dump}'`, resume: null } },
-        github: { enabled: false },
+        hosts: { github: { enabled: false } },
       }),
     );
     const cli = (...args: string[]) =>

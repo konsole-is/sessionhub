@@ -10,7 +10,9 @@ const thread = (id: number, prUrl: string | null, resolved = false): Thread => (
   fromLine: 1,
   toLine: 1,
   resolved,
-  github: prUrl ? { prUrl, threadId: `T${id}`, outdated: false } : null,
+  host: prUrl
+    ? { host: 'github', hostName: 'GitHub', prUrl, threadId: `T${id}`, outdated: false }
+    : null,
   createdAt: 0,
   messages: [],
 });

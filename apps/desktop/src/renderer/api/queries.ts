@@ -1,6 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { LauncherEntry, Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
+import { changesFromOlderDaemon } from './older-daemon.ts';
 
 export const keys = {
   sessions: ['sessions'] as const,
@@ -41,7 +42,7 @@ export const useWorktrees = (sessionId: string) =>
 export const useChanges = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.changes(sessionId),
-    queryFn: () => request('changes.get', { sessionId }),
+    queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
     enabled: active,
   });
 
