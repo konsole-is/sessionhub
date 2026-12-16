@@ -5,6 +5,7 @@ export const stateLabel: Record<SessionState, string> = {
   working: 'Working',
   needs_you: 'Needs you',
   idle: 'Idle',
+  waiting: 'Waiting',
   ended: 'Ended',
   archived: 'Archived',
 };
@@ -14,9 +15,12 @@ export function isLive(session: Pick<Session, 'state'>): boolean {
   return session.state !== 'ended' && session.state !== 'archived';
 }
 
-/** What a session waits for when it needs the owner, otherwise the name of its state. */
+/**
+ * What a session waits for when it needs the owner, what it waits on when it waits on
+ * outside work, otherwise the name of its state.
+ */
 export function statusText(session: Pick<Session, 'state' | 'attention'>): string {
-  return session.state === 'needs_you' && session.attention
-    ? session.attention
-    : stateLabel[session.state];
+  if (session.state === 'needs_you' && session.attention) return session.attention;
+  if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
+  return stateLabel[session.state];
 }

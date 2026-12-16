@@ -8,8 +8,8 @@ status: planning
 
 # Waiting state: orchestration state
 
-| Issue | Branch                  | Worktree path                        | PR (→ base) | Status      |
-| ----- | ----------------------- | ------------------------------------ | ----------- | ----------- |
+| Issue | Branch                   | Worktree path                         | PR (→ base) | Status      |
+| ----- | ------------------------ | ------------------------------------- | ----------- | ----------- |
 | #134  | feat/external-wait-state | .claude/worktrees/external-wait-state | → main      | in-progress |
 
 ## Pending snapshot

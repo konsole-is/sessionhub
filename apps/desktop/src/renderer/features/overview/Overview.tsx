@@ -63,6 +63,22 @@ function Attention({ session }: { session: Session }) {
   );
 }
 
+/** What a waiting session waits on outside, and for how long. */
+function Waiting({ session, now }: { session: Session; now: number }) {
+  if (session.state !== 'waiting') return null;
+  const since = session.waitingSince ?? null;
+  const age = since === null ? null : ago(since, now);
+  const how = age === null ? '' : age === 'now' ? ' since just now' : ` for ${age}`;
+  return (
+    <section className={styles.waiting} aria-label="Waiting">
+      <p>
+        Waiting on {session.attention ?? 'outside work'}
+        {how}. The agent wakes up when it finishes.
+      </p>
+    </section>
+  );
+}
+
 function ActivityList({ activity }: { activity: Activity[] }) {
   return (
     <ol className={styles.activity}>
@@ -244,6 +260,7 @@ export function Overview({
             key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
             session={session}
           />
+          <Waiting session={session} now={now} />
           <section className={styles.card} aria-label="Summary">
             <h2 className={styles.heading}>
               Summary{' '}

@@ -21,6 +21,12 @@
   background: var(--done);
 }
 
+/* A hollow accent ring: the agent is not busy here, but its work goes on elsewhere. */
+.waiting {
+  background: transparent;
+  border: 2px solid var(--accent);
+}
+
 .ended,
 .archived {
   background: transparent;
