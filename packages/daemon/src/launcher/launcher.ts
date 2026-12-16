@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { Config, LauncherEntry, RepositoryRow } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
+import { isSeparateMainCheckout } from '../git/git.ts';
 
 const SKIP = new Set([
   'node_modules',
@@ -175,8 +176,10 @@ export class Launcher {
     await Promise.all(
       (await this.scan()).map(async (path) => {
         try {
-          // A linked worktree has a .git file, a main checkout a .git folder.
-          if ((await stat(join(path, '.git'))).isDirectory()) found.add(await realpath(path));
+          // A linked worktree, a submodule and a main checkout made with --separate-git-dir
+          // each have a .git file, not a .git folder.
+          const gitFolder = (await stat(join(path, '.git'))).isDirectory();
+          if (gitFolder || (await isSeparateMainCheckout(path))) found.add(await realpath(path));
         } catch {
           // The folder went away after the scan.
         }

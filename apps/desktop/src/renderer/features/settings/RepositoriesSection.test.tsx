@@ -92,8 +92,9 @@ describe('RepositoriesSection', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Start new sessions in a worktree' }));
     expect(saved().startSessionsInWorktree).toBe(false);
     const patterns = screen.getByRole('textbox', { name: 'Files to copy into a new worktree' });
-    expect(patterns).toHaveValue('.env, .env.*');
-    await user.type(patterns, ', .npmrc{Enter}');
+    expect(patterns).toHaveValue('.env\n.env.*');
+    await user.type(patterns, '{Enter}.npmrc');
+    await user.tab();
     expect(saved().copyFiles).toEqual(['.env', '.env.*', '.npmrc']);
   });
 
@@ -102,7 +103,8 @@ describe('RepositoriesSection', () => {
     const patterns = within(await row('widgets')).getByRole('textbox', {
       name: 'More files to copy',
     });
-    await user.type(patterns, 'apps/*/.env.local, .npmrc{Enter}');
+    await user.type(patterns, ' apps/*/.env.local {Enter}{Enter}.npmrc');
+    await user.tab();
     expect(saved().repositories).toEqual({
       [widgets]: { copyFiles: ['apps/*/.env.local', '.npmrc'] },
     });
@@ -116,5 +118,44 @@ describe('RepositoriesSection', () => {
     await user.clear(patterns);
     await user.tab();
     expect(saved().repositories).toEqual({});
+  });
+
+  it('a pattern that holds a comma survives an edit unchanged', async () => {
+    const { user, saved } = await setup(config({ [widgets]: { copyFiles: ['.env[,.]*'] } }));
+    const patterns = within(await row('widgets')).getByRole('textbox', {
+      name: 'More files to copy',
+    });
+    expect(patterns).toHaveValue('.env[,.]*');
+    await user.type(patterns, '{Enter}.npmrc');
+    await user.tab();
+    expect(saved().repositories).toEqual({ [widgets]: { copyFiles: ['.env[,.]*', '.npmrc'] } });
+  });
+
+  it('an entry with only an empty pattern list is removed when Default is chosen', async () => {
+    const { user, saved } = await setup(
+      config({ [widgets]: { startSessionsInWorktree: false, copyFiles: [] } }),
+    );
+    await user.selectOptions(
+      within(await row('widgets')).getByRole('combobox', { name: 'New sessions in a worktree' }),
+      'Default (on)',
+    );
+    expect(saved().repositories).toEqual({});
+  });
+
+  it('shows why the settings of a repository could not be removed', async () => {
+    const current = config({ [notes]: { startSessionsInWorktree: false } });
+    const { user, saveConfig } = await setup(current);
+    saveConfig.mockImplementation(async () => ({
+      saved: false,
+      config: current,
+      error: 'The configuration file could not be written.',
+    }));
+    const notesRow = await row('notes');
+    await user.click(
+      within(notesRow).getByRole('button', { name: 'Remove the settings of notes' }),
+    );
+    expect(await within(notesRow).findByRole('alert')).toHaveTextContent(
+      'The configuration file could not be written.',
+    );
   });
 });

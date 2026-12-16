@@ -135,4 +135,25 @@ describe('Launcher.repositories', () => {
       { name: 'widgets', path: dir, found: true },
     ]);
   });
+
+  it('repositories lists a main checkout whose git folder is elsewhere', async () => {
+    const { home, git } = testRepo();
+    const dir = join(home, 'shop');
+    git(home, 'init', '-q', '-b', 'main', '--separate-git-dir', join(home, 'shop.git'), dir);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect((await launcher.repositories()).map((row) => row.path)).toEqual([
+      dir,
+      join(home, 'widgets'),
+    ]);
+  });
+
+  it('repositories leaves out a submodule', async () => {
+    const { home, dir, git } = testRepo();
+    const root = join(home, 'inside');
+    mkdirSync(root);
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', dir, 'vendor/self');
+    symlinkSync(join(dir, 'vendor'), join(root, 'vendor'));
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
+    expect(await launcher.repositories()).toEqual([]);
+  });
 });

@@ -2,7 +2,7 @@ import { sessionWorktreePath, type Config, type RepositoryRow } from '@sessionhu
 import { useRepositories } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { CheckSetting, SelectSetting, TextSetting } from './fields.tsx';
+import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import styles from './Settings.module.css';
 
@@ -10,10 +10,11 @@ type Worktrees = Config['worktrees'];
 type Entry = Worktrees['repositories'][string];
 type Choice = 'default' | 'on' | 'off';
 
-const patternsText = (patterns: string[]) => patterns.join(', ');
+// One pattern per line: a git pattern can hold a comma, but not a newline.
+const patternsText = (patterns: string[]) => patterns.join('\n');
 const patternsList = (text: string) =>
   text
-    .split(',')
+    .split('\n')
     .map((pattern) => pattern.trim())
     .filter(Boolean);
 
@@ -30,12 +31,16 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
       ...current,
       worktrees: { ...current.worktrees, [field]: value },
     }));
-  /** Changes the entry of the repository at `path`. An entry without values is removed. */
+  /**
+   * Changes the entry of the repository at `path`. An entry without an on or off value and
+   * without patterns is removed.
+   */
   const setEntry = (path: string, field: string, change: (entry: Entry) => Entry | null) =>
     save(`worktrees.repositories.${path}.${field}`, (current) => {
       const all = { ...current.worktrees.repositories };
       const next = change(all[path] ?? {});
-      if (next && Object.values(next).some((value) => value !== undefined)) all[path] = next;
+      if (next && (next.startSessionsInWorktree !== undefined || next.copyFiles?.length))
+        all[path] = next;
       else delete all[path];
       return { ...current, worktrees: { ...current.worktrees, repositories: all } };
     });
@@ -58,9 +63,9 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
         error={errors['worktrees.path']}
         onSave={(value) => setWorktrees('path', value)}
       />
-      <TextSetting
+      <TextAreaSetting
         label="Files to copy into a new worktree"
-        hint="Patterns of files that git ignores, such as .env. Separate the patterns with commas."
+        hint="Patterns of files that git ignores, such as .env. Write one pattern on each line."
         value={patternsText(worktrees.copyFiles)}
         error={errors['worktrees.copyFiles']}
         onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
@@ -128,9 +133,9 @@ function Repository({
           )
         }
       />
-      <TextSetting
+      <TextAreaSetting
         label="More files to copy"
-        hint="Patterns that sessionhub copies in addition to the global list. Separate the patterns with commas."
+        hint="Patterns that sessionhub copies in addition to the global list. Write one pattern on each line."
         value={patternsText(entry?.copyFiles ?? [])}
         error={error('copyFiles')}
         onSave={(text) =>
@@ -145,6 +150,7 @@ function Repository({
           Remove the settings of {row.name}
         </Button>
       )}
+      <ErrorText error={error('entry') ?? null} />
     </fieldset>
   );
 }
