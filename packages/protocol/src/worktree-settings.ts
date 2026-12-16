@@ -29,3 +29,20 @@ export function resolveWorktreeSettings(
     overridden: entry !== undefined,
   };
 }
+
+/**
+ * The folder of a new session worktree: `template` with each `{repoParent}` replaced by the
+ * folder that holds `mainCheckout`, each `{repo}` by the folder name of `mainCheckout`, and
+ * each `{id}` by `id`. It does not expand `~` and changes nothing else in the template.
+ */
+export function sessionWorktreePath(template: string, mainCheckout: string, id: string): string {
+  const trimmed = mainCheckout.replace(/\/+$/, '');
+  const slash = trimmed.lastIndexOf('/');
+  const values: Record<string, string> = {
+    repoParent: trimmed.slice(0, slash),
+    repo: trimmed.slice(slash + 1),
+    id,
+  };
+  // One pass, so a placeholder inside a filled-in value stays as it is.
+  return template.replace(/\{(repoParent|repo|id)\}/g, (_match, name: string) => values[name]!);
+}

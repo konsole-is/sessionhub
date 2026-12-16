@@ -1,4 +1,4 @@
-import type { Config, RepositoryRow } from '@sessionhub/protocol';
+import { sessionWorktreePath, type Config, type RepositoryRow } from '@sessionhub/protocol';
 import { useRepositories } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -16,13 +16,6 @@ const patternsList = (text: string) =>
     .split(',')
     .map((pattern) => pattern.trim())
     .filter(Boolean);
-
-/** The folder that the path template gives for a main checkout at ~/Documents/sessionhub. */
-const examplePath = (template: string) =>
-  template
-    .replaceAll('{repoParent}', '~/Documents')
-    .replaceAll('{repo}', 'sessionhub')
-    .replaceAll('{id}', '3f9a2c1d');
 
 /**
  * The Repositories section: whether new sessions start in a session worktree, where the
@@ -60,7 +53,7 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
       />
       <TextSetting
         label="Folder of a new session worktree"
-        hint={`{repoParent} is the folder that holds the repository, {repo} is its folder name and {id} is the short id of the session. For example: ${examplePath(worktrees.path)}`}
+        hint={`{repoParent} is the folder that holds the repository, {repo} is its folder name and {id} is the short id of the session. For example: ${sessionWorktreePath(worktrees.path, '~/Documents/sessionhub', '3f9a2c1d')}`}
         value={worktrees.path}
         error={errors['worktrees.path']}
         onSave={(value) => setWorktrees('path', value)}
