@@ -715,7 +715,7 @@ describe('ReviewService.postReply', () => {
         mutations++;
         throw new Error('timed out');
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return {
           viewer: { login: 'me' },
           node: {
@@ -763,7 +763,7 @@ describe('ReviewService.postReply', () => {
         if (mutations++ === 0) throw new Error('timed out');
         return { addPullRequestReviewThreadReply: { comment: { id: 'C3' } } };
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return {
           viewer: { login: 'me' },
           node: {
@@ -822,7 +822,7 @@ describe('ReviewService.postReply', () => {
         });
         return { addPullRequestReviewThreadReply: { comment: { id } } };
       }
-      if (query.includes('comments(last: 100)'))
+      if (query.startsWith('query($thread: ID!)'))
         return { viewer: { login: 'me' }, node: { comments: { nodes: comments } } };
       return oneThread();
     });

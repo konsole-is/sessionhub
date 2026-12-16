@@ -9,7 +9,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { repoFiles } from '../git/git.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -296,6 +296,8 @@ export class McpTools {
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
     overviewChanged(this.notifier, this.store, session.id);
+    if (args.kind === 'pr' || args.kind === 'issue')
+      gitChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
   }
 

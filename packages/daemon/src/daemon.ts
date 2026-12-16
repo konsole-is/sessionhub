@@ -367,6 +367,7 @@ export class Daemon {
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
       'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
+      'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
       }),

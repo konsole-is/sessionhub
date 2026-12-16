@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildQuery, parsePullRequestUrl, summarizeChecks, toSnapshot } from './pull-requests.ts';
+import { prNode } from '../../../test/github-answers.ts';
+import {
+  buildQuery,
+  parsePullRequestUrl,
+  summarizeChecks,
+  toSnapshot,
+  type PullRequestNode,
+} from './pull-requests.ts';
 
 describe('parsePullRequestUrl', () => {
   it('reads owner, repository and number', () => {
@@ -27,8 +34,8 @@ describe('parsePullRequestUrl', () => {
 describe('buildQuery', () => {
   it('asks for every pull request in one query, one alias each', () => {
     const query = buildQuery([
-      { host: 'github', owner: 'acme', repo: 'a', number: 1 },
-      { host: 'github', owner: 'acme', repo: 'b', number: 2 },
+      { host: 'github', owner: 'acme', repo: 'a', number: 1, kind: 'pr' },
+      { host: 'github', owner: 'acme', repo: 'b', number: 2, kind: 'pr' },
     ]);
     expect(query).toContain('pr0: repository(owner: "acme", name: "a") { pullRequest(number: 1)');
     expect(query).toContain('pr1: repository(owner: "acme", name: "b") { pullRequest(number: 2)');
@@ -95,7 +102,146 @@ describe('toSnapshot', () => {
       headRefName: 'feat/restore',
       headRefOid: 'c9',
     });
-    expect(snapshot!.threads[0]).toMatchObject({ id: 'T1', path: 'a.go', startLine: 36, line: 38 });
-    expect(snapshot!.threads[0]!.comments[0]).toMatchObject({ author: 'octocat', body: 'Why?' });
+    expect(snapshot.detail.threads[0]).toMatchObject({
+      id: 'T1',
+      path: 'a.go',
+      startLine: 36,
+      line: 38,
+    });
+    expect(snapshot.detail.threads[0]!.comments[0]).toMatchObject({
+      author: { login: 'octocat', bot: false },
+      body: 'Why?',
+    });
+  });
+});
+
+describe('buildQuery for items', () => {
+  it('reads an issue as an issue, and a mention of unknown kind as what GitHub holds', () => {
+    const query = buildQuery([
+      { host: 'github', owner: 'acme', repo: 'widgets', number: 7, kind: 'issue' },
+      { host: 'github', owner: 'acme', repo: 'widgets', number: 8, kind: null },
+    ]);
+    expect(query).toContain(
+      'pr0: repository(owner: "acme", name: "widgets") { issue: issue(number: 7)',
+    );
+    expect(query).toContain(
+      'pr1: repository(owner: "acme", name: "widgets") { item: issueOrPullRequest(number: 8)',
+    );
+  });
+});
+
+describe('toSnapshot detail', () => {
+  const detail = () =>
+    toSnapshot(prNode() as PullRequestNode, 1, { owner: 'acme', repo: 'widgets' }).detail;
+
+  it('reads the author, the description, the branches and the time of the last change', () => {
+    expect(detail()).toMatchObject({
+      state: 'open',
+      author: { login: 'alice', bot: false },
+      body: prNode().body,
+      baseRefName: 'main',
+      headRefName: 'feat/export',
+      headRefOid: 'c3',
+      updatedAt: Date.parse('2026-12-14T09:00:00Z'),
+    });
+  });
+
+  it('counts the approvals and takes the most approvals that a rule or a ruleset requires', () => {
+    expect(detail()).toMatchObject({
+      reviewDecision: 'review_required',
+      approvals: 1,
+      requiredApprovals: 2,
+    });
+  });
+
+  it('gives no required approvals when the base branch has no rule that GitHub shows', () => {
+    const node = { ...prNode(), baseRef: { branchProtectionRule: null, rules: { nodes: [] } } };
+    expect(toSnapshot(node as PullRequestNode, 1).detail.requiredApprovals).toBeNull();
+  });
+
+  it('reads a conflict, without files, because GitHub does not name them', () => {
+    expect(detail()).toMatchObject({ mergeable: 'conflicting', conflictFiles: null });
+  });
+
+  it('lists the commits newest first, with the count of all commits', () => {
+    expect(detail().commits).toEqual([
+      {
+        oid: 'c3',
+        message: 'Fix the header row',
+        author: 'Someone',
+        committedAt: Date.parse('2026-12-14T08:00:00Z'),
+      },
+      {
+        oid: 'c2',
+        message: 'Export widgets as CSV',
+        author: 'alice',
+        committedAt: Date.parse('2026-12-13T10:00:00Z'),
+      },
+    ]);
+    expect(detail().commitCount).toBe(140);
+  });
+
+  it('lists each check with its state and the link to its page', () => {
+    expect(detail().checks).toEqual([
+      {
+        name: 'test',
+        state: 'failed',
+        url: 'https://github.com/acme/widgets/actions/runs/1/job/2',
+      },
+      { name: 'lint', state: 'running', url: null },
+      { name: 'deploy', state: 'passed', url: 'https://deploy.example.com/5' },
+    ]);
+  });
+
+  it('reads the comments, marks bots and edits, and keeps only reviews with a text', () => {
+    const { comments, commentCount, reviews } = detail();
+    expect(comments.map((comment) => [comment.id, comment.author.bot, comment.editedAt])).toEqual([
+      ['IC_1', true, null],
+      ['IC_2', false, Date.parse('2026-12-13T12:05:00Z')],
+    ]);
+    expect(commentCount).toBe(3);
+    expect(reviews).toEqual([
+      {
+        id: 'R_2',
+        author: { login: 'carol', bot: false },
+        state: 'changes_requested',
+        body: 'The header row is wrong.',
+        submittedAt: Date.parse('2026-12-13T14:00:00Z'),
+      },
+    ]);
+  });
+
+  it('lists the issue that it closes first, then those that its description mentions', () => {
+    expect(detail().issues.map((link) => [link.repo, link.number, link.closes])).toEqual([
+      ['acme/widgets', 7, true],
+      ['acme/widgets', 8, false],
+      ['acme/tools', 9, false],
+    ]);
+  });
+
+  it('reads an answer from before the new fields with empty defaults', () => {
+    const { detail: old } = toSnapshot(
+      {
+        title: 'Old',
+        state: 'OPEN',
+        isDraft: false,
+        baseRefName: 'main',
+        headRefName: 'b',
+        reviewDecision: null,
+        commits: { nodes: [] },
+        reviewThreads: { nodes: [] },
+      },
+      1,
+    );
+    expect(old).toMatchObject({
+      body: '',
+      author: { login: 'ghost', bot: false },
+      commits: [],
+      comments: [],
+      reviews: [],
+      issues: [],
+      mergeable: 'unknown',
+      requiredApprovals: null,
+    });
   });
 });

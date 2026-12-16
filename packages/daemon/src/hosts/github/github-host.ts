@@ -1,14 +1,17 @@
 import { run } from '../../git/run.ts';
 import {
-  pullRequestKey,
+  HostUnavailableError,
+  itemKey,
+  RateLimitError,
   type BranchDeletion,
   type BranchQuery,
   type CodeHost,
+  type ItemRead,
+  type ItemRef,
   type PullRequestCandidate,
-  type PullRequestRead,
-  type PullRequestRef,
 } from '../code-host.ts';
 import { findPullRequests } from './find-pull-requests.ts';
+import { toIssueSnapshot, type IssueNode } from './issues.ts';
 import { githubLinks } from './links.ts';
 import {
   buildQuery,
@@ -16,6 +19,7 @@ import {
   GraphqlError,
   toSnapshot,
   type GraphqlRunner,
+  type PullRequestNode,
   type QueryResult,
 } from './pull-requests.ts';
 
@@ -25,24 +29,75 @@ const BATCH = 20;
 /** GitHub may date a comment by a clock that is ahead of or behind this machine's. */
 const CLOCK_SKEW = 60_000;
 
-/** Runs a GraphQL request through the gh command line tool and its login. */
+const MINUTE = 60_000;
+
+/**
+ * Why gh cannot reach GitHub at all, from the error and the error output of a run of gh,
+ * or null when the failure belongs to the request.
+ */
+export function unavailableReason(error: unknown, stderr: string): string | null {
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT')
+    return 'sessionhub reads GitHub with the gh command line tool, which is not installed. Install gh, then run: gh auth login';
+  if (/gh auth login|not logged in|HTTP 401|Bad credentials/i.test(stderr))
+    return 'gh is not logged in to GitHub. Run: gh auth login';
+  return null;
+}
+
+/**
+ * When GitHub takes GraphQL requests again, from `gh api rate_limit`. A limit that still
+ * has requests left is a secondary limit, which GitHub lifts after a short wait.
+ */
+export async function rateLimitReset(): Promise<number> {
+  try {
+    const { stdout } = await run('gh', ['api', 'rate_limit'], { timeout: 30_000 });
+    const graphql = (
+      JSON.parse(stdout) as { resources?: { graphql?: { remaining: number; reset: number } } }
+    ).resources?.graphql;
+    if (graphql && graphql.remaining === 0) return graphql.reset * 1000;
+    return Date.now() + 2 * MINUTE;
+  } catch {
+    return Date.now() + 15 * MINUTE;
+  }
+}
+
+/**
+ * Runs a GraphQL request through the gh command line tool and its login. Rejects with
+ * `HostUnavailableError` when gh is missing or not logged in, and with `RateLimitError`
+ * when GitHub limits the request rate.
+ */
 export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
   const args = ['api', 'graphql', '-f', `query=${query}`];
   for (const [key, value] of Object.entries(variables)) args.push('-f', `${key}=${value}`);
   let stdout: string;
+  let stderr = '';
   let failure: unknown = null;
   try {
     ({ stdout } = await run('gh', args, { maxBuffer: 32 * 1024 * 1024, timeout: 60_000 }));
   } catch (error) {
     // gh exits 1 when the answer holds errors, also when it holds data for the other parts.
     stdout = (error as { stdout?: string }).stdout ?? '';
+    stderr = (error as { stderr?: string }).stderr ?? '';
     failure = error;
+    const reason = unavailableReason(error, stderr);
+    if (reason) throw new HostUnavailableError(reason);
   }
-  let parsed: { data?: unknown; errors?: Array<{ message: string }> };
+  let parsed: {
+    data?: unknown;
+    errors?: Array<{ message: string; type?: string }>;
+    message?: string;
+  };
   try {
     parsed = JSON.parse(stdout) as typeof parsed;
   } catch (error) {
+    if (/rate limit/i.test(stderr)) throw new RateLimitError(stderr.trim(), await rateLimitReset());
     throw failure ?? error;
+  }
+  const limited =
+    parsed.errors?.some((error) => error.type === 'RATE_LIMITED') ||
+    (!parsed.data && /rate limit/i.test(`${parsed.message ?? ''} ${stderr}`));
+  if (limited) {
+    const message = parsed.errors?.[0]?.message ?? parsed.message ?? stderr.trim();
+    throw new RateLimitError(message, await rateLimitReset());
   }
   if (parsed.errors?.length) {
     throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
@@ -58,6 +113,7 @@ export class GithubHost implements CodeHost {
   readonly pullRequestLink = githubLinks.pullRequestLink;
   readonly issueLink = githubLinks.issueLink;
   readonly parseUrl = githubLinks.parseUrl;
+  readonly parseItemUrl = githubLinks.parseItemUrl;
   readonly matchRemote = githubLinks.matchRemote;
   readonly matchFetchUrl = githubLinks.matchFetchUrl;
   private readonly graphql: GraphqlRunner;
@@ -66,8 +122,8 @@ export class GithubHost implements CodeHost {
     this.graphql = graphql;
   }
 
-  async fetchPullRequests(refs: PullRequestRef[]): Promise<Map<string, PullRequestRead>> {
-    const reads = new Map<string, PullRequestRead>();
+  async fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>> {
+    const reads = new Map<string, ItemRead>();
     for (let start = 0; start < refs.length; start += BATCH) {
       const batch = refs.slice(start, start + BATCH);
       let data: QueryResult;
@@ -76,22 +132,34 @@ export class GithubHost implements CodeHost {
       } catch (error) {
         if (error instanceof GraphqlError && error.data) {
           data = error.data as QueryResult;
+        } else if (error instanceof HostUnavailableError || error instanceof RateLimitError) {
+          if (reads.size === 0) throw error;
+          // The later items fail with the same error, so that the poll sees it next to the
+          // items that it did read, and asks the host nothing more.
+          for (const ref of refs.slice(start)) reads.set(itemKey(ref), error);
+          break;
         } else {
-          for (const ref of batch) reads.set(pullRequestKey(ref), error as Error);
+          for (const ref of batch) reads.set(itemKey(ref), error as Error);
           continue;
         }
       }
       for (const [index, ref] of batch.entries()) {
-        const node = data[`pr${index}`]?.pullRequest ?? null;
+        const entry = data[`pr${index}`];
+        const node = entry?.pullRequest ?? entry?.issue ?? entry?.item ?? null;
         if (!node) {
-          reads.set(pullRequestKey(ref), 'missing');
+          reads.set(itemKey(ref), 'missing');
           continue;
         }
         try {
-          await fetchRemainingPages(node, this.graphql);
-          reads.set(pullRequestKey(ref), toSnapshot(node, Date.now()));
+          if (entry?.issue || node.__typename === 'Issue') {
+            reads.set(itemKey(ref), toIssueSnapshot(node as IssueNode));
+          } else {
+            const pr = node as PullRequestNode;
+            await fetchRemainingPages(pr, this.graphql);
+            reads.set(itemKey(ref), toSnapshot(pr, Date.now(), ref));
+          }
         } catch (error) {
-          reads.set(pullRequestKey(ref), error as Error);
+          reads.set(itemKey(ref), error as Error);
         }
       }
     }
