@@ -287,6 +287,42 @@ export interface IssueDetail {
   pullRequests: HostItemLink[];
 }
 
+/**
+ * Something on a pull request or an issue that waits for the owner: a review thread whose
+ * last comment is someone else's, a comment or a review text that the owner has not
+ * read, or a merge conflict.
+ */
+export interface WaitingEntry {
+  kind: 'thread' | 'comment' | 'review' | 'conflict';
+  /**
+   * The id that `git.markRead` takes: the id of the comment or review, or of the last
+   * comment of a thread. "conflict" for a conflict, which no mark reads.
+   */
+  id: string;
+  /** The id of the thread, for a thread. */
+  threadId: string | null;
+  /** Who wrote it, or null for a conflict. */
+  author: HostUser | null;
+  /** When it was written or last changed. */
+  at: number;
+}
+
+/** What a pull request needs before it can merge: the first thing that blocks it. */
+export interface MergeStatus {
+  kind:
+    | 'merged'
+    | 'closed'
+    | 'draft'
+    | 'conflicts'
+    | 'changes_requested'
+    | 'failed_check'
+    | 'needs_approval'
+    | 'checks_running'
+    | 'ready';
+  /** The text that the app shows, such as "Needs 1 approval". */
+  text: string;
+}
+
 /** A pull request or an issue on a code host that a session works on. */
 export interface HostItem {
   /** One key per item, such as "github:acme/widgets#5". */
@@ -320,6 +356,10 @@ export interface HostItem {
   pullRequest: PullRequestDetail | null;
   /** Set for an issue after its first read. */
   issue: IssueDetail | null;
+  /** What waits for the owner, oldest first. Always empty for a linked item. */
+  waiting: WaitingEntry[];
+  /** Set for a pull request after its first read. */
+  mergeStatus: MergeStatus | null;
 }
 
 /** How the daemon reaches a code host. */

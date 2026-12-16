@@ -93,7 +93,7 @@ export function buildQuery(refs: ItemRef[]): string {
     (ref, index) =>
       `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref)} }`,
   );
-  return `query { ${parts.join('\n')} }`;
+  return `query { viewer { login }\n${parts.join('\n')} }`;
 }
 
 interface CheckNode {
@@ -170,9 +170,12 @@ export interface PullRequestNode {
   reviewThreads: { pageInfo?: PageInfo; nodes: ThreadNode[] };
 }
 
-/** The result of `buildQuery`: one entry per alias, null for a repository GitHub did not find. */
-export type QueryResult = Record<
-  string,
+/**
+ * The result of `buildQuery`: one entry per alias, null for a repository GitHub did not
+ * find, and the login of the account that `gh` uses.
+ */
+export type QueryResult = { viewer?: { login: string } | null } & Record<
+  `pr${number}`,
   {
     pullRequest?: PullRequestNode | null;
     issue?: IssueNode | null;

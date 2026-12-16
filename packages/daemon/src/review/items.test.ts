@@ -28,6 +28,7 @@ function row(key: string, patch: Partial<HostItemRecord> = {}): HostItemRecord {
     missingAt: null,
     seenOpen: false,
     finalReads: 0,
+    baselined: false,
     ...patch,
   };
 }

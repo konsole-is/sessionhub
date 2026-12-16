@@ -49,6 +49,8 @@ export interface HostItemRecord {
   seenOpen: boolean;
   /** The reads in a row that found it merged or closed. */
   finalReads: number;
+  /** Whether its first read marked everything on it as read. */
+  baselined: boolean;
 }
 
 export interface TerminalRecord {
@@ -506,6 +508,7 @@ export class Store {
           missingAt: (row.missing_at as number | null) ?? null,
           seenOpen: row.seen_open === 1,
           finalReads: row.final_reads as number,
+          baselined: row.baselined === 1,
         },
       ]),
     );
@@ -564,13 +567,50 @@ export class Store {
       .run(key, error);
   }
 
-  /** Deletes the reads of the items whose key is not in `keys`. */
+  /** Deletes the reads and read marks of the items whose key is not in `keys`. */
   keepHostItems(keys: Set<string>): void {
     const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
     const remove = this.db.prepare('DELETE FROM host_items WHERE key = ?');
+    const unmark = this.db.prepare('DELETE FROM host_item_marks WHERE key = ?');
     this.transaction(() => {
-      for (const key of stale) remove.run(key);
+      for (const key of stale) {
+        remove.run(key);
+        unmark.run(key);
+      }
     });
+  }
+
+  /** Marks the comments and reviews `ids` of the item `key` as read at `at`. */
+  markHostItemRead(key: string, ids: string[], at: number): void {
+    this.transaction(() => this.insertMarks(key, ids, at));
+  }
+
+  /** Marks the ids of everything on an item at its first read as read, once. */
+  baselineHostItem(key: string, ids: string[], at: number): void {
+    this.transaction(() => {
+      this.insertMarks(key, ids, at);
+      this.db.prepare('UPDATE host_items SET baselined = 1 WHERE key = ?').run(key);
+    });
+  }
+
+  private insertMarks(key: string, ids: string[], at: number): void {
+    const mark = this.db.prepare(
+      `INSERT INTO host_item_marks (key, entry_id, read_at) VALUES (?, ?, ?)
+       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = excluded.read_at`,
+    );
+    for (const id of ids) mark.run(key, id, at);
+  }
+
+  /** The owner's read marks of every item: by item key, the time each id was read. */
+  hostItemMarks(): Map<string, Map<string, number>> {
+    const marks = new Map<string, Map<string, number>>();
+    for (const row of this.db.prepare('SELECT * FROM host_item_marks').all() as Row[]) {
+      const key = row.key as string;
+      const item = marks.get(key) ?? new Map<string, number>();
+      item.set(row.entry_id as string, row.read_at as number);
+      marks.set(key, item);
+    }
+    return marks;
   }
 
   // Explanations

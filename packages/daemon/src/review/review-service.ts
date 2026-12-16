@@ -5,6 +5,7 @@ import type {
   HostState,
   IssueDetail,
   PullRequestDetail,
+  WaitingEntry,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
@@ -21,6 +22,7 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { entryIds, mergeStatus, waitingEntries } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { HostItemRecord, Store } from '../store/store.ts';
 
@@ -71,6 +73,8 @@ export class ReviewService {
   private readonly fetching = new Set<Promise<void>>();
   /** How the daemon last reached each code host, by host id. */
   private readonly reach = new Map<string, HostReach>();
+  /** The owner's login on each code host, by host id. */
+  private readonly viewers = new Map<string, string>();
   /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
   /**
@@ -135,13 +139,14 @@ export class ReviewService {
         const until = this.reach.get(hostId)?.rateLimitedUntil;
         if (!host || (until && until > now)) continue;
         const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
-        let reads: Map<string, ItemRead>;
+        let reads = new Map<string, ItemRead>();
         try {
           reads = await host.fetchItems(hostMembers.map((member) => member.ref));
         } catch (error) {
-          reads = new Map();
           this.unreachable(host, error as Error);
         }
+        const viewer = host.viewer();
+        if (viewer) this.viewers.set(hostId, viewer);
         let blocked: Error | null = null;
         for (const member of reads.size > 0 ? hostMembers : []) {
           const read = reads.get(member.key);
@@ -175,6 +180,7 @@ export class ReviewService {
       this.running = false;
     }
     for (const id of touched) gitChanged(this.notifier, this.store, id);
+    this.askOwners();
     // The Changes view diffs against the base branch, so keep it current: a merge of an
     // earlier pull request then shows up without a manual fetch.
     this.fetchBases(fetches);
@@ -216,6 +222,12 @@ export class ReviewService {
       this.store.setHostItemError(member.key, error.message);
       throw error;
     }
+    const viewer = this.viewers.get(host.id);
+    const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
+    const waitingBefore =
+      viewer && previous?.baselined && previous.detail
+        ? waitingEntries(previous.detail, viewer, marks, { autoFix: false })
+        : [];
     const changed =
       previous?.error != null ||
       previous?.title !== read.title ||
@@ -227,6 +239,24 @@ export class ReviewService {
       fetchedAt: Date.now(),
       final: isFinal(read.detail),
     });
+    if (viewer && !member.linkedOnly) {
+      if (!previous?.baselined) {
+        // What exists at the first read counts as read, so that an old pull request does
+        // not fill the counts.
+        this.store.baselineHostItem(member.key, entryIds(read.detail), Date.now());
+      } else {
+        const seen = new Set(waitingBefore.map((entry) => `${entry.kind}:${entry.id}`));
+        const fresh = waitingEntries(read.detail, viewer, marks, { autoFix: false }).filter(
+          (entry) => !seen.has(`${entry.kind}:${entry.id}`),
+        );
+        if (fresh.length > 0)
+          this.store.addActivity(
+            member.ownerSessionId,
+            describeWaiting(fresh, `${member.ref.repo} #${member.ref.number}`),
+            'attention',
+          );
+      }
+    }
     if (read.kind === 'pr' && member.artifacts.length > 0) {
       for (const entry of member.artifacts) this.apply(entry, member.ref, read);
       await this.mirror(
@@ -249,6 +279,7 @@ export class ReviewService {
       throw new RpcError(`no session ${sessionId}`, 'not_found');
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
@@ -275,6 +306,9 @@ export class ReviewService {
         error: row?.error ?? null,
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
+        waiting: this.waitingOf(member, row, marks),
+        mergeStatus:
+          kind === 'pr' && row?.detail ? mergeStatus(row.detail as PullRequestDetail) : null,
       });
     }
     items.sort(
@@ -305,22 +339,93 @@ export class ReviewService {
     const name = `${ref.repo} #${ref.number}`;
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
-      if (event.attention) {
-        const session = this.store.getSession(tracked.sessionId);
-        const look = { attention: event.text, attentionKind: 'review' as const };
-        if (session?.state === 'idle' && !session.needsReopen)
-          this.store.updateSession(session.id, { state: 'needs_you', ...look });
-        else if (
-          session &&
-          session.state !== 'archived' &&
-          (session.state === 'ended' || session.needsReopen)
-        )
-          this.store.updateSession(session.id, look);
-      }
+      if (event.attention) this.askOwner(tracked.sessionId, event.text);
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
     overviewChanged(this.notifier, this.store, tracked.sessionId);
     changesChanged(this.notifier, this.store, tracked.sessionId);
+    this.notifier.changed('sessions');
+  }
+
+  /**
+   * Shows the session as wanting the owner, with `text`: an idle session waits for the
+   * owner, and an ended one keeps the text for when the owner looks. A working session
+   * keeps working.
+   */
+  private askOwner(sessionId: string, text: string): void {
+    const session = this.store.getSession(sessionId);
+    const look = { attention: text, attentionKind: 'review' as const };
+    if (session?.state === 'idle' && !session.needsReopen)
+      this.store.updateSession(session.id, { state: 'needs_you', ...look });
+    else if (
+      session &&
+      session.state !== 'archived' &&
+      (session.state === 'ended' || session.needsReopen)
+    )
+      this.store.updateSession(session.id, look);
+    else return;
+    this.notifier.changed('sessions');
+  }
+
+  /** What on an item waits for the owner. Nothing does on a linked item, or before the first read. */
+  private waitingOf(
+    member: ItemMember,
+    row: HostItemRecord | undefined,
+    marks: Map<string, Map<string, number>>,
+  ): WaitingEntry[] {
+    const viewer = this.viewers.get(member.ref.host);
+    if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
+    return waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
+      autoFix: false,
+    });
+  }
+
+  /** How many entries wait for each owning session. */
+  private waitingByOwner(): Map<string, number> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const counts = new Map<string, number>();
+    for (const member of members.values()) {
+      const waiting = this.waitingOf(member, rows.get(member.key), marks).length;
+      if (waiting > 0)
+        counts.set(member.ownerSessionId, (counts.get(member.ownerSessionId) ?? 0) + waiting);
+    }
+    return counts;
+  }
+
+  /** Shows each owning session that has entries waiting, and wants the owner for nothing else, as wanting the owner. */
+  private askOwners(): void {
+    for (const [sessionId, count] of this.waitingByOwner()) {
+      if (this.store.getSession(sessionId)?.attention != null) continue;
+      this.askOwner(
+        sessionId,
+        `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`,
+      );
+    }
+  }
+
+  /**
+   * Marks comments and reviews of the item `key` as read. When nothing waits for its
+   * owning session any more, the session stops showing review feedback as wanting the
+   * owner.
+   */
+  markRead(key: string, ids: string[]): void {
+    this.store.markHostItemRead(key, ids, Date.now());
+    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const member = members.get(key);
+    if (!member) return;
+    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    const owner = this.store.getSession(member.ownerSessionId);
+    if (owner?.attentionKind !== 'review' || this.waitingByOwner().has(owner.id)) return;
+    this.store.updateSession(owner.id, {
+      attention: null,
+      ...(owner.state === 'needs_you' ? { state: 'idle' as const } : {}),
+    });
     this.notifier.changed('sessions');
   }
 
@@ -510,4 +615,15 @@ export class ReviewService {
     if (!thread?.host || !host) return;
     await host.setResolved(thread.host.threadId, resolved);
   }
+}
+
+/** The activity line for entries that start to wait for the owner on the item `name`. */
+function describeWaiting(entries: WaitingEntry[], name: string): string {
+  if (entries.length > 1) return `${entries.length} new things wait for you on ${name}`;
+  const [entry] = entries;
+  const who = entry!.author?.login ?? 'someone';
+  if (entry!.kind === 'conflict') return `${name} has merge conflicts`;
+  if (entry!.kind === 'thread') return `${who} wrote in a review thread on ${name}`;
+  if (entry!.kind === 'review') return `${who} reviewed ${name}`;
+  return `${who} commented on ${name}`;
 }
