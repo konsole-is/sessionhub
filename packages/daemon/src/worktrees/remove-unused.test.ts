@@ -98,6 +98,21 @@ describe('removeUnusedWorktree', () => {
     expect(existsSync(created.path)).toBe(false);
   });
 
+  it('keeps one that holds another worktree with uncommitted work', async () => {
+    const { created, git, dir, branchExists } = sessionWorktree();
+    writeFileSync(join(dir, '.gitignore'), '.claude/\n');
+    git(dir, 'add', '.gitignore');
+    git(dir, 'commit', '-q', '-m', 'ignore .claude');
+    git(created.path, 'merge', '-q', '--ff-only', 'main');
+    const atMain = { ...created, baseCommit: git(dir, 'rev-parse', 'main') };
+    const nested = join(created.path, '.claude', 'worktrees', 'demo');
+    git(dir, 'worktree', 'add', '-q', '-b', 'demo', nested, 'main');
+    writeFileSync(join(nested, 'work.txt'), 'work\n');
+    expect(await removeUnusedWorktree(atMain, false)).toBe('holds-worktree');
+    expect(existsSync(join(nested, 'work.txt'))).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
   it('keeps one another live session uses', async () => {
     const { created, branchExists } = sessionWorktree();
     expect(await removeUnusedWorktree(created, true)).toBe('kept');

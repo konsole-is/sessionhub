@@ -117,6 +117,7 @@ export class Daemon {
       env: this.env,
       gitHooksDir,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
+      claimWorktrees: (session) => this.worktrees.claim(session),
     });
     // The base branches that the poll fetches, one bare repository per GitHub repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');

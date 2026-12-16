@@ -1199,6 +1199,13 @@ describe('daemon over its socket', () => {
     const activity = (sessionId: string) =>
       daemon.store.activityOf([sessionId]).map((entry) => entry.text);
 
+    /** A promise that `release` resolves, to hold a step of the daemon in a test. */
+    const gate = () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      return { held, release };
+    };
+
     /** A session worktree at main made with git, and the session's record of it. */
     const sessionWorktree = (name: string) => {
       const path = join(repo, '..', name);
@@ -1271,6 +1278,63 @@ describe('daemon over its socket', () => {
       expect(activity(archived.id)).toContain(
         `Kept the worktree ${created.path} and its branch ${created.branch}, because a process works in it`,
       );
+    });
+
+    it('keeps a worktree that an editor held when the process scan started', async () => {
+      const scan = gate();
+      let scanning = false;
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          scanning = true;
+          await scan.held;
+          return [];
+        },
+      });
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const created = sessionWorktree('scan0q0q');
+      const session = await client.request('sessions.create', { cwd: repo });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const other = await client.request('sessions.create', { cwd: repo });
+      const lookup = gate();
+      let lookingUp = false;
+      // The real lookup would make the worktree a folder of the other session.
+      vi.spyOn(daemon.changes, 'resolveFile').mockImplementation(async (_session, root, path) => {
+        lookingUp = true;
+        await lookup.held;
+        return join(root, path);
+      });
+      const opened = client.request('files.openInEditor', {
+        sessionId: other.id,
+        root: created.path,
+        path: 'restore.go',
+        line: 1,
+      });
+      await waitFor(() => lookingUp);
+      const archived = daemon.sessions.archive(session.id);
+      await waitFor(() => scanning);
+      lookup.release();
+      await opened;
+      scan.release();
+      await archived;
+      expect(existsSync(created.path)).toBe(true);
+      expect(activity(session.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because sessionhub was opening it`,
+      );
+    });
+
+    it('keeps a marked worktree of the session in its views after the cleanup', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const created = sessionWorktree('first0r0');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const sibling = join(repo, '..', 'sibling0r');
+      gitIn(repo, 'worktree', 'add', '-q', '-b', 'feat/sibling', sibling, 'main');
+      writeFileSync(join(repo, '.git', 'worktrees', 'sibling0r', MARKER_FILE), `${session.id}\n`);
+      writeFileSync(join(sibling, 'work.txt'), 'work\n');
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(created.path)).toBe(false);
+      const listed = await client.request('worktrees.list', { sessionId: session.id });
+      expect(listed.map((worktree) => worktree.path)).toEqual([realpathSync(sibling)]);
     });
 
     it('starts a new session in the worktree only after its cleanup ended', async () => {
@@ -1622,13 +1686,6 @@ describe('daemon over its socket', () => {
         message: `${created.path} is not a folder`,
       });
     });
-
-    /** A promise that `release` resolves, to hold a step of the daemon in a test. */
-    const gate = () => {
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      return { held, release };
-    };
 
     it('keeps a worktree that a file editor reserved while it looked up the file', async () => {
       await setConfig({ editor: 'sh -c "touch {dir}/edited"' });

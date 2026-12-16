@@ -53,6 +53,8 @@ export interface SessionServiceOptions {
   gitHooksDir?: string;
   /** Lists the current folder of each process. Tests replace it. */
   processFolders?: () => Promise<string[]>;
+  /** Adds the worktrees that a marker gives to the session to its declared folders. */
+  claimWorktrees?: (session: SessionRecord) => Promise<void>;
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -141,6 +143,7 @@ export class SessionService {
   /** The folders that withFolderInUse holds now, by real path, with the number of holders. */
   private readonly reserved = new Map<string, number>();
   private readonly processFolders: () => Promise<string[]>;
+  private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
 
@@ -153,6 +156,7 @@ export class SessionService {
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.processFolders = options.processFolders ?? processFolders;
+    this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -403,6 +407,12 @@ export class SessionService {
     folder: string,
     archived: string[],
   ): Promise<void> {
+    const reserved = () => [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    // An editor can start and end its reservation while the process scan runs, and the
+    // scan can miss the editor, so a reservation at either moment counts.
+    const reservedBefore = reserved();
+    // After the removal, no folder of the session leads to its other marked worktrees.
+    await this.claimWorktrees(this.get(sessionId));
     const folders = await this.processFolders();
     const sessionUses = this.store
       .listSessions()
@@ -413,10 +423,11 @@ export class SessionService {
           sessionUsesFolder(other, folder),
       );
     const processUses = folders.some((dir) => isWithin(folder, dir));
-    const reservedUses = [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    const reservedUses = reservedBefore || reserved();
     const result = await removeUnusedWorktree(created, sessionUses || reservedUses || processUses);
     const what = `worktree ${created.path} and its branch ${created.branch}`;
-    if (result !== 'kept') {
+    const removed = result === 'removed' || result === 'branch-kept';
+    if (removed) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
     }
@@ -426,6 +437,8 @@ export class SessionService {
         sessionId,
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
+    else if (result === 'holds-worktree')
+      this.store.addActivity(sessionId, `Kept the ${what}, because another worktree is inside it`);
     else if (sessionUses)
       this.store.addActivity(sessionId, `Kept the ${what}, because another session works in it`);
     else if (reservedUses)
@@ -438,7 +451,7 @@ export class SessionService {
         `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
       );
     overviewChanged(this.notifier, this.store, sessionId);
-    if (result !== 'kept') changesChanged(this.notifier, this.store, sessionId);
+    if (removed) changesChanged(this.notifier, this.store, sessionId);
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */

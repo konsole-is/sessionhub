@@ -1,24 +1,29 @@
 import { resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
+import { isWithin, realOrSame } from './folders-in-use.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 
 /**
  * Removes a session worktree and its branch when the session left no trace in it: HEAD is
  * still the base commit, nothing is uncommitted (ignored files aside), the branch is still
  * `created.branch`, checked out there and without an upstream, and `inUseByOtherSession` is
- * false. Never forces a removal: when a check or a git step fails, it returns 'kept', and
- * nothing changed. It returns 'branch-kept' when git removed the folder but not the branch.
+ * false. Never forces a removal. 'kept' means that nothing changed. It returns 'branch-kept'
+ * when git removed the folder but not the branch, and 'holds-worktree', with nothing
+ * changed, when another worktree of the repository is inside the folder.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
-): Promise<'removed' | 'kept' | 'branch-kept'> {
+): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
   // reads the files of the worktree.
   const env = await withoutRepoFilters(created.path);
   if (!(await isUnused(created, env))) return 'kept';
+  const nested = await holdsWorktree(created.path, env);
+  if (nested === null) return 'kept';
+  if (nested) return 'holds-worktree';
   const commonDir = await tryGit(created.path, [
     'rev-parse',
     '--path-format=absolute',
@@ -45,6 +50,21 @@ export async function deleteBranchAt(
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '-d', `refs/heads/${branch}`, commit])) !== null;
+}
+
+/**
+ * Whether another worktree of the repository of `path` lies inside it, or null when git
+ * fails. Its files do not show in the status of `path`.
+ */
+async function holdsWorktree(path: string, env: NodeJS.ProcessEnv): Promise<boolean | null> {
+  const out = await tryGit(path, ['worktree', 'list', '--porcelain', '-z'], env);
+  if (out === null) return null;
+  const root = realOrSame(path);
+  return out
+    .split('\0')
+    .filter((field) => field.startsWith('worktree '))
+    .map((field) => realOrSame(field.slice('worktree '.length)))
+    .some((folder) => folder !== root && isWithin(root, folder));
 }
 
 async function isUnused(
