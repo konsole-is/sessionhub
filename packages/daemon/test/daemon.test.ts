@@ -2651,6 +2651,44 @@ describe('daemon over its socket', () => {
       expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
     });
 
+    it('removes the worktree of a start that is still checking out its files when the daemon stops', async () => {
+      await turnOn();
+      const bin = join(home, 'slow-git');
+      mkdirSync(bin);
+      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+      // Holds each `git reset`, the checkout of a new worktree, for 20 seconds.
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\nfor arg; do [ "$arg" = reset ] && sleep 20; done\nexec '${real}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      const git = (...args: string[]) =>
+        execFileSync(real, args, { cwd: repo, encoding: 'utf8' }).trim();
+      const saved = process.env.PATH;
+      process.env.PATH = `${bin}:${saved}`;
+      try {
+        const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
+        await waitFor(() => git('branch', '--list', 'session/*') !== '');
+        daemon.sessions.beginStop();
+        await daemon.sessions.settleStarts(3000);
+        expect(git('branch', '--list', 'session/*')).toBe('');
+        expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+        expect(await start).toBeInstanceOf(Error);
+      } finally {
+        process.env.PATH = saved;
+      }
+    });
+
+    it('refuses to start in the main checkout when git cannot read the repository', async () => {
+      await turnOn();
+      writeFileSync(join(repo, '.git', 'config'), '[core\n');
+      await expect(client.request('sessions.create', { cwd: repo })).rejects.toMatchObject({
+        code: 'worktree_failed',
+      });
+      const inMain = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      expect(inMain.cwd).toBe(realpathSync(repo));
+    });
+
     it('counts a live session that declared the linked worktree as a workspace as its holder', async () => {
       await turnOn();
       const linked = join(home, 'linked');

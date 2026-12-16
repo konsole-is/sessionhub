@@ -38,6 +38,11 @@ export interface SessionWorktreeOptions {
   /** The agent configuration folder of the session, or null for the agent's default. */
   configDir: string | null;
   fetchTimeoutMs?: number;
+  /**
+   * Stops the creation when it aborts: the git command that runs is killed, and the
+   * creation removes what it made and throws `worktree_failed`.
+   */
+  signal?: AbortSignal;
   /** Finds the preparer of an agent. Tests replace it. */
   preparerFor?: (agent: string) => WorktreePreparer | null;
 }
@@ -84,15 +89,18 @@ export async function createSessionWorktree(
   const { sessionId, mainCheckout, settings } = options;
   let made: { path: string; branch: string; baseCommit: string } | null = null;
   try {
+    const { signal } = options;
     const base = await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
+    signal?.throwIfAborted();
     made = await inTurn(mainCheckout, async () => {
       const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
       try {
-        return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit });
+        return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit }, signal);
       } finally {
         reservedFolders.delete(key);
       }
     });
+    signal?.throwIfAborted();
     const path = realpathSync(made.path);
     await writeSessionMarker(path, sessionId);
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
@@ -100,6 +108,7 @@ export async function createSessionWorktree(
       ...settings.copyFiles,
       ...(preparer?.extraCopyFiles ?? []),
     ]);
+    signal?.throwIfAborted();
     const trustError = preparer
       ? await preparer.trust(mainCheckout, path, options.configDir).then(
           () => null,
@@ -181,6 +190,7 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
 async function addWorktree(
   mainCheckout: string,
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+  signal: AbortSignal | undefined,
 ): Promise<Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>> {
   const attempt = { ...made, folderExisted: occupied(made.path) };
   try {
@@ -199,6 +209,8 @@ async function addWorktree(
       ],
       undefined,
       await withoutRepoFilters(mainCheckout),
+      undefined,
+      signal,
     );
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
@@ -207,6 +219,8 @@ async function addWorktree(
       ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
       undefined,
       await withoutRepoFilters(made.path),
+      undefined,
+      signal,
     );
   } catch (error) {
     // Git can create the branch, or a part of the folder, before it fails.

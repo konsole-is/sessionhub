@@ -133,6 +133,7 @@ export class Daemon {
           new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
         ]),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
+      forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
     });

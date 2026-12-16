@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -75,6 +75,8 @@ export interface SessionServiceOptions {
    * session worktree. The agent starts when the promise settles.
    */
   seeMainCheckout?: (session: SessionRecord) => Promise<void>;
+  /** Drops the watch of the main checkout of an archived session. */
+  forgetMainCheckout?: (sessionId: string) => void;
   /** Lists the current folder of each process. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
@@ -171,6 +173,7 @@ export class SessionService {
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
+  private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
   private readonly instructionsDir: string | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
@@ -193,6 +196,8 @@ export class SessionService {
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
+  /** Aborts at beginStop, to stop the creation of session worktrees. */
+  private readonly stopSignal = new AbortController();
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store;
@@ -203,6 +208,7 @@ export class SessionService {
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.seeMainCheckout = options.seeMainCheckout ?? null;
+    this.forgetMainCheckout = options.forgetMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.instructionsDir = options.instructionsDir ?? null;
@@ -450,6 +456,7 @@ export class SessionService {
           this.inTurn(id, async () => {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
           }),
         ),
@@ -617,6 +624,7 @@ export class SessionService {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
           }),
@@ -728,13 +736,15 @@ export class SessionService {
    */
   beginStop(): void {
     this.stopping = true;
+    this.stopSignal.abort();
   }
 
   /**
    * Waits up to `limitMs` for the starts that have not launched their agent, such as one
-   * that creates its worktree. After beginStop, each of them launches no agent, and one
-   * that did not store its session yet stores nothing and removes the worktree that it
-   * created. Call it after beginStop and before the store closes.
+   * that creates its worktree. After beginStop, each of them launches no agent, one that
+   * creates its worktree stops the git command that runs, and one that did not store its
+   * session yet stores nothing and removes the worktree that it created. Call it after
+   * beginStop and before the store closes.
    */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
@@ -1070,6 +1080,9 @@ export class SessionService {
    * In a linked worktree, it marks the worktree as the session's when no live session holds
    * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
    * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
+   * Also throws `worktree_failed`, unless `params.inMainCheckout` is set, when git cannot
+   * read the repository that holds `folder` and that repository starts sessions in a
+   * session worktree.
    */
   private async placeSession(
     sessionId: string,
@@ -1079,7 +1092,17 @@ export class SessionService {
     params: CreateSessionParams,
   ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
-    if (!repo) return inPlace;
+    if (!repo) {
+      if (params.inMainCheckout === true) return inPlace;
+      // Git fails, for example on a broken configuration, in a folder of a repository.
+      const unread = gitEntryAbove(folder);
+      if (unread && resolveWorktreeSettings(this.config(), unread).startSessionsInWorktree)
+        throw new RpcError(
+          `could not create a worktree for the session: git cannot read the repository at ${unread}`,
+          'worktree_failed',
+        );
+      return inPlace;
+    }
     if (repo.worktree) {
       const worktree = realpathSync(repo.worktree);
       const holders = await this.liveHolders(worktree);
@@ -1102,6 +1125,7 @@ export class SessionService {
       settings,
       agent,
       configDir: null,
+      signal: this.stopSignal.signal,
     });
     const { path, branch } = made.created;
     const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
@@ -1288,5 +1312,16 @@ export class SessionService {
       changesChanged(this.notifier, this.store, terminal.sessionId);
     }
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
+  }
+}
+
+/**
+ * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
+ * when none does.
+ */
+function gitEntryAbove(folder: string): string | null {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (dirname(current) === current) return null;
   }
 }

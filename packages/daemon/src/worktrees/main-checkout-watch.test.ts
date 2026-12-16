@@ -90,6 +90,20 @@ describe('MainCheckoutWatch', () => {
     expect(await check()).toContain('notes.txt');
   });
 
+  it('keeps no snapshot of an archived session that it forgot, also from a read during forget', async () => {
+    const { dir, store, watch, check, gate, readsWaiting, ungate } = setup();
+    await check();
+    gate();
+    const running = check();
+    await readsWaiting(1);
+    store.updateSession('s', { state: 'archived' });
+    watch.forget('s');
+    ungate();
+    await running;
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await check()).toBeNull();
+  });
+
   it('keeps the snapshot when it sees a session again', async () => {
     const { dir, watch, store, check } = setup();
     await check();

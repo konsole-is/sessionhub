@@ -89,7 +89,7 @@ function spawnGit(
 /**
  * Runs git and resolves with its output. Rejects when git fails, when its output is
  * longer than `maxBuffer` characters, or when the write of `input` fails, as it does
- * when git exits before it reads all of it.
+ * when git exits before it reads all of it. When `signal` aborts, it kills git and rejects.
  */
 function runGit(
   args: string[],
@@ -101,14 +101,22 @@ function runGit(
     input?: string;
     /** Exit codes other than 0 that count as success. */
     alsoSucceeds?: readonly number[];
+    signal?: AbortSignal;
   } = {},
 ): Promise<string> {
-  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
+  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
     const child = spawnGit(args, cwd, env, timeout, input !== undefined);
     let stdout = '';
     let stderr = '';
     let failure: Error | undefined;
+    const stop = () => {
+      failure ??= new Error(`git ${args.join(' ')} was stopped`);
+      killGroup(child);
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+    child.on('close', () => signal?.removeEventListener('abort', stop));
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (chunk: string) => {
       stdout += chunk;
@@ -135,15 +143,19 @@ function runGit(
   });
 }
 
-/** Runs git. After `timeout` ms it kills git and rejects with GitTimeout. */
+/**
+ * Runs git. After `timeout` ms it kills git and rejects with GitTimeout. When `signal`
+ * aborts, it kills git and rejects.
+ */
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
   env: NodeJS.ProcessEnv = gitEnv(),
   timeout = GIT_TIMEOUT,
+  signal?: AbortSignal,
 ): Promise<string> {
-  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer, timeout });
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer, timeout, signal });
 }
 
 /**

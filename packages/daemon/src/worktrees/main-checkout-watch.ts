@@ -223,6 +223,15 @@ export class MainCheckoutWatch {
     });
   }
 
+  /**
+   * Drops what the watch holds for the session. Call it when the session is archived: a
+   * check of an archived session then keeps nothing.
+   */
+  forget(sessionId: string): void {
+    for (const map of [this.next, this.snapshots, this.late, this.unshown]) map.delete(sessionId);
+    this.seen.delete(sessionId);
+  }
+
   private queue(sessionId: string, run: () => Promise<string | null>): Promise<string | null> {
     const before = this.running.get(sessionId) ?? Promise.resolve(null);
     const next = before
@@ -254,6 +263,8 @@ export class MainCheckoutWatch {
     } finally {
       clearTimeout(timer);
     }
+    // The session can be archived and forgotten while git reads.
+    if (this.store.getSession(session.id)?.state === 'archived') return null;
     const last = this.snapshots.get(session.id);
     this.snapshots.set(session.id, now);
     // A file that left the list was restored or committed: the commit moves HEAD.
