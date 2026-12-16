@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  FileLocation,
   GitAlert,
   GitView,
   InstallStatus,
@@ -162,6 +163,14 @@ export interface Methods {
     result: null;
   };
   'files.read': { params: ReadFileParams; result: { content: string } };
+  /**
+   * The regular files of the session that `paths` name, read from the terminal's folder, in
+   * order. Null for a path that names no file in one of the session's folders. At most 64 paths.
+   */
+  'files.locate': {
+    params: { terminalId: string; paths: string[] };
+    result: Array<FileLocation | null>;
+  };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: { sessionId: string; root: string; path: string; reviewed: boolean };

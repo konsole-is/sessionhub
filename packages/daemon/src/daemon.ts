@@ -416,6 +416,11 @@ export class Daemon {
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
       }),
+      'files.locate': async ({ terminalId, paths }) => {
+        const terminal = this.store.getTerminal(terminalId);
+        if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
+        return this.changes.locate(this.sessions.get(terminal.sessionId), terminal.cwd, paths);
+      },
       'files.openInEditor': async ({ sessionId, root, path, line }) => (
         await this.openInEditor(sessionId, root, path, line),
         null
