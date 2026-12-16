@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
 import { AskSession, askedThread } from './AskSession.tsx';
 import { Conversation, SessionQuestion } from './Conversation.tsx';
+import { conversationEntryId, type GitTarget } from './target.ts';
 import type { ConversationFilter } from './conversation.ts';
 import {
   actionRows,
@@ -31,8 +32,11 @@ export function GitItem({
   onOpenInChanges,
   sessionId,
   threads,
+  target,
 }: {
   item: HostItem;
+  /** An entry of this item to open, such as the entry of a clicked notification. */
+  target?: GitTarget | null;
   /** The session whose Git tab this is. */
   sessionId: string;
   /** The threads that carry the owner's questions and fix requests, from the Git view. */
@@ -46,6 +50,23 @@ export function GitItem({
   const tabs = itemTabs(item);
   const [chosen, setChosen] = useState<ItemTab>('summary');
   const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
+  // A new target opens its tab once; the owner can move away after that.
+  const [opened, setOpened] = useState<number | null>(null);
+  if (target && target.nonce !== opened) {
+    setOpened(target.nonce);
+    setConversationFilter('all');
+    setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
+  }
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!target || target.entry.kind === 'conflict') return;
+    const id = conversationEntryId(target.entry);
+    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
+      (element) => element.dataset.entry === id,
+    );
+    entry?.scrollIntoView?.({ block: 'center' });
+    entry?.focus();
+  }, [target]);
   const openTab = (next: ItemTab, filter?: ConversationFilter) => {
     if (filter) setConversationFilter(filter);
     setChosen(next);
@@ -71,7 +92,7 @@ export function GitItem({
   };
 
   return (
-    <article className={styles.item}>
+    <article ref={root} className={styles.item}>
       {notice && (
         <p className={styles.banner} data-tone={notice.tone} role="status">
           {notice.text}

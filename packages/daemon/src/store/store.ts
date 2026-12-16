@@ -634,7 +634,14 @@ export class Store {
    */
   keepHostItems(keys: Set<string>): void {
     const stale = [...this.hostItems().keys()].filter((key) => !keys.has(key));
-    const tables = ['host_items', 'host_item_marks', 'host_fixes', 'host_sends', 'host_questions'];
+    const tables = [
+      'host_items',
+      'host_item_marks',
+      'host_fixes',
+      'host_sends',
+      'host_questions',
+      'host_alerts',
+    ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
       for (const key of stale) for (const remove of removes) remove.run(key);
@@ -711,6 +718,30 @@ export class Store {
       questions.set(key, item);
     }
     return questions;
+  }
+
+  /** Records the alerts `ids` of the item `key` as sent. */
+  addHostAlerts(key: string, ids: string[], at: number): void {
+    const insert = this.db.prepare(
+      'INSERT OR IGNORE INTO host_alerts (key, alert_id, at) VALUES (?, ?, ?)',
+    );
+    this.transaction(() => {
+      for (const id of ids) insert.run(key, id, at);
+    });
+  }
+
+  removeHostAlert(key: string, id: string): void {
+    this.db.prepare('DELETE FROM host_alerts WHERE key = ? AND alert_id = ?').run(key, id);
+  }
+
+  /** The ids of the alerts that were sent, by item key. */
+  hostAlerts(): Map<string, Set<string>> {
+    const alerts = new Map<string, Set<string>>();
+    for (const row of this.db.prepare('SELECT key, alert_id FROM host_alerts').all() as Row[]) {
+      const key = row.key as string;
+      alerts.set(key, (alerts.get(key) ?? new Set()).add(row.alert_id as string));
+    }
+    return alerts;
   }
 
   /** A value that the daemon keeps for itself, or null. */

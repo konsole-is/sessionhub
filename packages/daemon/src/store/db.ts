@@ -206,6 +206,13 @@ const migrations: string[] = [
     PRIMARY KEY (key, ref)
   );
   CREATE TABLE daemon_values (name TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // The desktop notifications that the daemon sent, so that none repeats.
+  `CREATE TABLE host_alerts (
+    key TEXT NOT NULL,
+    alert_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (key, alert_id)
+  );`,
 ];
 
 export type Database = DatabaseSync;

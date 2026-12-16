@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
+import type { Config, GitAlert, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
 import type { Bridge, SaveConfigResult } from '../../shared/bridge.ts';
 import { fakeSpeech } from './speech.ts';
 
@@ -40,6 +40,14 @@ export function installBridge(handlers: Handlers = {}) {
   }));
   const speech = fakeSpeech();
   const openUrl = vi.fn(async (_url: string) => {});
+  const alerts = {
+    setShownSession: vi.fn((_sessionId: string | null) => {}),
+    listeners: new Set<(alert: GitAlert) => void>(),
+    /** Opens an alert as a click on its notification does. */
+    open(alert: GitAlert) {
+      for (const listener of alerts.listeners) listener(alert);
+    },
+  };
   const bridge = {
     platform: 'linux',
     request,
@@ -61,7 +69,15 @@ export function installBridge(handlers: Handlers = {}) {
     showSession: async () => {},
     onShowSession: () => () => {},
     speech: speech.speech,
+    alerts: {
+      setShownSession: alerts.setShownSession,
+      onOpen: (listener: (alert: GitAlert) => void) => {
+        alerts.listeners.add(listener);
+        return () => void alerts.listeners.delete(listener);
+      },
+      onPlaySound: () => () => {},
+    },
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request, appWindow, openMain, setMaximized, saveConfig, speech, openUrl };
+  return { request, appWindow, openMain, setMaximized, saveConfig, speech, openUrl, alerts };
 }

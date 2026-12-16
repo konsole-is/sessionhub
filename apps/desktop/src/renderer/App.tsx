@@ -32,6 +32,8 @@ import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
 import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
+import { playAlertSound } from './features/alerts/sounds.ts';
+import type { GitTarget } from './features/git/target.ts';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -73,6 +75,8 @@ export function App() {
   // Kept with its session, so a request that a session did not use does not reach another one.
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
+  // The entry that the Git tab of a session opens, such as that of a clicked notification.
+  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -109,6 +113,9 @@ export function App() {
   };
 
   const openId = selected?.id ?? null;
+  // The main process shows no notification about this session while the window has the focus.
+  const shownId = view === 'session' ? openId : null;
+  useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   const switchTarget = useSessionSwitcher({
     active: navigationOrder(grouped),
     current: openId,
@@ -117,6 +124,21 @@ export function App() {
   });
 
   useEffect(() => bridge().onShowSession(select), []);
+  useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
+  useEffect(
+    () =>
+      bridge().alerts.onOpen((alert) => {
+        select(alert.sessionId);
+        setTab('git');
+        setGitTarget({
+          sessionId: alert.sessionId,
+          key: alert.key,
+          entry: alert.entry,
+          nonce: Date.now(),
+        });
+      }),
+    [],
+  );
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -336,6 +358,7 @@ export function App() {
                 onTab={setTab}
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
+                gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
                 onShowSession={select}
                 onOpenThreads={(prUrl, hostThreadId) => {
                   setTab('changes');

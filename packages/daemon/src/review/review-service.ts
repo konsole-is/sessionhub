@@ -239,6 +239,7 @@ export class ReviewService {
       // A conflict that comes back later is a new one, for auto-fix and for a question.
       this.store.removeHostSend(member.key, 'conflict');
       this.store.clearHostQuestion(member.key, 'conflict');
+      this.store.removeHostAlert(member.key, 'entry:conflict:conflict');
     }
     this.store.saveHostItem(member.key, {
       kind: read.kind,
@@ -420,6 +421,35 @@ export class ReviewService {
       due.set(owner, [...(due.get(owner) ?? []), { key: member.key, entries: fresh }]);
     }
     return due;
+  }
+
+  /** What waits for the owner on each item that a session owns, with what names the item. */
+  ownedWaiting(): Array<{
+    key: string;
+    sessionId: string;
+    label: string;
+    detail: PullRequestDetail | IssueDetail;
+    entries: WaitingEntry[];
+  }> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const found = [];
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      const entries = this.waitingOf(member, row, marks);
+      if (entries.length === 0 || !row?.detail) continue;
+      found.push({
+        key: member.key,
+        sessionId: member.ownerSessionId,
+        label: `${member.ref.owner}/${member.ref.repo} #${member.ref.number}`,
+        detail: row.detail,
+        entries,
+      });
+    }
+    return found;
   }
 
   /** True once a code host answered who the owner is, so that what waits on it is known. */

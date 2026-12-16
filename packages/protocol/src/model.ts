@@ -307,6 +307,22 @@ export interface WaitingEntry {
   at: number;
   /** The question of the session, when the session handed the entry back with `ask_owner`. */
   question?: string;
+  /** When the session asked `question`. */
+  askedAt?: number;
+}
+
+/** A desktop notification about review feedback that waits for the owner. */
+export interface GitAlert {
+  /** The session that owns the item. */
+  sessionId: string;
+  /** The key of the item, as HostItem has it. */
+  key: string;
+  /** The waiting entry: its kind, and the id that WaitingEntry has. */
+  entry: { kind: WaitingEntry['kind']; id: string; threadId: string | null };
+  /** Such as "acme/widgets #5: erin commented". */
+  title: string;
+  /** The start of the text, or the question of the session. */
+  body: string;
 }
 
 /**

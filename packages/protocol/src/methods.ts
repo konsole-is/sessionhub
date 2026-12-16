@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  GitAlert,
   GitView,
   InstallStatus,
   LauncherEntry,
@@ -204,6 +205,8 @@ export interface Notifications {
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
   'terminal.data': { terminalId: string; data: string; start?: number };
   'terminal.exit': { terminalId: string; code: number | null };
+  /** Review feedback that the app shows as a desktop notification. */
+  'git.alert': GitAlert;
 }
 
 export type NotificationName = keyof Notifications;

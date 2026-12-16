@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
+import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
 const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
@@ -23,6 +23,27 @@ export const agentConfigSchema = z.object({
 
 const defaultWaits = { threads: true, comments: true, conflicts: true };
 
+const defaultNotifications = {
+  enabled: true,
+  sound: true,
+  soundName: 'chime' as const,
+  notWhileLooking: true,
+};
+
+/**
+ * Desktop notifications of review feedback. With auto-fix off, each new entry that waits for
+ * the owner notifies; with auto-fix on, only a question of a session does.
+ */
+const notificationsSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    sound: z.boolean().default(true),
+    soundName: z.enum(ALERT_SOUNDS).default('chime'),
+    /** No notification about a session that the owner looks at in the focused main window. */
+    notWhileLooking: z.boolean().default(true),
+  })
+  .default(() => ({ ...defaultNotifications }));
+
 /** Review feedback on the pull requests and issues of the sessions. */
 const reviewsSchema = z
   .object({
@@ -39,6 +60,7 @@ const reviewsSchema = z
     /** "idle": when the agent waits for input. "now": as soon as a read finds it. */
     sendWhen: z.enum(['idle', 'now']).default('idle'),
     instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
+    notifications: notificationsSchema,
   })
   // A new object for each parse, so that a change to one configuration reaches no other.
   .default(() => ({
@@ -46,6 +68,7 @@ const reviewsSchema = z
     autoFix: false,
     sendWhen: 'idle' as const,
     instructions: DEFAULT_REVIEW_INSTRUCTIONS,
+    notifications: { ...defaultNotifications },
   }));
 
 /** The speech to text models that the app can download, by setting value. */

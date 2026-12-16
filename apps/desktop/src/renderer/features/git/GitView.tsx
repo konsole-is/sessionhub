@@ -4,6 +4,7 @@ import { useGit } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
+import type { GitTarget } from './target.ts';
 import {
   filterItems,
   filterLabels,
@@ -28,14 +29,23 @@ const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
 export function GitView({
   sessionId,
   onOpenInChanges,
+  target = null,
 }: {
   sessionId: string;
+  /** An entry to open, such as the entry of a clicked notification. */
+  target?: GitTarget | null;
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const { data: view, error } = useGit(sessionId);
   const [filter, setFilter] = useState<GitFilter>('all');
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(target?.key ?? null);
+  const [targeted, setTargeted] = useState<number | null>(target?.nonce ?? null);
+  if (target && target.nonce !== targeted) {
+    setTargeted(target.nonce);
+    setFilter('all');
+    setSelectedKey(target.key);
+  }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLUListElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
@@ -126,6 +136,7 @@ export function GitView({
             sessionId={sessionId}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
+            target={target?.key === selected.key ? target : null}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         ) : (
