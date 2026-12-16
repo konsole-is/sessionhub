@@ -216,6 +216,63 @@ describe('SpeechService start', () => {
   });
 });
 
+describe('SpeechService errors during start', () => {
+  /** The order in which the page got an error event and the start rejected. */
+  function order(page: ReturnType<typeof fakeSender>, started: Promise<void>) {
+    const seen: string[] = [];
+    page.send.mockImplementation((_channel, event) => seen.push((event as { type: string }).type));
+    const done = started.catch(() => seen.push('rejected'));
+    return { seen, done };
+  }
+
+  it('sends the error event of a failed download before it rejects', async () => {
+    const t = setup();
+    const page = fakeSender(1);
+    const { seen, done } = order(page, t.service.start(page, 'moonshine-base'));
+    await settle();
+    t.downloads[0]?.done.reject(new Error('offline'));
+    await done;
+    expect(seen).toEqual(['error', 'rejected']);
+  });
+
+  it('sends the error event of a failed load before it rejects', async () => {
+    const t = setup();
+    const page = fakeSender(1);
+    const { seen, done } = order(page, t.service.start(page, 'moonshine-base'));
+    await settle();
+    t.downloads[0]?.done.resolve('/dir');
+    await settle();
+    t.child().reply({ type: 'error', message: 'bad model' });
+    await done;
+    expect(seen).toEqual(['error', 'rejected']);
+  });
+
+  it('sends the error event of a crash during the load before it rejects', async () => {
+    const t = setup();
+    const page = fakeSender(1);
+    const { seen, done } = order(page, t.service.start(page, 'moonshine-base'));
+    await settle();
+    t.downloads[0]?.done.resolve('/dir');
+    await settle();
+    t.child().emit('exit', 1);
+    await done;
+    expect(seen).toEqual(['error', 'rejected']);
+    expect(page.send).toHaveBeenCalledWith(channels.speechEvent, {
+      type: 'error',
+      reason: 'engine',
+      message: 'The speech process stopped.',
+    });
+  });
+
+  it('sends no event when it refuses a start for another window', async () => {
+    const t = setup();
+    await open(t, fakeSender(1));
+    const other = fakeSender(2);
+    await expect(t.service.start(other, 'moonshine-base')).rejects.toThrow('busy');
+    expect(other.send).not.toHaveBeenCalled();
+  });
+});
+
 describe('SpeechService cancel', () => {
   it('rejects a start that waits for the download, and opens no run after it', async () => {
     const t = setup();
@@ -263,9 +320,28 @@ describe('SpeechService cancel', () => {
     await open(t, fakeSender(2), false);
   });
 
-  it('does nothing when no run is open', () => {
+  it('does nothing when no run is open and no start waits', () => {
     const t = setup();
     expect(() => t.service.cancel()).not.toThrow();
+    expect(t.children).toHaveLength(0);
+  });
+
+  it('lets the next start use the download that a cancelled start began', async () => {
+    const t = setup();
+    const page = fakeSender(1);
+    const first = t.service.start(page, 'moonshine-base');
+    await settle();
+    t.service.cancel();
+    await expect(first).rejects.toThrow('cancelled');
+    const second = t.service.start(page, 'moonshine-base');
+    await settle();
+    t.downloads[0]?.done.resolve('/data/speech-models/moonshine-base');
+    t.downloads[1]?.done.resolve('/data/speech-models/moonshine-base');
+    await settle();
+    t.child().reply({ type: 'loaded' });
+    await expect(second).resolves.toBeUndefined();
+    expect(t.downloads[0]?.options.signal?.aborted ?? false).toBe(false);
+    expect(t.child().sent('run')).toHaveLength(1);
   });
 });
 
