@@ -111,5 +111,10 @@ Call it again only when the task changes. A title that the owner chose stays.
 Call \`end_turn\` as the last call of every turn, also a short reply with no other
 tool. With \`waiting_for: "answer"\` and a one-line \`question\`, the session shows
 "Needs you" with that question until the owner replies. With \`waiting_for: "nothing"\`,
-it shows "Idle". If a turn ends without the call, sessionhub reminds you once.
+it shows "Idle". With \`waiting_for: "external"\` and a one-line \`waiting_on\`, such as
+"CI on #120", it shows "Waiting" while you watch work outside the session and wake up
+when it finishes. A wait lasts one hour. To keep it, end a later turn with "external"
+again before the hour ends, for example from the wakeup that checks the work. If the hour
+runs out, the session shows that it needs the owner. If a turn ends without the call,
+sessionhub reminds you once.
 `;

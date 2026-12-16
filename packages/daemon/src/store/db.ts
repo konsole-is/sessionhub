@@ -213,6 +213,8 @@ const migrations: string[] = [
     at INTEGER NOT NULL,
     PRIMARY KEY (key, alert_id)
   );`,
+  // When the wait of a session on outside work started.
+  `ALTER TABLE sessions ADD COLUMN waiting_since INTEGER;`,
 ];
 
 export type Database = DatabaseSync;

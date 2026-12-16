@@ -62,7 +62,11 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     await turns.end('s1', false);
     turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
-    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'answer', question: 'Merge it?' });
+    expect(turns.turnEnd('s1')).toEqual({
+      waitingFor: 'answer',
+      question: 'Merge it?',
+      waitingOn: null,
+    });
     await turns.start('s1', Date.now());
     expect(turns.turnEnd('s1')).toBeNull();
   });
@@ -71,7 +75,17 @@ describe('TurnReports', () => {
     const turns = setup(repo().dir);
     turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
     turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
-    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'nothing', question: null });
+    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'nothing', question: null, waitingOn: null });
+  });
+
+  it('keeps what an outside wait waits on', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'external', waiting_on: ' CI on #120 ' });
+    expect(turns.turnEnd('s1')).toEqual({
+      waitingFor: 'external',
+      question: null,
+      waitingOn: 'CI on #120',
+    });
   });
 
   it('forgets the choice when the session ends', () => {
