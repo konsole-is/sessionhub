@@ -144,6 +144,15 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_by TEXT NOT NULL DEFAULT 'owner';
   UPDATE sessions SET title_by = 'folder'
     WHERE title = replace(cwd, rtrim(cwd, replace(cwd, '/', '')), '');`,
+  // Review threads and comments of any code host, not of GitHub alone. Every mirrored
+  // thread so far came from GitHub.
+  `ALTER TABLE threads RENAME COLUMN github TO host_ref;
+  DROP INDEX threads_github;
+  CREATE UNIQUE INDEX threads_host_ref ON threads (session_id, json_extract(host_ref, '$.threadId'));
+  UPDATE threads SET host_ref = json_set(host_ref, '$.host', 'github', '$.hostName', 'GitHub')
+    WHERE host_ref IS NOT NULL;
+  ALTER TABLE messages RENAME COLUMN github_id TO host_id;
+  UPDATE messages SET author = 'host' WHERE author = 'github';`,
 ];
 
 export type Database = DatabaseSync;

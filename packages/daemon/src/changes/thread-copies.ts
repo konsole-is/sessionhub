@@ -5,7 +5,7 @@ import type { Store } from '../store/store.ts';
 export type AgentRunning = (sessionId: string) => boolean;
 
 /**
- * The copy of one GitHub review thread that a reply from the view of `viewerId` goes to:
+ * The copy of one review thread of a code host that a reply from the view of `viewerId` goes to:
  * the viewer's own copy when the viewer's agent runs, else the copy whose agent wrote
  * last when that agent runs, else the first copy whose agent runs. Null when no agent
  * with a copy runs.
@@ -30,23 +30,23 @@ export function replyCopy(
 }
 
 /**
- * Shows each GitHub review thread once, because each session that tracks the pull request
+ * Shows each review thread of a code host once, because each session that tracks the pull request
  * holds its own copy. The merged thread has the messages written here in every copy, and
- * each GitHub comment once, in time order. It keeps the id of the oldest copy, so its id
+ * each code host comment once, in time order. It keeps the id of the oldest copy, so its id
  * does not change while sessions start and stop. `firstReply` tells whether a reply now
  * would be the first that its copy gets, as `replyCopy` picks the copy.
  */
-export function mergeGithubCopies(
+export function mergeHostCopies(
   store: Store,
   threads: Thread[],
   viewerId: string,
   running: AgentRunning,
 ): Thread[] {
   const copiesOf = Map.groupBy(
-    threads.filter((thread) => thread.github),
-    (thread) => thread.github!.threadId,
+    threads.filter((thread) => thread.host),
+    (thread) => thread.host!.threadId,
   );
-  const githubIds = store.githubIdsOf([...copiesOf.values()].flat().map((thread) => thread.id));
+  const hostIds = store.hostIdsOf([...copiesOf.values()].flat().map((thread) => thread.id));
   const merged = new Map<string, Thread>();
   for (const [key, copies] of copiesOf) {
     const oldest = copies.reduce((a, b) => (b.id < a.id ? b : a));
@@ -55,12 +55,12 @@ export function mergeGithubCopies(
       copies.find((copy) => copy.sessionId === viewerId) ??
       oldest;
     const all = copies.flatMap((copy) => copy.messages);
-    const written = all.filter((message) => message.author !== 'github');
+    const written = all.filter((message) => message.author !== 'host');
     // A posted message and the copy of it that a poll mirrored show once, as written here.
-    const shown = new Set(written.map((message) => githubIds.get(message.id)));
+    const shown = new Set(written.map((message) => hostIds.get(message.id)));
     const mirrored = all.filter((message) => {
-      if (message.author !== 'github') return false;
-      const id = githubIds.get(message.id);
+      if (message.author !== 'host') return false;
+      const id = hostIds.get(message.id);
       if (shown.has(id)) return false;
       shown.add(id);
       return true;
@@ -70,9 +70,9 @@ export function mergeGithubCopies(
     merged.set(key, { ...oldest, messages, firstReply });
   }
   return threads.flatMap((thread) => {
-    if (!thread.github) return [thread];
-    const result = merged.get(thread.github.threadId);
-    merged.delete(thread.github.threadId);
+    if (!thread.host) return [thread];
+    const result = merged.get(thread.host.threadId);
+    merged.delete(thread.host.threadId);
     return result ? [result] : [];
   });
 }

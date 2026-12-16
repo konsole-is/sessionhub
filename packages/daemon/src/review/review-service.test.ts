@@ -66,7 +66,10 @@ function setup(
   const github = new ReviewService({
     store,
     notifier,
-    config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
+    config: () => ({
+      ...defaultConfig(),
+      hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+    }),
     hosts: new HostRegistry([
       new GithubHost(
         runner ??
@@ -354,7 +357,13 @@ describe('ReviewService.poll', () => {
         path: 'a.go',
         fromLine: 3,
         toLine: 3,
-        github: { prUrl: PR_URL, threadId: 'T1', outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR_URL,
+          threadId: 'T1',
+          outdated: false,
+        },
       });
     }
     await github.poll(true);
@@ -431,7 +440,7 @@ describe('ReviewService.poll', () => {
     await github.poll(true);
     const messages = (await viewThreads(store, 's'))[0]!.messages;
     expect(messages.map((message) => [message.author, message.body])).toEqual([
-      ['github', 'Why?'],
+      ['host', 'Why?'],
       ['you', 'Because.'],
     ]);
   });
@@ -500,7 +509,7 @@ describe('ReviewService.poll', () => {
         notifier: quietNotifier(),
         config: () => ({
           ...defaultConfig(),
-          github: { ...defaultConfig().github, enabled: true },
+          hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
         }),
         hosts: new HostRegistry([
           new GithubHost(async () => ({ pr0: { pullRequest: pullRequest() } })),
@@ -542,7 +551,10 @@ describe('ReviewService.poll', () => {
     const github = new ReviewService({
       store,
       notifier: quietNotifier(),
-      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
+      config: () => ({
+        ...defaultConfig(),
+        hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+      }),
       hosts: new HostRegistry([
         new GithubHost(async () =>
           Object.fromEntries(
@@ -681,7 +693,7 @@ describe('ReviewService.postReply', () => {
     release();
     await first;
     expect(mutations()).toBe(1);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
   });
 
   it('keeps one copy of a posted message when the next poll returns it', async () => {
@@ -728,7 +740,7 @@ describe('ReviewService.postReply', () => {
     await expect(github.postReply(messageId)).rejects.toThrow(/timed out/);
     await github.postReply(messageId);
     expect(mutations).toBe(1);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
   });
 
   it('merges the copy that a poll added while the post was on its way', async () => {
@@ -741,7 +753,7 @@ describe('ReviewService.postReply', () => {
     release();
     await post;
     expect(messagesOf(store)).toEqual(['Why?', 'Because.']);
-    expect(store.getMessage(messageId)).toMatchObject({ author: 'you', postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ author: 'you', postedToHost: true });
   });
 
   it('posts after a failed post when only another person wrote the same text', async () => {
@@ -786,7 +798,7 @@ describe('ReviewService.postReply', () => {
     await expect(github.postReply(messageId)).rejects.toThrow(/timed out/);
     await github.postReply(messageId);
     expect(mutations).toBe(2);
-    expect(store.getMessage(messageId)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(messageId)).toMatchObject({ postedToHost: true });
     expect(messagesOf(store)).toEqual(['Why?', 'Because.', 'Because.']);
   });
 
@@ -829,8 +841,8 @@ describe('ReviewService.postReply', () => {
     await expect(github.postReply(second)).rejects.toThrow(/network down/);
     await github.postReply(second);
     expect(mutations).toBe(3);
-    expect(store.getMessage(first)).toMatchObject({ postedToGithub: true });
-    expect(store.getMessage(second)).toMatchObject({ postedToGithub: true });
+    expect(store.getMessage(first)).toMatchObject({ postedToHost: true });
+    expect(store.getMessage(second)).toMatchObject({ postedToHost: true });
   });
 
   it('tells the view of the parent when a reply in a child is posted', async () => {
@@ -865,7 +877,10 @@ describe('ReviewService.postReply', () => {
     const failing = new ReviewService({
       store,
       notifier: quietNotifier(),
-      config: () => ({ ...defaultConfig(), github: { ...defaultConfig().github, enabled: true } }),
+      config: () => ({
+        ...defaultConfig(),
+        hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+      }),
       hosts: new HostRegistry([new GithubHost(ghGraphql)]),
       fetchBase: async () => 'fetched',
     });

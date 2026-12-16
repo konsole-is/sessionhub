@@ -87,7 +87,7 @@ export class ReviewService {
 
   /** Fetches every pull request that is due, or all of them when `force` is true. */
   async poll(force: boolean, sessionId?: string): Promise<void> {
-    if (!this.config().github.enabled || this.running) return;
+    if (!this.config().hosts.github.enabled || this.running) return;
     this.running = true;
     const fetches = new Map<string, BaseFetch>();
     try {
@@ -96,7 +96,7 @@ export class ReviewService {
       const ids = new Set(tracked.map((entry) => entry.id));
       for (const id of this.missingAt.keys()) if (!ids.has(id)) this.missingAt.delete(id);
       for (const id of this.uncertain.keys()) {
-        if (this.store.getMessage(id)?.postedToGithub !== false) this.uncertain.delete(id);
+        if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
       const due = tracked.filter((entry) => {
         if (sessionId && entry.sessionId !== sessionId) return false;
@@ -106,7 +106,7 @@ export class ReviewService {
           const missing = this.missingAt.get(entry.id);
           return (
             missing === undefined ||
-            now - missing >= this.config().github.idleIntervalMinutes * MINUTE
+            now - missing >= this.config().hosts.github.idleIntervalMinutes * MINUTE
           );
         }
         // A pull request from before headRefOid was stored is fetched once more for it: the
@@ -117,8 +117,8 @@ export class ReviewService {
         const live = session && session.state !== 'ended';
         const minutes =
           live || entry.pr.checks.running > 0
-            ? this.config().github.liveIntervalMinutes
-            : this.config().github.idleIntervalMinutes;
+            ? this.config().hosts.github.liveIntervalMinutes
+            : this.config().hosts.github.idleIntervalMinutes;
         return now - entry.pr.fetchedAt >= minutes * MINUTE;
       });
       const keyOf = (entry: Tracked) => {
@@ -235,7 +235,7 @@ export class ReviewService {
       if (!root) continue;
       roots.add(root);
       tracking.push(sessionId);
-      this.syncThreads(sessionId, root, prUrl, snapshot);
+      this.syncThreads(sessionId, root, ref, prUrl, snapshot);
       changesChanged(this.notifier, this.store, sessionId);
     }
     if (!snapshot.status.baseRefName || roots.size === 0) return;
@@ -292,12 +292,19 @@ export class ReviewService {
   private syncThreads(
     sessionId: string,
     root: string,
+    ref: PullRequestRef,
     prUrl: string,
     snapshot: PullRequestSnapshot,
   ): void {
     for (const thread of snapshot.threads) {
-      const github = { prUrl, threadId: thread.id, outdated: thread.outdated };
-      let threadId = this.store.findGithubThread(sessionId, thread.id);
+      const host = {
+        host: ref.host,
+        hostName: this.hosts.get(ref)?.displayName ?? ref.host,
+        prUrl,
+        threadId: thread.id,
+        outdated: thread.outdated,
+      };
+      let threadId = this.store.findHostThread(sessionId, thread.id);
       const toLine = thread.line;
       const fromLine = thread.startLine ?? thread.line;
       if (threadId === null) {
@@ -307,29 +314,29 @@ export class ReviewService {
           path: thread.path,
           fromLine,
           toLine,
-          github,
+          host,
           resolved: thread.resolved,
         });
       } else {
-        this.store.updateThread(threadId, { resolved: thread.resolved, github, fromLine, toLine });
+        this.store.updateThread(threadId, { resolved: thread.resolved, host, fromLine, toLine });
       }
       for (const comment of thread.comments) {
         this.store.addMessage({
           threadId,
-          author: 'github',
+          author: 'host',
           authorName: comment.author,
           body: comment.body,
           at: comment.createdAt,
           posted: true,
-          githubId: comment.id,
+          hostId: comment.id,
         });
       }
     }
   }
 
   /** The code host of a review thread, or null for an owner's own thread or an unreachable host. */
-  private hostOf(thread: { github: { prUrl: string } | null } | null): CodeHost | null {
-    const ref = thread?.github ? this.hosts.parseUrl(thread.github.prUrl) : null;
+  private hostOf(thread: { host: { prUrl: string } | null } | null): CodeHost | null {
+    const ref = thread?.host ? this.hosts.parseUrl(thread.host.prUrl) : null;
     return ref ? this.hosts.get(ref) : null;
   }
 
@@ -345,9 +352,9 @@ export class ReviewService {
     if (!message) throw new RpcError(`no message ${messageId}`, 'not_found');
     const thread = this.store.getThread(message.threadId);
     const host = this.hostOf(thread);
-    if (!thread?.github || !host)
+    if (!thread?.host || !host)
       throw new RpcError('this thread is not a review thread of a code host', 'invalid');
-    if (message.postedToGithub) return;
+    if (message.postedToHost) return;
     if (this.posting.has(messageId))
       throw new RpcError(`this message is being posted to ${host.displayName} already`, 'invalid');
     this.posting.add(messageId);
@@ -357,14 +364,14 @@ export class ReviewService {
         firstStart === undefined
           ? null
           : await host.findOwnReply(
-              thread.github.threadId,
+              thread.host.threadId,
               message.body,
               firstStart,
-              this.store.postedGithubIds(thread.github.threadId),
+              this.store.postedHostIds(thread.host.threadId),
             );
       this.store.markPosted(
         messageId,
-        earlier ?? (await host.reply(thread.github.threadId, message.body)),
+        earlier ?? (await host.reply(thread.host.threadId, message.body)),
       );
       this.uncertain.delete(messageId);
     } catch (error) {
@@ -379,7 +386,7 @@ export class ReviewService {
   async setResolved(threadId: number, resolved: boolean): Promise<void> {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
-    if (!thread?.github || !host) return;
-    await host.setResolved(thread.github.threadId, resolved);
+    if (!thread?.host || !host) return;
+    await host.setResolved(thread.host.threadId, resolved);
   }
 }

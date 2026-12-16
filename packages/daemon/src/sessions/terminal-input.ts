@@ -44,7 +44,7 @@ export function formatComment(
 ): string {
   const reference = `[sessionhub comment ${thread.id} · ${thread.path} ${describeRange(thread)}]`;
   const quoted = quote
-    ? `\nGitHub review comment by ${quote.author}:\n> ${quote.text.replace(/\n/g, '\n> ')}`
+    ? `\n${thread.host ? `${thread.host.hostName} review` : 'Review'} comment by ${quote.author}:\n> ${quote.text.replace(/\n/g, '\n> ')}`
     : '';
   const note = body.trim() ? `\n${body.trim()}` : '';
   return `${reference}${quoted}${note}`;

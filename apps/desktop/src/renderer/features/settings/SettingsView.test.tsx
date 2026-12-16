@@ -134,7 +134,7 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
     await openSection(user, 'GitHub');
     await user.click(screen.getByRole('checkbox', { name: /Check GitHub/ }));
-    expect(savedConfig(saveConfig).github.enabled).toBe(false);
+    expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
   });
 
   it('says that XWayland applies when the app starts again', async () => {

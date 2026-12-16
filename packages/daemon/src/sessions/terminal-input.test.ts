@@ -10,7 +10,7 @@ const thread: Thread = {
   fromLine: 52,
   toLine: 53,
   resolved: false,
-  github: null,
+  host: null,
   createdAt: 0,
   messages: [],
 };
@@ -42,8 +42,18 @@ describe('formatComment', () => {
     );
   });
 
-  it('quotes a GitHub review comment for the agent', () => {
-    const text = formatComment(thread, '', {
+  it('quotes a review comment for the agent under the name of its code host', () => {
+    const review: Thread = {
+      ...thread,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/2',
+        threadId: 'T1',
+        outdated: false,
+      },
+    };
+    const text = formatComment(review, '', {
       author: 'octocat',
       text: 'This swallows errors.\nPlease fix.',
     });

@@ -40,7 +40,7 @@ takes, and the time of that report. Change that report. Do not write it again fr
   The overview shows them collapsed under the phase. Add a step when the work of the
   phase grows, and move steps into a new phase when a group of them becomes its own
   piece of work. Keep a step title to a few words.
-- \`pull_request\` of a phase or a step: the URL of the GitHub pull request that holds
+- \`pull_request\` of a phase or a step: the URL of the pull request that holds
   its work. The overview shows its number, such as #48, next to the title. Set it when
   you open the pull request, and keep it when the phase or step is done.
 - \`diagram\`: Mermaid source, only when a flow is hard to see in the code, such as a

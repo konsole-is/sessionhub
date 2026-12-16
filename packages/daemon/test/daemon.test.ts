@@ -137,7 +137,7 @@ describe('daemon over its socket', () => {
       JSON.stringify({
         agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
         defaultAgent: 'fake',
-        github: { enabled: false },
+        hosts: { github: { enabled: false } },
       }),
     );
     await startDaemon();
@@ -465,7 +465,7 @@ describe('daemon over its socket', () => {
   it('applies a change to the configuration file without a restart', async () => {
     writeFileSync(
       paths.config,
-      JSON.stringify({ editor: 'zed {file}:{line}', github: { enabled: false } }),
+      JSON.stringify({ editor: 'zed {file}:{line}', hosts: { github: { enabled: false } } }),
     );
     daemon.reloadConfig();
     expect((await client.request('config.get', {})).editor).toBe('zed {file}:{line}');

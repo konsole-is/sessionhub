@@ -7,11 +7,24 @@ import styles from './Chat.module.css';
 
 interface MessageListProps {
   messages: Message[];
-  /** Shown on the owner's unposted messages in a GitHub thread. */
-  onPostToGithub?: (message: Message) => Promise<unknown>;
+  /**
+   * Posts an owner's message on the code host. Shown on the owner's unposted messages in a
+   * review thread of a code host.
+   */
+  onPostToHost?: (message: Message) => Promise<unknown>;
+  /** The name of the code host of the thread, such as "GitHub". */
+  hostName?: string;
 }
 
-function PostButton({ message, onPost }: { message: Message; onPost: () => Promise<unknown> }) {
+function PostButton({
+  message,
+  hostName,
+  onPost,
+}: {
+  message: Message;
+  hostName: string;
+  onPost: () => Promise<unknown>;
+}) {
   const action = useAction();
   // The message as it was when its post succeeded. New data for it that is still unposted
   // enables the button again; data that is posted hides it.
@@ -30,17 +43,21 @@ function PostButton({ message, onPost }: { message: Message; onPost: () => Promi
               .then((ok) => ok && setPostedVersion({ id: message.id, body: message.body }));
         }}
       >
-        Post to GitHub
+        Post to {hostName}
       </button>
       <ErrorText error={action.error} />
     </>
   );
 }
 
-const senderClass = { you: styles.you, agent: styles.agent, github: styles.github } as const;
+const senderClass = { you: styles.you, agent: styles.agent, host: styles.host } as const;
 
 /** The messages of a thread. The owner's messages are indented and tinted, the agent's name is orange, reviewers are outlined. */
-export function MessageList({ messages, onPostToGithub }: MessageListProps) {
+export function MessageList({
+  messages,
+  onPostToHost,
+  hostName = 'the code host',
+}: MessageListProps) {
   return (
     <ol className={styles.messages}>
       {messages.map((message) => (
@@ -57,11 +74,15 @@ export function MessageList({ messages, onPostToGithub }: MessageListProps) {
             {message.fromTranscript && (
               <span title="Read from the session transcript">from transcript</span>
             )}
-            {message.author !== 'github' && message.postedToGithub && <span>posted to GitHub</span>}
+            {message.author !== 'host' && message.postedToHost && <span>posted to {hostName}</span>}
           </div>
           <div className={styles.body}>{message.body}</div>
-          {onPostToGithub && message.author !== 'github' && !message.postedToGithub && (
-            <PostButton message={message} onPost={() => onPostToGithub(message)} />
+          {onPostToHost && message.author !== 'host' && !message.postedToHost && (
+            <PostButton
+              message={message}
+              hostName={hostName}
+              onPost={() => onPostToHost(message)}
+            />
           )}
         </li>
       ))}

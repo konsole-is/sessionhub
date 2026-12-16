@@ -10,21 +10,19 @@ const message = (id: number, author: Message['author'], patch: Partial<Message> 
   id,
   threadId: 1,
   author,
-  authorName: author === 'agent' ? 'Claude' : author === 'github' ? 'octocat' : 'You',
+  authorName: author === 'agent' ? 'Claude' : author === 'host' ? 'octocat' : 'You',
   body: `message ${id}`,
   at: 0,
-  postedToGithub: false,
+  postedToHost: false,
   fromTranscript: false,
   ...patch,
 });
 
 describe('MessageList', () => {
   it('names each sender and marks who wrote each message', () => {
-    render(
-      <MessageList messages={[message(1, 'github'), message(2, 'you'), message(3, 'agent')]} />,
-    );
+    render(<MessageList messages={[message(1, 'host'), message(2, 'you'), message(3, 'agent')]} />);
     const items = screen.getAllByRole('listitem');
-    expect(items.map((item) => item.dataset.author)).toEqual(['github', 'you', 'agent']);
+    expect(items.map((item) => item.dataset.author)).toEqual(['host', 'you', 'agent']);
     expect(within(items[0]!).getByText('octocat')).toBeInTheDocument();
     expect(within(items[1]!).getByText('You')).toBeInTheDocument();
     expect(within(items[2]!).getByText('Claude')).toBeInTheDocument();
@@ -33,11 +31,11 @@ describe('MessageList', () => {
   it('offers to post only the messages of the session that are not on GitHub yet', async () => {
     const onPost = vi.fn(async () => {});
     const messages = [
-      message(1, 'github'),
+      message(1, 'host'),
       message(2, 'agent'),
-      message(3, 'you', { postedToGithub: true }),
+      message(3, 'you', { postedToHost: true }),
     ];
-    render(<MessageList messages={messages} onPostToGithub={onPost} />);
+    render(<MessageList messages={messages} hostName="GitHub" onPostToHost={onPost} />);
     const buttons = screen.getAllByRole('button', { name: 'Post to GitHub' });
     expect(buttons).toHaveLength(1);
     await userEvent.setup().click(buttons[0]!);
@@ -52,7 +50,9 @@ describe('MessageList', () => {
   it('posts a message once, also on a second click before React renders', async () => {
     let settle = () => {};
     const onPost = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
-    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    render(
+      <MessageList messages={[message(1, 'agent')]} hostName="GitHub" onPostToHost={onPost} />,
+    );
     const button = screen.getByRole('button', { name: 'Post to GitHub' });
     act(() => {
       fireEvent.click(button);
@@ -68,7 +68,9 @@ describe('MessageList', () => {
 
   it('keeps the focus on the button while it posts', async () => {
     const onPost = vi.fn(() => new Promise<void>(() => {}));
-    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    render(
+      <MessageList messages={[message(1, 'agent')]} hostName="GitHub" onPostToHost={onPost} />,
+    );
     const button = screen.getByRole('button', { name: 'Post to GitHub' });
     await userEvent.setup().click(button);
     expect(button).toHaveFocus();
@@ -81,7 +83,9 @@ describe('MessageList', () => {
     const onPost = vi.fn(async () => {
       throw new Error('GitHub refused the reply');
     });
-    render(<MessageList messages={[message(1, 'agent')]} onPostToGithub={onPost} />);
+    render(
+      <MessageList messages={[message(1, 'agent')]} hostName="GitHub" onPostToHost={onPost} />,
+    );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Post to GitHub' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('GitHub refused the reply');
@@ -97,7 +101,13 @@ describe('MessageList', () => {
         queryFn: () => [],
         enabled: false,
       });
-      return <MessageList messages={data.map((item) => ({ ...item }))} onPostToGithub={onPost} />;
+      return (
+        <MessageList
+          messages={data.map((item) => ({ ...item }))}
+          hostName="GitHub"
+          onPostToHost={onPost}
+        />
+      );
     }
     const first = message(1, 'agent');
     const { client, rerender } = renderWithQueries(<Thread />);

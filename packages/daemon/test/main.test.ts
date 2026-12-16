@@ -54,7 +54,7 @@ describe('sessionhubd', () => {
       JSON.stringify({
         agents: { idle: { command: 'true', resume: null } },
         defaultAgent: 'idle',
-        github: { enabled: false },
+        hosts: { github: { enabled: false } },
       }),
     );
     // A known umask that differs from the private 077, whatever the umask of the runner.

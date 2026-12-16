@@ -6,7 +6,7 @@ interface ComposerProps {
   placeholder: string;
   /** Resolves when the message is sent. The text stays when it rejects. */
   onSend: (text: string) => Promise<unknown> | void;
-  /** Lets an empty message be sent, for a GitHub comment that speaks for itself. */
+  /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
   autoFocus?: boolean;
   /** Runs on Escape while the field is empty. With text, Escape leaves the field and keeps it. */

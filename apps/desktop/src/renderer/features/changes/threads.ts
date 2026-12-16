@@ -8,7 +8,7 @@ export const noThreads: Thread[] = [];
 export const fileKey = (root: string, path: string) => `${root}\0${path}`;
 
 /**
- * The session whose Changes view shows a thread. A reply to a GitHub review thread names it,
+ * The session whose Changes view shows a thread. A reply to a review thread of a code host names it,
  * so the daemon can pick the copy of the thread in a running session of that view.
  */
 export const ViewerContext = createContext<string | null>(null);

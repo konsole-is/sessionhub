@@ -11,23 +11,29 @@ const message = (id: number, author: Message['author']): Message => ({
   authorName: author,
   body: `Message ${id}`,
   at: id,
-  postedToGithub: false,
+  postedToHost: false,
   fromTranscript: false,
 });
 
 const review = (messages: Message[]) =>
   thread({
-    github: { prUrl: 'https://github.com/acme/app/pull/2', threadId: 'T1', outdated: false },
+    host: {
+      host: 'github',
+      hostName: 'GitHub',
+      prUrl: 'https://github.com/acme/app/pull/2',
+      threadId: 'T1',
+      outdated: false,
+    },
     messages,
   });
 
 describe('ThreadBlock', () => {
   it('asks for a first reply to a review thread from a daemon that sends no firstReply', () => {
-    const { rerender } = render(<ThreadBlock thread={review([message(1, 'github')])} />);
+    const { rerender } = render(<ThreadBlock thread={review([message(1, 'host')])} />);
     expect(
       screen.getByRole('textbox', { name: 'Ask the session about this review comment' }),
     ).toBeInTheDocument();
-    rerender(<ThreadBlock thread={review([message(1, 'github'), message(2, 'you')])} />);
+    rerender(<ThreadBlock thread={review([message(1, 'host'), message(2, 'you')])} />);
     expect(screen.getByRole('textbox', { name: 'Reply to the session' })).toBeInTheDocument();
   });
 
@@ -52,7 +58,7 @@ describe('ThreadBlock', () => {
     });
 
     it("does not show while a reviewer's comment waits for the owner", () => {
-      render(<ThreadBlock thread={review([message(1, 'github')])} />);
+      render(<ThreadBlock thread={review([message(1, 'host')])} />);
       expect(waiting()).not.toBeInTheDocument();
     });
   });

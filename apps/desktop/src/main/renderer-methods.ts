@@ -36,7 +36,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'threads.create',
   'threads.reply',
   'threads.resolve',
-  'threads.postToGithub',
+  'threads.postToHost',
   'restart.status',
   'launcher.search',
   'config.get',
