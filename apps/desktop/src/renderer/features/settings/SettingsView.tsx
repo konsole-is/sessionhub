@@ -101,14 +101,17 @@ export interface SectionProps {
 export function SettingsView({
   onClose,
   backLabel = 'Back',
+  initialSection = 'general',
 }: {
   onClose: () => void;
   /** The text of the Back button, such as "Back to the session". */
   backLabel?: string;
+  /** The section that shows when the page opens. */
+  initialSection?: SectionId;
 }) {
   const config = useConfig();
   const { save, errors } = useSave();
-  const [section, setSection] = useState<SectionId>('general');
+  const [section, setSection] = useState<SectionId>(initialSection);
   const heading = useRef<HTMLHeadingElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
 

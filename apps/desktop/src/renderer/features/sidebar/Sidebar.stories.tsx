@@ -1,0 +1,80 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import type { RestartStatus, Session } from '@sessionhub/protocol';
+import { session } from '../../stories/fixtures.ts';
+import { groupSessions } from './grouping.ts';
+import { Sidebar } from './Sidebar.tsx';
+
+const sessions: Session[] = [
+  session({ id: 's1', title: 'Retry failed restores', state: 'working', createdAt: 1 }),
+  session({
+    id: 's2',
+    title: 'Write the restore tests',
+    state: 'needs_you',
+    attention: 'Approve the test plan?',
+    parentId: 's1',
+    createdAt: 2,
+  }),
+  session({
+    id: 's3',
+    title: 'Fix the cache warmup',
+    state: 'waiting',
+    attention: 'CI on #118',
+    cwd: '/work/widgets-api-3f2a',
+    createdAt: 3,
+  }),
+  session({ id: 's4', title: 'Update the README', state: 'idle', createdAt: 4 }),
+  session({ id: 's5', title: 'Rename the config keys', state: 'ended', endedAt: 5, createdAt: 5 }),
+];
+
+const restart: RestartStatus = {
+  safe: true,
+  midTurn: [],
+  background: [],
+  live: [],
+  needsReopen: [],
+};
+
+const meta = {
+  title: 'Sidebar',
+  component: Sidebar,
+  args: {
+    grouped: groupSessions(sessions),
+    selectedId: 's1',
+    onSelect: () => {},
+    onOpenLauncher: () => {},
+    onOpenRestart: () => {},
+    onOpenSettings: () => {},
+    width: 280,
+  },
+  parameters: { bridge: { handlers: { 'restart.status': () => restart } } },
+  decorators: [
+    (Story) => (
+      <div style={{ display: 'flex', height: '100vh' }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof Sidebar>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Sessions: Story = {};
+
+export const NoSessions: Story = { args: { grouped: groupSessions([]), selectedId: null } };
+
+export const Starting: Story = {
+  args: {
+    starts: [
+      {
+        key: 'start-1',
+        name: 'website',
+        cwd: '/work/website',
+        agent: 'claude',
+        sessionId: null,
+        error: null,
+        retry: null,
+      },
+    ],
+  },
+};

@@ -50,6 +50,22 @@ The Changes tab of sessionhub can show which changed lines the tests run. An age
 
 `packages/daemon/test/daemon.test.ts` starts a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drives it over the socket. The renderer tests run in jsdom with Testing Library.
 
+## Storybook
+
+Storybook shows the components of the renderer one at a time, with fixed data. A story file sits next to its component, such as `SpeechSection.stories.tsx` beside `SpeechSection.tsx`. Storybook has no daemon and no Electron window, so a story gives the answers of the daemon to a fake `window.sessionhub`, as its `bridge` parameter. `apps/desktop/src/renderer/stories/storyBridge.ts` describes that parameter, and `stories/fixtures.ts` holds sample sessions and artifacts. `stories/stories.test.tsx` renders every story in the test suite.
+
+To start Storybook for the worktree that you work in, run:
+
+```sh
+make storybook                       # print the link of the server
+make storybook STORY=settings--speech # print a link that opens one story
+make storybook-stop                  # stop the server
+```
+
+Each worktree gets its own free port from 6006 up. If Storybook already runs for the worktree, the command prints the link of that server and starts no second one. The server keeps running after the command ends. Its output goes to `apps/desktop/node_modules/.cache/storybook.log`.
+
+An agent that changes a component gives the owner a link to the story, in the session overview. The Claude skill `.claude/skills/storybook` describes these steps. An agent without the skill runs the same command and attaches the link with `add_artifact`.
+
 ## Run the daemon on its own
 
 To run a second daemon beside the one you use, point it at other folders:
