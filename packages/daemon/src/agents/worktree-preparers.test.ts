@@ -163,6 +163,29 @@ describe('claude', () => {
     expect(read(claudeJson())).toBe(content);
   });
 
+  it('does not count a record of the home folder when HOME is a symlink', async () => {
+    const link = join(realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-link-'))), 'home');
+    symlinkSync(home, link);
+    vi.stubEnv('HOME', link);
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-outside-')));
+    const content = JSON.stringify({ projects: { [home]: { hasTrustDialogAccepted: true } } });
+    write(claudeJson(), content);
+    await preparer('claude').trust(home, outside, null);
+    expect(read(claudeJson())).toBe(content);
+  });
+
+  it('grants no trust when the home folder does not exist', async () => {
+    const configDir = join(home, 'env-claude');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    vi.stubEnv('HOME', join(home, 'missing'));
+    const content = JSON.stringify({
+      projects: { [mainCheckout]: { hasTrustDialogAccepted: true } },
+    });
+    const file = write(join(configDir, '.claude.json'), content);
+    await preparer('claude').trust(mainCheckout, worktree, null);
+    expect(read(file)).toBe(content);
+  });
+
   it('uses .claude.json inside the configuration folder of the session', async () => {
     const configDir = join(home, 'work-claude');
     const file = write(

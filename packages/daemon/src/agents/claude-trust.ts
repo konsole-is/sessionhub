@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { claudeJsonFile } from '../install/claude-install.ts';
@@ -13,10 +14,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /**
  * True when Claude Code trusts the folder `folder`: it or a folder above it has
  * `hasTrustDialogAccepted: true`. Claude Code never records the trust of the home folder,
- * so a record of the home folder does not count.
+ * so a record of the home folder does not count. False when the home folder does not resolve.
  */
 function isTrusted(projects: Projects, folder: string): boolean {
-  const home = homedir();
+  let home: string;
+  try {
+    // The record keys are real paths, and HOME can be a symlink.
+    home = realpathSync(homedir());
+  } catch {
+    return false;
+  }
   for (let current = folder; ; current = dirname(current)) {
     const entry = projects[current];
     if (current !== home && isObject(entry) && entry.hasTrustDialogAccepted === true) return true;
