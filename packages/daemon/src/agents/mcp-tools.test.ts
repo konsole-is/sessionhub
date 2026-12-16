@@ -12,7 +12,7 @@ import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import { McpTools } from './mcp-tools.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
-import { serverInstructions } from './tool-schemas.ts';
+import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
 function setup() {
   const store = memoryStore();
@@ -515,6 +515,25 @@ describe('guidance on session worktrees', () => {
     expect(rule).toContain('git branch -m');
     expect(rule).toMatch(/before the first push/i);
     expect(rule).toContain('For example');
+  });
+
+  it('spawn_session tells the agent which folder shares its branch and which gives a new one', () => {
+    for (const text of [
+      toolDescriptions.spawn_session,
+      toolSchemas.spawn_session.shape.cwd.description ?? '',
+    ]) {
+      expect(text).toContain('your own worktree');
+      expect(text).toContain('main checkout');
+      expect(text).toContain('session worktree');
+    }
+    expect(toolDescriptions.spawn_session).toContain('at most 3 levels');
+  });
+
+  it('the skill says which folder a child session starts in, and that a shared worktree can lose edits', () => {
+    const rule = skillRules().join('\n## ');
+    expect(rule).toContain('spawn_session');
+    expect(rule).toContain('your own worktree');
+    expect(rule).toContain('overwrite');
   });
 
   it('names no folder path and no convention for the final branch name', () => {
