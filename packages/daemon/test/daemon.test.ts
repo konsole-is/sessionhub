@@ -1351,5 +1351,48 @@ describe('daemon over its socket', () => {
       expect(child.cwd).toBe(child.createdWorktree?.path);
       expect(text).toContain(child.cwd);
     });
+
+    it('lets only one of two children start at once when one place is left', async () => {
+      const parent = await client.request('sessions.create', { cwd: repo });
+      for (let i = 0; i < 9; i++)
+        daemon.store.insertSession(sessionRecord({ id: `child-${i}`, parentId: parent.id }));
+      const results = await Promise.allSettled([
+        daemon.sessions.create({ cwd: repo, prompt: 'A', parentId: parent.id }),
+        daemon.sessions.create({ cwd: repo, prompt: 'B', parentId: parent.id }),
+      ]);
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(daemon.store.childrenOf(parent.id)).toHaveLength(10);
+    });
+
+    it('starts no child, and removes its worktree, when the parent is archived meanwhile', async () => {
+      await turnOn();
+      const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      const child = daemon.sessions.create(
+        { cwd: repo, prompt: 'Build the page.', parentId: parent.id },
+        'agent',
+      );
+      await daemon.sessions.archive(parent.id);
+      await expect(child).rejects.toThrow(/archived/);
+      expect(daemon.store.childrenOf(parent.id)).toEqual([]);
+      expect(
+        execFileSync('git', ['branch', '--list', 'session/*'], { cwd: repo, encoding: 'utf8' }),
+      ).toBe('');
+      expect(
+        execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' }),
+      ).not.toContain(`${repo}-`);
+    });
+
+    it('lets only one of two starts at once in a linked worktree pass the check', async () => {
+      await turnOn();
+      const linked = join(home, 'linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+      const results = await Promise.allSettled([
+        client.request('sessions.create', { cwd: linked, warnIfWorktreeInUse: true }),
+        client.request('sessions.create', { cwd: linked, warnIfWorktreeInUse: true }),
+      ]);
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const refused = results.find((result) => result.status === 'rejected');
+      expect(refused?.reason).toMatchObject({ code: 'worktree_in_use' });
+    });
   });
 });

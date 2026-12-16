@@ -27,6 +27,7 @@ import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
 import {
   createSessionWorktree,
+  removeCreatedWorktree,
   sessionMarker,
   writeSessionMarker,
 } from '../worktrees/session-worktree.ts';
@@ -124,6 +125,10 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  /** The number of children of each session that are starting and not yet stored. */
+  private readonly startingChildren = new Map<string, number>();
+  /** The last admission to each linked worktree, by its real path. */
+  private readonly admissions = new Map<string, Promise<unknown>>();
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
 
@@ -173,10 +178,67 @@ export class SessionService {
         params.prompt,
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
-    if (params.parentId) this.checkParent(params.parentId);
-    const folder = this.absoluteFolder(params.cwd, params.parentId);
+    const parentId = params.parentId ?? null;
+    if (parentId) this.checkParent(parentId);
+    const folder = this.absoluteFolder(params.cwd, parentId);
     const id = randomUUID();
-    const { cwd, createdWorktree, notes } = await this.placeSession(id, folder, agent, params);
+    // Holds a place among the parent's children while the start awaits, so that
+    // starts at the same time cannot pass the limit together.
+    if (parentId) this.startingChildren.set(parentId, this.startingCount(parentId) + 1);
+    let placeHeld = parentId !== null;
+    const releasePlace = () => {
+      if (!placeHeld || !parentId) return;
+      placeHeld = false;
+      const count = this.startingCount(parentId) - 1;
+      if (count > 0) this.startingChildren.set(parentId, count);
+      else this.startingChildren.delete(parentId);
+    };
+    let record: SessionRecord;
+    try {
+      const repo = await repository(folder);
+      const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
+      // From the check of the linked worktree's holders until the insert, one start at a time.
+      record = await this.inAdmission(linked, async () => {
+        const placed = await this.placeSession(id, folder, repo, agent, params);
+        if (parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')) {
+          if (placed.createdWorktree)
+            await removeCreatedWorktree(realpathSync(repo!.main), placed.createdWorktree);
+          throw new RpcError('the parent session is archived', 'invalid');
+        }
+        const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        releasePlace();
+        return inserted;
+      });
+    } finally {
+      releasePlace();
+    }
+    // The shell expands the variable, so no character of the prompt reaches the
+    // shell's line editor or its history.
+    const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
+      /(["']?)\{prompt\}\1/g,
+      '"$SESSIONHUB_PROMPT"',
+    );
+    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
+    await this.startAgentTerminal(
+      record,
+      command,
+      params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
+    );
+    this.notifier.changed('sessions');
+    return publicSession(this.get(record.id));
+  }
+
+  /** Stores a new session and its first lines of activity. */
+  private insertNewSession(
+    id: string,
+    folder: string,
+    title: string | undefined,
+    titleBy: 'owner' | 'agent',
+    agent: string,
+    parentId: string | null,
+    placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
+  ): SessionRecord {
+    const { cwd, createdWorktree, notes } = placed;
     const now = Date.now();
     const record: SessionRecord = {
       id,
@@ -185,7 +247,7 @@ export class SessionService {
       agent,
       state: 'starting',
       outside: false,
-      parentId: params.parentId ?? null,
+      parentId,
       agentSessionId: null,
       configDir: null,
       transcriptPath: null,
@@ -205,20 +267,28 @@ export class SessionService {
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
     for (const note of notes) this.store.addActivity(record.id, note);
     this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
-    // The shell expands the variable, so no character of the prompt reaches the
-    // shell's line editor or its history.
-    const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
-      /(["']?)\{prompt\}\1/g,
-      '"$SESSIONHUB_PROMPT"',
-    );
-    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
-    await this.startAgentTerminal(
-      record,
-      command,
-      params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-    );
-    this.notifier.changed('sessions');
-    return publicSession(this.get(record.id));
+    return record;
+  }
+
+  /** The children of the session `parentId` that are starting and not yet stored. */
+  private startingCount(parentId: string): number {
+    return this.startingChildren.get(parentId) ?? 0;
+  }
+
+  /**
+   * Runs `work` after the earlier admissions to the linked worktree `worktree` settle. A
+   * null `worktree` runs it at once.
+   */
+  private async inAdmission<T>(worktree: string | null, work: () => Promise<T>): Promise<T> {
+    if (worktree === null) return work();
+    const before = this.admissions.get(worktree) ?? Promise.resolve();
+    const run = before.then(work, work);
+    this.admissions.set(worktree, run);
+    try {
+      return await run;
+    } finally {
+      if (this.admissions.get(worktree) === run) this.admissions.delete(worktree);
+    }
   }
 
   rename(sessionId: string, title: string): void {
@@ -667,11 +737,11 @@ export class SessionService {
   private async placeSession(
     sessionId: string,
     folder: string,
+    repo: { main: string; worktree: string | null } | null,
     agent: string,
     params: CreateSessionParams,
   ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
-    const repo = await repository(folder);
     if (!repo) return inPlace;
     if (repo.worktree) {
       const worktree = realpathSync(repo.worktree);
@@ -742,7 +812,7 @@ export class SessionService {
     const live = this.store
       .childrenOf(parentId)
       .filter((child) => child.state !== 'ended' && child.state !== 'archived');
-    if (live.length >= MAX_LIVE_CHILDREN)
+    if (live.length + this.startingCount(parentId) >= MAX_LIVE_CHILDREN)
       throw new RpcError(
         `a session can run at most ${MAX_LIVE_CHILDREN} child sessions at a time: wait for one to end, or stop one`,
         'invalid',
