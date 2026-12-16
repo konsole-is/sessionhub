@@ -1,0 +1,153 @@
+import { rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { SessionRecord } from '../store/store.ts';
+import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { MainCheckoutWatch } from './main-checkout-watch.ts';
+import { testRepo } from './test-repo.ts';
+
+/** A repository "widgets" with the linked worktree widgets-s, and a session "s" that works in it. */
+function setup(patch: Partial<SessionRecord> = {}) {
+  const { home, dir, git } = testRepo();
+  const worktree = join(home, 'widgets-s');
+  git(dir, 'worktree', 'add', '-q', worktree, '-b', 'session/s');
+  const store = memoryStore();
+  store.insertSession(sessionRecord({ id: 's', cwd: worktree, state: 'working', ...patch }));
+  const watch = new MainCheckoutWatch({ store, notifier: quietNotifier() });
+  const check = () => watch.check(store.getSession('s')!);
+  return { dir, git, worktree, store, watch, check, session: () => store.getSession('s')! };
+}
+
+describe('MainCheckoutWatch', () => {
+  it('gives no warning on first sight', async () => {
+    const { dir, check } = setup();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await check()).toBeNull();
+  });
+
+  it('takes the first snapshot when it first sees the session, so the first check can warn', async () => {
+    const { dir, watch, store, check } = setup();
+    await watch.see(store.getSession('s')!);
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await check()).toContain('notes.txt');
+  });
+
+  it('keeps the snapshot when it sees a session again', async () => {
+    const { dir, watch, store, check } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await watch.see(store.getSession('s')!);
+    expect(await check()).toContain('notes.txt');
+  });
+
+  it('warns once about a new file in the main checkout and names it', async () => {
+    const { dir, worktree, check } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const warning = await check();
+    expect(warning).toContain('notes.txt');
+    expect(warning).toContain(dir);
+    expect(warning).toContain(worktree);
+    expect(await check()).toBeNull();
+  });
+
+  it('warns about a file that had changes and changed again', async () => {
+    const { dir, check } = setup();
+    writeFileSync(join(dir, 'base.txt'), 'one\n');
+    await check();
+    writeFileSync(join(dir, 'base.txt'), 'two\n');
+    utimesSync(join(dir, 'base.txt'), new Date(), new Date(Date.now() + 60_000));
+    expect(await check()).toContain('base.txt');
+  });
+
+  it('warns when HEAD of the main checkout moves', async () => {
+    const { dir, git, check } = setup();
+    await check();
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'empty');
+    expect(await check()).toContain('HEAD');
+  });
+
+  it('names at most 5 files and counts the rest', async () => {
+    const { dir, check } = setup();
+    await check();
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+      writeFileSync(join(dir, `${name}.txt`), '');
+    const warning = await check();
+    for (const name of ['a', 'b', 'c', 'd', 'e']) expect(warning).toContain(`${name}.txt`);
+    expect(warning).not.toContain('f.txt');
+    expect(warning).not.toContain('g.txt');
+    expect(warning).toContain('2 more');
+  });
+
+  it('gives no warning when the main checkout is restored', async () => {
+    const { dir, check } = setup();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await check();
+    rmSync(join(dir, 'notes.txt'));
+    expect(await check()).toBeNull();
+  });
+
+  it('never warns about changes inside the worktree', async () => {
+    const { worktree, git, check } = setup();
+    await check();
+    writeFileSync(join(worktree, 'notes.txt'), 'notes\n');
+    git(worktree, 'add', '.');
+    git(worktree, 'commit', '-q', '-m', 'notes');
+    expect(await check()).toBeNull();
+  });
+
+  it('never warns a session whose folder is the main checkout', async () => {
+    const { dir } = testRepo();
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 's', cwd: dir, state: 'working' }));
+    const watch = new MainCheckoutWatch({ store, notifier: quietNotifier() });
+    await watch.check(store.getSession('s')!);
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await watch.check(store.getSession('s')!)).toBeNull();
+  });
+
+  it('never warns a session marked outside', async () => {
+    const { dir, check } = setup({ outside: true });
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await check()).toBeNull();
+  });
+
+  it('warns once when two checks of the session run at the same time', async () => {
+    const { dir, check } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const warnings = await Promise.all([check(), check()]);
+    expect(warnings.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('marks the session as needing the owner, with the attention kind checkout', async () => {
+    const { dir, check, session, store } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await check();
+    expect(session()).toMatchObject({
+      state: 'needs_you',
+      attention: 'Changed files in the main checkout of widgets',
+      attentionKind: 'checkout',
+    });
+    expect(store.activityOf(['s']).map((entry) => entry.text)).toContain(
+      'Changed files in the main checkout of widgets',
+    );
+  });
+
+  it('marks the session again at the end of a turn that cleared the attention of its warning', async () => {
+    const { dir, check, session, store } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await check();
+    // The next tool of the agent and the end of its turn clear the attention.
+    store.updateSession('s', { state: 'idle', attention: null });
+    expect(await check()).toBeNull();
+    expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'checkout' });
+    // The owner goes on: the same warning does not mark the session a third time.
+    store.updateSession('s', { state: 'idle', attention: null });
+    await check();
+    expect(session().state).toBe('idle');
+  });
+});

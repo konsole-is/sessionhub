@@ -16,9 +16,10 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a GitHub event. Null whenever `attention` is null. An older daemon leaves it out.
+   * a GitHub event, 'checkout' for files that changed in the main checkout of a session
+   * in a linked worktree. Null whenever `attention` is null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | null;
+  attentionKind?: 'permission' | 'review' | 'checkout' | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;

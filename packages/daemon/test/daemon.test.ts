@@ -377,6 +377,55 @@ describe('daemon over its socket', () => {
     expect(output.reason).toContain('demo.txt');
   });
 
+  /** A linked worktree of the repository, not marked as made by a session. Returns its real path. */
+  const linkedWorktree = (): string => {
+    const worktree = join(home, 'repo-wt');
+    execFileSync('git', ['worktree', 'add', '-q', worktree, '-b', 'session/wt'], {
+      cwd: repo,
+      env: gitTestEnv,
+    });
+    return realpathSync(worktree);
+  };
+
+  it('warns once in the MCP reply of a worktree session that changed the main checkout', async () => {
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    const call = () =>
+      client.request('mcp.call', { caller, tool: 'read_status', args: {} }).then((r) => r.text);
+    expect(await call()).not.toContain('main checkout');
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const warned = await call();
+    expect(warned).toContain('backup.sh');
+    expect(warned).toContain('restore the main checkout');
+    expect(daemon.store.getSession(session.id)).toMatchObject({
+      attention: 'Changed files in the main checkout of repo',
+      attentionKind: 'checkout',
+    });
+    expect(await call()).not.toContain('backup.sh');
+  });
+
+  it('adds the main checkout warning to the Stop reminder of a worktree session', async () => {
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain('restore the main checkout');
+    expect(output.reason).toContain('backup.sh');
+  });
+
+  it('gives no main checkout warning to a session whose folder is the main checkout', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+    expect(text).not.toContain('main checkout');
+  });
+
   it('accepts a folder of the session by another name, through a symlink', async () => {
     const link = join(home, 'link');
     symlinkSync(repo, link);

@@ -14,6 +14,7 @@ import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { ghGraphql, GithubService, type GraphqlRunner } from './github/github-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
+import { MainCheckoutWatch } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier } from './notifier.ts';
@@ -64,6 +65,7 @@ export class Daemon {
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
   private readonly turns: TurnReports;
+  private readonly checkoutWatch: MainCheckoutWatch;
   readonly launcher: Launcher;
   private readonly server: SocketServer;
   private readonly paths: Paths;
@@ -161,6 +163,7 @@ export class Daemon {
           ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
         ]),
     });
+    this.checkoutWatch = new MainCheckoutWatch({ store: this.store, notifier: this.notifier });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
       store: this.store,
@@ -256,22 +259,34 @@ export class Daemon {
 
   /**
    * Applies a hook event that came over the socket. At the end of a turn that left work
-   * unreported, the answer asks Claude Code to keep the agent going with a reminder.
+   * unreported or changed the main checkout, the answer asks Claude Code to keep the agent
+   * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const session = this.handleHook(params);
     const event = params as HookEventParams;
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
-    if (!session || session.outside || event.event !== 'Stop') return null;
+    if (!session || session.outside) return null;
+    if (event.event !== 'Stop') {
+      void this.checkoutWatch.see(session);
+      return null;
+    }
     const again = event.payload.stop_hook_active === true;
-    const reminder = await Promise.race([
-      this.turns.end(session.id, again || !this.config.remindToReport),
-      new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
-    ]).catch(() => null);
-    if (!reminder) return null;
-    this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    const timeout = new Promise<null>((done) =>
+      setTimeout(done, REMINDER_TIMEOUT_MS, null).unref(),
+    );
+    const [warning, reminder] = await Promise.all([
+      Promise.race([this.checkoutWatch.check(session), timeout]),
+      Promise.race([
+        this.turns.end(session.id, again || !this.config.remindToReport),
+        timeout,
+      ]).catch(() => null),
+    ]);
+    if (!reminder && !warning) return null;
+    if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    const reason = [warning, reminder].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.
-    return { stdout: JSON.stringify({ decision: 'block', reason: reminder }) };
+    return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
@@ -391,15 +406,17 @@ export class Daemon {
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': async ({ caller, tool, args }) => {
-        let sessionId: string | null = null;
+        let session: SessionRecord | null = null;
         try {
-          sessionId = this.mcp.resolveCaller(caller).id;
+          session = this.mcp.resolveCaller(caller);
         } catch {
           // The call itself reports an unknown caller.
         }
         const text = await this.mcp.call(caller, tool, args);
-        if (sessionId) this.turns.noteCall(sessionId, tool, args);
-        return { text };
+        if (!session) return { text };
+        this.turns.noteCall(session.id, tool, args);
+        const warning = await this.checkoutWatch.check(session);
+        return { text: warning ? `${text}\n\n${warning}` : text };
       },
       'daemon.stop': () => {
         setImmediate(() => void this.stop());
