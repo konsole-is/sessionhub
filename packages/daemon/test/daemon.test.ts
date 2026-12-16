@@ -2253,6 +2253,61 @@ describe('daemon over its socket', () => {
       expect(refused?.reason).toMatchObject({ code: 'worktree_in_use' });
     });
 
+    /** A main checkout whose git folder is elsewhere, with one commit. Returns its real path. */
+    const separateMainCheckout = (): string => {
+      const separate = join(home, 'separate');
+      execFileSync('git', [
+        'init',
+        '-q',
+        '-b',
+        'main',
+        '--separate-git-dir',
+        join(home, 'separate.git'),
+        separate,
+      ]);
+      writeFileSync(join(separate, 'a.txt'), 'a\n');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: separate, env: gitTestEnv });
+      git('add', '.');
+      git('commit', '-q', '-m', 'init');
+      return realpathSync(separate);
+    };
+    const readStatus = (sessionId: string) =>
+      client
+        .request('mcp.call', {
+          caller: { sessionEnv: sessionId, parentPid: 0 },
+          tool: 'read_status',
+          args: {},
+        })
+        .then((reply) => reply.text);
+
+    it('warns about an edit to a main checkout with a separate git folder, also after a restart', async () => {
+      await turnOn();
+      const separate = separateMainCheckout();
+      const session = await client.request('sessions.create', { cwd: separate });
+      expect(daemon.store.getSession(session.id)?.createdWorktree?.mainCheckout).toBe(separate);
+      writeFileSync(join(separate, 'backup.sh'), 'echo backup\n');
+      expect(await readStatus(session.id)).toContain('backup.sh');
+      await restartDaemon();
+      await readStatus(session.id);
+      writeFileSync(join(separate, 'later.sh'), 'echo later\n');
+      expect(await readStatus(session.id)).toContain('later.sh');
+    });
+
+    it('gives no warning and no error in a linked worktree of a separate git folder that it did not create', async () => {
+      const separate = separateMainCheckout();
+      const linked = join(home, 'separate-linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], {
+        cwd: separate,
+        env: gitTestEnv,
+      });
+      const session = await client.request('sessions.create', { cwd: linked });
+      await readStatus(session.id);
+      writeFileSync(join(separate, 'backup.sh'), 'echo backup\n');
+      const text = await readStatus(session.id);
+      expect(text).not.toContain('main checkout');
+    });
+
     it('gives a main checkout with a separate git folder a session worktree', async () => {
       await turnOn();
       const separate = join(home, 'separate');

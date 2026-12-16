@@ -89,6 +89,7 @@ describe('createSessionWorktree', () => {
       branch: 'session/3f9a2c1d',
       baseCommit: remoteTip,
       baseRef: 'origin/main',
+      mainCheckout: repo.dir,
     });
     expect(result.cwd).toBe(folder);
     expect(result.baseNote).toContain('origin/main');

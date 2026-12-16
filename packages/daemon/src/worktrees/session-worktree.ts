@@ -107,7 +107,13 @@ export async function createSessionWorktree(
         )
       : null;
     return {
-      created: { path, branch: made.branch, baseCommit: made.baseCommit, baseRef: base.ref },
+      created: {
+        path,
+        branch: made.branch,
+        baseCommit: made.baseCommit,
+        baseRef: base.ref,
+        mainCheckout,
+      },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,
       notIgnored,
