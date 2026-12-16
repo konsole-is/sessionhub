@@ -153,6 +153,10 @@ export class Daemon {
           .filter((ref) => ref.isGit && ref.sessionId === sessionId)
           .map((ref) => ref.root);
       },
+      earlierWork: async (sessionId) => {
+        const session = this.store.getSession(sessionId);
+        return session ? this.changes.unexplainedWork(session) : new Map();
+      },
       covered: (sessionId, root) =>
         new Set([
           // The explanations of child sessions count, as a child can work in this folder.
