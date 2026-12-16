@@ -11,6 +11,8 @@ import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import { McpTools } from './mcp-tools.ts';
+import { SKILL_MARKDOWN } from './skill.ts';
+import { serverInstructions } from './tool-schemas.ts';
 
 function setup() {
   const store = memoryStore();
@@ -488,5 +490,38 @@ describe('McpTools read_status', () => {
     expect(reply).not.toContain(url(1));
     const later = await tools.call(caller, 'report_status', { summary: 'Two', phases: [] });
     expect(later).toBe('Status recorded.');
+  });
+});
+
+describe('guidance on session worktrees', () => {
+  /** The parts of text, cut at each separator, that name the placeholder branch prefix. */
+  const ruleOf = (text: string, separator: string) =>
+    text.split(separator).filter((part) => part.includes('session/'));
+  const instructionRules = () => ruleOf(serverInstructions, '\n');
+  const skillRules = () => ruleOf(SKILL_MARKDOWN, '\n## ');
+
+  it('server instructions tell the agent to rename a session/ branch before the first push', () => {
+    const [rule] = instructionRules();
+    expect(instructionRules()).toHaveLength(1);
+    expect(rule).toContain('main checkout');
+    expect(rule).toContain('git branch -m');
+    expect(rule).toContain('before the first push');
+    expect(serverInstructions).not.toContain('.claude');
+  });
+
+  it('the skill repeats the rule with an example', () => {
+    const rule = skillRules().join('\n## ');
+    expect(rule).toContain('main checkout');
+    expect(rule).toContain('git branch -m');
+    expect(rule).toMatch(/before the first push/i);
+    expect(rule).toContain('For example');
+  });
+
+  it('names no folder path and no convention for the final branch name', () => {
+    for (const rule of [...instructionRules(), ...skillRules()]) {
+      expect(rule).not.toMatch(/\.(claude|codex|gemini)\b/);
+      expect(rule).not.toMatch(/(^|\s)[~.]?\/\w/);
+      expect(rule).not.toMatch(/\b(feat|fix|chore|feature|bugfix)\//);
+    }
   });
 });

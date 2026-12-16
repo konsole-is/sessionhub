@@ -1,0 +1,156 @@
+import { sessionWorktreePath, type Config, type RepositoryRow } from '@sessionhub/protocol';
+import { useRepositories } from '../../api/queries.ts';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
+import type { SectionProps } from './SettingsView.tsx';
+import styles from './Settings.module.css';
+
+type Worktrees = Config['worktrees'];
+type Entry = Worktrees['repositories'][string];
+type Choice = 'default' | 'on' | 'off';
+
+// One pattern per line: a git pattern can hold a comma, but not a newline.
+const patternsText = (patterns: string[]) => patterns.join('\n');
+const patternsList = (text: string) =>
+  text
+    .split('\n')
+    .map((pattern) => pattern.trim())
+    .filter(Boolean);
+
+/**
+ * The Repositories section: whether new sessions start in a session worktree, where the
+ * worktree goes, and which ignored files sessionhub copies into it, globally and for each
+ * repository.
+ */
+export function RepositoriesSection({ config, save, errors }: SectionProps) {
+  const repositories = useRepositories();
+  const { worktrees } = config;
+  const setWorktrees = <K extends keyof Worktrees>(field: K, value: Worktrees[K]) =>
+    save(`worktrees.${field}`, (current) => ({
+      ...current,
+      worktrees: { ...current.worktrees, [field]: value },
+    }));
+  /**
+   * Changes the entry of the repository at `path`. An entry without an on or off value and
+   * without patterns is removed.
+   */
+  const setEntry = (path: string, field: string, change: (entry: Entry) => Entry | null) =>
+    save(`worktrees.repositories.${path}.${field}`, (current) => {
+      const all = { ...current.worktrees.repositories };
+      const next = change(all[path] ?? {});
+      if (next && (next.startSessionsInWorktree !== undefined || next.copyFiles?.length))
+        all[path] = next;
+      else delete all[path];
+      return { ...current, worktrees: { ...current.worktrees, repositories: all } };
+    });
+  const rows = (repositories.data ?? []).filter(
+    (row) => row.found || Object.hasOwn(worktrees.repositories, row.path),
+  );
+  return (
+    <>
+      <CheckSetting
+        label="Start new sessions in a worktree"
+        hint="sessionhub makes a new worktree and branch for each new session in a git repository."
+        checked={worktrees.startSessionsInWorktree}
+        error={errors['worktrees.startSessionsInWorktree']}
+        onSave={(value) => setWorktrees('startSessionsInWorktree', value)}
+      />
+      <TextSetting
+        label="Folder of a new session worktree"
+        hint={`{repoParent} is the folder that holds the repository, {repo} is its folder name and {id} is the short id of the session. For example: ${sessionWorktreePath(worktrees.path, '~/Documents/sessionhub', '3f9a2c1d')}`}
+        value={worktrees.path}
+        error={errors['worktrees.path']}
+        onSave={(value) => setWorktrees('path', value)}
+      />
+      <TextAreaSetting
+        label="Files to copy into a new worktree"
+        hint="Patterns of files that git ignores, such as .env. Write one pattern on each line."
+        value={patternsText(worktrees.copyFiles)}
+        error={errors['worktrees.copyFiles']}
+        onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
+      />
+      {repositories.error && <ErrorText error={repositories.error.message} />}
+      {repositories.isPending && <p className={styles.hint}>Looking for repositories</p>}
+      {repositories.data && rows.length === 0 && (
+        <p className={styles.hint}>No repositories in the folders that the launcher searches.</p>
+      )}
+      {rows.map((row) => (
+        <Repository
+          key={row.path}
+          row={row}
+          entry={worktrees.repositories[row.path]}
+          globalOn={worktrees.startSessionsInWorktree}
+          errors={errors}
+          setEntry={(field, change) => setEntry(row.path, field, change)}
+        />
+      ))}
+    </>
+  );
+}
+
+function Repository({
+  row,
+  entry,
+  globalOn,
+  errors,
+  setEntry,
+}: {
+  row: RepositoryRow;
+  entry: Entry | undefined;
+  globalOn: boolean;
+  errors: SectionProps['errors'];
+  setEntry: (
+    field: string,
+    change: (entry: Entry) => Entry | null,
+  ) => ReturnType<SectionProps['save']>;
+}) {
+  const override = entry?.startSessionsInWorktree;
+  const choice: Choice = override === undefined ? 'default' : override ? 'on' : 'off';
+  const error = (field: string) => errors[`worktrees.repositories.${row.path}.${field}`];
+  return (
+    <fieldset className={styles.repository}>
+      <legend className={styles.repositoryName}>{row.name}</legend>
+      <span className={styles.path}>{row.path}</span>
+      {!row.found && (
+        <span className={styles.hint}>
+          Not found in the folders that the launcher searches. Its settings stay until you remove
+          them.
+        </span>
+      )}
+      <SelectSetting<Choice>
+        label="New sessions in a worktree"
+        value={choice}
+        options={[
+          { value: 'default', label: `Default (${globalOn ? 'on' : 'off'})` },
+          { value: 'on', label: 'On' },
+          { value: 'off', label: 'Off' },
+        ]}
+        error={error('startSessionsInWorktree')}
+        onSave={(value) =>
+          setEntry('startSessionsInWorktree', ({ startSessionsInWorktree: _old, ...rest }) =>
+            value === 'default' ? rest : { ...rest, startSessionsInWorktree: value === 'on' },
+          )
+        }
+      />
+      <TextAreaSetting
+        label="More files to copy"
+        hint="Patterns that sessionhub copies in addition to the global list. Write one pattern on each line."
+        value={patternsText(entry?.copyFiles ?? [])}
+        error={error('copyFiles')}
+        onSave={(text) =>
+          setEntry('copyFiles', ({ copyFiles: _old, ...rest }) => {
+            const copyFiles = patternsList(text);
+            return copyFiles.length ? { ...rest, copyFiles } : rest;
+          })
+        }
+      />
+      {entry && (
+        <Button size="sm" variant="ghost" onClick={() => void setEntry('entry', () => null)}>
+          Remove the settings of {row.name}
+        </Button>
+      )}
+      <ErrorText error={error('entry') ?? null} />
+    </fieldset>
+  );
+}

@@ -48,6 +48,9 @@ const NOT_SPOOLED = new Set(['invalid', 'unknown_method']);
 /** How long a Stop hook waits for the daemon's answer, which can hold a reminder for the agent. */
 const STOP_ANSWER_MS = 2500;
 
+/** How long a hook of any other event waits for the daemon's answer. */
+export const HOOK_ANSWER_MS = 1500;
+
 /**
  * Forwards one agent hook event to the daemon, and prints what the daemon answers for the
  * agent to read. A hook must never fail the agent, so it always exits 0. When the request
@@ -73,7 +76,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     // With `ps` (1 s, off Linux), these limits take up to 3.3 s, 4.3 s for a Stop. The runtime start and
     // the stdin read come on top, and all of it must stay under the 5 s `timeout` that
     // withHooks writes into settings.json.
-    const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : 1500;
+    const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : HOOK_ANSWER_MS;
     const client = await connectToDaemon(paths.socket, 800, { timeoutMs });
     try {
       const answer = await client.request('hooks.event', params);

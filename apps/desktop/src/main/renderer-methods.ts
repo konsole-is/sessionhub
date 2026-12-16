@@ -39,6 +39,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'threads.postToGithub',
   'restart.status',
   'launcher.search',
+  'repositories.list',
   'config.get',
   'install.status',
   'install.run',

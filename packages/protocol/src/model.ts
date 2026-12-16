@@ -16,9 +16,10 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a GitHub event. Null whenever `attention` is null. An older daemon leaves it out.
+   * a GitHub event, 'checkout' for files that changed in the main checkout of a session
+   * in a linked worktree. Null whenever `attention` is null. An older daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | null;
+  attentionKind?: 'permission' | 'review' | 'checkout' | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
@@ -339,6 +340,19 @@ export interface LauncherEntry {
   name: string;
   kind: 'repo' | 'pinned' | 'folder';
   detail: string;
+}
+
+/** A repository in the Repositories settings tab. */
+export interface RepositoryRow {
+  /** The folder name of the main checkout. */
+  name: string;
+  /** The real path of the main checkout, the key of its entry in `worktrees.repositories`. */
+  path: string;
+  /**
+   * False for a repository that the launcher's scan does not find, and that is in the list
+   * only because it has an entry in the configuration.
+   */
+  found: boolean;
 }
 
 export interface RestartStatus {

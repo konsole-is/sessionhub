@@ -1,9 +1,30 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
+import type * as gitModule from '../git/git.ts';
+import { testRepo } from '../worktrees/test-repo.ts';
 import { findRepositories, fuzzyScore, Launcher } from './launcher.ts';
+
+/** Counts the git probes of folders with a .git file that run at the same time. */
+const probes = vi.hoisted(() => ({ active: 0, most: 0 }));
+vi.mock('../git/git.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof gitModule>();
+  return {
+    ...original,
+    isSeparateMainCheckout: async (dir: string) => {
+      probes.active++;
+      probes.most = Math.max(probes.most, probes.active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await original.isSeparateMainCheckout(dir);
+      } finally {
+        probes.active--;
+      }
+    },
+  };
+});
 
 function tree(): string {
   const root = mkdtempSync(join(tmpdir(), 'sessionhub-launcher-'));
@@ -98,5 +119,78 @@ describe('Launcher', () => {
       join(root, 'b/notes'),
       join(root, 'z/notes'),
     ]);
+  });
+});
+
+describe('Launcher.repositories', () => {
+  it('repositories lists main checkouts and leaves out linked worktrees', async () => {
+    const { home, dir, git } = testRepo();
+    git(dir, 'worktree', 'add', '-q', '-b', 'side', join(home, 'widgets-side'));
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect(await launcher.repositories()).toEqual([{ name: 'widgets', path: dir, found: true }]);
+  });
+
+  it('repositories gives the real path of a main checkout that the scan finds through a link', async () => {
+    const { home, dir } = testRepo();
+    const link = join(mkdtempSync(join(tmpdir(), 'sessionhub-launcher-')), 'linked');
+    symlinkSync(home, link);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [link] }));
+    expect(await launcher.repositories()).toEqual([{ name: 'widgets', path: dir, found: true }]);
+  });
+
+  it('repositories keeps an overridden repository the scan no longer finds', async () => {
+    const { home, dir } = testRepo();
+    const gone = join(home, 'notes');
+    const config = defaultConfig();
+    const worktrees = {
+      ...config.worktrees,
+      repositories: {
+        [gone]: { startSessionsInWorktree: false },
+        [dir]: { copyFiles: ['apps/*/.env.local'] },
+      },
+    };
+    const launcher = new Launcher(() => ({ ...config, roots: [home], worktrees }));
+    expect(await launcher.repositories()).toEqual([
+      { name: 'notes', path: gone, found: false },
+      { name: 'widgets', path: dir, found: true },
+    ]);
+  });
+
+  it('repositories lists a main checkout whose git folder is elsewhere', async () => {
+    const { home, git } = testRepo();
+    const dir = join(home, 'shop');
+    git(home, 'init', '-q', '-b', 'main', '--separate-git-dir', join(home, 'shop.git'), dir);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect((await launcher.repositories()).map((row) => row.path)).toEqual([
+      dir,
+      join(home, 'widgets'),
+    ]);
+  });
+
+  it('repositories leaves out a submodule', async () => {
+    const { home, dir, git } = testRepo();
+    const root = join(home, 'inside');
+    mkdirSync(root);
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', dir, 'vendor/self');
+    // The scan skips a folder called vendor, so the link has another name.
+    symlinkSync(join(dir, 'vendor'), join(root, 'deps'));
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
+    expect((await launcher.search('self')).map((entry) => entry.path)).toEqual([
+      join(root, 'deps/self'),
+    ]);
+    expect(await launcher.repositories()).toEqual([]);
+  });
+
+  it('repositories runs at most 16 git probes at a time', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sessionhub-launcher-'));
+    for (let index = 0; index < 40; index++) {
+      mkdirSync(join(root, `linked-${index}`));
+      writeFileSync(join(root, `linked-${index}`, '.git'), 'gitdir: /nowhere\n');
+    }
+    probes.most = 0;
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
+    expect(await launcher.repositories()).toEqual([]);
+    expect(probes.most).toBeGreaterThan(1);
+    expect(probes.most).toBeLessThanOrEqual(16);
   });
 });

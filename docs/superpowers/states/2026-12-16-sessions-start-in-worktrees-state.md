@@ -9,7 +9,7 @@ sub_pr_approval: autonomous
 sub_pr_review_loop: on # owner: review locally until clean first, then run the Copilot loop on each sub-PR
 sub_pr_target: feature-branch
 integration_pr:
-status: foundational-wave
+status: consumer-wave
 ---
 
 # Sessions start in worktrees: orchestration state
@@ -24,12 +24,12 @@ status: foundational-wave
 | Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
 | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
 | foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | not-started |
-| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | not-started |
-| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |                                         | not-started |
-| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | not-started |
-| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | not-started |
-| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | not-started |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    | #109 → feat/sessions-start-in-worktrees | self-merged |
+| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
+| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
+| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    | #110 → feat/sessions-start-in-worktrees | self-merged |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | in-progress |
 
 ## Contracts
 
@@ -39,16 +39,28 @@ status: foundational-wave
 | `created-worktree-record` | pre-merge stub PR | #105        | locked |
 | `worktree-preparer`       | pre-merge stub PR | #105        | locked |
 | `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
+| `session-worktree-path`   | in #109           | #109        | locked |
 
 ## Bubble-up log
 
+- 2026-12-16: Owner decision: no branch-name parameter on `spawn_session`. Instead its description, its `cwd` field and the skill's "Session worktrees" section say which folder to pass: your own worktree to share your branch, the main checkout to get a separate session worktree; and that two sessions editing one worktree at once can overwrite each other. Lands in #114 (#100). Amend the spec's "When sessionhub creates a worktree" section at the integration checkpoint.
+- 2026-12-16: #110 (#103) self-merged after Copilot round 6 (no threads). Accepted known limits of the fallback warning, recorded on the PR: a change from a tool call that errors is seen at the next check; repeated edits inside an already dirty submodule and a mode-only change to an already dirty file are not seen. The 1200 ms first-snapshot wait (`FIRST_SNAPSHOT_WAIT_MS`) replaces the 1800 ms in the entry below. Still due in #114: call `see()` after creating the worktree.
+- 2026-12-16: #111 (#104) Copilot round 4: reverses the earlier entry. `files.openInEditor` and `worktrees.openInEditor` now also wait for a running cleanup of their target folder and check it still exists (no archive check: not tied to a session). `declare_workspace` waits the same way, so a cleanup cannot remove a worktree that a live session just declared.
+- 2026-12-16: #111 (#104) Copilot rounds 2-3: shells, external terminals, the editor and reopen of a session now refuse archived sessions and wait for a running worktree cleanup (`waitToOpen`, `waitForCleanup`). `Daemon.openInEditor` and `WorktreeService.openInEditor` open a path that the owner picks and are left unguarded on purpose. CI also runs `make lint-promises`, which the bounded lint line missed; all implementers now run it.
+- 2026-12-16: #110 (#103) takes the main-checkout baseline at the first hook event (awaited up to 1800 ms). An edit before the first hook still lands in the baseline. Resolution: once #110 and #114 are both on the feature branch, #114 calls the watch's `see()` right after it creates the worktree. Propagation: follow-up to the #114 implementer at its feature-branch merge.
+- 2026-12-16: Copilot on #111 (#104): the cleanup's `git status` bypassed the filter-sanitized environment (a repository filter could run programs in the daemon), plus batch-stop ordering, process folders, a create-during-cleanup race, and a wrong log on a second archive. Resolution: reuse the sanitizing mechanism of `git.ts`; clean up after the whole batch stopped; check `processFolders`; reserve folders under cleanup and make `create` wait; `removeUnusedWorktree` now returns `'removed' | 'kept' | 'branch-kept'` and the session's `createdWorktree` is cleared after removal. Propagation: fix sent to the #111 implementer; amend plan Task 8 contract at the final checkpoint.
+- 2026-12-16: #114 (#100) opened before #109, #111 and #112 merged. It keeps a private `fillPathTemplate` (TODO #109) and its own guarded `update-ref -d` branch delete, which duplicates `deleteBranchAt` from #111. Resolution: merge #109, #111 and #112 first; then #114 merges the feature branch, calls `sessionWorktreePath` and `deleteBranchAt`, and deletes its copies. #114 also changed the preload bridge to keep RPC error codes (outside its file list, needed for `worktree_failed`); accepted. Propagation: follow-up message to the #114 implementer after those merges.
+- 2026-12-16: #111 (#104) found that `git branch -d` refuses a branch whose base (a fresh `origin/<default>`) is ahead of the local default branch, so most unused worktrees would stay. Resolution: delete the branch with `git update-ref -d refs/heads/<branch> <baseCommit>`, which deletes only while the branch still points at the base commit; no force, no work lost. Propagation: fix sent to the #111 implementer; amend the spec's "Removing an unused worktree" section and plan Task 8 at the final checkpoint. Also asked #111 to export `tryGit` from `git.ts` instead of copying it.
+- 2026-12-16: my review of #110 (#103): the MCP-reply checkout check had no time limit. Resolution: race it with `REMINDER_TIMEOUT_MS` and deliver a cut-off warning on the next check. Propagation: fix sent to the #110 implementer.
+- 2026-12-16: my review of #109 found the path template filled in by a renderer-only copy, while #100 needs the same in the daemon. Resolution: new contract `session-worktree-path`, `sessionWorktreePath(template, mainCheckout, id): string` in `packages/protocol/src/worktree-settings.ts`, produced by #109 (#99). Propagation: fix sent to the #109 implementer; #100 implementer told to use it and merge the feature branch before opening its PR.
+- 2026-12-16: #108 (#101) lets a push that deletes a remote `session/` branch through; the spec said to refuse any remote `session/` ref. Accepted: a deletion publishes no placeholder name. Propagation: amend the spec's "Push check" section at the final checkpoint.
 - 2026-12-16: Copilot on #105 found that `CreatedWorktree.base` held a moving ref, and that deduplicating `copyFiles` breaks git pattern order. Resolution: the contract is now `{ path; branch; baseCommit; baseRef }` with `baseCommit` a SHA, and patterns are concatenated in order without deduplication. Propagation: fix routed to the #105 implementer; plan contract row and Task 8 updated; consumers not yet dispatched get the new shape in their prompts.
 - 2026-12-16: the resolver is pure, so callers must pass `realpathSync(mainCheckout)`. Propagation: put in the dispatch prompts of #99 (Task 2) and #100 (Tasks 3 and 4).
 
 ## Pending snapshot
 
-1. Build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees` with `feature-dev-workflow:fanning-out-with-worktrees`. Review it locally until clean, then run `feature-dev-workflow:copilot-review-loop`, then self-merge.
-2. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
+1. Six implementer subagents build #99 to #104 in their worktrees. For each draft PR: review it locally until clean, run `feature-dev-workflow:copilot-review-loop`, check CI, then squash-merge into the feature branch and `gh issue close` the sub-issue.
+2. After all six merge, run `feature-dev-workflow:reviewing-feature-progress`, write end-to-end coverage and docs, then open the integration PR to main with `Closes #98`.
 
 ## Resume checklist
 

@@ -116,23 +116,35 @@ function runGit(
   });
 }
 
+/** Runs git. After `timeout` ms it kills git and rejects with GitTimeout. */
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
   env: NodeJS.ProcessEnv = gitEnv(),
+  timeout = GIT_TIMEOUT,
 ): Promise<string> {
-  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer });
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer, timeout });
 }
 
 /**
  * The configuration keys of `root` that match `pattern`, as [scope, key, value] in the
  * order git reads them. Empty when no key matches.
  */
-async function configEntries(root: string, pattern: string): Promise<string[][]> {
+async function configEntries(
+  root: string,
+  pattern: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[][]> {
   let out: string;
   try {
-    out = await git(root, ['config', '--show-scope', '-z', '--get-regexp', pattern]);
+    out = await git(
+      root,
+      ['config', '--show-scope', '-z', '--get-regexp', pattern],
+      undefined,
+      undefined,
+      timeout,
+    );
   } catch {
     return [];
   }
@@ -157,9 +169,12 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
  * configuration defines, so that a diff or a hash of the working tree runs none of its
  * programs. Filters of the user's global configuration, such as Git LFS, stay.
  */
-export async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+export async function withoutRepoFilters(
+  root: string,
+  timeout = GIT_TIMEOUT,
+): Promise<NodeJS.ProcessEnv> {
   const names = new Set(
-    (await configEntries(root, '^filter\\.'))
+    (await configEntries(root, '^filter\\.', timeout))
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
       .map(([, key]) => key!.slice('filter.'.length, key!.lastIndexOf('.'))),
   );
@@ -230,6 +245,23 @@ export async function repository(
   // A bare repository has no ".git" folder: its common folder is the repository.
   const main = basename(common) === '.git' ? dirname(common) : common;
   return { main, worktree: top === main ? null : top };
+}
+
+/**
+ * True when the top folder `dir` is a main checkout whose git folder is elsewhere, as after
+ * `git init --separate-git-dir`. False for a linked worktree, a submodule, and a folder that
+ * git cannot read.
+ */
+export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
+  const output = await tryGit(dir, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-dir',
+    '--git-common-dir',
+    '--show-superproject-working-tree',
+  ]);
+  const [gitDir, common, superproject] = output?.split('\n') ?? [];
+  return !!gitDir && gitDir === common && !superproject;
 }
 
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */
@@ -802,6 +834,14 @@ export function headCommit(root: string): Promise<string | null> {
 }
 
 /**
+ * The commit of HEAD in `root`. Rejects when git fails, when the repository has no
+ * commit, or after `timeout` ms.
+ */
+export async function headCommitOrFail(root: string, timeout = GIT_TIMEOUT): Promise<string> {
+  return (await git(root, ['rev-parse', '--verify', 'HEAD'], undefined, undefined, timeout)).trim();
+}
+
+/**
  * The files of the commits that HEAD of `root` has and `commit` has not, or with a null
  * `commit` all commits of HEAD, leaving out commits that a remote branch holds and commits
  * made before `since` (ms). So a pull, a rebase on a remote branch or a checkout of one
@@ -832,11 +872,24 @@ export async function filesCommittedSince(
  * untracked files that git does not ignore. Runs no filter program of the repository's
  * own configuration. Empty when git fails.
  */
-export async function uncommittedFiles(root: string): Promise<string[]> {
-  const env = await withoutRepoFilters(root);
-  const entries =
-    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], env)) ??
-    [];
+export function uncommittedFiles(root: string): Promise<string[]> {
+  return uncommittedFilesOrFail(root).catch(() => []);
+}
+
+/** The files that uncommittedFiles lists. Rejects when git fails or after about twice `timeout` ms. */
+export async function uncommittedFilesOrFail(
+  root: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const env = await withoutRepoFilters(root, timeout);
+  const output = await git(
+    root,
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    undefined,
+    env,
+    timeout,
+  );
+  const entries = output.split('\0').filter(Boolean);
   const files: string[] = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
