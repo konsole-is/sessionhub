@@ -15,6 +15,7 @@ export type ActionId =
   | 'editor'
   | 'external'
   | 'rename'
+  | 'stop'
   | 'archive'
   | 'settings'
   | 'moveLeft'
@@ -27,7 +28,12 @@ export type ActionId =
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
-  'letterTerminal' | 'letterRename' | 'letterArchive' | 'letterEditor' | 'letterExternal';
+  | 'letterTerminal'
+  | 'letterRename'
+  | 'letterStop'
+  | 'letterArchive'
+  | 'letterEditor'
+  | 'letterExternal';
 
 export type ShortcutId = ActionId | LetterId;
 
@@ -74,6 +80,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     external: 'Mod+Shift+X',
     // Option and a letter types a character on macOS, and Control+Option types none.
     rename: platform === 'mac' ? 'Ctrl+Alt+R' : 'Alt+R',
+    stop: platform === 'mac' ? 'Ctrl+Alt+S' : 'Alt+S',
     archive: platform === 'mac' ? 'Ctrl+Alt+A' : 'Alt+A',
     settings: 'Mod+,',
     moveLeft: 'Shift+ArrowLeft',
@@ -86,6 +93,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     letterTerminal: 'T',
     letterRename: 'R',
+    letterStop: 'S',
     letterArchive: 'A',
     letterEditor: 'E',
     letterExternal: 'X',

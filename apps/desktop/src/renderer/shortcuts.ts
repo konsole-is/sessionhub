@@ -25,6 +25,7 @@ const appActions = new Set<ActionId>([
   'editor',
   'external',
   'rename',
+  'stop',
   'archive',
   'settings',
 ]);

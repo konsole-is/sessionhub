@@ -139,6 +139,7 @@ describe('appShortcut and the configured map', () => {
     expect(appShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true }))).toBe('editor');
     expect(appShortcut(key({ code: 'KeyX', ctrlKey: true, shiftKey: true }))).toBe('external');
     expect(appShortcut(key({ code: 'KeyR', altKey: true }))).toBe('rename');
+    expect(appShortcut(key({ code: 'KeyS', altKey: true }))).toBe('stop');
     expect(appShortcut(key({ code: 'KeyA', altKey: true }))).toBe('archive');
     expect(appShortcut(key({ code: 'KeyW', ctrlKey: true, shiftKey: true }))).toBe('closeShell');
     expect(appShortcut(key({ code: 'Comma', ctrlKey: true }))).toBe('settings');

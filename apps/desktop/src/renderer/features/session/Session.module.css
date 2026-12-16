@@ -91,6 +91,7 @@
   top: calc(100% + var(--space-1));
   right: 0;
   z-index: 20;
+  width: max-content;
   min-width: 240px;
   padding: var(--space-1);
   border: 1px solid var(--border-strong);
@@ -111,6 +112,7 @@
   color: var(--text-soft);
   font: inherit;
   font-size: var(--text-md);
+  white-space: nowrap;
   text-align: left;
   cursor: pointer;
 }
