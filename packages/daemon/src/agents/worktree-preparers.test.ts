@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitingFifo } from '../../test/helpers.ts';
 import { preparerFor, type WorktreePreparer } from './worktree-preparers.ts';
 
 let home: string;
@@ -71,6 +72,25 @@ describe('preparerFor', () => {
     expect(preparer('codex').extraCopyFiles).toEqual([]);
     expect(preparer('gemini').extraCopyFiles).toEqual([]);
   });
+});
+
+describe('a trust record that is not a regular file', () => {
+  it.skipIf(process.platform === 'win32')('is not opened when it is a FIFO', async () => {
+    const { fifo, opened } = waitingFifo();
+    vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', fifo);
+    await preparer('gemini').trust(mainCheckout, worktree, null);
+    expect(await opened()).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'is not opened when it is a symlink to a FIFO',
+    async () => {
+      const { fifo, opened } = waitingFifo();
+      symlinkSync(fifo, join(home, '.claude.json'));
+      await preparer('claude').trust(mainCheckout, worktree, null);
+      expect(await opened()).toBe(false);
+    },
+  );
 });
 
 describe('claude', () => {
@@ -273,6 +293,15 @@ describe('codex', () => {
 
   it('a file that it cannot read safely is left unchanged', async () => {
     const content = `notes = """\n[projects."${mainCheckout}"]\ntrust_level = "trusted"\n"""\n`;
+    write(configToml(), content);
+    await preparer('codex').trust(mainCheckout, worktree, null);
+    expect(read(configToml())).toBe(content);
+  });
+
+  it('two tables for the main checkout leave the file unchanged', async () => {
+    const content =
+      `[projects."${mainCheckout}"]\ntrust_level = "untrusted"\n\n` +
+      `[projects."${mainCheckout}"]\ntrust_level = "trusted"\n`;
     write(configToml(), content);
     await preparer('codex').trust(mainCheckout, worktree, null);
     expect(read(configToml())).toBe(content);

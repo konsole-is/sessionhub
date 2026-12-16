@@ -54,8 +54,8 @@ function encodeKey(path: string): string {
 
 /**
  * The project tables of a config.toml, keyed by path, as the lines of each table's body.
- * Null when a key does not decode, or when another line names the table `projects`,
- * `"projects"` or `'projects'` as a header, a dotted key or a key.
+ * Null when a project key does not decode or comes twice, or when any other line starts
+ * with the key `projects`, as a header or not, in any table.
  */
 function projectTables(lines: string[]): Map<string, string[]> | null {
   const tables = new Map<string, string[]>();
@@ -64,7 +64,7 @@ function projectTables(lines: string[]): Map<string, string[]> | null {
     const header = PROJECT_HEADER.exec(line);
     if (header) {
       const key = decodeKey(header[1]!);
-      if (key === null) return null;
+      if (key === null || tables.has(key)) return null;
       current = [];
       tables.set(key, current);
     } else if (OTHER_PROJECTS.test(line)) {
