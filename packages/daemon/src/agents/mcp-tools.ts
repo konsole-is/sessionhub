@@ -304,9 +304,8 @@ export class McpTools {
   private replyToComment(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.reply_to_comment>,
-  ): string {
-    this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
-    return 'Reply recorded.';
+  ): Promise<string> {
+    return this.threads.agentReply(session.id, args.comment_id, args.text, args.resolved ?? false);
   }
 
   private async spawnSession(

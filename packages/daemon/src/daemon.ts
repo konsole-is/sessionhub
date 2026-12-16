@@ -380,6 +380,7 @@ export class Daemon {
         await this.reviews.reviewFix(key, id, reopen);
         return null;
       },
+      'git.ask': (params) => this.threads.ask(params),
       'git.updateDescription': async ({ key, body, expectedBody }) => {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;

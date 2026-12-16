@@ -41,11 +41,21 @@ export function formatComment(
   thread: Thread,
   body: string,
   quote?: { author: string; text: string },
+  instruction?: string,
 ): string {
-  const reference = `[sessionhub comment ${thread.id} · ${thread.path} ${describeRange(thread)}]`;
-  const quoted = quote
-    ? `\n${thread.host ? `${thread.host.hostName} review` : 'Review'} comment by ${quote.author}:\n> ${quote.text.replace(/\n/g, '\n> ')}`
-    : '';
+  const entry = thread.host?.entry;
+  const where = entry
+    ? `${thread.host!.prUrl} ${entryLabels[entry]}`
+    : `${thread.path} ${describeRange(thread)}`;
+  const reference = `[sessionhub comment ${thread.id} · ${where}]`;
+  const quoted = !quote
+    ? ''
+    : entry === 'conflict'
+      ? `\n${quote.text}`
+      : `\n${thread.host ? `${thread.host.hostName} ${entry ? entryLabels[entry] : 'review comment'}` : 'Review comment'} by ${quote.author}:\n> ${quote.text.replace(/\n/g, '\n> ')}`;
   const note = body.trim() ? `\n${body.trim()}` : '';
-  return `${reference}${quoted}${note}`;
+  const ask = instruction ? `\n${instruction}` : '';
+  return `${reference}${quoted}${note}${ask}`;
 }
+
+const entryLabels = { comment: 'comment', review: 'review', conflict: 'merge conflicts' } as const;

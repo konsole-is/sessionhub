@@ -82,6 +82,7 @@ export const thread = (patch: Partial<Thread> = {}): Thread => ({
   toLine: 20,
   resolved: false,
   host: null,
+  fix: false,
   createdAt: 0,
   messages: [],
   ...patch,

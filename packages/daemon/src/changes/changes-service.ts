@@ -307,8 +307,9 @@ export class ChangesService {
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
     // Folders whose work is finished go last, so the open work stays at the top.
     workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
+    // A comment, review text or conflict that the owner sent from the Git tab is not on code.
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
-      this.store.threadsOf(owner.id),
+      this.store.threadsOf(owner.id).filter((thread) => !thread.host?.entry),
     );
     return {
       sessionId: session.id,

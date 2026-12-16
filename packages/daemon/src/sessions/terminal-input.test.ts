@@ -11,6 +11,7 @@ const thread: Thread = {
   toLine: 53,
   resolved: false,
   host: null,
+  fix: false,
   createdAt: 0,
   messages: [],
 };

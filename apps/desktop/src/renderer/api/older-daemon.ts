@@ -1,8 +1,9 @@
 import type { ChangesView, Message, Thread } from '@sessionhub/protocol';
 
 /** A thread as a daemon of the release before the code host rename sends it. */
-type OlderThread = Omit<Thread, 'host' | 'messages'> & {
+type OlderThread = Omit<Thread, 'host' | 'messages' | 'fix'> & {
   host?: Thread['host'];
+  fix?: boolean;
   github?: { prUrl: string; threadId: string; outdated: boolean } | null;
   messages: Array<
     Omit<Message, 'author' | 'postedToHost'> & {
@@ -20,6 +21,7 @@ export function fromOlderDaemon(thread: OlderThread): Thread {
   return {
     ...rest,
     host,
+    fix: thread.fix ?? false,
     messages: thread.messages.map(({ postedToGithub, ...message }) => ({
       ...message,
       author: message.author === 'github' ? 'host' : message.author,

@@ -42,6 +42,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'git.reply',
   'git.resolve',
   'git.reviewFix',
+  'git.ask',
   'git.markRead',
   'restart.status',
   'launcher.search',

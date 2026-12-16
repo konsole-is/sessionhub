@@ -10,6 +10,7 @@ const thread = (id: number, prUrl: string | null, resolved = false): Thread => (
   fromLine: 1,
   toLine: 1,
   resolved,
+  fix: false,
   host: prUrl
     ? { host: 'github', hostName: 'GitHub', prUrl, threadId: `T${id}`, outdated: false }
     : null,

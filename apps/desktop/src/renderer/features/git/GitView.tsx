@@ -123,6 +123,8 @@ export function GitView({
             key={selected.key}
             item={selected}
             items={items}
+            sessionId={sessionId}
+            threads={view?.threads ?? []}
             onOpenItem={openItem}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
