@@ -12,7 +12,7 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, terminalsChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -23,6 +23,8 @@ import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import { sessionUsesFolder } from '../worktrees/folders-in-use.ts';
+import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -273,6 +275,7 @@ export class SessionService {
           this.inTurn(id, async () => {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            await this.removeCreatedWorktree(id, ids);
           }),
         ),
       );
@@ -280,6 +283,36 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+  }
+
+  /**
+   * Removes the session worktree that sessionhub created for the session, when the session
+   * left it unused and no session outside `archived` that is not archived works in it, and
+   * logs the result in the session's activity.
+   */
+  private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
+    const created = this.get(sessionId).createdWorktree;
+    if (!created) return;
+    const inUse = this.store
+      .listSessions()
+      .some(
+        (other) =>
+          !archived.includes(other.id) &&
+          other.state !== 'archived' &&
+          sessionUsesFolder(other, created.path),
+      );
+    const result = await removeUnusedWorktree(created, inUse);
+    const what = `worktree ${created.path} and its branch ${created.branch}`;
+    if (result === 'removed') {
+      this.store.addActivity(sessionId, `Removed the unused ${what}`);
+      worktreesChanged(this.notifier, this.store, sessionId);
+    } else
+      this.store.addActivity(
+        sessionId,
+        inUse
+          ? `Kept the ${what}, because another session works in it`
+          : `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
+      );
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */

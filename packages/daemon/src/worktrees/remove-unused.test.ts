@@ -1,0 +1,138 @@
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CreatedWorktree } from '@sessionhub/protocol';
+import { removeUnusedWorktree } from './remove-unused.ts';
+import { testRepo } from './test-repo.ts';
+
+describe('removeUnusedWorktree', () => {
+  const homes: string[] = [];
+
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  /** A repository with a session worktree on a new branch at main, as sessionhub makes one. */
+  function sessionWorktree() {
+    const repo = testRepo();
+    homes.push(repo.home);
+    const path = join(repo.home, 'widgets-3f9a2c1d');
+    const branch = 'session/3f9a2c1d';
+    repo.git(repo.dir, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, 'main');
+    const created: CreatedWorktree = {
+      path,
+      branch,
+      baseCommit: repo.git(repo.dir, 'rev-parse', 'main'),
+      baseRef: 'main',
+    };
+    const branchExists = () => repo.git(repo.dir, 'branch', '--list', branch).length > 0;
+    return { ...repo, created, branchExists };
+  }
+
+  it('removes an unused worktree and its branch', async () => {
+    const { created, branchExists } = sessionWorktree();
+    expect(await removeUnusedWorktree(created, false)).toBe('removed');
+    expect(existsSync(created.path)).toBe(false);
+    expect(branchExists()).toBe(false);
+  });
+
+  it('keeps a worktree with a commit', async () => {
+    const { created, git, branchExists } = sessionWorktree();
+    writeFileSync(join(created.path, 'new.txt'), 'new\n');
+    git(created.path, 'add', '.');
+    git(created.path, 'commit', '-q', '-m', 'work');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(join(created.path, 'new.txt'))).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('keeps one with an uncommitted change', async () => {
+    const { created, branchExists } = sessionWorktree();
+    writeFileSync(join(created.path, 'base.txt'), 'changed\n');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('keeps one with a new file that git does not ignore', async () => {
+    const { created } = sessionWorktree();
+    writeFileSync(join(created.path, 'notes.txt'), 'notes\n');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(join(created.path, 'notes.txt'))).toBe(true);
+  });
+
+  it('keeps one whose branch was renamed', async () => {
+    const { created, git } = sessionWorktree();
+    git(created.path, 'branch', '-m', 'fix-login');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(git(created.path, 'branch', '--list', 'fix-login')).not.toBe('');
+  });
+
+  it('keeps one whose branch is not checked out in it', async () => {
+    const { created, git, branchExists } = sessionWorktree();
+    git(created.path, 'checkout', '-q', '--detach');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('keeps one with an upstream', async () => {
+    const { created, git, dir, branchExists } = sessionWorktree();
+    git(dir, 'config', `branch.${created.branch}.remote`, '.');
+    git(dir, 'config', `branch.${created.branch}.merge`, 'refs/heads/main');
+    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('an ignored .env alone does not keep it', async () => {
+    const { created, git, dir } = sessionWorktree();
+    writeFileSync(join(dir, '.gitignore'), '.env\n');
+    git(dir, 'add', '.gitignore');
+    git(dir, 'commit', '-q', '-m', 'ignore .env');
+    git(created.path, 'merge', '-q', '--ff-only', 'main');
+    const atMain = { ...created, baseCommit: git(dir, 'rev-parse', 'main') };
+    writeFileSync(join(created.path, '.env'), 'TOKEN=1\n');
+    expect(await removeUnusedWorktree(atMain, false)).toBe('removed');
+    expect(existsSync(created.path)).toBe(false);
+  });
+
+  it('keeps one another live session uses', async () => {
+    const { created, branchExists } = sessionWorktree();
+    expect(await removeUnusedWorktree(created, true)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('keeps one whose branch does not start with the session prefix', async () => {
+    const { created, git, dir } = sessionWorktree();
+    const path = join(dir, '..', 'widgets-other');
+    git(dir, 'worktree', 'add', '-q', '--no-track', '-b', 'feature', path, 'main');
+    const other = { ...created, path, branch: 'feature' };
+    expect(await removeUnusedWorktree(other, false)).toBe('kept');
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('keeps the folder too when git branch -d would refuse the branch', async () => {
+    const { created, git, dir, home, branchExists } = sessionWorktree();
+    git(dir, 'branch', 'upstream-main');
+    const ahead = join(home, 'widgets-ahead');
+    git(dir, 'worktree', 'add', '-q', ahead, 'upstream-main');
+    writeFileSync(join(ahead, 'next.txt'), 'next\n');
+    git(ahead, 'add', '.');
+    git(ahead, 'commit', '-q', '-m', 'next');
+    git(created.path, 'merge', '-q', '--ff-only', 'upstream-main');
+    const beyondMain = { ...created, baseCommit: git(dir, 'rev-parse', 'upstream-main') };
+    expect(await removeUnusedWorktree(beyondMain, false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
+  it('returns kept, without an error, when the folder is not there', async () => {
+    const { created, home, branchExists } = sessionWorktree();
+    const gone = { ...created, path: join(home, 'gone') };
+    expect(await removeUnusedWorktree(gone, false)).toBe('kept');
+    expect(branchExists()).toBe(true);
+  });
+});

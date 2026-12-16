@@ -1023,6 +1023,83 @@ describe('daemon over its socket', () => {
     expect(existsSync(worktree)).toBe(true);
   });
 
+  describe('session worktrees on archive', () => {
+    const gitIn = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const branchExists = (branch: string) => gitIn(repo, 'branch', '--list', branch) !== '';
+    const activity = (sessionId: string) =>
+      daemon.store.activityOf([sessionId]).map((entry) => entry.text);
+
+    /** A session worktree at main made with git, and the session's record of it. */
+    const sessionWorktree = (name: string) => {
+      const path = join(repo, '..', name);
+      const branch = `session/${name}`;
+      gitIn(repo, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, 'main');
+      return { path, branch, baseCommit: gitIn(repo, 'rev-parse', 'main'), baseRef: 'main' };
+    };
+
+    it('removes the unused worktree of the session and of its descendant, and logs it', async () => {
+      const parentWorktree = sessionWorktree('parent0a');
+      const childWorktree = sessionWorktree('child0b0');
+      const parent = await client.request('sessions.create', { cwd: parentWorktree.path });
+      const child = await daemon.sessions.create({
+        cwd: childWorktree.path,
+        prompt: 'A',
+        parentId: parent.id,
+      });
+      daemon.store.updateSession(parent.id, { createdWorktree: parentWorktree });
+      daemon.store.updateSession(child.id, { createdWorktree: childWorktree });
+      await client.request('sessions.archive', { sessionId: parent.id });
+      for (const [session, created] of [
+        [parent, parentWorktree],
+        [child, childWorktree],
+      ] as const) {
+        expect(existsSync(created.path)).toBe(false);
+        expect(branchExists(created.branch)).toBe(false);
+        expect(activity(session.id)).toContain(
+          `Removed the unused worktree ${created.path} and its branch ${created.branch}`,
+        );
+      }
+      expect(await client.request('worktrees.list', { sessionId: parent.id })).toEqual([]);
+    });
+
+    it('keeps the worktree of an archived session that another live session uses', async () => {
+      const created = sessionWorktree('shared0c');
+      const archived = await client.request('sessions.create', { cwd: created.path });
+      const other = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(archived.id, { createdWorktree: created });
+      await client.request('sessions.archive', { sessionId: archived.id });
+      expect(existsSync(created.path)).toBe(true);
+      expect(branchExists(created.branch)).toBe(true);
+      expect(daemon.sessions.get(other.id).state).not.toBe('archived');
+      expect(activity(archived.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because another session works in it`,
+      );
+    });
+
+    it('keeps the worktree of an archived session that holds work, and logs it', async () => {
+      const created = sessionWorktree('work0d0d');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(existsSync(join(created.path, 'draft.txt'))).toBe(true);
+      expect(activity(session.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because it may hold work since main, or git refused a step`,
+      );
+    });
+
+    it('ending a session removes nothing', async () => {
+      const created = sessionWorktree('ended0e0');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      await client.request('sessions.stop', { sessionId: session.id });
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(existsSync(created.path)).toBe(true);
+      expect(branchExists(created.branch)).toBe(true);
+    });
+  });
+
   it('takes the new id of a clear from the spool while it runs', async () => {
     await restartDaemon(() => {}, { spoolDrainMs: 100 });
     const { session } = await startSession();
