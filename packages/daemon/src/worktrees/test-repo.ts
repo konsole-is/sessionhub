@@ -21,10 +21,13 @@ export const gitTestEnv = {
   GIT_COMMITTER_EMAIL: 'test@example.com',
 };
 
-/** A repository with one commit on main, in a new temporary folder, and a git runner for it. */
-export function testRepo() {
+/**
+ * A repository with one commit on main, in a folder called name in a new temporary folder,
+ * and a git runner for it.
+ */
+export function testRepo(name = 'widgets') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-worktrees-')));
-  const dir = join(home, 'widgets');
+  const dir = join(home, name);
   execFileSync('git', ['init', '-q', '-b', 'main', dir], { env: gitTestEnv });
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, env: gitTestEnv, encoding: 'utf8' }).trim();

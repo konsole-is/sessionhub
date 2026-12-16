@@ -181,7 +181,8 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   return env;
 }
 
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+/** The trimmed output of a git call, or null when git fails. */
+export async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   try {
     return (await git(cwd, args)).trim();
   } catch {
@@ -840,6 +841,54 @@ export async function uncommittedFiles(root: string): Promise<string[]> {
     if (/^[RC]|^.[RC]/.test(entry)) index++;
   }
   return files;
+}
+
+/**
+ * The untracked files of `root` that git ignores, relative to `root`. Without `inside`, a
+ * folder that git ignores as a whole is one entry that ends in "/", and git does not look
+ * into it. With `inside`, a folder relative to `root`, every such file in that folder is an
+ * entry of its own. Empty when git fails.
+ */
+export async function ignoredFiles(root: string, inside: string | null = null): Promise<string[]> {
+  const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'];
+  return (
+    (await gitEntries(
+      root,
+      inside === null ? [...args, '--directory'] : ['--literal-pathspecs', ...args, '--', inside],
+    )) ?? []
+  );
+}
+
+/**
+ * Fetches `branch` from the remote `origin` of `root` into its remote-tracking branch.
+ * Resolves false when the fetch fails or takes longer than `timeoutMs`. Writes no
+ * FETCH_HEAD and asks for no password.
+ */
+export async function fetchFromOrigin(
+  root: string,
+  branch: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (!BRANCH.test(branch)) return false;
+  try {
+    await runGit(
+      [
+        ...NO_REPO_COMMANDS,
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        'origin',
+        branch,
+      ],
+      root,
+      { env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }), timeout: timeoutMs },
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {

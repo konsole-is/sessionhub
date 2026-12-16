@@ -1,0 +1,339 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
+import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
+import { MARKER_FILE } from './hooks.ts';
+import { createSessionWorktree, writeSessionMarker } from './session-worktree.ts';
+import { gitTestEnv, testRepo } from './test-repo.ts';
+
+const sessionId = '3f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f';
+
+const settings = (patch: Partial<RepositoryWorktreeSettings> = {}): RepositoryWorktreeSettings => ({
+  startSessionsInWorktree: true,
+  path: '{repoParent}/{repo}-{id}',
+  copyFiles: ['.env', '.env.*'],
+  overridden: false,
+  ...patch,
+});
+
+type Repo = ReturnType<typeof testRepo>;
+
+const create = (repo: Repo, patch: Partial<Parameters<typeof createSessionWorktree>[0]> = {}) =>
+  createSessionWorktree({
+    sessionId,
+    startFolder: repo.dir,
+    mainCheckout: repo.dir,
+    settings: settings(),
+    agent: 'fake',
+    configDir: null,
+    ...patch,
+  });
+
+/** Commits the files to the repository, also when git ignores them. */
+function commit(repo: Repo, files: Record<string, string>): void {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo.dir, path)), { recursive: true });
+    writeFileSync(join(repo.dir, path), content);
+  }
+  repo.git(repo.dir, 'add', '-f', ...Object.keys(files));
+  repo.git(repo.dir, 'commit', '-q', '-m', 'files');
+}
+
+/**
+ * Adds a bare repository as `origin` of the main checkout, whose main has one commit more
+ * than the main checkout has fetched. Returns that commit.
+ */
+function addOrigin(repo: Repo): string {
+  const origin = join(repo.home, 'origin.git');
+  repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, origin);
+  repo.git(repo.dir, 'remote', 'add', 'origin', origin);
+  repo.git(repo.dir, 'fetch', '-q', 'origin');
+  repo.git(repo.dir, 'remote', 'set-head', 'origin', 'main');
+  const other = join(repo.home, 'other');
+  repo.git(repo.home, 'clone', '-q', origin, other);
+  writeFileSync(join(other, 'later.txt'), 'later\n');
+  repo.git(other, 'add', '.');
+  repo.git(other, 'commit', '-q', '-m', 'later');
+  repo.git(other, 'push', '-q', 'origin', 'main');
+  return repo.git(other, 'rev-parse', 'HEAD');
+}
+
+const failsWith = (code: string) => expect.objectContaining({ code });
+
+describe('createSessionWorktree', () => {
+  it('creates <repo>-<id> on session/<id> from origin/<default branch>, without upstream', async () => {
+    const repo = testRepo();
+    const remoteTip = addOrigin(repo);
+    const result = await create(repo);
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    expect(result.created).toEqual({
+      path: folder,
+      branch: 'session/3f9a2c1d',
+      baseCommit: remoteTip,
+      baseRef: 'origin/main',
+    });
+    expect(result.cwd).toBe(folder);
+    expect(result.baseNote).toContain('origin/main');
+    expect(repo.git(folder, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('session/3f9a2c1d');
+    expect(repo.git(folder, 'rev-parse', 'HEAD')).toBe(remoteTip);
+    expect(() =>
+      execFileSync('git', ['rev-parse', '--abbrev-ref', '@{u}'], {
+        cwd: folder,
+        env: gitTestEnv,
+        stdio: 'ignore',
+      }),
+    ).toThrow();
+  });
+
+  it('writes the session marker into the private git folder of the worktree', async () => {
+    const repo = testRepo();
+    await create(repo);
+    expect(
+      readFileSync(join(repo.dir, '.git/worktrees/widgets-3f9a2c1d', MARKER_FILE), 'utf8').trim(),
+    ).toBe(sessionId);
+  });
+
+  it('falls back to the local default branch when the fetch fails', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'remote', 'add', 'origin', join(repo.home, 'nowhere.git'));
+    const main = repo.git(repo.dir, 'rev-parse', 'main');
+    repo.git(repo.dir, 'checkout', '-q', '-b', 'feature');
+    commit(repo, { 'feature.txt': 'feature\n' });
+    const result = await create(repo);
+    expect(result.created.baseRef).toBe('main');
+    expect(result.created.baseCommit).toBe(main);
+    expect(result.baseNote).toMatch(/\bmain\b/);
+  });
+
+  it('falls back to HEAD of the main checkout without origin and without main', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'branch', '-m', 'main', 'trunk');
+    const head = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    const result = await create(repo);
+    expect(result.created.baseRef).toBe('HEAD');
+    expect(result.created.baseCommit).toBe(head);
+    expect(result.baseNote).toContain('HEAD');
+  });
+
+  it('extends the id when the folder exists', async () => {
+    const repo = testRepo();
+    mkdirSync(join(repo.home, 'widgets-3f9a2c1d'));
+    const result = await create(repo);
+    expect(result.created.path).toBe(join(repo.home, 'widgets-3f9a2c1d7'));
+    expect(result.created.branch).toBe('session/3f9a2c1d7');
+  });
+
+  it('extends the id when the branch exists', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'branch', 'session/3f9a2c1d');
+    const result = await create(repo);
+    expect(result.created.path).toBe(join(repo.home, 'widgets-3f9a2c1d7'));
+    expect(result.created.branch).toBe('session/3f9a2c1d7');
+  });
+
+  it('gives two sessions started at once, with ids that share 8 characters, different worktrees', async () => {
+    const repo = testRepo();
+    const [first, second] = await Promise.all([
+      create(repo, { sessionId: '3f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f' }),
+      create(repo, { sessionId: '3f9a2c1d-8b4e-4c2a-9d1f-0a1b2c3d4e5f' }),
+    ]);
+    expect(first.created.path).not.toBe(second.created.path);
+    expect(first.created.branch).not.toBe(second.created.branch);
+    expect(existsSync(first.created.path)).toBe(true);
+    expect(existsSync(second.created.path)).toBe(true);
+  });
+
+  it('copies the ignored files that match the patterns and keeps their mode', async () => {
+    const repo = testRepo();
+    commit(repo, {
+      '.gitignore': '.env*\n*.log\napps/*/.env.local\n',
+      'apps/web/index.ts': 'export {};\n',
+    });
+    writeFileSync(join(repo.dir, '.env'), 'SECRET=1\n');
+    chmodSync(join(repo.dir, '.env'), 0o600);
+    writeFileSync(join(repo.dir, 'apps/web/.env.local'), 'LOCAL=1\n');
+    writeFileSync(join(repo.dir, 'debug.log'), 'log\n');
+    writeFileSync(join(repo.dir, 'notes.txt'), 'not ignored\n');
+    const result = await create(repo, {
+      settings: settings({ copyFiles: ['.env', '.env.*', 'apps/*/.env.local'] }),
+    });
+    const folder = result.created.path;
+    expect([...result.copied].sort()).toEqual(['.env', 'apps/web/.env.local']);
+    expect(readFileSync(join(folder, '.env'), 'utf8')).toBe('SECRET=1\n');
+    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(folder, 'apps/web/.env.local'), 'utf8')).toBe('LOCAL=1\n');
+    expect(existsSync(join(folder, 'debug.log'))).toBe(false);
+    expect(existsSync(join(folder, 'notes.txt'))).toBe(false);
+  });
+
+  it('copies a file of an ignored folder that a pattern names, with its folder', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'config/\n' });
+    mkdirSync(join(repo.dir, 'config'));
+    writeFileSync(join(repo.dir, 'config/.env'), 'A=1\n');
+    writeFileSync(join(repo.dir, 'config/other'), 'B=1\n');
+    const result = await create(repo, { settings: settings({ copyFiles: ['config/.env'] }) });
+    expect(result.copied).toEqual(['config/.env']);
+    expect(readFileSync(join(result.created.path, 'config/.env'), 'utf8')).toBe('A=1\n');
+  });
+
+  it('does not look into an ignored folder for a pattern without a slash', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'node_modules/\n.env\n' });
+    mkdirSync(join(repo.dir, 'node_modules/pkg'), { recursive: true });
+    writeFileSync(join(repo.dir, 'node_modules/pkg/.env'), 'A=1\n');
+    writeFileSync(join(repo.dir, '.env'), 'B=1\n');
+    const result = await create(repo);
+    expect(result.copied).toEqual(['.env']);
+  });
+
+  it('lets the last matching pattern decide, a negation included', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env*\n' });
+    writeFileSync(join(repo.dir, '.env.development'), 'D=1\n');
+    writeFileSync(join(repo.dir, '.env.production'), 'P=1\n');
+    const negated = await create(repo, {
+      settings: settings({ copyFiles: ['.env.*', '!.env.production'] }),
+    });
+    expect(negated.copied).toEqual(['.env.development']);
+    const reincluded = await create(repo, {
+      sessionId: '4f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f',
+      settings: settings({ copyFiles: ['!.env.production', '.env.*'] }),
+    });
+    expect([...reincluded.copied].sort()).toEqual(['.env.development', '.env.production']);
+  });
+
+  it('never overwrites a file that exists in the worktree', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env*\n', '.env.defaults': 'committed\n' });
+    // The file stays in HEAD, the base, but is untracked and ignored in the main checkout.
+    repo.git(repo.dir, 'rm', '-q', '--cached', '.env.defaults');
+    writeFileSync(join(repo.dir, '.env.defaults'), 'local\n');
+    const result = await create(repo);
+    expect(result.copied).toEqual([]);
+    expect(readFileSync(join(result.created.path, '.env.defaults'), 'utf8')).toBe('committed\n');
+  });
+
+  it('copies a symlinked .env as a symlink with the same target', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    mkdirSync(join(repo.home, 'secrets'));
+    writeFileSync(join(repo.home, 'secrets/.env'), 'S=1\n');
+    symlinkSync('../secrets/.env', join(repo.dir, '.env'));
+    const result = await create(repo);
+    const copy = join(result.created.path, '.env');
+    expect(lstatSync(copy).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(copy)).toBe('../secrets/.env');
+  });
+
+  it('starts in the same subfolder of the worktree', async () => {
+    const repo = testRepo();
+    commit(repo, { 'apps/web/index.ts': 'export {};\n' });
+    const result = await create(repo, { startFolder: join(repo.dir, 'apps/web') });
+    expect(result.cwd).toBe(join(result.created.path, 'apps/web'));
+  });
+
+  it('starts at the root of the worktree when the subfolder does not exist on the base', async () => {
+    const repo = testRepo();
+    mkdirSync(join(repo.dir, 'scratch'));
+    const result = await create(repo, { startFolder: join(repo.dir, 'scratch') });
+    expect(result.cwd).toBe(result.created.path);
+  });
+
+  it('works in a repository whose path holds spaces and non-ASCII characters', async () => {
+    const repo = testRepo('my repo ö');
+    commit(repo, { '.gitignore': '.env\n' });
+    writeFileSync(join(repo.dir, '.env'), 'A=1\n');
+    const result = await create(repo);
+    expect(result.created.path).toBe(join(repo.home, 'my repo ö-3f9a2c1d'));
+    expect(result.copied).toEqual(['.env']);
+    expect(repo.git(result.created.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(
+      'session/3f9a2c1d',
+    );
+  });
+
+  it('refuses with worktree_failed and leaves nothing behind in a repository without commits', async () => {
+    const repo = testRepo();
+    const empty = join(repo.home, 'empty');
+    repo.git(repo.home, 'init', '-q', '-b', 'main', empty);
+    await expect(create(repo, { startFolder: empty, mainCheckout: empty })).rejects.toEqual(
+      failsWith('worktree_failed'),
+    );
+    expect(existsSync(join(repo.home, 'empty-3f9a2c1d'))).toBe(false);
+    expect(repo.git(empty, 'branch', '--list', 'session/*')).toBe('');
+  });
+
+  it('refuses with worktree_failed for a folder template that is not absolute', async () => {
+    const repo = testRepo();
+    await expect(
+      create(repo, { settings: settings({ path: 'worktrees/{repo}-{id}' }) }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+  });
+
+  it('calls the preparer of the agent and copies its extra files', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.tool/\n' });
+    mkdirSync(join(repo.dir, '.tool'));
+    writeFileSync(join(repo.dir, '.tool/settings.local.json'), '{}\n');
+    writeFileSync(join(repo.dir, '.tool/cache.bin'), 'x');
+    const calls: unknown[][] = [];
+    const preparer: WorktreePreparer = {
+      extraCopyFiles: ['.tool/settings.local.json'],
+      trust: async (...args) => void calls.push(args),
+    };
+    const result = await create(repo, {
+      agent: 'tool',
+      configDir: '/config/tool',
+      preparerFor: (agent) => (agent === 'tool' ? preparer : null),
+    });
+    expect(result.copied).toEqual(['.tool/settings.local.json']);
+    expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
+  });
+
+  it('removes the worktree and its branch when a later step fails', async () => {
+    const repo = testRepo();
+    const preparer: WorktreePreparer = {
+      extraCopyFiles: [],
+      trust: () => Promise.reject(new Error('no trust record')),
+    };
+    await expect(create(repo, { preparerFor: () => preparer })).rejects.toEqual(
+      expect.objectContaining({
+        code: 'worktree_failed',
+        message: expect.stringContaining('no trust record'),
+      }),
+    );
+    expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain('widgets-3f9a2c1d');
+  });
+});
+
+describe('writeSessionMarker', () => {
+  it('names the session in the private git folder of a linked worktree', async () => {
+    const repo = testRepo();
+    const linked = join(repo.home, 'linked');
+    repo.git(repo.dir, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    expect(await writeSessionMarker(linked, sessionId)).toBe(true);
+    expect(readFileSync(join(repo.dir, '.git/worktrees/linked', MARKER_FILE), 'utf8').trim()).toBe(
+      sessionId,
+    );
+  });
+
+  it('writes nothing for a main checkout', async () => {
+    const repo = testRepo();
+    expect(await writeSessionMarker(repo.dir, sessionId)).toBe(false);
+    expect(existsSync(join(repo.dir, '.git', MARKER_FILE))).toBe(false);
+  });
+});

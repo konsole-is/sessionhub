@@ -1,0 +1,106 @@
+import { cpSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, matchesGlob, relative, sep } from 'node:path';
+import { git, ignoredFiles } from '../git/git.ts';
+
+/** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
+function segments(pattern: string): string[] {
+  return pattern.replace(/^\//, '').replace(/\/$/, '').split('/');
+}
+
+/**
+ * True when the pattern `pattern` can name a file inside the ignored folder `folder` (such
+ * as "config/"). A pattern without a slash in it names a file in every folder, so it counts
+ * only when it names the folder itself or one of its parents: `.env` does not look into
+ * node_modules.
+ */
+function looksInto(pattern: string, folder: string): boolean {
+  if (pattern === '' || pattern.startsWith('#') || pattern.startsWith('!')) return false;
+  const plain = pattern.replace(/^\\/, '');
+  const parts = segments(folder);
+  if (!plain.replace(/\/$/, '').includes('/'))
+    return parts.some((part) => matchesGlob(part, plain.replace(/\/$/, '')));
+  const wanted = segments(plain);
+  for (let index = 0; index < Math.min(wanted.length, parts.length); index++) {
+    if (wanted[index] === '**') return true;
+    if (!matchesGlob(parts[index]!, wanted[index]!)) return false;
+  }
+  return true;
+}
+
+/** Which of `paths`, relative to `root`, git's ignore rules exclude with only `patterns`. */
+async function matching(root: string, patterns: readonly string[], paths: string[]) {
+  const excludes = patterns.map((pattern) => `--exclude=${pattern}`);
+  const found: string[] = [];
+  for (let start = 0; start < paths.length; start += 500) {
+    const out = await git(root, [
+      '--literal-pathspecs',
+      'ls-files',
+      '--others',
+      '--ignored',
+      '-z',
+      ...excludes,
+      '--',
+      ...paths.slice(start, start + 500),
+    ]);
+    found.push(...out.split('\0').filter(Boolean));
+  }
+  return found;
+}
+
+/**
+ * Copies the untracked files of the folder `from` that git ignores and that `patterns` match
+ * into the same place in the folder `to`, and returns their paths relative to `from`.
+ * `patterns` use git's ignore syntax: they apply in list order, the last one that matches a
+ * path decides, and one that starts with "!" takes a path out. A pattern without a slash
+ * does not look into a folder that git ignores as a whole, unless it names that folder.
+ * Keeps the file mode, copies a symlink as a symlink, and never overwrites a file that
+ * exists in `to`. Throws when a copy fails.
+ */
+export async function copyIgnoredFiles(
+  from: string,
+  to: string,
+  patterns: readonly string[],
+): Promise<string[]> {
+  const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
+  if (active.length === 0) return [];
+  const candidates = new Set<string>();
+  for (const entry of await ignoredFiles(from)) {
+    if (!entry.endsWith('/')) candidates.add(entry);
+    else if (active.some((pattern) => looksInto(pattern, entry)))
+      for (const file of await ignoredFiles(from, entry)) candidates.add(file);
+  }
+  const target = realpathSync(to);
+  const copied: string[] = [];
+  for (const path of (await matching(from, active, [...candidates])).sort()) {
+    const destination = join(to, path);
+    if (exists(destination) || !insideFolder(target, dirname(destination))) continue;
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(join(from, path), destination, {
+      verbatimSymlinks: true,
+      force: false,
+      errorOnExist: false,
+    });
+    copied.push(path);
+  }
+  return copied;
+}
+
+/**
+ * True when the folder `folder` is in the folder `root` after symlinks are followed. A
+ * tracked symlink on the base can point a folder of the worktree elsewhere.
+ */
+function insideFolder(root: string, folder: string): boolean {
+  let existing = folder;
+  while (!exists(existing)) existing = dirname(existing);
+  const path = relative(root, realpathSync(existing));
+  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
+function exists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
