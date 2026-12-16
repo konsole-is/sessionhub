@@ -193,6 +193,15 @@
   height: 100%;
 }
 
+/* The glyphs of a row can end a few pixels after the cells that xterm.js measured for them,
+   and xterm.js clips each row at its cells. The last character of a full row then shows only
+   in part. Rows still clip at the top and the bottom, so a tall glyph does not cover the next
+   row. The space to the right is the scrollbar's and the pane's padding. */
+.host :global(.xterm-rows > div) {
+  overflow: visible !important;
+  clip-path: inset(0 -100% 0 0);
+}
+
 .host[data-full-screen] :global(.xterm .scrollbar) {
   display: none;
 }
