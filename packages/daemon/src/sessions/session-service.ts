@@ -13,7 +13,7 @@ import type {
 import { RpcError, resolveWorktreeSettings } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import { repository } from '../git/git.ts';
+import { isSeparateMainCheckout, repository } from '../git/git.ts';
 import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
 import {
   readProcesses,
@@ -45,6 +45,21 @@ export interface SessionServiceOptions {
    * core.hooksPath, so that a worktree that the agent makes names its session.
    */
   gitHooksDir?: string;
+}
+
+/**
+ * How long a stop of the daemon waits for the starts that place their session. A start
+ * fetches for at most 10 seconds before it creates the worktree.
+ */
+const SETTLE_STARTS_MS = 15_000;
+
+/** The real path of `path`, or `path` itself when it does not exist. */
+function realPathOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -127,6 +142,8 @@ export class SessionService {
   private readonly archiving = new Set<string>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
+  /** The starts that have not stored their session or failed yet. */
+  private readonly placings = new Set<Promise<SessionRecord>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
@@ -178,6 +195,7 @@ export class SessionService {
         params.prompt,
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     const parentId = params.parentId ?? null;
     if (parentId) this.checkParent(parentId);
     const folder = this.absoluteFolder(params.cwd, parentId);
@@ -194,22 +212,32 @@ export class SessionService {
       else this.startingChildren.delete(parentId);
     };
     let record: SessionRecord;
-    try {
-      const repo = await repository(folder);
+    const placing = (async () => {
+      const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
       // From the check of the linked worktree's holders until the insert, one start at a time.
-      record = await this.inAdmission(linked, async () => {
+      return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params);
-        if (parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')) {
+        const refusal = this.stopping
+          ? new RpcError('sessionhub is stopping', 'unavailable')
+          : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
+            ? new RpcError('the parent session is archived', 'invalid')
+            : null;
+        if (refusal) {
           if (placed.createdWorktree)
             await removeCreatedWorktree(realpathSync(repo!.main), placed.createdWorktree);
-          throw new RpcError('the parent session is archived', 'invalid');
+          throw refusal;
         }
         const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
         releasePlace();
         return inserted;
       });
+    })();
+    this.placings.add(placing);
+    try {
+      record = await placing;
     } finally {
+      this.placings.delete(placing);
       releasePlace();
     }
     // The shell expands the variable, so no character of the prompt reaches the
@@ -456,6 +484,31 @@ export class SessionService {
    */
   beginStop(): void {
     this.stopping = true;
+  }
+
+  /**
+   * Waits up to `limitMs` for the starts that are placing their session, such as one that
+   * creates its worktree. After beginStop, each of them stores nothing and removes the
+   * worktree that it created. Call it after beginStop and before the store closes.
+   */
+  async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
+    await Promise.race([Promise.allSettled([...this.placings]), limit]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * The repository of the folder `folder`, as git.ts's repository() gives it, except that a
+   * main checkout whose git folder is elsewhere is a main checkout and not a linked worktree.
+   */
+  private async repositoryOf(
+    folder: string,
+  ): Promise<{ main: string; worktree: string | null } | null> {
+    const found = await repository(folder);
+    if (found?.worktree && (await isSeparateMainCheckout(found.worktree)))
+      return { main: found.worktree, worktree: null };
+    return found;
   }
 
   /** Moves a session that ran outside sessionhub into a hosted terminal. */
@@ -781,18 +834,19 @@ export class SessionService {
 
   /**
    * The live sessions that work in the linked worktree `worktree`, a real path: those whose
-   * folder is in it, and the session that its marker names.
+   * folder or a declared workspace is in it, and the session that its marker names.
    */
   private async liveHolders(worktree: string): Promise<SessionRecord[]> {
     const marked = await sessionMarker(worktree);
+    const inside = (path: string) => path === worktree || path.startsWith(worktree + sep);
     return this.store
       .listSessions()
       .filter((session) => session.state !== 'ended' && session.state !== 'archived')
       .filter(
         (session) =>
           session.id === marked ||
-          session.cwd === worktree ||
-          session.cwd.startsWith(worktree + sep),
+          inside(session.cwd) ||
+          session.workspaces.some((workspace) => inside(realPathOr(workspace))),
       );
   }
 

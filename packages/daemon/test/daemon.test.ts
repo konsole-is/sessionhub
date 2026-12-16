@@ -1394,5 +1394,70 @@ describe('daemon over its socket', () => {
       const refused = results.find((result) => result.status === 'rejected');
       expect(refused?.reason).toMatchObject({ code: 'worktree_in_use' });
     });
+
+    it('gives a main checkout with a separate git folder a session worktree', async () => {
+      await turnOn();
+      const separate = join(home, 'separate');
+      execFileSync('git', [
+        'init',
+        '-q',
+        '-b',
+        'main',
+        '--separate-git-dir',
+        join(home, 'separate.git'),
+        separate,
+      ]);
+      writeFileSync(join(separate, 'a.txt'), 'a\n');
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: separate, env: gitTestEnv });
+      git('add', '.');
+      git('commit', '-q', '-m', 'init');
+      const session = await client.request('sessions.create', { cwd: separate });
+      const created = daemon.store.getSession(session.id)?.createdWorktree;
+      expect(created?.path).toBe(realpathSync(join(home, `separate-${shortOf(session.id)}`)));
+      expect(session.cwd).toBe(created?.path);
+    });
+
+    it('leaves no worktree or branch when the daemon stops during a start', async () => {
+      await turnOn();
+      execFileSync('git', ['remote', 'add', 'origin', 'ssh://example.invalid/repo.git'], {
+        cwd: repo,
+      });
+      const saved = process.env.GIT_SSH_COMMAND;
+      // Holds the fetch, and so the start, for 2 seconds.
+      process.env.GIT_SSH_COMMAND = 'sleep 2; false';
+      try {
+        const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await daemon.stop();
+        expect(await start).toBeInstanceOf(Error);
+      } finally {
+        if (saved === undefined) delete process.env.GIT_SSH_COMMAND;
+        else process.env.GIT_SSH_COMMAND = saved;
+      }
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+      expect(git('branch', '--list', 'session/*')).toBe('');
+      expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+    });
+
+    it('counts a live session that declared the linked worktree as a workspace as its holder', async () => {
+      await turnOn();
+      const linked = join(home, 'linked');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+      const other = await client.request('sessions.create', {
+        cwd: repo,
+        inMainCheckout: true,
+        title: 'Login bug',
+      });
+      await client.request('mcp.call', {
+        caller: { sessionEnv: other.id, parentPid: 0 },
+        tool: 'declare_workspace',
+        args: { path: linked },
+      });
+      await expect(
+        client.request('sessions.create', { cwd: linked, warnIfWorktreeInUse: true }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use' });
+    });
   });
 });

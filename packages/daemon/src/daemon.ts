@@ -215,6 +215,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         this.github.stop();
         this.sessions.beginStop();
+        await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         this.host.killAll();
