@@ -153,8 +153,9 @@ export class TurnReports {
   /**
    * Ends the turn of the session, and returns what the agent should report before it
    * stops, or null when nothing is missing. It also names the files of earlier turns that
-   * earlierWork lists, each file once in the life of the session. `again` is true when the agent stops a second
-   * time after a reminder; then it is null, so a turn gets at most one reminder.
+   * earlierWork lists, each file once in the life of the session. `again` is true when the
+   * agent stops a second time after a reminder; then it is null, so a turn gets at most one
+   * reminder.
    */
   async end(sessionId: string, again: boolean): Promise<string | null> {
     const turn = this.turns.get(sessionId);
