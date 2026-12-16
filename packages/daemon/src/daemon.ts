@@ -73,6 +73,9 @@ export class Daemon {
   private readonly spoolDrainMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
+  private startedAt = -Infinity;
+  /** The reopen of the sessions that the last stop cut off. */
+  private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
@@ -165,6 +168,7 @@ export class Daemon {
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
+      startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
     this.server = new SocketServer(this.handlers());
@@ -182,9 +186,11 @@ export class Daemon {
     // listen() fails when another daemon serves the socket. That daemon owns the
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths.socket);
+    this.startedAt = Date.now();
     // Spooled events are older than this start, so recovery has the last word.
     this.drainSpool();
     this.sessions.recoverAfterStart();
+    this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     if (this.pollGithub) this.github.start();
@@ -208,6 +214,9 @@ export class Daemon {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         this.github.stop();
+        this.sessions.beginStop();
+        // A reopen that runs on would start a terminal after killAll.
+        await this.resuming;
         this.host.killAll();
         await this.server.close();
         this.store.db.close();
@@ -271,6 +280,9 @@ export class Daemon {
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
     const event = parsed.data;
+    // The agents that the stop kills report their end. The hook spools such an event, and
+    // the next start reads it.
+    if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
     if (event.agent !== 'claude')
       throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
     if (event.id !== undefined) {

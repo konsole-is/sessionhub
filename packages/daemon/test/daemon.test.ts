@@ -863,17 +863,41 @@ describe('daemon over its socket', () => {
     );
   });
 
-  it('marks live sessions for reopening after a restart and reopens them', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
+  it('resumes a live session on its own after a restart, and does not end it', async () => {
+    const { session } = await startSession();
     await restartDaemon();
-    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: true, state: 'idle' });
-
-    expect(await client.request('sessions.reopenAll', {})).toBe(1);
+    await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
     const terminals = await client.request('terminals.list', { sessionId: session.id });
     const agent = terminals.find((terminal) => terminal.kind === 'agent')!;
     expect(agent.alive).toBe(true);
     await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
+    expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+    const activity = daemon.store.activityOf([session.id]).map((entry) => entry.text);
+    expect(activity).toContain('Reopened');
+    expect(activity).not.toContain('Ended');
+  });
+
+  it('keeps a session that the owner stopped in Ended after a restart', async () => {
+    const { session } = await startSession();
+    await client.request('sessions.stop', { sessionId: session.id });
+    await restartDaemon();
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', needsReopen: false });
+  });
+
+  it('resumes the other sessions when one cannot be resumed', async () => {
+    const broken = await client.request('sessions.create', { cwd: repo });
+    const session = await client.request('sessions.create', { cwd: repo });
+    // A reopen refuses an archived session.
+    daemon.store.updateSession(broken.id, { state: 'archived', needsReopen: true });
+    daemon.store.updateSession(session.id, { needsReopen: true });
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await daemon.sessions.resumeAfterStart();
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining(`could not resume session ${broken.id}`),
+    );
+    stderr.mockRestore();
     expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
+    expect(daemon.sessions.get(broken.id)).toMatchObject({ needsReopen: true });
   });
 
   it('refuses a second start and leaves the sessions of the running daemon alone', async () => {
@@ -1116,15 +1140,27 @@ describe('daemon over its socket', () => {
     ).resolves.toHaveProperty('id');
   });
 
-  it('applies a spooled end of a session before it marks live sessions for a reopen', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
+  it('resumes a session whose spooled end is older than the start', async () => {
+    const { session } = await startSession();
+    // The daemon that stopped killed the agent, so its end does not count.
     await restartDaemon(() =>
       writeFileSync(
         paths.spool,
         JSON.stringify(hookEvent('SessionEnd', {}, { sessionEnv: session.id })) + '\n',
       ),
     );
-    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', needsReopen: false });
+    await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+    expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+  });
+
+  it('ends a session whose spooled end is newer than the start', async () => {
+    await restartDaemon(() => {}, { spoolDrainMs: 100 });
+    const { session } = await startSession();
+    writeFileSync(
+      paths.spool,
+      JSON.stringify(hookEvent('SessionEnd', {}, { sessionEnv: session.id })) + '\n',
+    );
+    await waitFor(() => daemon.sessions.get(session.id).state === 'ended');
   });
 
   it('reads the spool while it runs', async () => {
