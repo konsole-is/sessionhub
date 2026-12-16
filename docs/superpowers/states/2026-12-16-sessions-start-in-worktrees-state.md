@@ -1,0 +1,62 @@
+---
+feature: sessions-start-in-worktrees
+spec: docs/superpowers/specs/2026-12-16-sessions-start-in-worktrees-design.md
+plan: docs/superpowers/plans/2026-12-16-sessions-start-in-worktrees-plan.md
+tracking_issue: #98
+feature_branch: feat/sessions-start-in-worktrees
+feature_worktree: .claude/worktrees/sessions-start-in-worktrees
+sub_pr_approval: autonomous
+sub_pr_review_loop: off
+sub_pr_target: feature-branch
+integration_pr:
+status: planning
+---
+
+# Sessions start in worktrees: orchestration state
+
+## Phases
+
+- **Phase 1 (foundational)**: foundation PR (Task 1), towards `#99`, `#100`, `#102`
+- **Phase 2 (consumers, parallel)**: `#99`, `#100`, `#101`, `#102`, `#103`, `#104`
+
+## PRs / worktrees
+
+| Issue      | Branch                                             | Worktree path                                                   | PR (→ base) | Status      |
+| ---------- | -------------------------------------------------- | --------------------------------------------------------------- | ----------- | ----------- |
+| foundation | feat/sessions-start-in-worktrees--foundation       | .claude/worktrees/sessions-start-in-worktrees--foundation       |             | not-started |
+| #99        | feat/sessions-start-in-worktrees--repositories-tab | .claude/worktrees/sessions-start-in-worktrees--repositories-tab |             | not-started |
+| #100       | feat/sessions-start-in-worktrees--create-worktree  | .claude/worktrees/sessions-start-in-worktrees--create-worktree  |             | not-started |
+| #101       | feat/sessions-start-in-worktrees--push-check       | .claude/worktrees/sessions-start-in-worktrees--push-check       |             | not-started |
+| #102       | feat/sessions-start-in-worktrees--trust            | .claude/worktrees/sessions-start-in-worktrees--trust            |             | not-started |
+| #103       | feat/sessions-start-in-worktrees--checkout-warning | .claude/worktrees/sessions-start-in-worktrees--checkout-warning |             | not-started |
+| #104       | feat/sessions-start-in-worktrees--cleanup          | .claude/worktrees/sessions-start-in-worktrees--cleanup          |             | not-started |
+
+## Contracts
+
+| Name                      | Realization       | Realized in   | Status  |
+| ------------------------- | ----------------- | ------------- | ------- |
+| `worktree-settings`       | pre-merge stub PR | foundation PR | pending |
+| `created-worktree-record` | pre-merge stub PR | foundation PR | pending |
+| `worktree-preparer`       | pre-merge stub PR | foundation PR | pending |
+| `session-branch-prefix`   | pre-merge stub PR | foundation PR | pending |
+
+## Bubble-up log
+
+- _No concerns yet._
+
+## Pending snapshot
+
+1. Owner reviews the plan. Gate: owner's answer.
+2. Invoke `feature-dev-workflow:developing-a-feature`: confirm `sub_pr_approval`, `sub_pr_review_loop` and `sub_pr_target` with the owner, then build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees`.
+3. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
+
+## Resume checklist
+
+For a fresh session resuming this work: invoke `feature-dev-workflow:resuming-a-feature`. It executes the steps below, routes by the `status:` frontmatter, and works the `## Pending snapshot`. Fallback if that skill is unavailable:
+
+1. Read this state file in full.
+2. Read the plan at the path in the `plan:` frontmatter.
+3. Read the spec at the path in the `spec:` frontmatter.
+4. Verify each open PR's actual state via `gh pr view <num>`.
+5. For each `in-progress` or `draft` row, `cd` to the worktree path and check `git status -sb`.
+6. Re-dispatch subagents as needed per `feature-dev-workflow:developing-a-feature`, or work the `## Pending snapshot`.
