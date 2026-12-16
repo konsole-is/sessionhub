@@ -3,19 +3,19 @@ import { basename } from 'node:path';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { fillTemplate } from '../config.ts';
-import { git, githubSlug, uncommittedFiles } from '../git/git.ts';
-import type { GraphqlRunner } from '../github/pull-requests.ts';
-import { parsePullRequestUrl } from '../github/pull-requests.ts';
-import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
-import { spawnDetached } from '../sessions/child-process.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import { git, uncommittedFiles } from '../git/git.ts';
 import {
-  findPullRequests,
-  pickPullRequest,
   queryKey,
   type BranchQuery,
   type PullRequestCandidate,
-} from './detect-pull-requests.ts';
+  type RepoRef,
+} from '../hosts/code-host.ts';
+import { matchRemote } from '../hosts/links.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
+import { spawnDetached } from '../sessions/child-process.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import { pickPullRequest } from './detect-pull-requests.ts';
 import { isWithin, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
 
@@ -23,8 +23,8 @@ export interface WorktreeServiceOptions {
   store: Store;
   notifier: Notifier;
   config: () => Config;
-  /** Runs GitHub GraphQL queries. Null: no pull request is looked up or deleted. */
-  graphql: GraphqlRunner | null;
+  /** The code hosts to ask. Null: no pull request is looked up or deleted. */
+  hosts: HostRegistry | null;
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
@@ -56,18 +56,18 @@ export class WorktreeService {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly config: () => Config;
-  private readonly graphql: GraphqlRunner | null;
+  private readonly hosts: HostRegistry | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
   private readonly processFolders: () => Promise<string[]>;
-  /** When GitHub was last asked for the pull requests of a branch, by queryKey. */
+  /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
   private readonly askedAt = new Map<string, number>();
 
   constructor(options: WorktreeServiceOptions) {
     this.store = options.store;
     this.notifier = options.notifier;
     this.config = options.config;
-    this.graphql = options.graphql;
+    this.hosts = options.hosts;
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
     this.processFolders = options.processFolders ?? processFolders;
@@ -243,10 +243,12 @@ export class WorktreeService {
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
       return { ...base, state: 'pr_open', reason: `Pull request #${pr.number} is ${pr.state}.` };
+    const ref = this.hosts?.parseUrl(pr.url);
+    const host = (ref && this.hosts?.get(ref)?.displayName) ?? 'its code host';
     return {
       ...base,
       state: 'safe',
-      reason: `Pull request #${pr.number} is ${pr.state}, and all work is on GitHub.`,
+      reason: `Pull request #${pr.number} is ${pr.state}, and all work is on ${host}.`,
     };
   }
 
@@ -290,7 +292,7 @@ export class WorktreeService {
       .trackedPullRequests()
       .filter((item) => ids.has(item.sessionId) && item.pr?.headRefName === branch)
       .sort((a, b) => rank(a.pr!.state) - rank(b.pr!.state) || b.id - a.id)[0];
-    const ref = found ? parsePullRequestUrl(found.url) : null;
+    const ref = found ? this.hosts?.parseUrl(found.url) : null;
     return found && ref
       ? {
           url: found.url,
@@ -302,43 +304,61 @@ export class WorktreeService {
   }
 
   /**
-   * Asks GitHub for the pull request of each worktree branch that has none yet, at most
-   * once per idle interval per branch, and adds each match as an artifact of its session.
+   * Asks the code host for the pull request of each worktree branch that has none yet, at
+   * most once per idle interval per branch, and adds each match as an artifact of its
+   * session.
    */
   private async detect(claimed: Claimed[]): Promise<void> {
     const config = this.config();
-    if (!config.github.enabled || !this.graphql) return;
+    const hosts = this.hosts;
+    if (!config.github.enabled || !hosts) return;
     const now = Date.now();
-    const wanted: Array<{ entry: Claimed; queries: BranchQuery[]; owner: string | null }> = [];
+    const askedKey = (host: string, query: BranchQuery) => `${host}:${queryKey(query)}`;
+    const wanted: Array<{
+      entry: Claimed;
+      queries: Array<{ host: string; query: BranchQuery }>;
+      owner: string | null;
+    }> = [];
     for (const entry of claimed) {
       const { branch } = entry.worktree;
       if (!branch || this.trackedPullRequest(entry)) continue;
-      const remotes = await githubRemotes(entry.main);
-      const queries = [...new Set(remotes.values())].map((slug) => ({ slug, branch }));
-      const due = queries.filter(
-        (query) =>
-          now - (this.askedAt.get(queryKey(query)) ?? 0) >=
-          config.github.idleIntervalMinutes * MINUTE,
+      const remotes = await hostRemotes(entry.main);
+      const repos = new Map(
+        [...remotes.values()].map((repo) => [`${repo.host}:${repo.slug}`, repo]),
       );
+      const due = [...repos.values()]
+        .filter((repo) => hosts.get(repo))
+        .map((repo) => ({ host: repo.host, query: { slug: repo.slug, branch } }))
+        .filter(
+          ({ host, query }) =>
+            now - (this.askedAt.get(askedKey(host, query)) ?? 0) >=
+            config.github.idleIntervalMinutes * MINUTE,
+        );
       if (due.length === 0) continue;
       const pushRemote = await pushRemoteOf(entry.worktree.path, branch);
-      const owner = remotes.get(pushRemote)?.split('/')[0] ?? null;
+      const owner = remotes.get(pushRemote)?.slug.split('/')[0] ?? null;
       wanted.push({ entry, queries: due, owner });
     }
     if (wanted.length === 0) return;
-    let found: Map<string, PullRequestCandidate[]>;
-    try {
-      found = await findPullRequests(
-        this.graphql,
-        wanted.flatMap((item) => item.queries),
-      );
-    } catch (error) {
-      process.stderr.write(`pull request search failed: ${(error as Error).message}\n`);
-      return;
+    const found = new Map<string, PullRequestCandidate[]>();
+    const byHost = Map.groupBy(
+      wanted.flatMap((item) => item.queries),
+      (item) => item.host,
+    );
+    for (const [hostId, items] of byHost) {
+      try {
+        const answers = await hosts.get(hostId)!.findPullRequests(items.map((item) => item.query));
+        for (const [key, candidates] of answers) found.set(`${hostId}:${key}`, candidates);
+      } catch (error) {
+        process.stderr.write(`pull request search failed: ${(error as Error).message}\n`);
+        return;
+      }
     }
     for (const { entry, queries, owner } of wanted) {
-      for (const query of queries) this.askedAt.set(queryKey(query), now);
-      const candidates = queries.flatMap((query) => found.get(queryKey(query)) ?? []);
+      for (const { host, query } of queries) this.askedAt.set(askedKey(host, query), now);
+      const candidates = queries.flatMap(
+        ({ host, query }) => found.get(askedKey(host, query)) ?? [],
+      );
       const pick = await pickPullRequest(candidates, owner, (commit) =>
         this.inHistory(entry.worktree.path, commit),
       );
@@ -369,46 +389,36 @@ export class WorktreeService {
     }
   }
 
-  /**
-   * Deletes the remote branch of a merged pull request through the GitHub API, only when
-   * it still points at the pull request's last commit. The API runs no program of the
-   * repository's configuration, as a `git push` would.
-   */
+  /** Deletes the remote branch of a merged pull request on its code host, only when it still points at the pull request's last commit. */
   private async deleteRemoteBranch(
     url: string,
     branch: string,
     headRefOid: string,
   ): Promise<Omit<WorktreeRemoval, 'movedSessions'>> {
-    const ref = parsePullRequestUrl(url);
-    if (!ref || !this.graphql || !this.config().github.enabled)
+    const ref = this.hosts?.parseUrl(url);
+    const host = ref ? this.hosts?.get(ref) : null;
+    if (!ref || !host || !this.config().github.enabled)
       return { remoteDeleted: false, message: null };
     try {
-      const data = (await this.graphql(
-        `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ref(qualifiedName: ${JSON.stringify(`refs/heads/${branch}`)}) { id target { oid } } } }`,
-      )) as { repository: { ref: { id: string; target: { oid: string } } | null } | null };
-      const remote = data.repository?.ref;
-      if (!remote) return { remoteDeleted: false, message: null };
-      if (remote.target.oid !== headRefOid)
+      const result = await host.deleteBranch(`${ref.owner}/${ref.repo}`, branch, headRefOid);
+      if (result === 'moved')
         return {
           remoteDeleted: false,
           message: `The remote branch ${branch} has commits that the pull request does not, so it stays.`,
         };
-      await this.graphql(
-        `mutation { deleteRef(input: { refId: ${JSON.stringify(remote.id)} }) { clientMutationId } }`,
-      );
-      return { remoteDeleted: true, message: null };
+      return { remoteDeleted: result === 'deleted', message: null };
     } catch (error) {
       return {
         remoteDeleted: false,
-        message: `GitHub did not delete the remote branch ${branch}: ${(error as Error).message}`,
+        message: `${host.displayName} did not delete the remote branch ${branch}: ${(error as Error).message}`,
       };
     }
   }
 }
 
-/** The GitHub repository ("owner/repo", lower case) of each remote of the repository, by name. */
-async function githubRemotes(root: string): Promise<Map<string, string>> {
-  const remotes = new Map<string, string>();
+/** The code host repository of each remote of the repository, by name. */
+async function hostRemotes(root: string): Promise<Map<string, RepoRef>> {
+  const remotes = new Map<string, RepoRef>();
   let out: string;
   try {
     out = await git(root, ['config', '-z', '--get-regexp', '^remote\\..*\\.url$']);
@@ -419,8 +429,8 @@ async function githubRemotes(root: string): Promise<Map<string, string>> {
     const newline = entry.indexOf('\n');
     if (newline === -1) continue;
     const key = entry.slice(0, newline);
-    const slug = githubSlug(entry.slice(newline + 1));
-    if (slug) remotes.set(key.slice('remote.'.length, -'.url'.length), slug);
+    const repo = matchRemote(entry.slice(newline + 1));
+    if (repo) remotes.set(key.slice('remote.'.length, -'.url'.length), repo);
   }
   return remotes;
 }

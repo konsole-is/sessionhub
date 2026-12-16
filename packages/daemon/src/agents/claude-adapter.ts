@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
-import { PULL_REQUEST_URL, parsePullRequestUrl } from '../github/pull-requests.ts';
+import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
 import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -89,14 +89,11 @@ function commentIdOf(prompt: string): number | null {
 /** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
-/** A line that is only a pull request link. */
-const BARE_PULL_REQUEST_URL = new RegExp(`^${PULL_REQUEST_URL.source}$`);
-
 /** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
 function createdUrlIn(value: unknown, depth = 0): string | null {
   if (depth > 3 || value === null || value === undefined) return null;
   if (typeof value === 'string') {
-    if (BARE_PULL_REQUEST_URL.test(value.trim())) return value.trim();
+    if (isBarePullRequestUrl(value.trim())) return value.trim();
     try {
       return createdUrlIn(JSON.parse(value), depth + 1);
     } catch {
@@ -144,12 +141,10 @@ function openedPullRequest(payload: Payload): string | null {
         ? text
             .split('\n')
             .map((line) => line.trim())
-            .find((line) => BARE_PULL_REQUEST_URL.test(line))
+            .find((line) => isBarePullRequestUrl(line))
         : undefined;
     if (bare) return bare;
-    const urls = new Set(
-      [...text.matchAll(new RegExp(PULL_REQUEST_URL.source, 'g'))].map((match) => match[0]),
-    );
+    const urls = new Set(pullRequestUrlsIn(text));
     return urls.size === 1 ? [...urls][0]! : null;
   }
   if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);

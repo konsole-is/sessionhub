@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PULL_REQUEST_URL } from '../github/pull-requests.ts';
+import { hostLinks } from '../hosts/links.ts';
 
 /**
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
@@ -11,9 +11,12 @@ const title = z.string().min(1).max(200);
 const note = z.string().max(1000).optional();
 const pullRequest = z
   .string()
-  .regex(new RegExp(`^${PULL_REQUEST_URL.source}$`), 'a GitHub pull request URL')
+  .regex(
+    new RegExp(`^(?:${hostLinks.map((host) => host.pullRequestLink.source).join('|')})$`),
+    'a pull request URL',
+  )
   .optional()
-  .describe('The URL of the GitHub pull request that this is tied to, if any.');
+  .describe('The URL of the pull request that this is tied to, if any.');
 
 export const toolSchemas = {
   read_status: z.object({}),

@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
-import { GithubService } from '../github/github-service.ts';
+import { GithubHost } from '../hosts/github/github-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { ReviewService } from '../review/review-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService, SUBMIT_DELAY_MS } from './session-service.ts';
 import { ThreadService } from './thread-service.ts';
@@ -90,18 +92,20 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   const mutations: Array<Record<string, string>> = [];
   const queries: string[] = [];
   const gitHub = { refuse: false };
-  const github = new GithubService({
+  const github = new ReviewService({
     store,
     notifier,
     config,
-    graphql: async (query, variables = {}) => {
-      if (gitHub.refuse) throw new Error('GitHub refused');
-      queries.push(query);
-      mutations.push(variables);
-      return {};
-    },
+    hosts: new HostRegistry([
+      new GithubHost(async (query, variables = {}) => {
+        if (gitHub.refuse) throw new Error('GitHub refused');
+        queries.push(query);
+        mutations.push(variables);
+        return {};
+      }),
+    ]),
   });
-  const threads = new ThreadService({ store, sessions: sessionService, github, notifier });
+  const threads = new ThreadService({ store, sessions: sessionService, reviews: github, notifier });
   const changes = new ChangesService(store, (id) => sessionService.agentRunning(id));
   const copyOf = Object.fromEntries(
     copies.map((sessionId) => {

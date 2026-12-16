@@ -23,7 +23,6 @@ import {
   uncommittedFiles,
   filesOnRef,
   generatedByAttributes,
-  githubSlug,
   repoFiles,
   repository,
   resolveBase,
@@ -267,16 +266,6 @@ describe('generatedByAttributes', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-norepo-'));
     const paths = Array.from({ length: 200_000 }, (_, index) => `some/long/path/file${index}.ts`);
     await expect(generatedByAttributes(dir, paths)).resolves.toEqual(new Set());
-  });
-});
-
-describe('githubSlug', () => {
-  it('reads owner/repo from SSH and HTTPS remotes of github.com only', () => {
-    expect(githubSlug('git@github.com:Acme/Widgets.git')).toBe('acme/widgets');
-    expect(githubSlug('https://github.com/acme/widgets')).toBe('acme/widgets');
-    expect(githubSlug('ssh://git@github.com/acme/widgets.git')).toBe('acme/widgets');
-    expect(githubSlug('https://evilgithub.com/acme/widgets.git')).toBeNull();
-    expect(githubSlug('git@notgithub.com:acme/widgets.git')).toBeNull();
   });
 });
 

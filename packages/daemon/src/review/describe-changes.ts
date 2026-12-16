@@ -1,0 +1,48 @@
+import type { PullRequestStatus } from '@sessionhub/protocol';
+
+/**
+ * What changed between two snapshots that the owner wants to hear about. Nothing for the
+ * first snapshot (`before` is null).
+ */
+export function describeChanges(
+  name: string,
+  before: PullRequestStatus | null,
+  after: PullRequestStatus,
+): Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> {
+  const events: Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> =
+    [];
+  if (!before) return events;
+  const newlyFailing = after.checks.failing.filter(
+    (check) => !before.checks.failing.includes(check),
+  );
+  if (newlyFailing.length > 0) {
+    events.push({
+      text: `${name}: ${newlyFailing.join(', ')} failed`,
+      tone: 'attention',
+      attention: true,
+    });
+  }
+  if (after.reviewDecision !== before.reviewDecision) {
+    if (after.reviewDecision === 'approved')
+      events.push({ text: `${name} was approved`, tone: 'done', attention: false });
+    if (after.reviewDecision === 'changes_requested') {
+      events.push({
+        text: `${name}: a reviewer requested changes`,
+        tone: 'attention',
+        attention: true,
+      });
+    }
+  }
+  if (after.unresolvedThreads > before.unresolvedThreads) {
+    const added = after.unresolvedThreads - before.unresolvedThreads;
+    events.push({
+      text: `${name}: ${added} new unresolved review ${added === 1 ? 'thread' : 'threads'}`,
+      tone: 'info',
+      attention: false,
+    });
+  }
+  if (after.state !== before.state && (after.state === 'merged' || after.state === 'closed')) {
+    events.push({ text: `${name} was ${after.state}`, tone: 'done', attention: false });
+  }
+  return events;
+}

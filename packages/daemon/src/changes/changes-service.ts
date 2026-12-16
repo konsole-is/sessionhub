@@ -20,7 +20,6 @@ import {
   diffText,
   filesOnRef,
   generatedByAttributes,
-  githubSlug,
   filesAt,
   remoteUrl,
   repoRoot,
@@ -28,7 +27,8 @@ import {
   untrackedFiles,
   type Base,
 } from '../git/git.ts';
-import { parsePullRequestUrl } from '../github/pull-requests.ts';
+import { slugOf } from '../hosts/code-host.ts';
+import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 
@@ -91,7 +91,7 @@ export function finished(workspace: Workspace): boolean {
   return workspace.isGit && workspace.changes.every((change) => change.kind === 'landed');
 }
 
-/** The branch that a pull request merges into, and its GitHub repository, such as "acme/widgets". */
+/** The branch that a pull request merges into, and the slug of its repository, such as "acme/widgets". */
 export interface PullRequestBase {
   branch: string;
   slug: string;
@@ -99,8 +99,8 @@ export interface PullRequestBase {
 
 /**
  * The session's pull request for this folder: the one whose branch is the branch of the
- * folder, in the GitHub repository of the folder, an open one before a merged one. Null
- * when the session has no such pull request, or GitHub polling is off.
+ * folder, in the code host repository of the folder, an open one before a merged one.
+ * Null when the session has no such pull request, or pull request polling is off.
  */
 export async function folderPullRequest(
   store: Store,
@@ -109,8 +109,9 @@ export async function folderPullRequest(
 ): Promise<{ url: string; number: number; slug: string; pr: PullRequestStatus } | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
-  const slug = githubSlug(await remoteUrl(root));
-  if (!slug) return null;
+  const repo = matchRemote(await remoteUrl(root));
+  if (!repo) return null;
+  const { slug } = repo;
   const rank = (state: string) => (state === 'open' || state === 'draft' ? 0 : 1);
   const matches = store
     .trackedPullRequests()
@@ -120,7 +121,8 @@ export async function folderPullRequest(
       return tracked.sessionId === sessionId &&
         pr?.headRefName === branch &&
         ref &&
-        `${ref.owner}/${ref.repo}`.toLowerCase() === slug
+        ref.host === repo.host &&
+        slugOf(ref) === slug
         ? [{ id: tracked.id, url: tracked.url, number: ref.number, slug, pr }]
         : [];
     })

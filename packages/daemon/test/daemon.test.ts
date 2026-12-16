@@ -70,7 +70,7 @@ describe('daemon over its socket', () => {
   });
 
   const startDaemon = async (options: Partial<DaemonOptions> = {}) => {
-    daemon = new Daemon({ paths, env: daemonEnv(), pollGithub: false, ...options });
+    daemon = new Daemon({ paths, env: daemonEnv(), pollHosts: false, ...options });
     await daemon.start();
     client = await connectToDaemon(paths.socket, 2000);
   };
@@ -902,7 +902,7 @@ describe('daemon over its socket', () => {
 
   it('refuses a second start and leaves the sessions of the running daemon alone', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    const second = new Daemon({ paths, env: daemonEnv(), pollGithub: false });
+    const second = new Daemon({ paths, env: daemonEnv(), pollHosts: false });
     await expect(second.start()).rejects.toThrow(/another daemon/);
     await second.stop();
     expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
