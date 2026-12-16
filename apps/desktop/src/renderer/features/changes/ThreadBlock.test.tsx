@@ -30,4 +30,30 @@ describe('ThreadBlock', () => {
     rerender(<ThreadBlock thread={review([message(1, 'github'), message(2, 'you')])} />);
     expect(screen.getByRole('textbox', { name: 'Reply to the session' })).toBeInTheDocument();
   });
+
+  describe('the hint that a reply is coming', () => {
+    const waiting = () => screen.queryByRole('status', { name: "Waiting for the session's reply" });
+
+    it("shows while the owner's message is the newest of an open thread", () => {
+      render(<ThreadBlock thread={thread({ messages: [message(1, 'you')] })} />);
+      expect(waiting()).toBeInTheDocument();
+    });
+
+    it('goes away when the session replies', () => {
+      render(
+        <ThreadBlock thread={thread({ messages: [message(1, 'you'), message(2, 'agent')] })} />,
+      );
+      expect(waiting()).not.toBeInTheDocument();
+    });
+
+    it('does not show on a resolved thread', () => {
+      render(<ThreadBlock thread={thread({ messages: [message(1, 'you')], resolved: true })} />);
+      expect(waiting()).not.toBeInTheDocument();
+    });
+
+    it("does not show while a reviewer's comment waits for the owner", () => {
+      render(<ThreadBlock thread={review([message(1, 'github')])} />);
+      expect(waiting()).not.toBeInTheDocument();
+    });
+  });
 });

@@ -10,17 +10,22 @@ interface FakePty {
 const ptys: FakePty[] = [];
 
 vi.mock('node-pty', () => ({
-  spawn: () => {
+  spawn: (_file: string, _args: string[], options: { cols: number; rows: number }) => {
     const fake: FakePty = { pid: ptys.length + 1, killed: [], output: () => {}, exit: () => {} };
     ptys.push(fake);
     return {
       pid: fake.pid,
+      cols: options.cols,
+      rows: options.rows,
       onData: (listener: (data: string) => void) => (fake.output = listener),
       onExit: (listener: (event: { exitCode: number }) => void) =>
         (fake.exit = (exitCode) => listener({ exitCode })),
       kill: (signal: string) => fake.killed.push(signal),
       write: () => {},
-      resize: () => {},
+      resize(cols: number, rows: number) {
+        this.cols = cols;
+        this.rows = rows;
+      },
     };
   },
 }));
@@ -62,7 +67,15 @@ describe('TerminalHost', () => {
     pty.output('ab');
     pty.output('cde');
     expect(starts).toEqual([0, 2]);
-    expect(host.snapshot('shell-2')).toEqual({ buffer: 'abcde', end: 5 });
+    expect(host.snapshot('shell-2')).toMatchObject({ buffer: 'abcde', end: 5 });
+  });
+
+  it('gives the current size of the terminal with its snapshot', () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    expect(host.snapshot('shell-3')).toMatchObject({ cols: 120, rows: 32 });
+    host.resize('shell-3', 147, 47);
+    expect(host.snapshot('shell-3')).toMatchObject({ cols: 147, rows: 47 });
   });
 
   it('answers from the last batched read of the foreground groups, as on macOS', async () => {

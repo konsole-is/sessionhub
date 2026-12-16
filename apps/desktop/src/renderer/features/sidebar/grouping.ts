@@ -11,18 +11,10 @@ export interface GroupedSessions {
   ended: Session[];
 }
 
-const urgency: Record<Session['state'], number> = {
-  needs_you: 0,
-  working: 1,
-  starting: 1,
-  idle: 2,
-  ended: 3,
-  archived: 4,
-};
-
 /**
- * Groups sessions for the sidebar. Active sessions come first, the ones that need the
- * owner at the top, then the newest. Each live descendant of an active session sits under
+ * Groups sessions for the sidebar. Active sessions come first, the oldest at the top. A
+ * change of state does not move a session, so each row keeps its place and Ctrl+Tab
+ * visits the rows in the same order each time. Each live descendant of an active session sits under
  * its highest live ancestor, in tree order with the oldest sibling first, also when a
  * session between them ended. A session with no live ancestor stands alone. Archived
  * sessions are left out.
@@ -61,8 +53,7 @@ export function groupSessions(sessions: Session[]): GroupedSessions {
     return found;
   };
   const tops = sessions.filter((session) => isLive(session) && !hasLiveAncestor(session));
-  const order = (a: Session, b: Session) =>
-    urgency[a.state] - urgency[b.state] || b.updatedAt - a.updatedAt;
+  const order = (a: Session, b: Session) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
   return {
     active: tops.sort(order).map((session) => ({ session, children: liveDescendants(session) })),
     ended: sessions

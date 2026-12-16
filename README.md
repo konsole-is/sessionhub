@@ -91,7 +91,7 @@ Press Ctrl+Space (Command+K on macOS), type part of a repository name or a path,
 | Ctrl+1, Ctrl+2, Ctrl+3       | Command+1, 2, 3                    | Show the Terminal, Overview or Changes tab, and put the focus in it                                                                |
 | Ctrl+`                       | Ctrl+`                             | Open a shell in the folder of a running session that is not marked "outside"                                                       |
 | Alt+Up, Alt+Down             | Option+Up, Option+Down             | Go to the previous or next session, when not in a text field                                                                       |
-| Ctrl+Tab, Ctrl+Shift+Tab     | Control+Tab, Control+Shift+Tab     | Hold Ctrl and press Tab to mark the next active session, from the most recently open. Release Ctrl to open it. Escape cancels.     |
+| Ctrl+Tab, Ctrl+Shift+Tab     | Control+Tab, Control+Shift+Tab     | Hold Ctrl and press Tab to mark the next active session in the sidebar. Release Ctrl to open it. Escape cancels.                   |
 | Ctrl+Shift+E                 | Command+Shift+E                    | Open the session folder in the editor                                                                                              |
 | Ctrl+Shift+X                 | Command+Shift+X                    | Open the session folder in an external terminal                                                                                    |
 | Alt+R                        | Control+Option+R                   | Rename the session, when not in a text field                                                                                       |

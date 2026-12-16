@@ -4,8 +4,6 @@ import { switchOrder } from './switch-order.ts';
 interface SwitcherOptions {
   /** The active sessions, in the order of the sidebar. */
   active: readonly string[];
-  /** The sessions from the most recently opened. */
-  recent: readonly string[];
   current: string | null;
   /** Whether the switcher may start now, such as no dialog being open. */
   enabled: () => boolean;
@@ -20,7 +18,6 @@ interface SwitcherOptions {
  */
 export function useSessionSwitcher({
   active,
-  recent,
   current,
   enabled,
   onOpen,
@@ -30,9 +27,9 @@ export function useSessionSwitcher({
   // the switch does not move under the mark.
   const order = useRef<string[] | null>(null);
   const markedRef = useRef<string | null>(null);
-  const latest = useRef({ active, recent, current, enabled, onOpen });
+  const latest = useRef({ active, current, enabled, onOpen });
   useEffect(() => {
-    latest.current = { active, recent, current, enabled, onOpen };
+    latest.current = { active, current, enabled, onOpen };
   });
 
   useEffect(() => {
@@ -56,7 +53,7 @@ export function useSessionSwitcher({
       const now = latest.current;
       if (!order.current) {
         if (!now.enabled()) return;
-        const found = switchOrder(now.recent, now.active, now.current);
+        const found = switchOrder(now.active, now.current);
         if (found.length < 2) return;
         order.current = found;
       }

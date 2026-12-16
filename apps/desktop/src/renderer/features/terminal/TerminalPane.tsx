@@ -142,8 +142,13 @@ export function TerminalPane({
       attachedEnd = undefined;
     });
     void request('terminals.attach', { terminalId })
-      .then(({ buffer, end }) => {
+      .then(({ buffer, end, cols, rows }) => {
         if (disposed) return;
+        // A hidden pane cannot measure its box, so it would draw the output at the default
+        // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
+        // then break the program's redraws, and the damage stays after the pane shows.
+        const measurable = element.clientWidth > 0 && element.clientHeight > 0;
+        if (!measurable && cols && rows) term.resize(cols, rows);
         attachedEnd = end;
         term.write(buffer);
         for (const event of pending ?? []) show(event);

@@ -29,6 +29,8 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
   const firstReply =
     thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
   const waitingForFirstReply = github !== null && firstReply;
+  // The owner's message reached the session, and its reply is still to come.
+  const replyComing = !thread.resolved && thread.messages.at(-1)?.author === 'you';
   const resolveLabel = github
     ? thread.resolved
       ? 'Unresolve on GitHub'
@@ -71,6 +73,16 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
             }
           : {})}
       />
+      {replyComing && (
+        <p
+          className={styles.replyComing}
+          role="status"
+          aria-label="Waiting for the session's reply"
+        >
+          <span className={styles.replyComingDot} aria-hidden="true" />
+          Waiting for the session's reply
+        </p>
+      )}
       <Composer
         placeholder={
           waitingForFirstReply
