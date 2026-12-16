@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   RpcError,
+  sessionWorktreePath,
   type CreatedWorktree,
   type RepositoryWorktreeSettings,
 } from '@sessionhub/protocol';
@@ -202,7 +203,7 @@ async function freeName(
 ): Promise<{ path: string; branch: string }> {
   for (let length = 8; length <= shortId(sessionId, Infinity).length; length++) {
     const id = shortId(sessionId, length);
-    const path = expandHome(fillPathTemplate(template, mainCheckout, id));
+    const path = expandHome(sessionWorktreePath(template, mainCheckout, id));
     if (!isAbsolute(path))
       throw new Error(
         `the worktree folder ${path} is not an absolute path: check the path template`,
@@ -217,14 +218,6 @@ async function freeName(
     if (!existsSync(path) && branchTaken === null) return { path, branch };
   }
   throw new Error('every folder or branch name for the session is taken: check the path template');
-}
-
-// TODO(#109): replace with sessionWorktreePath from @sessionhub/protocol once it merges.
-function fillPathTemplate(template: string, mainCheckout: string, id: string): string {
-  return template
-    .replaceAll('{repoParent}', dirname(mainCheckout))
-    .replaceAll('{repo}', basename(mainCheckout))
-    .replaceAll('{id}', id);
 }
 
 /** The folder of the worktree at the place of the start folder, or its root. */
