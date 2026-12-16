@@ -116,23 +116,35 @@ function runGit(
   });
 }
 
+/** Runs git. After `timeout` ms it kills git and rejects with GitTimeout. */
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
   env: NodeJS.ProcessEnv = gitEnv(),
+  timeout = GIT_TIMEOUT,
 ): Promise<string> {
-  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer });
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer, timeout });
 }
 
 /**
  * The configuration keys of `root` that match `pattern`, as [scope, key, value] in the
  * order git reads them. Empty when no key matches.
  */
-async function configEntries(root: string, pattern: string): Promise<string[][]> {
+async function configEntries(
+  root: string,
+  pattern: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[][]> {
   let out: string;
   try {
-    out = await git(root, ['config', '--show-scope', '-z', '--get-regexp', pattern]);
+    out = await git(
+      root,
+      ['config', '--show-scope', '-z', '--get-regexp', pattern],
+      undefined,
+      undefined,
+      timeout,
+    );
   } catch {
     return [];
   }
@@ -157,9 +169,9 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
  * configuration defines, so that a diff or a hash of the working tree runs none of its
  * programs. Filters of the user's global configuration, such as Git LFS, stay.
  */
-async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+async function withoutRepoFilters(root: string, timeout = GIT_TIMEOUT): Promise<NodeJS.ProcessEnv> {
   const names = new Set(
-    (await configEntries(root, '^filter\\.'))
+    (await configEntries(root, '^filter\\.', timeout))
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
       .map(([, key]) => key!.slice('filter.'.length, key!.lastIndexOf('.'))),
   );
@@ -796,9 +808,12 @@ export function headCommit(root: string): Promise<string | null> {
   return tryGit(root, ['rev-parse', '--verify', '-q', 'HEAD']);
 }
 
-/** The commit of HEAD in `root`. Rejects when git fails or the repository has no commit. */
-export async function headCommitOrFail(root: string): Promise<string> {
-  return (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+/**
+ * The commit of HEAD in `root`. Rejects when git fails, when the repository has no
+ * commit, or after `timeout` ms.
+ */
+export async function headCommitOrFail(root: string, timeout = GIT_TIMEOUT): Promise<string> {
+  return (await git(root, ['rev-parse', '--verify', 'HEAD'], undefined, undefined, timeout)).trim();
 }
 
 /**
@@ -836,14 +851,18 @@ export function uncommittedFiles(root: string): Promise<string[]> {
   return uncommittedFilesOrFail(root).catch(() => []);
 }
 
-/** The files that uncommittedFiles lists. Rejects when git fails. */
-export async function uncommittedFilesOrFail(root: string): Promise<string[]> {
-  const env = await withoutRepoFilters(root);
+/** The files that uncommittedFiles lists. Rejects when git fails or after about twice `timeout` ms. */
+export async function uncommittedFilesOrFail(
+  root: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const env = await withoutRepoFilters(root, timeout);
   const output = await git(
     root,
     ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
     undefined,
     env,
+    timeout,
   );
   const entries = output.split('\0').filter(Boolean);
   const files: string[] = [];

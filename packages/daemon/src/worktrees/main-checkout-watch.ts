@@ -7,6 +7,17 @@ import type { SessionRecord, Store } from '../store/store.ts';
 /** The most file paths that a warning names. */
 const NAMED_FILES = 5;
 
+/** How long one read of a main checkout may take before the watch gives it up. */
+const READ_LIMIT_MS = 30_000;
+
+/** A compare that waits for its turn, and the checks that wait for its result. */
+interface Run {
+  promise: Promise<string | null>;
+  waiting: number;
+  /** Whether a check returned the warning of the run, which goes to one check only. */
+  delivered: boolean;
+}
+
 /** The main checkout as one read saw it. */
 export interface MainCheckoutState {
   head: string | null;
@@ -19,6 +30,8 @@ export interface MainCheckoutWatchOptions {
   notifier: Notifier;
   /** Reads a main checkout. The default is readMainCheckout; tests make it slow. */
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
+  /** How long a read may take before the watch gives it up. Tests make it short. */
+  readLimitMs?: number;
 }
 
 /** A value that changes when the file at `path` changes, also when a symlink points elsewhere. */
@@ -34,9 +47,9 @@ function fingerprint(path: string): string | null {
 /** Reads a main checkout. Rejects when git fails. */
 export async function readMainCheckout(main: string): Promise<MainCheckoutState> {
   const uncommitted = new Map<string, string | null>();
-  for (const rel of await uncommittedFilesOrFail(main))
+  for (const rel of await uncommittedFilesOrFail(main, READ_LIMIT_MS))
     uncommitted.set(rel, fingerprint(join(main, rel)));
-  return { head: await headCommitOrFail(main), uncommitted };
+  return { head: await headCommitOrFail(main, READ_LIMIT_MS), uncommitted };
 }
 
 function joinWarnings(first: string | null, second: string | null): string | null {
@@ -82,6 +95,9 @@ export class MainCheckoutWatch {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly read: (main: string) => Promise<MainCheckoutState>;
+  private readonly readLimitMs: number;
+  /** The compare of each session that waits behind the running one. */
+  private readonly next = new Map<string, Run>();
   private readonly snapshots = new Map<string, MainCheckoutState>();
   /** The sessions that see has looked at. */
   private readonly seen = new Set<string>();
@@ -96,6 +112,7 @@ export class MainCheckoutWatch {
     this.store = options.store;
     this.notifier = options.notifier;
     this.read = options.readMainCheckout ?? readMainCheckout;
+    this.readLimitMs = options.readLimitMs ?? READ_LIMIT_MS;
   }
 
   /**
@@ -114,27 +131,39 @@ export class MainCheckoutWatch {
   async check(session: SessionRecord, limitMs = Infinity): Promise<string | null> {
     const ready = this.late.get(session.id) ?? null;
     this.late.delete(session.id);
-    let waiting = ready === null;
-    const run = this.queue(session.id, async () => {
-      const own = await this.compare(session);
-      // A check that comes during the read can return the waiting warning at once.
-      const late = this.late.get(session.id) ?? null;
-      this.late.delete(session.id);
-      const warning = joinWarnings(late, own);
-      if (warning && !waiting) this.late.set(session.id, warning);
-      return warning;
-    });
+    // Checks that come while a compare waits share it, so a slow git piles up no reads.
+    const run = this.next.get(session.id) ?? this.nextRun(session);
     if (ready) return ready;
+    run.waiting++;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<null>((done) => {
       if (Number.isFinite(limitMs)) timer = setTimeout(done, limitMs, null).unref();
     });
     try {
-      return await Promise.race([run, limit]);
+      const warning = await Promise.race([run.promise, limit]);
+      if (warning === null || run.delivered) return null;
+      run.delivered = true;
+      return warning;
     } finally {
-      waiting = false;
+      run.waiting--;
       clearTimeout(timer);
     }
+  }
+
+  private nextRun(session: SessionRecord): Run {
+    const run: Run = { promise: Promise.resolve(null), waiting: 0, delivered: false };
+    this.next.set(session.id, run);
+    run.promise = this.queue(session.id, async () => {
+      if (this.next.get(session.id) === run) this.next.delete(session.id);
+      const own = await this.compare(session);
+      // A check that comes during the read can return the waiting warning at once.
+      const late = this.late.get(session.id) ?? null;
+      this.late.delete(session.id);
+      const warning = joinWarnings(late, own);
+      if (warning && run.waiting === 0) this.late.set(session.id, warning);
+      return warning;
+    });
+    return run;
   }
 
   /**
@@ -183,10 +212,19 @@ export class MainCheckoutWatch {
     const repo = await repository(session.cwd);
     if (!repo?.worktree) return null;
     let now: MainCheckoutState;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      now = await this.read(repo.main);
+      now = await Promise.race([
+        this.read(repo.main),
+        new Promise<never>((_, fail) => {
+          timer = setTimeout(() => fail(new Error('the read took too long')), this.readLimitMs);
+          timer.unref();
+        }),
+      ]);
     } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
     const last = this.snapshots.get(session.id);
     this.snapshots.set(session.id, now);

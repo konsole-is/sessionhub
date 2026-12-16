@@ -19,6 +19,7 @@ import {
   diffText,
   fetchBranch,
   filesCommittedSince,
+  GitTimeout,
   headCommit,
   headCommitOrFail,
   uncommittedFiles,
@@ -88,6 +89,29 @@ describe('uncommittedFilesOrFail', () => {
     writeFileSync(join(dir, '.git', 'index'), 'broken');
     await expect(uncommittedFilesOrFail(dir)).rejects.toThrow();
     expect(await uncommittedFiles(dir)).toEqual([]);
+  });
+});
+
+/** A repository whose configuration includes a FIFO that no one writes, so each git call in it hangs. */
+function hangingRepo(): string {
+  const { dir, git } = repo();
+  const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'config');
+  execFileSync('mkfifo', [fifo]);
+  git('config', 'include.path', fifo);
+  return dir;
+}
+
+describe('git calls with a time limit', () => {
+  it('uncommittedFilesOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(uncommittedFilesOrFail(hangingRepo(), 200)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('headCommitOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(headCommitOrFail(hangingRepo(), 200)).rejects.toThrow(GitTimeout);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });
 

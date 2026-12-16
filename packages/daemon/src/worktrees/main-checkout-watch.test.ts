@@ -7,21 +7,29 @@ import { MainCheckoutWatch, readMainCheckout } from './main-checkout-watch.ts';
 import { testRepo } from './test-repo.ts';
 
 /** A repository "widgets" with the linked worktree widgets-s, and a session "s" that works in it. */
-function setup(patch: Partial<SessionRecord> = {}) {
+function testRepoWithSession(patch: Partial<SessionRecord> = {}) {
   const { home, dir, git } = testRepo();
   const worktree = join(home, 'widgets-s');
   git(dir, 'worktree', 'add', '-q', worktree, '-b', 'session/s');
   const store = memoryStore();
   store.insertSession(sessionRecord({ id: 's', cwd: worktree, state: 'working', ...patch }));
+  return { dir, git, worktree, store };
+}
+
+/** testRepoWithSession, with a watch whose reads the test can hold. */
+function setup(patch: Partial<SessionRecord> = {}) {
+  const { dir, git, worktree, store } = testRepoWithSession(patch);
   /** While gated, each read of the main checkout waits until the test releases it. */
   let gated = false;
   const waiting: Array<() => void> = [];
   let arrived = 0;
+  let reads = 0;
   const arrivals: Array<{ count: number; done: () => void }> = [];
   const watch = new MainCheckoutWatch({
     store,
     notifier: quietNotifier(),
     readMainCheckout: async (main) => {
+      reads++;
       const state = await readMainCheckout(main);
       if (gated) {
         const released = new Promise<void>((done) => waiting.push(done));
@@ -56,6 +64,7 @@ function setup(patch: Partial<SessionRecord> = {}) {
     readsWaiting,
     releaseRead,
     ungate,
+    reads: () => reads,
     session: () => store.getSession('s')!,
   };
 }
@@ -233,6 +242,42 @@ describe('MainCheckoutWatch', () => {
     expect(await check()).toBeNull();
     writeFileSync(ref, saved);
     expect(await check()).toBeNull();
+  });
+
+  it('reads twice for five checks that come during one held read', async () => {
+    const { dir, watch, store, check, gate, readsWaiting, ungate, reads } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const before = reads();
+    gate();
+    const warnings = await Promise.all(
+      [1, 2, 3, 4, 5].map(() => watch.check(store.getSession('s')!, 20)),
+    );
+    expect(warnings).toEqual([null, null, null, null, null]);
+    await readsWaiting(1);
+    ungate();
+    expect(await check()).toContain('notes.txt');
+    // This check waits for every read before it, and adds one read of its own.
+    expect(await check()).toBeNull();
+    expect(reads() - before).toBe(3);
+  });
+
+  it('gives up a read that never ends, and keeps the last snapshot', async () => {
+    const { dir, store } = testRepoWithSession();
+    let stuck = false;
+    const watch = new MainCheckoutWatch({
+      store,
+      notifier: quietNotifier(),
+      readLimitMs: 50,
+      readMainCheckout: (main) => (stuck ? new Promise(() => {}) : readMainCheckout(main)),
+    });
+    const check = () => watch.check(store.getSession('s')!);
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    stuck = true;
+    expect(await check()).toBeNull();
+    stuck = false;
+    expect(await check()).toContain('notes.txt');
   });
 
   it('gives a cut-off warning together with a new one', async () => {
