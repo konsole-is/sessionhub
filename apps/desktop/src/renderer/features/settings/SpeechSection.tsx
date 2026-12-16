@@ -1,0 +1,107 @@
+import { useId } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { SpeechModelId } from '@sessionhub/protocol';
+import { bridge } from '../../api/bridge.ts';
+import { keys } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { useShortcuts } from '../../keys/useShortcuts.ts';
+import { RadioSetting, type SaveOutcome } from './fields.tsx';
+import styles from './Settings.module.css';
+
+const modelNames: Record<SpeechModelId, string> = {
+  'moonshine-base': 'Moonshine base',
+  'parakeet-tdt-0.6b': 'Parakeet TDT 0.6B',
+};
+
+const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+
+/**
+ * The Speech section of Settings: the model choice, which onSave saves, and the models on
+ * disk, each with a Delete button. A model downloads the first time the owner speaks.
+ */
+export function SpeechSection({
+  model,
+  onSave,
+  error,
+}: {
+  model: SpeechModelId;
+  onSave: (model: SpeechModelId) => Promise<SaveOutcome>;
+  error?: string;
+}) {
+  const shortcut = useShortcuts().label('pushToTalk');
+  return (
+    <>
+      <p className={styles.hint}>
+        {shortcut
+          ? `Hold ${shortcut}, or click the microphone on the agent terminal, and speak.`
+          : 'Click the microphone on the agent terminal and speak.'}{' '}
+        The text goes into the agent's input without Enter. The speech stays on this computer.
+      </p>
+      <RadioSetting
+        label="Speech model"
+        hint="It downloads the first time you speak."
+        value={model}
+        options={[
+          { value: 'moonshine-base', label: 'Moonshine base: small and fast, about 290 MB' },
+          {
+            value: 'parakeet-tdt-0.6b',
+            label: 'Parakeet TDT 0.6B: more accurate, more CPU, about 660 MB',
+          },
+        ]}
+        error={error}
+        onSave={onSave}
+      />
+      <DownloadedModels />
+    </>
+  );
+}
+
+function DownloadedModels() {
+  const labelId = useId();
+  const client = useQueryClient();
+  const models = useQuery({
+    queryKey: keys.speechModels,
+    queryFn: () => bridge().speech.listModels(),
+    staleTime: 0,
+  });
+  const remove = useAction();
+  const deleteModel = (model: SpeechModelId) =>
+    void remove.run(async () => {
+      try {
+        await bridge().speech.deleteModel(model);
+      } finally {
+        await client.invalidateQueries({ queryKey: keys.speechModels });
+      }
+    });
+  return (
+    <div className={styles.field}>
+      <span id={labelId} className={styles.label}>
+        Downloaded models
+      </span>
+      {models.error && <ErrorText error={models.error.message} />}
+      {models.data && (
+        <ul aria-labelledby={labelId} className={styles.folders}>
+          {models.data.length === 0 && <li className={styles.none}>No model is downloaded yet.</li>}
+          {models.data.map((info) => (
+            <li key={info.id} className={styles.folder}>
+              <span>{modelNames[info.id]}</span>
+              <span className={styles.hint}>{megabytes(info.bytes)}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Delete ${modelNames[info.id]}`}
+                aria-disabled={remove.busy}
+                onClick={() => deleteModel(info.id)}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorText error={remove.error} />
+    </div>
+  );
+}

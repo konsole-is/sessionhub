@@ -1,10 +1,14 @@
 import { vi } from 'vitest';
 import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
 import type { Bridge, SaveConfigResult } from '../../shared/bridge.ts';
+import { fakeSpeech } from './speech.ts';
 
 type Handlers = { [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>> };
 
-/** Installs a fake `window.sessionhub`. A method without a handler rejects. */
+/**
+ * Installs a fake `window.sessionhub`. A method without a handler rejects. `speech` is a
+ * fakeSpeech, which tests drive through its `ready`, `fail` and `emit`.
+ */
 export function installBridge(handlers: Handlers = {}) {
   const request = vi.fn(async (method: MethodName, params: unknown) => {
     const handler = handlers[method] as ((params: unknown) => unknown) | undefined;
@@ -34,6 +38,7 @@ export function installBridge(handlers: Handlers = {}) {
     saved: true,
     config,
   }));
+  const speech = fakeSpeech();
   const bridge = {
     platform: 'linux',
     request,
@@ -54,7 +59,8 @@ export function installBridge(handlers: Handlers = {}) {
     saveConfig,
     showSession: async () => {},
     onShowSession: () => () => {},
+    speech: speech.speech,
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request, appWindow, openMain, setMaximized, saveConfig };
+  return { request, appWindow, openMain, setMaximized, saveConfig, speech };
 }

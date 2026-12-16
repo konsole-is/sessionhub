@@ -41,6 +41,12 @@ const paths = {
       <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4" />
     </>
   ),
+  mic: (
+    <>
+      <rect x="5.5" y="2" width="5" height="8" rx="2.5" />
+      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2" />
+    </>
+  ),
   minimize: <path d="M4 8h8" />,
   maximize: <rect x="4" y="4" width="8" height="8" rx="1" />,
   restore: (
