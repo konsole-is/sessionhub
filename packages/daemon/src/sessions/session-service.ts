@@ -138,6 +138,8 @@ export class SessionService {
    * the end of that work. A new session in one of them waits for that end.
    */
   private readonly cleaning = new Map<string, Promise<void>>();
+  /** The folders that withFolderInUse holds now, by real path, with the number of holders. */
+  private readonly reserved = new Map<string, number>();
   private readonly processFolders: () => Promise<string[]>;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
@@ -337,14 +339,27 @@ export class SessionService {
   }
 
   /**
-   * Waits until no worktree cleanup holds the folder at `path`, then returns its real path.
+   * Runs `work` with the real path of the folder at `path`, once no worktree cleanup holds
+   * the folder. A cleanup that starts while `work` runs keeps the worktree of the folder.
    * Throws when the folder is not there after the wait.
    */
-  async folderAfterCleanup(path: string): Promise<string> {
-    await this.waitForCleanup(realOrSame(path));
+  async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
+    const held = realOrSame(path);
+    await this.waitForCleanup(held);
+    // A cleanup can start in the step after the wait. From this check to the reservation,
+    // nothing awaits, so no cleanup starts between.
+    if (this.cleanupHolding(held)) return this.withFolderInUse(path, work);
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RpcError(`${path} is not a folder`, 'invalid');
-    return realpathSync(path);
+    const real = realpathSync(path);
+    this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
+    try {
+      return await work(real);
+    } finally {
+      const left = this.reserved.get(real)! - 1;
+      if (left === 0) this.reserved.delete(real);
+      else this.reserved.set(real, left);
+    }
   }
 
   /** Waits until no cleanup holds the real path `folder`. */
@@ -398,7 +413,8 @@ export class SessionService {
           sessionUsesFolder(other, folder),
       );
     const processUses = folders.some((dir) => isWithin(folder, dir));
-    const result = await removeUnusedWorktree(created, sessionUses || processUses);
+    const reservedUses = [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    const result = await removeUnusedWorktree(created, sessionUses || reservedUses || processUses);
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     if (result !== 'kept') {
       this.store.updateSession(sessionId, { createdWorktree: null });
@@ -412,6 +428,8 @@ export class SessionService {
       );
     else if (sessionUses)
       this.store.addActivity(sessionId, `Kept the ${what}, because another session works in it`);
+    else if (reservedUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because sessionhub was opening it`);
     else if (processUses)
       this.store.addActivity(sessionId, `Kept the ${what}, because a process works in it`);
     else

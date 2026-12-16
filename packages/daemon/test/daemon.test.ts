@@ -1455,6 +1455,98 @@ describe('daemon over its socket', () => {
       });
     });
 
+    /** A promise that `release` resolves, to hold a step of the daemon in a test. */
+    const gate = () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      return { held, release };
+    };
+
+    it('keeps a worktree that a file editor reserved while it looked up the file', async () => {
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const created = sessionWorktree('lookup0w');
+      const session = await client.request('sessions.create', { cwd: repo });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const lookup = gate();
+      const resolveFile = daemon.changes.resolveFile.bind(daemon.changes);
+      let lookingUp = false;
+      vi.spyOn(daemon.changes, 'resolveFile').mockImplementation(async (...args) => {
+        lookingUp = true;
+        await lookup.held;
+        return resolveFile(...args);
+      });
+      const other = await client.request('sessions.create', { cwd: repo });
+      writeFileSync(join(repo, '.git', 'worktrees', 'lookup0w', MARKER_FILE), `${other.id}\n`);
+      const opened = client.request('files.openInEditor', {
+        sessionId: other.id,
+        root: created.path,
+        path: 'restore.go',
+        line: 1,
+      });
+      await waitFor(() => lookingUp);
+      await daemon.sessions.archive(session.id);
+      expect(existsSync(created.path)).toBe(true);
+      expect(activity(session.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because sessionhub was opening it`,
+      );
+      lookup.release();
+      await opened;
+      await waitFor(() => existsSync(join(created.path, 'edited')));
+    });
+
+    it('keeps a worktree that the worktree editor reserved while it looked up the worktree', async () => {
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const created = sessionWorktree('lookup1x');
+      const session = await client.request('sessions.create', { cwd: repo });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const other = await client.request('sessions.create', { cwd: repo });
+      writeFileSync(join(repo, '.git', 'worktrees', 'lookup1x', MARKER_FILE), `${other.id}\n`);
+      const lookup = gate();
+      const openInEditor = daemon.worktrees.openInEditor.bind(daemon.worktrees);
+      let lookingUp = false;
+      vi.spyOn(daemon.worktrees, 'openInEditor').mockImplementation(async (...args) => {
+        lookingUp = true;
+        await lookup.held;
+        return openInEditor(...args);
+      });
+      const opened = client.request('worktrees.openInEditor', {
+        sessionId: other.id,
+        path: created.path,
+      });
+      await waitFor(() => lookingUp);
+      await daemon.sessions.archive(session.id);
+      expect(existsSync(created.path)).toBe(true);
+      lookup.release();
+      await opened;
+      await waitFor(() => existsSync(join(created.path, 'edited')));
+    });
+
+    it('keeps a worktree that a declaration recorded as an archive began its cleanup', async () => {
+      const created = sessionWorktree('decl2y0y');
+      const session = await client.request('sessions.create', { cwd: repo });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const other = await client.request('sessions.create', { cwd: repo });
+      const stopped = gate();
+      const waitForExit = daemon.host.waitForExit.bind(daemon.host);
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeoutMs) => {
+        await waitForExit(id, timeoutMs);
+        await stopped.held;
+      });
+      const archived = daemon.sessions.archive(session.id);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      stopped.release();
+      const declared = daemon.mcp.call(
+        { sessionEnv: other.id, parentPid: 0 },
+        'declare_workspace',
+        {
+          path: created.path,
+        },
+      );
+      await archived;
+      expect(await declared).toBe(`Recorded ${created.path}.`);
+      expect(existsSync(created.path)).toBe(true);
+    });
+
     it('tells the Overview and Changes views after the cleanup line is in the activity', async () => {
       const created = sessionWorktree('notify0n');
       const parent = await client.request('sessions.create', { cwd: repo });
@@ -1484,25 +1576,30 @@ describe('daemon over its socket', () => {
 
     it('logs that the branch stayed when git removed the folder but not the branch', async () => {
       const created = sessionWorktree('locked0f');
-      const session = await client.request('sessions.create', { cwd: created.path });
+      // The session runs in the main checkout, so that no process of its agent can be in the
+      // worktree when the cleanup reads the process folders.
+      const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
       await client.request('sessions.archive', { sessionId: session.id });
-      expect(existsSync(created.path)).toBe(false);
-      expect(branchExists(created.branch)).toBe(true);
       expect(activity(session.id)).toContain(
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
+      expect(existsSync(created.path)).toBe(false);
+      expect(branchExists(created.branch)).toBe(true);
       expect(daemon.store.getSession(session.id)!.createdWorktree).toBeNull();
     });
 
     it('logs nothing about the worktree on a second archive', async () => {
       const created = sessionWorktree('twice0k0');
-      const session = await client.request('sessions.create', { cwd: created.path });
+      const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
       await client.request('sessions.archive', { sessionId: session.id });
       const before = activity(session.id);
+      expect(before).toContain(
+        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+      );
       await client.request('sessions.archive', { sessionId: session.id });
       expect(activity(session.id)).toEqual(before);
     });

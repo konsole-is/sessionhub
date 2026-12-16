@@ -328,18 +328,20 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.declare_workspace>,
   ): Promise<string> {
-    const path = await this.sessions.folderAfterCleanup(resolve(session.cwd, args.path));
-    // Read again after the wait, and record without a wait, so that a later cleanup sees it.
-    const { workspaces } = this.store.getSession(session.id)!;
-    if (!workspaces.includes(path)) {
-      this.store.updateSession(session.id, { workspaces: [...workspaces, path] });
-      this.store.addActivity(
-        session.id,
-        `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
-      );
-    }
-    changesChanged(this.notifier, this.store, session.id);
-    return `Recorded ${path}.`;
+    // The record runs in the same step as the check of the cleanups, so a cleanup that
+    // starts later sees the declared folder.
+    return this.sessions.withFolderInUse(resolve(session.cwd, args.path), (path) => {
+      const { workspaces } = this.store.getSession(session.id)!;
+      if (!workspaces.includes(path)) {
+        this.store.updateSession(session.id, { workspaces: [...workspaces, path] });
+        this.store.addActivity(
+          session.id,
+          `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
+        );
+      }
+      changesChanged(this.notifier, this.store, session.id);
+      return `Recorded ${path}.`;
+    });
   }
 }
 
