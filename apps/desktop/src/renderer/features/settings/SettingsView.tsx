@@ -16,12 +16,20 @@ import {
   type SaveOutcome,
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
+import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import styles from './Settings.module.css';
 
 export type SectionId =
-  'general' | 'agents' | 'terminal' | 'speech' | 'windows' | 'github' | 'shortcuts';
+  | 'general'
+  | 'agents'
+  | 'terminal'
+  | 'speech'
+  | 'windows'
+  | 'github'
+  | 'repositories'
+  | 'shortcuts';
 
 const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'general', label: 'General' },
@@ -30,6 +38,7 @@ const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'speech', label: 'Speech' },
   { id: 'windows', label: 'Windows' },
   { id: 'github', label: 'GitHub' },
+  { id: 'repositories', label: 'Repositories' },
   { id: 'shortcuts', label: 'Shortcuts' },
 ];
 
@@ -73,7 +82,7 @@ function useSave() {
 }
 
 type Save = ReturnType<typeof useSave>['save'];
-interface SectionProps {
+export interface SectionProps {
   config: Config;
   save: Save;
   errors: Record<string, string>;
@@ -190,6 +199,7 @@ export function SettingsView({
           )}
           {props && section === 'windows' && <Windows {...props} />}
           {props && section === 'github' && <GitHub {...props} />}
+          {props && section === 'repositories' && <RepositoriesSection {...props} />}
           {props && section === 'shortcuts' && (
             <ShortcutsSection
               shortcuts={props.config.shortcuts}

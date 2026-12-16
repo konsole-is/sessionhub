@@ -341,6 +341,19 @@ export interface LauncherEntry {
   detail: string;
 }
 
+/** A repository in the Repositories settings tab. */
+export interface RepositoryRow {
+  /** The folder name of the main checkout. */
+  name: string;
+  /** The real path of the main checkout, the key of its entry in `worktrees.repositories`. */
+  path: string;
+  /**
+   * False for a repository that the launcher's scan does not find, and that is in the list
+   * only because it has an entry in the configuration.
+   */
+  found: boolean;
+}
+
 export interface RestartStatus {
   safe: boolean;
   midTurn: Session[];

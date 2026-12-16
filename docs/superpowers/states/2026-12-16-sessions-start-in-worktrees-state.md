@@ -24,7 +24,7 @@ status: consumer-wave
 | Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
 | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
 | foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | in-progress |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    | #109 → feat/sessions-start-in-worktrees | self-merged |
 | #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
 | #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
 | #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
@@ -33,16 +33,19 @@ status: consumer-wave
 
 ## Contracts
 
-| Name                      | Realization       | Realized in | Status  |
-| ------------------------- | ----------------- | ----------- | ------- |
-| `worktree-settings`       | pre-merge stub PR | #105        | locked  |
-| `created-worktree-record` | pre-merge stub PR | #105        | locked  |
-| `worktree-preparer`       | pre-merge stub PR | #105        | locked  |
-| `session-branch-prefix`   | pre-merge stub PR | #105        | locked  |
-| `session-worktree-path`   | in #109           | #109        | pending |
+| Name                      | Realization       | Realized in | Status |
+| ------------------------- | ----------------- | ----------- | ------ |
+| `worktree-settings`       | pre-merge stub PR | #105        | locked |
+| `created-worktree-record` | pre-merge stub PR | #105        | locked |
+| `worktree-preparer`       | pre-merge stub PR | #105        | locked |
+| `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
+| `session-worktree-path`   | in #109           | #109        | locked |
 
 ## Bubble-up log
 
+- 2026-12-16: #110 (#103) takes the main-checkout baseline at the first hook event (awaited up to 1800 ms). An edit before the first hook still lands in the baseline. Resolution: once #110 and #114 are both on the feature branch, #114 calls the watch's `see()` right after it creates the worktree. Propagation: follow-up to the #114 implementer at its feature-branch merge.
+- 2026-12-16: Copilot on #111 (#104): the cleanup's `git status` bypassed the filter-sanitized environment (a repository filter could run programs in the daemon), plus batch-stop ordering, process folders, a create-during-cleanup race, and a wrong log on a second archive. Resolution: reuse the sanitizing mechanism of `git.ts`; clean up after the whole batch stopped; check `processFolders`; reserve folders under cleanup and make `create` wait; `removeUnusedWorktree` now returns `'removed' | 'kept' | 'branch-kept'` and the session's `createdWorktree` is cleared after removal. Propagation: fix sent to the #111 implementer; amend plan Task 8 contract at the final checkpoint.
+- 2026-12-16: #114 (#100) opened before #109, #111 and #112 merged. It keeps a private `fillPathTemplate` (TODO #109) and its own guarded `update-ref -d` branch delete, which duplicates `deleteBranchAt` from #111. Resolution: merge #109, #111 and #112 first; then #114 merges the feature branch, calls `sessionWorktreePath` and `deleteBranchAt`, and deletes its copies. #114 also changed the preload bridge to keep RPC error codes (outside its file list, needed for `worktree_failed`); accepted. Propagation: follow-up message to the #114 implementer after those merges.
 - 2026-12-16: #111 (#104) found that `git branch -d` refuses a branch whose base (a fresh `origin/<default>`) is ahead of the local default branch, so most unused worktrees would stay. Resolution: delete the branch with `git update-ref -d refs/heads/<branch> <baseCommit>`, which deletes only while the branch still points at the base commit; no force, no work lost. Propagation: fix sent to the #111 implementer; amend the spec's "Removing an unused worktree" section and plan Task 8 at the final checkpoint. Also asked #111 to export `tryGit` from `git.ts` instead of copying it.
 - 2026-12-16: my review of #110 (#103): the MCP-reply checkout check had no time limit. Resolution: race it with `REMINDER_TIMEOUT_MS` and deliver a cut-off warning on the next check. Propagation: fix sent to the #110 implementer.
 - 2026-12-16: my review of #109 found the path template filled in by a renderer-only copy, while #100 needs the same in the daemon. Resolution: new contract `session-worktree-path`, `sessionWorktreePath(template, mainCheckout, id): string` in `packages/protocol/src/worktree-settings.ts`, produced by #109 (#99). Propagation: fix sent to the #109 implementer; #100 implementer told to use it and merge the feature branch before opening its PR.

@@ -241,6 +241,23 @@ export async function repository(
   return { main, worktree: top === main ? null : top };
 }
 
+/**
+ * True when the top folder `dir` is a main checkout whose git folder is elsewhere, as after
+ * `git init --separate-git-dir`. False for a linked worktree, a submodule, and a folder that
+ * git cannot read.
+ */
+export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
+  const output = await tryGit(dir, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-dir',
+    '--git-common-dir',
+    '--show-superproject-working-tree',
+  ]);
+  const [gitDir, common, superproject] = output?.split('\n') ?? [];
+  return !!gitDir && gitDir === common && !superproject;
+}
+
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */
 export async function defaultBranch(root: string): Promise<string | null> {
   const remoteHead = await tryGit(root, [
