@@ -51,7 +51,10 @@ function trustOf(rules: Rules, folder: string): boolean | null {
   return level === null ? null : level !== 'DO_NOT_TRUST';
 }
 
-/** The rules of a trustedFolders.json, or null when Gemini would reject the file. */
+/**
+ * The rules of a trustedFolders.json, or null when Gemini would reject the file or a key
+ * is not an absolute path.
+ */
 function parseRules(text: string): Rules | null {
   let data: unknown;
   try {
@@ -60,6 +63,8 @@ function parseRules(text: string): Rules | null {
     return null;
   }
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  // Gemini resolves a relative key, also one with ~, against its own working folder.
+  if (!Object.keys(data).every((key) => isAbsolute(key))) return null;
   const values = Object.values(data);
   return values.every((value) => TRUST_LEVELS.includes(value)) ? (data as Rules) : null;
 }

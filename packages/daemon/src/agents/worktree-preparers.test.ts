@@ -475,6 +475,19 @@ describe('gemini', () => {
     expect(read(trustedFolders())).toBe(content);
   });
 
+  it.each(['repo', '~/code'])(
+    'a relative rule key (%s) leaves the file unchanged, also with a matching absolute key',
+    async (relativeKey) => {
+      const content = JSON.stringify({
+        [mainCheckout]: 'TRUST_FOLDER',
+        [relativeKey]: 'TRUST_FOLDER',
+      });
+      write(trustedFolders(), content);
+      await preparer('gemini').trust(mainCheckout, worktree, null);
+      expect(read(trustedFolders())).toBe(content);
+    },
+  );
+
   it('keeps the spelling of the keys that it does not add', async () => {
     const elsewhere = join(home, 'worktrees', 'repo-1a2b3c4d');
     mkdirSync(elsewhere, { recursive: true });
