@@ -332,10 +332,14 @@ export class SessionService {
    */
   private async waitToOpen(sessionId: string): Promise<void> {
     this.rejectArchived(sessionId);
-    const folder = this.get(sessionId).cwd;
+    await this.waitForCleanup(this.get(sessionId).cwd);
+    this.rejectArchived(sessionId);
+  }
+
+  /** Waits until no cleanup holds the real path `folder`. */
+  private async waitForCleanup(folder: string): Promise<void> {
     for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))
       await wait;
-    this.rejectArchived(sessionId);
   }
 
   private rejectArchived(sessionId: string): void {
@@ -435,6 +439,7 @@ export class SessionService {
   }
 
   private async reopenNow(sessionId: string): Promise<Session> {
+    await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
     if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
     const agentConfig = this.agentConfig(session.agent);
@@ -558,7 +563,9 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
+  /** Throws for a session that is archived or being archived. */
   async openInEditor(sessionId: string): Promise<void> {
+    await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
     const [command, ...args] = fillTemplate(this.config().editor, {
       file: session.cwd,

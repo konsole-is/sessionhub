@@ -1277,6 +1277,72 @@ describe('daemon over its socket', () => {
       await waitFor(() => existsSync(join(created.path, 'opened')));
     });
 
+    it('refuses the editor for an archived session, also while its cleanup runs', async () => {
+      const cleanup = await holdCleanup();
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const created = sessionWorktree('editor0q');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
+      const archived = daemon.sessions.archive(session.id);
+      await cleanup.started();
+      await expect(daemon.sessions.openInEditor(session.id)).rejects.toThrow(
+        'the session is archived',
+      );
+      cleanup.release();
+      await archived;
+      await expect(
+        client.request('sessions.openInEditor', { sessionId: session.id }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(existsSync(join(created.path, 'edited'))).toBe(false);
+    });
+
+    it('opens the editor in a worktree under cleanup only after the cleanup ended', async () => {
+      const cleanup = await holdCleanup();
+      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      const created = sessionWorktree('editor0r');
+      const archivedSession = await client.request('sessions.create', { cwd: created.path });
+      const other = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
+      const archived = daemon.sessions.archive(archivedSession.id);
+      await cleanup.started();
+      let settled = false;
+      const opened = daemon.sessions.openInEditor(other.id);
+      void opened.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settled).toBe(false);
+      cleanup.release();
+      await archived;
+      await opened;
+      await waitFor(() => existsSync(join(created.path, 'edited')));
+    });
+
+    it('reopens a session in a worktree under cleanup only after the cleanup ended', async () => {
+      const cleanup = await holdCleanup();
+      const created = sessionWorktree('reopen0s');
+      const archivedSession = await client.request('sessions.create', { cwd: created.path });
+      const other = await client.request('sessions.create', { cwd: created.path });
+      await daemon.sessions.stop(other.id);
+      daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
+      const archived = daemon.sessions.archive(archivedSession.id);
+      await cleanup.started();
+      let settled = false;
+      const reopened = daemon.sessions.reopen(other.id);
+      void reopened.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settled).toBe(false);
+      cleanup.release();
+      await archived;
+      expect(await reopened).toMatchObject({ id: other.id, cwd: created.path });
+    });
+
     it('tells the Overview and Changes views after the cleanup line is in the activity', async () => {
       const created = sessionWorktree('notify0n');
       const parent = await client.request('sessions.create', { cwd: repo });
