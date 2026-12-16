@@ -13,7 +13,13 @@ import type {
 import { RpcError } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
-import { changesChanged, terminalsChanged, worktreesChanged, type Notifier } from '../notifier.ts';
+import {
+  changesChanged,
+  overviewChanged,
+  terminalsChanged,
+  worktreesChanged,
+  type Notifier,
+} from '../notifier.ts';
 import {
   readProcesses,
   runsBackgroundCommands,
@@ -307,14 +313,22 @@ export class SessionService {
   /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
   private cleanupOf(params: CreateSessionParams): Promise<void> | null {
     if (this.cleaning.size === 0) return null;
-    let folder: string;
     try {
-      folder = this.absoluteFolder(params.cwd, params.parentId);
+      return this.cleanupHolding(this.absoluteFolder(params.cwd, params.parentId));
     } catch {
       return null;
     }
+  }
+
+  /** The end of the cleanup of the worktree that holds the real path `folder`, or null. */
+  private cleanupHolding(folder: string): Promise<void> | null {
     for (const [root, done] of this.cleaning) if (isWithin(root, folder)) return done;
     return null;
+  }
+
+  private rejectArchived(sessionId: string): void {
+    if (this.get(sessionId).state === 'archived' || this.archiving.has(sessionId))
+      throw new RpcError('the session is archived', 'invalid');
   }
 
   /**
@@ -347,6 +361,7 @@ export class SessionService {
     folder: string,
     archived: string[],
   ): Promise<void> {
+    const folders = await this.processFolders();
     const sessionUses = this.store
       .listSessions()
       .some(
@@ -355,8 +370,7 @@ export class SessionService {
           other.state !== 'archived' &&
           sessionUsesFolder(other, folder),
       );
-    const processUses =
-      !sessionUses && (await this.processFolders()).some((dir) => isWithin(folder, dir));
+    const processUses = folders.some((dir) => isWithin(folder, dir));
     const result = await removeUnusedWorktree(created, sessionUses || processUses);
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     if (result !== 'kept') {
@@ -378,6 +392,8 @@ export class SessionService {
         sessionId,
         `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
       );
+    overviewChanged(this.notifier, this.store, sessionId);
+    if (result !== 'kept') changesChanged(this.notifier, this.store, sessionId);
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */
@@ -492,7 +508,13 @@ export class SessionService {
     }));
   }
 
-  openShell(sessionId: string): Terminal {
+  /** Throws for a session that is archived or being archived. */
+  async openShell(sessionId: string): Promise<Terminal> {
+    this.rejectArchived(sessionId);
+    const folder = this.get(sessionId).cwd;
+    for (let wait = this.cleanupHolding(folder); wait; wait = this.cleanupHolding(folder))
+      await wait;
+    this.rejectArchived(sessionId);
     const session = this.get(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
