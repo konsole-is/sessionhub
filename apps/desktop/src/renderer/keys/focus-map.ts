@@ -2,7 +2,8 @@ import type { Tab } from '../features/session/SessionView.tsx';
 
 /**
  * A part of the window that the focus moves between. `panel` is the open Overview or Changes
- * tab. Shell rows count from 0, top to bottom.
+ * tab. Shell rows count from 0, top to bottom. `phases` is the phase list right of the agent
+ * terminal, shown in place of the shells.
  */
 export type Zone =
   | { kind: 'sessions' }
@@ -11,7 +12,8 @@ export type Zone =
   | { kind: 'tabs' }
   | { kind: 'panel' }
   | { kind: 'agent' }
-  | { kind: 'shell'; row: number };
+  | { kind: 'shell'; row: number }
+  | { kind: 'phases' };
 
 export type Move = 'left' | 'right' | 'up' | 'down';
 
@@ -19,6 +21,8 @@ export type Move = 'left' | 'right' | 'up' | 'down';
 export interface Layout {
   /** The number of shell rows on the screen. */
   shellRows: number;
+  /** True when the phases show right of the agent terminal. */
+  phases: boolean;
   tab: Tab;
   /** The shell row that last had the focus, or null when none had it. */
   lastShellRow: number | null;
@@ -53,6 +57,7 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
     case 'agent':
       if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('tabs');
+      if (move === 'right' && layout.phases) return zone('phases');
       if (move !== 'right' || layout.shellRows === 0) return null;
       return {
         kind: 'shell',
@@ -68,6 +73,8 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       if (move === 'down' && from.row + 1 < layout.shellRows)
         return { kind: 'shell', row: from.row + 1 };
       return null;
+    case 'phases':
+      return move === 'left' ? zone('agent') : move === 'up' ? zone('tabs') : null;
   }
 }
 

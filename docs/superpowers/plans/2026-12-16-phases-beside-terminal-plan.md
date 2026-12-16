@@ -33,12 +33,14 @@
 ### Task 1: The `phases` shortcut action
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/keys/shortcuts-map.ts` (`ActionId`, `defaultShortcuts`)
 - Modify: `apps/desktop/src/renderer/shortcuts.ts` (`appActions`)
 - Modify: `apps/desktop/src/renderer/features/settings/ShortcutsSection.tsx` (`actionLabels`)
 - Test: `apps/desktop/src/renderer/shortcuts.test.ts`
 
 **Interfaces:**
+
 - Produces: `ActionId` gains `'phases'`; `appShortcut` returns `'phases'` for Ctrl+Shift+P on Linux and Windows, and Cmd+Shift+P on macOS.
 
 - [ ] **Step 1: Write the failing tests** in `shortcuts.test.ts`: `appShortcut(key({ code: 'KeyP', ctrlKey: true, shiftKey: true }))` is `'phases'`; `defaultShortcuts('mac').phases` is `'Mod+Shift+P'`.
@@ -50,10 +52,12 @@
 ### Task 2: Which side the column shows
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/terminal/side.ts`
 - Test: `apps/desktop/src/renderer/features/terminal/side.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `export type Side = 'phases' | 'shells';`
   - `export function shownSide(chosen: Side | null, shells: number, hasPhases: boolean): Side | null` returns null when there is nothing to show; `'phases'` with no shells; `'shells'` with no phases; else `chosen ?? 'shells'`.
@@ -68,6 +72,7 @@
 ### Task 3: The side column in `TerminalView`
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/terminal/TerminalView.tsx`
 - Modify: `apps/desktop/src/renderer/features/terminal/Terminal.module.css`
 - Modify: `apps/desktop/src/renderer/features/overview/Phases.tsx` (export `phaseLinkContext`)
@@ -75,12 +80,14 @@
 - Test: `apps/desktop/src/renderer/features/terminal/TerminalView.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `Side`, `shownSide` (Task 2).
 - Produces:
   - `TerminalView` takes two new props: `side: Side | null` (the owner's choice) and `onSide: (side: Side | null) => void`, plus optional `onOpenGitItem?: (url: string) => void` and `onOpenFile?: (path: string) => void` for the phase links.
   - `export function phaseLinkContext(artifacts: Artifact[], gitItems: GitItem[], handlers: Pick<PhaseLinkContext, 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact'>): PhaseLinkContext` in `Phases.tsx`, which holds the `states`, `artifacts` and `gitUrls` lines that `Overview` builds today. `Overview` calls it; it does not change what the Overview shows.
 
 Behavior:
+
 - `hasPhases` is `(useOverview(session.id).data?.status?.phases.length ?? 0) > 0`. `shown = shownSide(side, shown shell count, hasPhases)`.
 - When `shown !== side`, an effect calls `onSide(shown)`, as the placement effect does, so the stored choice always names what shows.
 - When the list of shells grows after it loaded once, an effect calls `onSide('shells')`. The first load does not count.
@@ -106,6 +113,7 @@ Behavior:
 ### Task 4: Keep the choice per session, the shortcut, and the focus zone
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/App.tsx`
 - Modify: `apps/desktop/src/renderer/features/session/SessionView.tsx`
 - Modify: `apps/desktop/src/renderer/keys/focus-map.ts`
@@ -113,6 +121,7 @@ Behavior:
 - Test: `apps/desktop/src/renderer/keys/focus-map.test.ts`, `apps/desktop/src/renderer/App.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `Side`, `otherSide` (Task 2); `TerminalView` props `side`, `onSide`, `onOpenGitItem`, `onOpenFile` (Task 3); action `'phases'` (Task 1).
 - Produces:
   - `Zone` gains `{ kind: 'phases' }`. `Layout` gains `phases: boolean` (the phases column is on the screen).
@@ -120,6 +129,7 @@ Behavior:
   - `SessionView` takes `side: Side | null` and `onSide: (side: Side | null) => void` and passes them, with its `onOpenGitItem` and `onOpenFile`, to `TerminalView`.
 
 Behavior:
+
 - `App` keeps `sides: Record<string, Side | null>` and `sideOf(sessionId)` like `placements` and `placeShellsOf`.
 - On the `phases` action with a hosted session in the session view: set the tab to `terminal` and set the side of the session to `otherSide(sides[id] ?? 'shells')`. `shownSide` in `TerminalView` puts it back when the other side has nothing to show.
 - `moveFocus` passes `phases: zones.has({ kind: 'phases' })` in the layout.

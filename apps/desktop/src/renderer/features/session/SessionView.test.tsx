@@ -23,6 +23,8 @@ const view = (tab: Tab, onTab = vi.fn()) => (
     connectionEpoch={1}
     shellPlacement={[]}
     onShellPlacement={vi.fn()}
+    side={null}
+    onSide={vi.fn()}
   />
 );
 

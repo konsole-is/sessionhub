@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (→ base) | Status |
-| ----- | ------ | ------------- | ----------- | ------ |
-| #127 | feat/phases-beside-terminal | .claude/worktrees/phases-beside-terminal | not opened → main | in-progress |
+| Issue | Branch                      | Worktree path                            | PR (→ base)       | Status      |
+| ----- | --------------------------- | ---------------------------------------- | ----------------- | ----------- |
+| #127  | feat/phases-beside-terminal | .claude/worktrees/phases-beside-terminal | not opened → main | in-progress |
 
 ## Contracts
 

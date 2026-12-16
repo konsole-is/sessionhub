@@ -16,6 +16,7 @@ import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
+import { otherSide, type Side } from './features/terminal/side.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
@@ -82,6 +83,13 @@ export function App() {
   const placeShellsOf = useCallback(
     (sessionId: string) => (placement: Placement) =>
       setPlacements((all) => ({ ...all, [sessionId]: placement })),
+    [],
+  );
+  // What the column right of the agent terminal shows, for each session.
+  const [sides, setSides] = useState<Record<string, Side | null>>({});
+  const sideOf = useCallback(
+    (sessionId: string) => (side: Side | null) =>
+      setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
   const shortcuts = useShortcuts();
@@ -185,6 +193,7 @@ export function App() {
       if (plain && zone.kind === 'tabs') return true;
       const target = nextZone(zone, move, {
         shellRows: zones.shellRowCount(),
+        phases: zones.has({ kind: 'phases' }),
         tab,
         lastShellRow: zones.lastShellRow(),
       });
@@ -273,7 +282,14 @@ export function App() {
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
-      else if (action === 'editor') header?.openEditor();
+      else if (action === 'phases' && selected && !selected.outside) {
+        // The side that has the focus goes out of view, so the focus goes to the agent.
+        const from = zones.zoneOf(document.activeElement)?.kind;
+        if (from === 'shell' || from === 'phases') goToZone(agentZone);
+        setTab('terminal');
+        const id = selected.id;
+        setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));
+      } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
       else if (action === 'archive') header?.askArchive();
@@ -384,6 +400,8 @@ export function App() {
                 onOpenSettings={openSettings}
                 shellPlacement={placements[selected.id] ?? noPlacement}
                 onShellPlacement={placeShellsOf(selected.id)}
+                side={sides[selected.id] ?? null}
+                onSide={sideOf(selected.id)}
               />
             ) : (
               <div className={styles.empty}>

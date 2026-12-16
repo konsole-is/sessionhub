@@ -8,6 +8,7 @@ import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import type { Placement } from '../terminal/placement.ts';
+import type { Side } from '../terminal/side.ts';
 import { TerminalView } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
 import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
@@ -47,6 +48,9 @@ interface SessionViewProps {
   /** Where the shells of the session show, kept while the view closes. */
   shellPlacement: Placement;
   onShellPlacement: (placement: Placement) => void;
+  /** What the column right of the agent terminal shows, kept while the view closes. */
+  side: Side | null;
+  onSide: (side: Side | null) => void;
 }
 
 /** One session: its header, and its terminal, overview and changes as tabs. */
@@ -68,6 +72,8 @@ export function SessionView({
   onOpenSettings,
   shellPlacement,
   onShellPlacement,
+  side,
+  onSide,
 }: SessionViewProps) {
   const prefix = useId();
   const shortcuts = useShortcuts();
@@ -153,6 +159,10 @@ export function SessionView({
             connectionEpoch={connectionEpoch}
             placement={shellPlacement}
             onPlacement={onShellPlacement}
+            side={side}
+            onSide={onSide}
+            {...(onOpenGitItem ? { onOpenGitItem } : {})}
+            {...(onOpenFile ? { onOpenFile } : {})}
           />
         </div>
         <div {...panel('overview')} ref={tab === 'overview' ? openPanel : undefined}>
