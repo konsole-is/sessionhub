@@ -116,6 +116,9 @@ export function App() {
   // The main process shows no notification about this session while the window has the focus.
   const shownId = view === 'session' ? openId : null;
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
+  // A clicked notification opens its entry once: the owner who leaves the Git tab or the
+  // session and comes back sees the tab as they left it.
+  if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: navigationOrder(grouped),
     current: openId,

@@ -1600,5 +1600,12 @@ describe('App review alerts', () => {
       'aria-selected',
       'true',
     );
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
+    expect(await screen.findByRole('tab', { name: 'Summary' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
