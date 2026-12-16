@@ -56,13 +56,24 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
         const code = codeOf(failure);
         if (code === 'worktree_failed')
           setRetry({ cwd, label: 'Start in the main checkout', params: { inMainCheckout: true } });
-        else if (code === 'worktree_in_use') setRetry({ cwd, label: 'Start anyway', params: {} });
+        else if (code === 'worktree_in_use')
+          setRetry({
+            cwd,
+            label: 'Start anyway',
+            params: params.inMainCheckout ? { inMainCheckout: true } : {},
+          });
         throw failure;
       }
     });
 
   const start = (cwd: string, inMainCheckout = false) =>
-    create(cwd, inMainCheckout ? { inMainCheckout: true } : { warnIfWorktreeInUse: true });
+    create(cwd, {
+      ...(inMainCheckout ? { inMainCheckout: true } : {}),
+      warnIfWorktreeInUse: true,
+    });
+
+  // Tab then moves the focus to the retry button, and no longer picks the agent.
+  const retryShown = retry !== null && starting.error !== null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -71,7 +82,7 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setIndex(Math.max(active - 1, 0));
-    } else if (event.key === 'Tab' && agents.length > 1) {
+    } else if (event.key === 'Tab' && agents.length > 1 && !retryShown) {
       event.preventDefault();
       // The footer names the agent that is starting, so it stays the same until the start ends.
       if (!starting.busy) setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));

@@ -136,7 +136,48 @@ describe('Launcher', () => {
     expect(request).toHaveBeenCalledWith('sessions.create', {
       cwd: '/work/widgets-api',
       inMainCheckout: true,
+      warnIfWorktreeInUse: true,
     });
+  });
+
+  it('keeps the main checkout after Start anyway on a Shift+Enter start', async () => {
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'sessions.create': async (params) => {
+        if (!params.warnIfWorktreeInUse) return session({ id: 's9' });
+        throw new RpcError('"Login bug" already works in /work/widgets-api', 'worktree_in_use');
+      },
+    });
+    show(client());
+    await screen.findByText('widgets-api');
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    await user.click(await screen.findByRole('button', { name: 'Start anyway' }));
+    expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      cwd: '/work/widgets-api',
+      inMainCheckout: true,
+    });
+  });
+
+  it('lets Tab move the focus to the button that a failed start shows', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'config.get': () => ({
+        ...defaultConfig(),
+        agents: { ...defaultConfig().agents, other: { command: 'other', resume: null } },
+      }),
+      'sessions.create': async () => {
+        throw new RpcError('could not create a worktree: no commit', 'worktree_failed');
+      },
+    });
+    show(client());
+    await screen.findByText('widgets-api');
+    await screen.findByText('Tab picks another agent');
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}');
+    const button = await screen.findByRole('button', { name: 'Start in the main checkout' });
+    await user.tab();
+    expect(button).toHaveFocus();
   });
 
   it('shows a failed worktree creation with a button that starts in the main checkout', async () => {
