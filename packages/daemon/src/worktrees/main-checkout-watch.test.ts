@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionRecord } from '../store/store.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { MainCheckoutWatch, readMainCheckout } from './main-checkout-watch.ts';
+import {
+  MainCheckoutWatch,
+  readMainCheckout,
+  type MainCheckoutState,
+} from './main-checkout-watch.ts';
 import { testRepo } from './test-repo.ts';
 
 /** A repository "widgets" with the linked worktree widgets-s, and a session "s" that works in it. */
@@ -264,19 +268,21 @@ describe('MainCheckoutWatch', () => {
 
   it('gives up a read that never ends, and keeps the last snapshot', async () => {
     const { dir, store } = testRepoWithSession();
-    let stuck = false;
+    // Git runs before each check, outside the watch, so that only the held read meets the limit.
+    let state: MainCheckoutState | null = await readMainCheckout(dir);
     const watch = new MainCheckoutWatch({
       store,
       notifier: quietNotifier(),
       readLimitMs: 50,
-      readMainCheckout: (main) => (stuck ? new Promise(() => {}) : readMainCheckout(main)),
+      readMainCheckout: async () => state ?? new Promise<never>(() => {}),
     });
     const check = () => watch.check(store.getSession('s')!);
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
-    stuck = true;
+    const changed = await readMainCheckout(dir);
+    state = null;
     expect(await check()).toBeNull();
-    stuck = false;
+    state = changed;
     expect(await check()).toContain('notes.txt');
   });
 
