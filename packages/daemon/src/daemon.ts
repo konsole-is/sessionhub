@@ -34,6 +34,8 @@ import { Store, type SessionRecord } from './store/store.ts';
 
 /** How often the daemon reads hook events that hooks spooled while it was busy. */
 const SPOOL_DRAIN_MS = 30_000;
+/** How often the daemon looks for waits on outside work that ran out. */
+const WAIT_CHECK_MS = 60_000;
 /** The number of hook event ids that the daemon remembers. */
 const HANDLED_HOOKS_KEPT = 1000;
 
@@ -84,6 +86,8 @@ export class Daemon {
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
+  /** Looks once a minute for waits on outside work that ran out. */
+  private waitTimer: NodeJS.Timeout | null = null;
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -222,6 +226,8 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
+    this.waitTimer = setInterval(() => this.sessions.expireWaits(Date.now()), WAIT_CHECK_MS);
+    this.waitTimer.unref();
     if (this.pollHosts) {
       this.reviews.start();
       this.autoFix.start();
@@ -247,6 +253,7 @@ export class Daemon {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
+        if (this.waitTimer) clearInterval(this.waitTimer);
         this.reviews.stop();
         this.sessions.beginStop();
         // A reopen that runs on would start a terminal after killAll.

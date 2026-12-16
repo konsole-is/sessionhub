@@ -805,6 +805,31 @@ describe('ClaudeAdapter at the end of a turn', () => {
     });
   });
 
+  it('waits on outside work from end_turn at Stop, and keeps waiting on an idle prompt', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
+    adapter.handle(hook('Stop', {}, { ...env, at: 5000 }));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'waiting',
+      attention: 'CI on #120',
+      waitingSince: 5000,
+    });
+    adapter.handle(hook('Notification', { notification_type: 'idle_prompt' }, env));
+    expect(store.getSession('hosted')!.state).toBe('waiting');
+  });
+
+  it('ends a wait when the agent wakes up', () => {
+    const { store, adapter, turns } = turnSetup();
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' });
+    adapter.handle(hook('Stop', {}, env));
+    adapter.handle(hook('PreToolUse', { tool_name: 'Bash' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'working',
+      attention: null,
+      waitingSince: null,
+    });
+  });
+
   it('works again, without the question, when the owner answers', () => {
     const { store, adapter, turns } = turnSetup();
     turns.noteCall('hosted', 'end_turn', ask);
