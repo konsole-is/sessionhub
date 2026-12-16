@@ -64,7 +64,8 @@ export function sessionUsesFolder(
   return [session.cwd, ...session.workspaces].some((dir) => isWithin(folder, realOrSame(dir)));
 }
 
-function realOrSame(path: string): string {
+/** The real path of `path`, or `path` itself when it is gone. */
+export function realOrSame(path: string): string {
   try {
     return realpathSync(path);
   } catch {

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
-import { tryGit } from '../git/git.ts';
+import { tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 
 /**
@@ -8,13 +8,17 @@ import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
  * still the base commit, nothing is uncommitted (ignored files aside), the branch is still
  * `created.branch`, checked out there and without an upstream, and `inUseByOtherSession` is
  * false. Never forces a removal: when a check or a git step fails, it returns 'kept', and
- * what is left stays on disk. That can be the branch alone, after the folder is gone.
+ * nothing changed. It returns 'branch-kept' when git removed the folder but not the branch.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
-): Promise<'removed' | 'kept'> {
-  if (inUseByOtherSession || !(await isUnused(created))) return 'kept';
+): Promise<'removed' | 'kept' | 'branch-kept'> {
+  if (inUseByOtherSession) return 'kept';
+  // A filter program of the repository's configuration would run in the daemon when git
+  // reads the files of the worktree.
+  const env = await withoutRepoFilters(created.path);
+  if (!(await isUnused(created, env))) return 'kept';
   const commonDir = await tryGit(created.path, [
     'rev-parse',
     '--path-format=absolute',
@@ -23,8 +27,10 @@ export async function removeUnusedWorktree(
   if (!commonDir) return 'kept';
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
-  if ((await tryGit(gitDir, ['worktree', 'remove', created.path])) === null) return 'kept';
-  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit)) ? 'removed' : 'kept';
+  if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
+  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit))
+    ? 'removed'
+    : 'branch-kept';
 }
 
 /**
@@ -41,7 +47,10 @@ export async function deleteBranchAt(
   return (await tryGit(cwd, ['update-ref', '-d', `refs/heads/${branch}`, commit])) !== null;
 }
 
-async function isUnused({ path, branch, baseCommit }: CreatedWorktree): Promise<boolean> {
+async function isUnused(
+  { path, branch, baseCommit }: CreatedWorktree,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
   if (!branch.startsWith(SESSION_BRANCH_PREFIX)) return false;
   if ((await tryGit(path, ['rev-parse', '--verify', 'HEAD'])) !== baseCommit) return false;
   if ((await tryGit(path, ['symbolic-ref', '-q', 'HEAD'])) !== `refs/heads/${branch}`) return false;
@@ -51,5 +60,5 @@ async function isUnused({ path, branch, baseCommit }: CreatedWorktree): Promise<
     `refs/heads/${branch}`,
   ]);
   if (upstream !== '') return false;
-  return (await tryGit(path, ['status', '--porcelain', '--untracked-files=all'])) === '';
+  return (await tryGit(path, ['status', '--porcelain', '--untracked-files=all'], env)) === '';
 }

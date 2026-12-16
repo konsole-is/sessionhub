@@ -5,6 +5,7 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import type {
   Config,
   CreateSessionParams,
+  CreatedWorktree,
   RestartStatus,
   Session,
   Terminal,
@@ -23,7 +24,12 @@ import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
-import { sessionUsesFolder } from '../worktrees/folders-in-use.ts';
+import {
+  isWithin,
+  processFolders,
+  realOrSame,
+  sessionUsesFolder,
+} from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 
 export interface SessionServiceOptions {
@@ -39,6 +45,8 @@ export interface SessionServiceOptions {
    * core.hooksPath, so that a worktree that the agent makes names its session.
    */
   gitHooksDir?: string;
+  /** Lists the current folder of each process. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -119,6 +127,12 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  /**
+   * The session worktrees that an archive checks and removes now, by real path, each with
+   * the end of that work. A new session in one of them waits for that end.
+   */
+  private readonly cleaning = new Map<string, Promise<void>>();
+  private readonly processFolders: () => Promise<string[]>;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
 
@@ -130,6 +144,7 @@ export class SessionService {
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
+    this.processFolders = options.processFolders ?? processFolders;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -168,6 +183,9 @@ export class SessionService {
         params.prompt,
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
+    // From the last wait to the insert of the record, nothing awaits, so a cleanup that
+    // starts later sees the new session.
+    for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     if (params.parentId) this.checkParent(params.parentId);
     const cwd = this.absoluteFolder(params.cwd, params.parentId);
     const now = Date.now();
@@ -275,7 +293,6 @@ export class SessionService {
           this.inTurn(id, async () => {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
-            await this.removeCreatedWorktree(id, ids);
           }),
         ),
       );
@@ -283,40 +300,83 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    // After every session of the archive stopped, none of them works in a worktree any more.
+    for (const id of ids) await this.removeCreatedWorktree(id, ids);
+  }
+
+  /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
+  private cleanupOf(params: CreateSessionParams): Promise<void> | null {
+    if (this.cleaning.size === 0) return null;
+    let folder: string;
+    try {
+      folder = this.absoluteFolder(params.cwd, params.parentId);
+    } catch {
+      return null;
+    }
+    for (const [root, done] of this.cleaning) if (isWithin(root, folder)) return done;
+    return null;
   }
 
   /**
    * Removes the session worktree that sessionhub created for the session, when the session
-   * left it unused and no session outside `archived` that is not archived works in it, and
-   * logs the result in the session's activity.
+   * left it unused and no session outside `archived` that is not archived, and no process,
+   * works in it. Logs the result in the session's activity.
    */
   private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
     const created = this.get(sessionId).createdWorktree;
     if (!created) return;
-    const inUse = this.store
+    const folder = realOrSame(created.path);
+    const earlier = this.cleaning.get(folder);
+    if (earlier) {
+      await earlier;
+      return this.removeCreatedWorktree(sessionId, archived);
+    }
+    let finish!: () => void;
+    this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
+    try {
+      await this.cleanWorktree(sessionId, created, folder, archived);
+    } finally {
+      this.cleaning.delete(folder);
+      finish();
+    }
+  }
+
+  private async cleanWorktree(
+    sessionId: string,
+    created: CreatedWorktree,
+    folder: string,
+    archived: string[],
+  ): Promise<void> {
+    const sessionUses = this.store
       .listSessions()
       .some(
         (other) =>
           !archived.includes(other.id) &&
           other.state !== 'archived' &&
-          sessionUsesFolder(other, created.path),
+          sessionUsesFolder(other, folder),
       );
-    const result = await removeUnusedWorktree(created, inUse);
+    const processUses =
+      !sessionUses && (await this.processFolders()).some((dir) => isWithin(folder, dir));
+    const result = await removeUnusedWorktree(created, sessionUses || processUses);
     const what = `worktree ${created.path} and its branch ${created.branch}`;
-    if (result === 'removed') {
-      this.store.addActivity(sessionId, `Removed the unused ${what}`);
+    if (result !== 'kept') {
+      this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
-    } else if (!existsSync(created.path))
+    }
+    if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
+    else if (result === 'branch-kept')
       this.store.addActivity(
         sessionId,
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
+    else if (sessionUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because another session works in it`);
+    else if (processUses)
+      this.store.addActivity(sessionId, `Kept the ${what}, because a process works in it`);
     else
       this.store.addActivity(
         sessionId,
-        inUse
-          ? `Kept the ${what}, because another session works in it`
-          : `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
+        `Kept the ${what}, because it may hold work since ${created.baseRef}, or git refused a step`,
       );
   }
 

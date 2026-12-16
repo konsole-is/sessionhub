@@ -157,7 +157,7 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
  * configuration defines, so that a diff or a hash of the working tree runs none of its
  * programs. Filters of the user's global configuration, such as Git LFS, stay.
  */
-async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+export async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   const names = new Set(
     (await configEntries(root, '^filter\\.'))
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
@@ -182,9 +182,13 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
 }
 
 /** The trimmed output of git, or null when git fails. */
-export async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+export async function tryGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
   try {
-    return (await git(cwd, args)).trim();
+    return (await git(cwd, args, undefined, env)).trim();
   } catch {
     return null;
   }

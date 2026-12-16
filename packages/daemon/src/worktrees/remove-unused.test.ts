@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CreatedWorktree } from '@sessionhub/protocol';
@@ -129,12 +129,24 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(false);
   });
 
-  it('returns kept, with the folder gone, when git cannot delete the branch', async () => {
+  it('returns branch-kept, with the folder gone, when git cannot delete the branch', async () => {
     const { created, dir, branchExists } = sessionWorktree();
     writeFileSync(join(dir, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
-    expect(await removeUnusedWorktree(created, false)).toBe('kept');
+    expect(await removeUnusedWorktree(created, false)).toBe('branch-kept');
     expect(existsSync(created.path)).toBe(false);
     expect(branchExists()).toBe(true);
+  });
+
+  it('runs no filter program of the repository while it checks and removes', async () => {
+    const { created, git, dir, home } = sessionWorktree();
+    const marker = join(home, 'filter-ran');
+    git(dir, 'config', 'filter.mark.clean', `touch '${marker}'; cat`);
+    writeFileSync(join(dir, '.git', 'info', 'attributes'), '* filter=mark\n');
+    // A new modification time makes git read the file again, through its clean filter.
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(join(created.path, 'base.txt'), later, later);
+    expect(await removeUnusedWorktree(created, false)).toBe('removed');
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('returns kept, without an error, when the folder is not there', async () => {

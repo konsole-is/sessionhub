@@ -20,6 +20,7 @@ import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, type DaemonOptions } from '../src/daemon.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
+import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
 
@@ -1061,6 +1062,77 @@ describe('daemon over its socket', () => {
         );
       }
       expect(await client.request('worktrees.list', { sessionId: parent.id })).toEqual([]);
+      expect(daemon.store.getSession(parent.id)!.createdWorktree).toBeNull();
+    });
+
+    it('starts the cleanup after every session of the archive stopped', async () => {
+      const created = sessionWorktree('slow0h0h');
+      const parent = await client.request('sessions.create', { cwd: created.path });
+      const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+      daemon.store.updateSession(parent.id, { createdWorktree: created });
+      const childTerminals = new Set(daemon.sessions.terminals(child.id).map(({ id }) => id));
+      const waitForExit = daemon.host.waitForExit.bind(daemon.host);
+      let folderWhenChildStopped: boolean | null = null;
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeoutMs) => {
+        await waitForExit(id, timeoutMs);
+        if (!childTerminals.has(id)) return;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        folderWhenChildStopped = existsSync(created.path);
+      });
+      await client.request('sessions.archive', { sessionId: parent.id });
+      expect(folderWhenChildStopped).toBe(true);
+      expect(existsSync(created.path)).toBe(false);
+    });
+
+    it('keeps the worktree of an archived session that a process of another session works in', async () => {
+      const created = sessionWorktree('shell0i0');
+      const archived = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(archived.id, { createdWorktree: created });
+      const other = await client.request('sessions.create', { cwd: repo });
+      const shell = await client.request('terminals.openShell', { sessionId: other.id });
+      await client.request('terminals.write', {
+        terminalId: shell.id,
+        data: `cd '${created.path}'\r`,
+      });
+      for (let tries = 0; !(await processFolders()).includes(created.path); tries++) {
+        if (tries > 200) throw new Error('the shell did not change its folder');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await client.request('sessions.archive', { sessionId: archived.id });
+      expect(existsSync(created.path)).toBe(true);
+      expect(activity(archived.id)).toContain(
+        `Kept the worktree ${created.path} and its branch ${created.branch}, because a process works in it`,
+      );
+    });
+
+    it('starts a new session in the worktree only after its cleanup ended', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let asked = false;
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          asked = true;
+          await gate;
+          return [];
+        },
+      });
+      const created = sessionWorktree('late0j0j');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const archived = daemon.sessions.archive(session.id);
+      await waitFor(() => asked);
+      let settled = false;
+      const late = daemon.sessions.create({ cwd: created.path });
+      void late.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settled).toBe(false);
+      release();
+      await archived;
+      await expect(late).rejects.toThrow(`${created.path} is not a folder`);
+      expect(existsSync(created.path)).toBe(false);
     });
 
     it('keeps the worktree of an archived session that another live session uses', async () => {
@@ -1100,6 +1172,18 @@ describe('daemon over its socket', () => {
       expect(activity(session.id)).toContain(
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
+      expect(daemon.store.getSession(session.id)!.createdWorktree).toBeNull();
+    });
+
+    it('logs nothing about the worktree on a second archive', async () => {
+      const created = sessionWorktree('twice0k0');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
+      await client.request('sessions.archive', { sessionId: session.id });
+      const before = activity(session.id);
+      await client.request('sessions.archive', { sessionId: session.id });
+      expect(activity(session.id)).toEqual(before);
     });
 
     it('ending a session removes nothing', async () => {

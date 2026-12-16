@@ -49,6 +49,8 @@ export interface DaemonOptions {
   pollGithub?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
+  /** Lists the current folder of each process. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -103,6 +105,7 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     // The base branches that the poll fetches, one bare repository per GitHub repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
@@ -126,6 +129,7 @@ export class Daemon {
       graphql: options.graphql ?? (this.pollGithub ? ghGraphql : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.github.poll(true, sessionId),
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
       this.store,
