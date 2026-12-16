@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
+import { testRepo } from '../worktrees/test-repo.ts';
 import { findRepositories, fuzzyScore, Launcher } from './launcher.ts';
 
 function tree(): string {
@@ -97,6 +98,41 @@ describe('Launcher', () => {
       join(root, 'a/notes'),
       join(root, 'b/notes'),
       join(root, 'z/notes'),
+    ]);
+  });
+});
+
+describe('Launcher.repositories', () => {
+  it('repositories lists main checkouts and leaves out linked worktrees', async () => {
+    const { home, dir, git } = testRepo();
+    git(dir, 'worktree', 'add', '-q', '-b', 'side', join(home, 'widgets-side'));
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect(await launcher.repositories()).toEqual([{ name: 'widgets', path: dir, found: true }]);
+  });
+
+  it('repositories gives the real path of a main checkout that the scan finds through a link', async () => {
+    const { home, dir } = testRepo();
+    const link = join(mkdtempSync(join(tmpdir(), 'sessionhub-launcher-')), 'linked');
+    symlinkSync(home, link);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [link] }));
+    expect(await launcher.repositories()).toEqual([{ name: 'widgets', path: dir, found: true }]);
+  });
+
+  it('repositories keeps an overridden repository the scan no longer finds', async () => {
+    const { home, dir } = testRepo();
+    const gone = join(home, 'notes');
+    const config = defaultConfig();
+    const worktrees = {
+      ...config.worktrees,
+      repositories: {
+        [gone]: { startSessionsInWorktree: false },
+        [dir]: { copyFiles: ['apps/*/.env.local'] },
+      },
+    };
+    const launcher = new Launcher(() => ({ ...config, roots: [home], worktrees }));
+    expect(await launcher.repositories()).toEqual([
+      { name: 'notes', path: gone, found: false },
+      { name: 'widgets', path: dir, found: true },
     ]);
   });
 });

@@ -172,7 +172,8 @@
   flex: 1;
 }
 
-.agent {
+.agent,
+.repository {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -183,13 +184,20 @@
   border-radius: var(--radius);
 }
 
-.agent .field {
+.agent .field,
+.repository .field {
   align-self: stretch;
 }
 
 .agentName {
   padding: 0 var(--space-1);
   color: var(--agent);
+  font-family: var(--font-mono);
+}
+
+.repositoryName {
+  padding: 0 var(--space-1);
+  color: var(--text);
   font-family: var(--font-mono);
 }
 

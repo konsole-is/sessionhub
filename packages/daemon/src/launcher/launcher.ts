@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { access, readdir, stat } from 'node:fs/promises';
+import { access, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
-import type { Config, LauncherEntry } from '@sessionhub/protocol';
+import type { Config, LauncherEntry, RepositoryRow } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
 
 const SKIP = new Set([
@@ -129,7 +129,7 @@ export class Launcher {
   async search(query: string): Promise<LauncherEntry[]> {
     const trimmed = query.trim();
     if (/^[~/.]/.test(trimmed)) return this.completePath(trimmed);
-    const repositories = await this.repositories();
+    const repositories = await this.scan();
     const pinned = this.config().pinned.map((path) => expandHome(path));
     const pinnedSet = new Set(pinned);
     const candidates: LauncherEntry[] = [
@@ -165,7 +165,30 @@ export class Launcher {
     this.cache = null;
   }
 
-  private repositories(): Promise<string[]> {
+  /**
+   * The repositories of the Repositories settings tab: the main checkouts that the scan finds,
+   * by their real path and without linked worktrees, and each repository with an entry in
+   * `worktrees.repositories`, also when the scan does not find it. Sorted by path.
+   */
+  async repositories(): Promise<RepositoryRow[]> {
+    const found = new Set<string>();
+    await Promise.all(
+      (await this.scan()).map(async (path) => {
+        try {
+          // A linked worktree has a .git file, a main checkout a .git folder.
+          if ((await stat(join(path, '.git'))).isDirectory()) found.add(await realpath(path));
+        } catch {
+          // The folder went away after the scan.
+        }
+      }),
+    );
+    const paths = new Set([...found, ...Object.keys(this.config().worktrees.repositories)]);
+    return [...paths]
+      .sort()
+      .map((path) => ({ name: basename(path), path, found: found.has(path) }));
+  }
+
+  private scan(): Promise<string[]> {
     if (this.cache && Date.now() - this.cache.at < CACHE_MS) return this.cache.repos;
     const { roots, scanDepth } = this.config();
     const limited = limiter(SCAN_CONCURRENCY);
