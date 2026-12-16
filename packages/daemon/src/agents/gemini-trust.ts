@@ -70,7 +70,8 @@ const LOCK_RETRY_MS = 50;
 /**
  * Runs `work` while it holds the lock that Gemini takes before it changes the file `file`:
  * a folder `<real path>.lock`, as the proper-lockfile package makes it. Returns false, and
- * does not run `work`, when another process holds the lock for the whole wait.
+ * does not run `work`, when another process holds the lock for the whole wait. Throws when
+ * it cannot make the lock folder for another reason.
  */
 async function withGeminiLock(file: string, work: () => void): Promise<boolean> {
   const lock = `${realpathSync(file)}.lock`;
@@ -79,8 +80,8 @@ async function withGeminiLock(file: string, work: () => void): Promise<boolean> 
       mkdirSync(lock);
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt === LOCK_ATTEMPTS)
-        return false;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (attempt === LOCK_ATTEMPTS) return false;
       await sleep(LOCK_RETRY_MS);
     }
   }

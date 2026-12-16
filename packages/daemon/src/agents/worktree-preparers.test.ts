@@ -495,6 +495,21 @@ describe('gemini', () => {
     expect(existsSync(`${trustedFolders()}.lock`)).toBe(true);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'rejects when it cannot create the lock folder',
+    async () => {
+      write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
+      chmodSync(join(home, '.gemini'), 0o555);
+      try {
+        await expect(preparer('gemini').trust(mainCheckout, worktree, null)).rejects.toThrow(
+          /EACCES/,
+        );
+      } finally {
+        chmodSync(join(home, '.gemini'), 0o755);
+      }
+    },
+  );
+
   it('releases the lock of Gemini after it writes', async () => {
     write(trustedFolders(), JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' }));
     await preparer('gemini').trust(mainCheckout, worktree, null);
