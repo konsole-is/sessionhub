@@ -3,9 +3,11 @@ const controls = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
  * A filler word as a whole word, in any case, with the spaces before it and the comma, period,
- * question mark or exclamation mark right after it.
+ * question mark or exclamation mark right after it. Not after a number, where mm means
+ * millimeters.
  */
-const fillers = /(\s*)(?<![\p{L}\p{N}'.-])(?:uh|uhm|um|erm|hmm|mm)(?![\p{L}\p{N}'-])([,.!?]?)/giu;
+const fillers =
+  /(\s*)(?<![\p{L}\p{N}'.-])(?<!\p{N}\s*)(?:uh|uhm|um|erm|hmm|mm)(?![\p{L}\p{N}'-])([,.!?]?)/giu;
 
 function dropFillers(text: string): string {
   let out = '';

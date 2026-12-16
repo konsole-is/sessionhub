@@ -51,6 +51,11 @@ describe('cleanDictation', () => {
     expect(cleanDictation('Hello, um, uh.')).toBe('Hello.');
   });
 
+  it('keeps mm after a number, where it means millimeters', () => {
+    expect(cleanDictation('Make it 5 mm wider.')).toBe('Make it 5 mm wider.');
+    expect(cleanDictation('Set 12mm.')).toBe('Set 12mm.');
+  });
+
   it('keeps a leading dot after a removed filler word', () => {
     expect(cleanDictation('Um, .env is missing')).toBe('.env is missing');
   });
