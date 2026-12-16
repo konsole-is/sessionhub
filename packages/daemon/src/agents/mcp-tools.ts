@@ -493,11 +493,14 @@ function modelStep(
  */
 function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
   const question = args.question ?? '';
-  if (args.waiting_for === 'answer' && !question)
-    throw new RpcError('waiting_for "answer" needs the question', 'invalid');
-  if (args.waiting_for === 'nothing' && question)
-    throw new RpcError('a question needs waiting_for "answer"', 'invalid');
-  return args.waiting_for === 'answer'
-    ? `When the turn ends, the session waits for the owner: ${question}`
-    : 'When the turn ends, the session is idle.';
+  const waitingOn = args.waiting_on ?? '';
+  if ((args.waiting_for === 'answer') !== Boolean(question))
+    throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
+  if ((args.waiting_for === 'external') !== Boolean(waitingOn))
+    throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
+  if (args.waiting_for === 'answer')
+    return `When the turn ends, the session waits for the owner: ${question}`;
+  if (args.waiting_for === 'external')
+    return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
+  return 'When the turn ends, the session is idle.';
 }

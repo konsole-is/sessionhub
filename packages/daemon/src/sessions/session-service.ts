@@ -9,7 +9,7 @@ import type {
   Session,
   Terminal,
 } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, WAIT_MS } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
 import { changesChanged, terminalsChanged, type Notifier } from '../notifier.ts';
@@ -592,15 +592,21 @@ export class SessionService {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
     const live = sessions.filter((session) =>
-      ['starting', 'working', 'needs_you', 'idle'].includes(session.state),
+      ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(session.state),
     );
-    // A session that waits on a question that it asked with end_turn ended its turn.
+    // A session that waits on a question that it asked with end_turn, or whose wait on
+    // outside work ran out, ended its turn.
     const betweenTurns = (session: Session) =>
       session.state === 'idle' ||
-      (session.state === 'needs_you' && session.attentionKind === 'question');
+      (session.state === 'needs_you' &&
+        (session.attentionKind === 'question' || session.attentionKind === 'overdue'));
+    // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
       (session) =>
-        (session.state === 'working' || session.state === 'needs_you') && !betweenTurns(session),
+        (session.state === 'working' ||
+          session.state === 'needs_you' ||
+          session.state === 'waiting') &&
+        !betweenTurns(session),
     );
     const shells = live.flatMap((session) => {
       if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
@@ -638,6 +644,28 @@ export class SessionService {
     });
     this.processRead = { at: now, rows };
     return rows;
+  }
+
+  /**
+   * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
+   * needing the owner, because its agent did not set the wait again. Returns how many.
+   */
+  expireWaits(now: number): number {
+    let expired = 0;
+    for (const session of this.store.listSessions()) {
+      if (session.state !== 'waiting' || session.waitingSince == null) continue;
+      if (now - session.waitingSince < WAIT_MS) continue;
+      const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
+      this.store.updateSession(session.id, {
+        state: 'needs_you',
+        attention: text,
+        attentionKind: 'overdue',
+      });
+      this.store.addActivity(session.id, text, 'attention', now);
+      expired++;
+    }
+    if (expired > 0) this.notifier.changed('sessions');
+    return expired;
   }
 
   /**

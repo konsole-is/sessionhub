@@ -319,8 +319,10 @@ export class ClaudeAdapter {
         ) {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
-          // A question that the agent asked with end_turn still waits for the owner.
-          if (session.attentionKind !== 'question') this.setState(session, 'idle');
+          // What the agent said with end_turn stands: a question still waits for the owner,
+          // and a wait on outside work goes on.
+          if (session.attentionKind !== 'question' && session.state !== 'waiting')
+            this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
           this.needsYou(session, truncate(payload.message, 160), event.at, null);
@@ -330,6 +332,8 @@ export class ClaudeAdapter {
         const said = this.turns?.turnEnd(session.id);
         if (said?.waitingFor === 'answer' && said.question)
           this.needsYou(session, truncate(said.question, 160), event.at, 'question');
+        else if (said?.waitingFor === 'external' && said.waitingOn)
+          this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
         const seen = this.turnComments.has(session.id);
@@ -478,6 +482,17 @@ export class ClaudeAdapter {
   private setState(session: SessionRecord, state: SessionRecord['state']): void {
     if (!this.live(session)) return;
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
+  }
+
+  /** Shows the session as waiting on outside work, from `at` for WAIT_MS. */
+  private waitOn(session: SessionRecord, waitingOn: string, at: number): void {
+    if (!this.live(session)) return;
+    this.store.updateSession(session.id, {
+      state: 'waiting',
+      attention: waitingOn,
+      attentionKind: null,
+      waitingSince: at,
+    });
   }
 
   /**

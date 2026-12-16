@@ -129,6 +129,7 @@ function toSession(row: Row): SessionRecord {
       row.attention === null
         ? null
         : ((str(row.attention_kind) ?? undefined) as SessionRecord['attentionKind']),
+    waitingSince: typeof row.waiting_since === 'number' ? row.waiting_since : null,
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
@@ -155,6 +156,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   transcriptPath: 'transcript_path',
   attention: 'attention',
   attentionKind: 'attention_kind',
+  waitingSince: 'waiting_since',
   needsReopen: 'needs_reopen',
   hooksSeen: 'hooks_seen',
   workspaces: 'workspaces',
@@ -234,9 +236,16 @@ export class Store {
       .run(...values);
   }
 
-  /** Clears attentionKind too when the patch clears attention. */
+  /**
+   * Clears attentionKind too when the patch clears attention, and waitingSince when the patch
+   * sets a state other than waiting.
+   */
   updateSession(id: string, patch: Partial<StoredSession>): void {
-    const full = patch.attention === null ? { ...patch, attentionKind: null } : patch;
+    const full = {
+      ...(patch.attention === null ? { attentionKind: null } : {}),
+      ...(patch.state !== undefined && patch.state !== 'waiting' ? { waitingSince: null } : {}),
+      ...patch,
+    };
     const entries = Object.entries({ ...full, updatedAt: patch.updatedAt ?? Date.now() }) as Array<
       [keyof typeof sessionColumns, unknown]
     >;

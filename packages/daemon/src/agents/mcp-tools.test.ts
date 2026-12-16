@@ -97,6 +97,23 @@ describe('McpTools.call', () => {
     ).rejects.toMatchObject({ code: 'invalid' });
   });
 
+  it('records a turn that waits on outside work, and refuses a line without it', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(
+      await tools.call(caller, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #120' }),
+    ).toContain('CI on #120');
+    for (const args of [
+      { waiting_for: 'external' },
+      { waiting_for: 'external', question: 'Merge it?' },
+      { waiting_for: 'answer', question: 'Merge it?', waiting_on: 'CI on #120' },
+      { waiting_for: 'nothing', waiting_on: 'CI on #120' },
+    ])
+      await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
+
   it('refuses an unknown tool', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

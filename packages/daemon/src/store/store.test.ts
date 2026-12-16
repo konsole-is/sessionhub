@@ -16,6 +16,7 @@ function toVersion3(db: Database): void {
     DROP TABLE host_questions;
     DROP TABLE daemon_values;
     DROP TABLE host_alerts;
+    ALTER TABLE sessions DROP COLUMN waiting_since;
     ALTER TABLE threads DROP COLUMN fix;
     DROP INDEX threads_host_ref;
     ALTER TABLE threads RENAME COLUMN host_ref TO github;
@@ -75,6 +76,17 @@ describe('Store', () => {
     store.updateSession('a', { attention: null });
     store.updateSession('a', { attention: 'Wants to run ls' });
     expect(store.getSession('a')!.attentionKind).toBeUndefined();
+  });
+
+  it('keeps the start of a wait until a patch sets another state', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.updateSession('a', { state: 'waiting', attention: 'CI on #120', waitingSince: 5000 });
+    expect(store.getSession('a')).toMatchObject({ state: 'waiting', waitingSince: 5000 });
+    store.updateSession('a', { title: 'Other' });
+    expect(store.getSession('a')!.waitingSince).toBe(5000);
+    store.updateSession('a', { state: 'working', attention: null });
+    expect(store.getSession('a')!.waitingSince).toBeNull();
   });
 
   it('keeps the previous diagram when a status report has none', () => {

@@ -1,4 +1,15 @@
-export type SessionState = 'starting' | 'working' | 'needs_you' | 'idle' | 'ended' | 'archived';
+export type SessionState =
+  | 'starting'
+  | 'working'
+  | 'needs_you'
+  | 'idle'
+  /** The agent ended its turn and watches work outside the session, such as a CI run. */
+  | 'waiting'
+  | 'ended'
+  | 'archived';
+
+/** How long a wait on outside work lasts, unless the agent ends a later turn with one again. */
+export const WAIT_MS = 60 * 60 * 1000;
 
 export interface Session {
   id: string;
@@ -12,13 +23,20 @@ export interface Session {
   agentSessionId: string | null;
   configDir: string | null;
   transcriptPath: string | null;
-  /** What the session waits for, such as a permission prompt. */
+  /** What the session waits for, such as a permission prompt or a CI run. */
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a code host event. Null whenever `attention` is null. An older daemon leaves it out.
+   * a code host event, 'question' for a question that the agent asked, and 'overdue' for a
+   * wait on outside work that ran out. Null whenever `attention` is null. An older daemon
+   * leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | null;
+  /**
+   * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
+   * every other state. An older daemon leaves it out.
+   */
+  waitingSince?: number | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;

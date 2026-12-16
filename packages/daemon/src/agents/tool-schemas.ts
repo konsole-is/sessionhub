@@ -172,9 +172,9 @@ export const toolSchemas = {
   }),
   end_turn: z.object({
     waiting_for: z
-      .enum(['answer', 'nothing'])
+      .enum(['answer', 'nothing', 'external'])
       .describe(
-        '"answer" when the turn ends with a question to the owner and you wait for the reply, "nothing" otherwise.',
+        '"answer" when the turn ends with a question to the owner and you wait for the reply, "external" when you watch work outside the session and wake up when it finishes, such as a CI run, "nothing" otherwise.',
       ),
     question: z
       .string()
@@ -182,7 +182,15 @@ export const toolSchemas = {
       .max(160)
       .optional()
       .describe(
-        'The question that waits for the owner, in one short line. Required with "answer", not allowed with "nothing".',
+        'The question that waits for the owner, in one short line. Required with "answer", not allowed otherwise.',
+      ),
+    waiting_on: z
+      .string()
+      .trim()
+      .max(160)
+      .optional()
+      .describe(
+        'The outside work that you watch, in one short line, such as "CI on #120". Required with "external", not allowed otherwise.',
       ),
   }),
 } as const;
@@ -210,7 +218,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
   end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, and if so, the question. When the turn ends, the session shows "Needs you" with the question, or "Idle".',
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends.',
 };
 
 export const serverInstructions = [
@@ -222,5 +230,5 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
-  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, else "nothing".',
+  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
 ].join('\n');

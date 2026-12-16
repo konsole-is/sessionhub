@@ -36,6 +36,24 @@ describe('Overview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The session ended');
   });
 
+  it('shows what a waiting session waits on, and for how long', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'waiting',
+            attention: 'CI on #120',
+            waitingSince: Date.now() - 12 * 60 * 1000,
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByRole('region', { name: 'Waiting' })).toHaveTextContent(
+      'Waiting on CI on #120 for 12m. The agent wakes up when it finishes.',
+    );
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
   it('offers Allow and Deny for a permission prompt, whatever its text', async () => {
     installBridge({
       'overview.get': () =>

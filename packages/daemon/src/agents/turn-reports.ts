@@ -61,10 +61,14 @@ function modifiedAt(path: string): number | null {
   }
 }
 
-/** What the agent said with end_turn: whether it waits for an answer, and the question. */
+/**
+ * What the agent said with end_turn: whether it waits for an answer, on outside work, or
+ * for nothing, with the question or the line about the work.
+ */
 export interface TurnEnd {
-  waitingFor: 'answer' | 'nothing';
+  waitingFor: 'answer' | 'nothing' | 'external';
   question: string | null;
+  waitingOn: string | null;
 }
 
 async function uncommittedNow(root: string): Promise<Map<string, number | null>> {
@@ -164,10 +168,19 @@ export class TurnReports {
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
     if (tool === 'end_turn') {
-      const said = (args ?? {}) as { waiting_for?: unknown; question?: unknown };
+      const said = (args ?? {}) as {
+        waiting_for?: unknown;
+        question?: unknown;
+        waiting_on?: unknown;
+      };
+      const waitingFor =
+        said.waiting_for === 'answer' || said.waiting_for === 'external'
+          ? said.waiting_for
+          : 'nothing';
       this.ends.set(sessionId, {
-        waitingFor: said.waiting_for === 'answer' ? 'answer' : 'nothing',
+        waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
+        waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
       });
     }
     const turn = this.turns.get(sessionId);
@@ -275,7 +288,7 @@ export class TurnReports {
       reasons.push('Call report_status with a recap of the session.');
     if (!this.ends.has(sessionId))
       reasons.push(
-        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, else "nothing".',
+        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
       );
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
