@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
-import type { Activity, Artifact, HostItem, Session } from '@sessionhub/protocol';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import type { Activity, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -10,11 +10,10 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
-import { itemState } from '../git/git.ts';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { Markdown } from './Markdown.tsx';
-import { Phases } from './Phases.tsx';
+import { phaseLinkContext, Phases } from './Phases.tsx';
 import { Worktrees } from './Worktrees.tsx';
 import styles from './Overview.module.css';
 
@@ -230,6 +229,7 @@ export function Overview({
   const { data: git } = useGit(sessionId);
   const now = useNow();
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
+  const showArtifact = useCallback((id: number) => setArtifactFocus({ id, nonce: Date.now() }), []);
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
@@ -267,14 +267,11 @@ export function Overview({
               <h2 className={styles.heading}>Phases</h2>
               <Phases
                 phases={status.phases}
-                links={{
-                  states: itemStates(artifacts, git?.items ?? []),
-                  artifacts,
-                  gitUrls: new Set((git?.items ?? []).map((item) => item.url)),
-                  ...(onOpenGitItem ? { onOpenGitItem } : {}),
-                  ...(onOpenFile ? { onOpenFile } : {}),
-                  onShowArtifact: (id) => setArtifactFocus({ id, nonce: Date.now() }),
-                }}
+                links={phaseLinkContext(artifacts, git?.items ?? [], {
+                  onOpenGitItem,
+                  onOpenFile,
+                  onShowArtifact: showArtifact,
+                })}
               />
             </section>
           )}
@@ -313,20 +310,4 @@ export function Overview({
       }
     />
   );
-}
-
-/**
- * The state of each pull request and issue, by its URL: as the Git tab read it, else as
- * the artifacts of the session have it.
- */
-function itemStates(artifacts: Artifact[], items: HostItem[]): ReadonlyMap<string, string> {
-  return new Map<string, string>([
-    ...artifacts.flatMap((artifact) =>
-      artifact.url && artifact.pr ? [[artifact.url, artifact.pr.state] as const] : [],
-    ),
-    ...items.flatMap((item) => {
-      const state = itemState(item);
-      return state === 'unknown' ? [] : [[item.url, state] as const];
-    }),
-  ]);
 }

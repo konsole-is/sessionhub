@@ -144,6 +144,11 @@ describe('appShortcut and the configured map', () => {
     expect(appShortcut(key({ code: 'Comma', ctrlKey: true }))).toBe('settings');
   });
 
+  it('switches the side column of the terminal on Ctrl+Shift+P, and Command+Shift+P on macOS', () => {
+    expect(appShortcut(key({ code: 'KeyP', ctrlKey: true, shiftKey: true }))).toBe('phases');
+    expect(appShortcut(key({ code: 'KeyP', metaKey: true, shiftKey: true }), 'mac')).toBe('phases');
+  });
+
   it('runs an action on the key that the configuration gives it', () => {
     const map = buildShortcutMap({ rename: 'Alt+N', archive: null }, 'other');
     expect(appShortcutWith(key({ code: 'KeyN', altKey: true }), map)).toBe('rename');

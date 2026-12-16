@@ -29,6 +29,40 @@
   min-height: 0;
 }
 
+.strip[hidden] {
+  display: none;
+}
+
+/* The column right of the agent terminal: the phases or the strip of shells. */
+.side {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Fills the bar, so the tabs start at its left edge. */
+.sideTabs {
+  flex: 1;
+}
+
+.count {
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
+.phases {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
 /* A 1 px line between two panes, with a wider area to grab. */
 .resizer {
   position: relative;

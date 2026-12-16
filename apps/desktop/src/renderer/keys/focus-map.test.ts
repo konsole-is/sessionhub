@@ -8,8 +8,9 @@ const tabs: Zone = { kind: 'tabs' };
 const panel: Zone = { kind: 'panel' };
 const agent: Zone = { kind: 'agent' };
 const shell = (row: number): Zone => ({ kind: 'shell', row });
+const phases: Zone = { kind: 'phases' };
 
-const twoShells: Layout = { shellRows: 2, tab: 'terminal', lastShellRow: null };
+const twoShells: Layout = { shellRows: 2, tab: 'terminal', lastShellRow: null, phases: false };
 
 describe('nextZone', () => {
   it.each<[string, Zone, Move, Layout, Zone]>([
@@ -35,15 +36,15 @@ describe('nextZone', () => {
   });
 
   it('goes from the tab row into the open Overview or Changes tab, and back up', () => {
-    expect(nextZone(tabs, 'down', { shellRows: 0, tab: 'overview', lastShellRow: null })).toEqual(
-      panel,
-    );
-    expect(nextZone(tabs, 'down', { shellRows: 0, tab: 'changes', lastShellRow: null })).toEqual(
-      panel,
-    );
-    expect(nextZone(panel, 'up', { shellRows: 0, tab: 'changes', lastShellRow: null })).toEqual(
-      tabs,
-    );
+    expect(
+      nextZone(tabs, 'down', { shellRows: 0, tab: 'overview', lastShellRow: null, phases: false }),
+    ).toEqual(panel);
+    expect(
+      nextZone(tabs, 'down', { shellRows: 0, tab: 'changes', lastShellRow: null, phases: false }),
+    ).toEqual(panel);
+    expect(
+      nextZone(panel, 'up', { shellRows: 0, tab: 'changes', lastShellRow: null, phases: false }),
+    ).toEqual(tabs);
   });
 
   it.each<[string, Zone, Move]>([
@@ -59,7 +60,12 @@ describe('nextZone', () => {
 
   it('goes nowhere on Shift Right from the agent terminal when no shell is open', () => {
     expect(
-      nextZone(agent, 'right', { shellRows: 0, tab: 'terminal', lastShellRow: null }),
+      nextZone(agent, 'right', {
+        shellRows: 0,
+        tab: 'terminal',
+        lastShellRow: null,
+        phases: false,
+      }),
     ).toBeNull();
   });
 
@@ -69,6 +75,15 @@ describe('nextZone', () => {
 
   it('goes to the top shell row when the row that last had the focus is gone', () => {
     expect(nextZone(agent, 'right', { ...twoShells, lastShellRow: 2 })).toEqual(shell(0));
+  });
+
+  it('goes from the agent terminal to the phases when they show in place of the shells', () => {
+    const phasesShown: Layout = { shellRows: 0, tab: 'terminal', lastShellRow: 1, phases: true };
+    expect(nextZone(agent, 'right', phasesShown)).toEqual(phases);
+    expect(nextZone(phases, 'left', phasesShown)).toEqual(agent);
+    expect(nextZone(phases, 'up', phasesShown)).toEqual(tabs);
+    expect(nextZone(phases, 'right', phasesShown)).toBeNull();
+    expect(nextZone(phases, 'down', phasesShown)).toBeNull();
   });
 });
 

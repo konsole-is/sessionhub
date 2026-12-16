@@ -32,6 +32,7 @@ describe('defaultShortcuts', () => {
       tab4: 'Mod+4',
       shell: 'Ctrl+`',
       closeShell: 'Mod+Shift+W',
+      phases: 'Mod+Shift+P',
       prevSession: 'Alt+ArrowUp',
       nextSession: 'Alt+ArrowDown',
       editor: 'Mod+Shift+E',

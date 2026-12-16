@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useConfig, useTerminals } from '../../api/queries.ts';
+import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -9,10 +9,12 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
+import { phaseLinkContext, Phases } from '../overview/Phases.tsx';
 import { MicButton } from '../speech/MicButton.tsx';
 import { SpeechOverlay } from '../speech/SpeechOverlay.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
+import { shownSide, type Side } from './side.ts';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
 import { useFileLinks } from './useFileLinks.tsx';
@@ -47,6 +49,7 @@ function ShellRow({
   titles,
   height,
   settings,
+  hidden,
   onSelect,
 }: {
   row: Placement[number];
@@ -54,11 +57,15 @@ function ShellRow({
   titles: ReadonlyMap<string, string>;
   height: number;
   settings: Settings;
+  /** True while the phases show in its place: the row is no zone for the moves. */
+  hidden: boolean;
   onSelect: (shellId: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
   const activePane = useRef<TerminalHandle>(null);
-  useFocusZone({ kind: 'shell', row: index }, section, () => activePane.current?.focus());
+  useFocusZone(hidden ? null : { kind: 'shell', row: index }, section, () =>
+    activePane.current?.focus(),
+  );
   const shortcuts = useShortcuts();
   const close = useAction();
   // A tab that a key opened takes the focus, so it does not stay in the tab that hid.
@@ -171,22 +178,35 @@ function ShellRow({
 const noPlacement: Placement = [];
 
 /**
- * The agent terminal of a session, with its shells in rows, stacked in one strip to its right. The placement of the
- * shells is kept by the parent, so it stays when the session view closes; onPlacement gets
- * each new one.
+ * The agent terminal of a session, with a column to its right that shows either the phases of
+ * the session or its shells, stacked in rows. The placement of the shells and the side that
+ * the column shows are kept by the parent, so they stay when the session view closes;
+ * onPlacement and onSide get each new one. onSide also gets the side that shows when it differs
+ * from side, so side always names what shows once the shells and the phases are known. A shell
+ * that opens shows the shells.
  */
 export function TerminalView({
   session,
   connectionEpoch,
   placement,
   onPlacement,
+  side,
+  onSide,
+  onOpenGitItem,
   onOpenFile,
 }: {
   session: Session;
   connectionEpoch: number;
   placement: Placement;
   onPlacement: (placement: Placement) => void;
-  /** Opens a changed file in the Changes tab, at a line. */
+  side: Side | null;
+  onSide: (side: Side | null) => void;
+  /** Opens a pull request or an issue that a phase links to, by its URL. */
+  onOpenGitItem?: (url: string) => void;
+  /**
+   * Opens a file in the Changes tab: one that a phase links to, or a changed file that a
+   * path in a terminal names, at its line.
+   */
   onOpenFile?: (path: string, line?: number) => void;
 }) {
   const listed = useTerminals(session.id).data;
@@ -212,6 +232,26 @@ export function TerminalView({
     if (listed && shown !== placement) onPlacement(shown);
   }, [listed, shown, placement, onPlacement]);
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
+
+  const overview = useOverview(session.id);
+  const gitItems = useGit(session.id).data?.items;
+  const phases = overview.data?.status?.phases ?? [];
+  const sideShown = listed ? shownSide(side, shells.length, phases.length > 0) : null;
+  const phasesSection = useRef<HTMLElement>(null);
+  useFocusZone(sideShown === 'phases' ? { kind: 'phases' } : null, phasesSection);
+  // A failed read of the overview counts as no phases, so the shells show as before.
+  const phasesKnown = overview.isSuccess || overview.isError;
+  useEffect(() => {
+    if (listed && phasesKnown && sideShown !== side) onSide(sideShown);
+  }, [listed, phasesKnown, sideShown, side, onSide]);
+  // Counted from the first list, so the shells that are open when the view opens do not count.
+  const shellCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!listed) return;
+    const before = shellCount.current;
+    shellCount.current = shells.length;
+    if (before !== null && shells.length > before) onSide('shells');
+  }, [listed, shells.length, onSide]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -318,7 +358,7 @@ export function TerminalView({
         )}
         <SpeechOverlay sessionId={session.id} />
       </section>
-      {shown.length > 0 && (
+      {sideShown && (
         <>
           <PaneResizer
             orientation="vertical"
@@ -328,35 +368,79 @@ export function TerminalView({
             onMove={moveWidth}
             onReset={() => setWidths(equalSizes(2))}
           />
-          <div
-            ref={strip}
-            className={styles.strip}
-            style={{ flexGrow: widths[1] }}
-            role="group"
-            aria-label="Shells"
-          >
-            {shown.map((row, index) => (
-              <Fragment key={row.id}>
-                {index > 0 && (
-                  <PaneResizer
-                    orientation="horizontal"
-                    label={`Shell row ${index} height`}
-                    sizes={heights}
-                    value={heights[index - 1]! * 100}
-                    onMove={moveHeight(index - 1)}
-                    onReset={() => setHeights(equalSizes(shown.length))}
-                  />
-                )}
-                <ShellRow
-                  row={row}
-                  index={index}
-                  titles={titles}
-                  height={heights[index]!}
-                  settings={settings}
-                  onSelect={(shellId) => onPlacement(selectShell(shown, shellId))}
+          <div className={styles.side} style={{ flexGrow: widths[1] }}>
+            {phases.length > 0 && (
+              <header className={styles.bar}>
+                <div
+                  className={`${styles.shellTabs} ${styles.sideTabs}`}
+                  role="tablist"
+                  aria-label="Side column"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sideShown === 'phases'}
+                    onClick={() => onSide('phases')}
+                  >
+                    Phases
+                  </button>
+                  {shells.length > 0 && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sideShown === 'shells'}
+                      onClick={() => onSide('shells')}
+                    >
+                      Shells <span className={styles.count}>{shells.length}</span>
+                    </button>
+                  )}
+                </div>
+              </header>
+            )}
+            {sideShown === 'phases' && (
+              <section ref={phasesSection} className={styles.phases} aria-label="Phases">
+                <Phases
+                  phases={phases}
+                  links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
+                    onOpenGitItem,
+                    onOpenFile,
+                  })}
                 />
-              </Fragment>
-            ))}
+              </section>
+            )}
+            {shown.length > 0 && (
+              <div
+                ref={strip}
+                className={styles.strip}
+                hidden={sideShown !== 'shells'}
+                role="group"
+                aria-label="Shells"
+              >
+                {shown.map((row, index) => (
+                  <Fragment key={row.id}>
+                    {index > 0 && (
+                      <PaneResizer
+                        orientation="horizontal"
+                        label={`Shell row ${index} height`}
+                        sizes={heights}
+                        value={heights[index - 1]! * 100}
+                        onMove={moveHeight(index - 1)}
+                        onReset={() => setHeights(equalSizes(shown.length))}
+                      />
+                    )}
+                    <ShellRow
+                      row={row}
+                      index={index}
+                      titles={titles}
+                      height={heights[index]!}
+                      settings={settings}
+                      hidden={sideShown !== 'shells'}
+                      onSelect={(shellId) => onPlacement(selectShell(shown, shellId))}
+                    />
+                  </Fragment>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}
