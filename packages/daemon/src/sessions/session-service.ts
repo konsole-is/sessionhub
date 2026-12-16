@@ -603,12 +603,13 @@ export class SessionService {
   /**
    * Archives each of the sessions that is known and still ended when its turn comes, and
    * returns how many it archived. Unlike archive, it leaves the sessions that they started
-   * alone, so a session that still runs stays open.
+   * alone, so a session that still runs stays open. Like archive, it then removes the worktree
+   * that sessionhub created for an archived session when nothing was done in it.
    */
   async archiveEnded(sessionIds: string[]): Promise<number> {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
-    let archived = 0;
+    const archived: string[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
@@ -617,7 +618,7 @@ export class SessionService {
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.removeInstructions(id);
-            archived += 1;
+            archived.push(id);
           }),
         ),
       );
@@ -625,7 +626,8 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
-    return archived;
+    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    return archived.length;
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */

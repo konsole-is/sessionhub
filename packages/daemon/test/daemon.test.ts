@@ -1296,6 +1296,28 @@ describe('daemon over its socket', () => {
       expect(daemon.store.getSession(parent.id)!.createdWorktree).toBeNull();
     });
 
+    it('removes the unused worktree of an ended session that the sidebar clears', async () => {
+      const created = sessionWorktree('ended0e0');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      await daemon.sessions.stop(session.id);
+      expect(await client.request('sessions.archiveEnded', { sessionIds: [session.id] })).toBe(1);
+      expect(existsSync(created.path)).toBe(false);
+      expect(branchExists(created.branch)).toBe(false);
+      expect(daemon.store.getSession(session.id)!.createdWorktree).toBeNull();
+    });
+
+    it('keeps the worktree of a cleared ended session while a session that it started works there', async () => {
+      const created = sessionWorktree('ended0f0');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      await daemon.sessions.create({ cwd: created.path, prompt: 'A', parentId: session.id });
+      await daemon.sessions.stop(session.id);
+      expect(await client.request('sessions.archiveEnded', { sessionIds: [session.id] })).toBe(1);
+      expect(existsSync(created.path)).toBe(true);
+      expect(branchExists(created.branch)).toBe(true);
+    });
+
     it('starts the cleanup after every session of the archive stopped', async () => {
       const created = sessionWorktree('slow0h0h');
       const parent = await client.request('sessions.create', { cwd: created.path });
