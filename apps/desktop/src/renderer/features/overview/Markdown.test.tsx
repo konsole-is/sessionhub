@@ -38,16 +38,49 @@ describe('Markdown', () => {
     expect(openUrl).toHaveBeenCalledWith('https://github.com/test/widgets-api/pull/7');
   });
 
-  it('loads no image and runs no HTML from the text', () => {
+  it('folds a details block and renders the Markdown inside it', () => {
     const { container } = render(
       <Markdown
-        text={
-          '![tracker](https://example.com/pixel.png)\n\n<img src="https://example.com/x.png"><b>bold</b>'
-        }
+        text={[
+          '**Setup detail page**: [main](https://example.com/main)',
+          '<details><summary>Markup diff</summary>',
+          '',
+          '```diff',
+          '+ <li>',
+          '```',
+          '',
+          '</details>',
+        ].join('\n')}
+      />,
+    );
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details!.querySelector('summary')).toHaveTextContent('Markup diff');
+    expect(details!.querySelector('pre code')).toHaveTextContent('+ <li>');
+    expect(container).not.toHaveTextContent('<details>');
+    expect(container).not.toHaveTextContent('</details>');
+  });
+
+  it('loads no image and runs no script or handler from the text', () => {
+    const { container } = render(
+      <Markdown
+        text={[
+          '![tracker](https://example.com/pixel.png)',
+          '',
+          '<img src="https://example.com/x.png" alt="inline">',
+          '<b onclick="alert(1)" style="color: red">bold</b>',
+          '<script>alert(1)</script>',
+          '<iframe src="https://example.com"></iframe>',
+        ].join('\n')}
       />,
     );
     expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('b')).toBeNull();
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    const bold = container.querySelector('b');
+    expect(bold).toHaveTextContent('bold');
+    expect(bold).not.toHaveAttribute('onclick');
+    expect(bold).not.toHaveAttribute('style');
     expect(container).toHaveTextContent('tracker');
   });
 });

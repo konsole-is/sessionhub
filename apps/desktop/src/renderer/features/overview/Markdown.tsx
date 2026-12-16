@@ -1,4 +1,6 @@
 import ReactMarkdown, { type Components } from 'react-markdown';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { bridge } from '../../api/bridge.ts';
 import styles from './Markdown.module.css';
@@ -20,14 +22,19 @@ const components: Components = {
 };
 
 /**
- * Text that an agent wrote, as GitHub-flavored Markdown: headings, lists, tables, code
- * and links. Raw HTML shows as text, and images show their alt text, so an agent's text
- * never loads anything into the app.
+ * Text that an agent or a GitHub user wrote, as GitHub-flavored Markdown: headings, lists,
+ * tables, code and links. HTML in the text renders after the same clean-up GitHub does, so
+ * a `<details>` block folds and no script, style or event handler runs. Images show their
+ * alt text, so the text never loads anything into the app.
  */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div className={`${styles.markdown} ${className ?? ''}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeRaw, rehypeSanitize]}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>
