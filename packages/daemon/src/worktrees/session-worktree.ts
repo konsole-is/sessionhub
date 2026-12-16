@@ -235,7 +235,7 @@ async function resolveSessionBase(mainCheckout: string, timeoutMs: number): Prom
     reason = `the fetch of ${name} from origin failed`;
   }
   if (name) {
-    const commit = await commitOf(name);
+    const commit = await commitOf(`refs/heads/${name}`);
     if (commit) return { commit, ref: name, note: `the local branch ${name}, because ${reason}` };
   }
   const head = await commitOf('HEAD');

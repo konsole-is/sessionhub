@@ -114,7 +114,11 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
-      seeMainCheckout: (session) => void this.checkoutWatch.see(session),
+      seeMainCheckout: (session) =>
+        Promise.race([
+          this.checkoutWatch.see(session),
+          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+        ]),
     });
     // The base branches that the poll fetches, one bare repository per GitHub repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');

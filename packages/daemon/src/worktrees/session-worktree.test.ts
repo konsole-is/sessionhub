@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
+import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
   createSessionWorktree,
@@ -453,6 +454,25 @@ describe('createSessionWorktree', () => {
     },
   );
 
+  it('looks into an ignored folder for a class that starts with ]', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'a/\n' });
+    mkdirSync(join(repo.dir, 'a'));
+    writeFileSync(join(repo.dir, 'a/.env'), 'A=1\n');
+    const result = await create(repo, { settings: settings({ copyFiles: ['[]a]/.env'] }) });
+    expect(result.copied).toEqual(['a/.env']);
+  });
+
+  it('starts at the default branch and not at a tag with its name', async () => {
+    const repo = testRepo();
+    const old = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    repo.git(repo.dir, 'tag', 'main', old);
+    commit(repo, { 'later.txt': 'later\n' });
+    const tip = repo.git(repo.dir, 'rev-parse', 'refs/heads/main');
+    const result = await create(repo);
+    expect(result.created.baseCommit).toBe(tip);
+  });
+
   it('looks into an ignored folder for a pattern with a POSIX class', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': 'config/\n' });
@@ -575,5 +595,21 @@ describe('removeCreatedWorktree', () => {
       folderExisted: true,
     });
     expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
+  });
+});
+
+describe('copyIgnoredFiles', () => {
+  it.skipIf(process.getuid?.() === 0)('throws when git cannot list the ignored files', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    writeFileSync(join(repo.dir, '.env'), 'A=1\n');
+    const to = join(repo.home, 'to');
+    mkdirSync(to);
+    chmodSync(join(repo.dir, '.git/index'), 0o000);
+    try {
+      await expect(copyIgnoredFiles(repo.dir, to, ['.env'])).rejects.toThrow();
+    } finally {
+      chmodSync(join(repo.dir, '.git/index'), 0o644);
+    }
   });
 });

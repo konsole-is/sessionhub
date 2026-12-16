@@ -21,8 +21,10 @@ function segmentMatches(name: string, glob: string): boolean {
     else if (char === '[') {
       const end = glob.indexOf(']', index + 2);
       if (end === -1) source += '\\[';
-      // A POSIX class such as [:alpha:]: git decides when it matches the files.
-      else if (glob.slice(index + 1, end).includes('[')) return true;
+      // A POSIX class such as [:alpha:], or a class whose first member is "]": git
+      // decides when it matches the files.
+      else if (glob.slice(index + 1, end).includes('[') || /^[!^]?\]/.test(glob.slice(index + 1)))
+        return true;
       else {
         const inside = glob
           .slice(index + 1, end)

@@ -47,9 +47,9 @@ export interface SessionServiceOptions {
   gitHooksDir?: string;
   /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
-   * session worktree.
+   * session worktree. The agent starts when the promise settles.
    */
-  seeMainCheckout?: (session: SessionRecord) => void;
+  seeMainCheckout?: (session: SessionRecord) => Promise<void>;
 }
 
 /**
@@ -141,7 +141,7 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
-  private readonly seeMainCheckout: ((session: SessionRecord) => void) | null;
+  private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -219,6 +219,7 @@ export class SessionService {
       else this.startingChildren.delete(parentId);
     };
     let record: SessionRecord;
+    let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
@@ -236,7 +237,7 @@ export class SessionService {
           throw refusal;
         }
         const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
-        if (placed.createdWorktree) this.seeMainCheckout?.(inserted);
+        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
       });
@@ -248,6 +249,7 @@ export class SessionService {
       this.placings.delete(placing);
       releasePlace();
     }
+    await firstSnapshot;
     // The shell expands the variable, so no character of the prompt reaches the
     // shell's line editor or its history.
     const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(

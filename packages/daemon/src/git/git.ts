@@ -933,16 +933,15 @@ export async function uncommittedFilesOrFail(
  * The untracked files of `root` that git ignores, relative to `root`. Without `inside`, a
  * folder that git ignores as a whole is one entry that ends in "/", and git does not look
  * into it. With `inside`, a folder relative to `root`, every such file in that folder is an
- * entry of its own. Empty when git fails.
+ * entry of its own. Throws when git fails.
  */
 export async function ignoredFiles(root: string, inside: string | null = null): Promise<string[]> {
   const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'];
-  return (
-    (await gitEntries(
-      root,
-      inside === null ? [...args, '--directory'] : ['--literal-pathspecs', ...args, '--', inside],
-    )) ?? []
+  const out = await git(
+    root,
+    inside === null ? [...args, '--directory'] : ['--literal-pathspecs', ...args, '--', inside],
   );
+  return out.split('\0').filter(Boolean);
 }
 
 /**

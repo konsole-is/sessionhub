@@ -1434,10 +1434,15 @@ describe('daemon over its socket', () => {
       expect(terminal!.cwd).toBe(session.cwd);
     });
 
-    it('warns at the first hook about a main checkout edit made before it', async () => {
+    it('warns at the first hook about a main checkout edit made right after the start', async () => {
+      await restartDaemon(() => {}, {
+        readMainCheckout: async (main) => {
+          await new Promise((done) => setTimeout(done, 400));
+          return readMainCheckout(main);
+        },
+      });
       await turnOn();
       const session = await client.request('sessions.create', { cwd: repo });
-      await new Promise((done) => setTimeout(done, 300));
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
       const answer = await client.request(
         'hooks.event',
@@ -1446,6 +1451,24 @@ describe('daemon over its socket', () => {
       const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
       expect(output.decision).toBe('block');
       expect(output.reason).toContain('backup.sh');
+    });
+
+    it('waits for the first snapshot of the main checkout at most its limit', async () => {
+      let release = () => {};
+      const hold = new Promise<void>((done) => (release = done));
+      await restartDaemon(() => {}, {
+        readMainCheckout: async (main) => {
+          await hold;
+          return readMainCheckout(main);
+        },
+      });
+      await turnOn();
+      const started = Date.now();
+      await client.request('sessions.create', { cwd: repo });
+      const took = Date.now() - started;
+      release();
+      expect(took).toBeGreaterThanOrEqual(FIRST_SNAPSHOT_WAIT_MS - 50);
+      expect(took).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 2000);
     });
 
     it('starts in the main checkout when inMainCheckout is set', async () => {
