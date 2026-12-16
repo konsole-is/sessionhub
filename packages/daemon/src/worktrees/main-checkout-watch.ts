@@ -81,7 +81,7 @@ export class MainCheckoutWatch {
   private readonly snapshots = new Map<string, MainCheckoutState>();
   /** The warning of a check that finished after its caller stopped waiting. */
   private readonly late = new Map<string, string>();
-  /** The attention of a warning that the session has not yet shown while it waited. */
+  /** The attention of a warning, until the end of a turn shows it. */
   private readonly unshown = new Map<string, string>();
   /** The running check of each session. Checks of one session run one after the other. */
   private readonly running = new Map<string, Promise<string | null>>();
@@ -99,15 +99,16 @@ export class MainCheckoutWatch {
    * marked outside, and for a session whose folder is not in a linked worktree.
    *
    * A warning marks the session as needing the owner, with the attention kind
-   * 'checkout'. When the session leaves that state before it waits for the owner, as a
-   * Claude session does at its next tool, a later check that finds it idle without
-   * attention marks it again. Never rejects.
+   * 'checkout', unless the session already waits for the owner for another reason, such
+   * as a permission prompt. Never rejects.
    *
    * After `limitMs` ms, the check answers null and goes on. Its warning then comes with
-   * the next check of the session.
+   * a later check of the session.
    */
   async check(session: SessionRecord, limitMs = Infinity): Promise<string | null> {
-    let waiting = true;
+    const ready = this.late.get(session.id) ?? null;
+    this.late.delete(session.id);
+    let waiting = ready === null;
     const run = this.queue(session.id, async () => {
       const late = this.late.get(session.id) ?? null;
       this.late.delete(session.id);
@@ -115,6 +116,7 @@ export class MainCheckoutWatch {
       if (warning && !waiting) this.late.set(session.id, warning);
       return warning;
     });
+    if (ready) return ready;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<null>((done) => {
       if (Number.isFinite(limitMs)) timer = setTimeout(done, limitMs, null).unref();
@@ -125,6 +127,21 @@ export class MainCheckoutWatch {
       waiting = false;
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Marks the session again as needing the owner for its last warning, when the session
+   * has no attention. Call it at the end of a turn that the agent does not go on with,
+   * since the next tool of the agent clears the attention.
+   */
+  turnEnded(sessionId: string): void {
+    const attention = this.unshown.get(sessionId);
+    const session = this.store.getSession(sessionId);
+    if (!attention || !session || session.state === 'ended' || session.state === 'archived') return;
+    if (session.attention !== null && session.attentionKind !== 'checkout') return;
+    this.unshown.delete(sessionId);
+    if (session.attention !== null) return;
+    this.setAttention(sessionId, attention);
   }
 
   /**
@@ -166,10 +183,7 @@ export class MainCheckoutWatch {
           .sort()
       : [];
     const headMoved = last && last.head !== now.head ? { from: last.head, to: now.head } : null;
-    if (!headMoved && files.length === 0) {
-      this.markAgain(session.id);
-      return null;
-    }
+    if (!headMoved && files.length === 0) return null;
     this.mark(session.id, attentionFor(repo.main));
     return warningText(repo.main, repo.worktree, headMoved, files);
   }
@@ -177,32 +191,20 @@ export class MainCheckoutWatch {
   private mark(sessionId: string, attention: string): void {
     const session = this.store.getSession(sessionId);
     if (!session || session.state === 'ended' || session.state === 'archived') return;
+    this.store.addActivity(sessionId, attention, 'attention');
+    this.unshown.set(sessionId, attention);
+    // An answer to a permission prompt needs its attention kind.
+    if (session.attention !== null && session.attentionKind !== 'checkout') return;
+    this.setAttention(sessionId, attention);
+  }
+
+  private setAttention(sessionId: string, attention: string): void {
     this.store.updateSession(sessionId, {
       state: 'needs_you',
       attention,
       attentionKind: 'checkout',
     });
-    this.store.addActivity(sessionId, attention, 'attention');
-    this.unshown.set(sessionId, attention);
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, sessionId);
-  }
-
-  private markAgain(sessionId: string): void {
-    const attention = this.unshown.get(sessionId);
-    const session = this.store.getSession(sessionId);
-    if (!attention || !session) return;
-    if (session.state === 'idle' && session.attention === null) {
-      this.unshown.delete(sessionId);
-      this.store.updateSession(sessionId, {
-        state: 'needs_you',
-        attention,
-        attentionKind: 'checkout',
-      });
-      this.notifier.changed('sessions');
-      overviewChanged(this.notifier, this.store, sessionId);
-    } else if (session.state !== 'working') {
-      this.unshown.delete(sessionId);
-    }
   }
 }

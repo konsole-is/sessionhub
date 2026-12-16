@@ -285,7 +285,10 @@ export class Daemon {
         new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
       ]).catch(() => null),
     ]);
-    if (!reminder && !warning) return null;
+    if (!reminder && !warning) {
+      this.checkoutWatch.turnEnded(session.id);
+      return null;
+    }
     if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
     const reason = [warning, reminder].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.

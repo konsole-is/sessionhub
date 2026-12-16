@@ -153,6 +153,22 @@ describe('MainCheckoutWatch', () => {
     expect(await check()).toBeNull();
   });
 
+  it('gives a cut-off warning within the limit when each read is slower than the limit', async () => {
+    const { dir, watch, store, check, slow } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    const release = slow();
+    expect(await watch.check(store.getSession('s')!, 20)).toBeNull();
+    // The cut-off read finishes, and later reads stay slow.
+    release();
+    await new Promise((done) => setTimeout(done, 100));
+    const releaseLater = slow();
+    const started = Date.now();
+    expect(await watch.check(store.getSession('s')!, 20)).toContain('notes.txt');
+    expect(Date.now() - started).toBeLessThan(1000);
+    releaseLater();
+  });
+
   it('gives a cut-off warning together with a new one', async () => {
     const { dir, watch, store, check, slow } = setup();
     await check();
@@ -182,17 +198,52 @@ describe('MainCheckoutWatch', () => {
   });
 
   it('marks the session again at the end of a turn that cleared the attention of its warning', async () => {
-    const { dir, check, session, store } = setup();
+    const { dir, watch, check, session, store } = setup();
     await check();
     writeFileSync(join(dir, 'notes.txt'), 'notes\n');
     await check();
     // The next tool of the agent and the end of its turn clear the attention.
     store.updateSession('s', { state: 'idle', attention: null });
-    expect(await check()).toBeNull();
+    watch.turnEnded('s');
     expect(session()).toMatchObject({ state: 'needs_you', attentionKind: 'checkout' });
     // The owner goes on: the same warning does not mark the session a third time.
     store.updateSession('s', { state: 'idle', attention: null });
-    await check();
+    watch.turnEnded('s');
     expect(session().state).toBe('idle');
+  });
+
+  it('does not mark the session again at a check that finds it idle', async () => {
+    const { dir, check, session, store } = setup();
+    await check();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    await check();
+    store.updateSession('s', { state: 'idle', attention: null });
+    await check();
+    expect(session()).toMatchObject({ state: 'idle', attention: null });
+  });
+
+  it('keeps a permission prompt, and marks the session when the turn ends after the answer', async () => {
+    const { dir, watch, check, session, store } = setup();
+    await check();
+    store.updateSession('s', {
+      state: 'needs_you',
+      attention: 'Wants to run make',
+      attentionKind: 'permission',
+    });
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await check()).toContain('notes.txt');
+    expect(session()).toMatchObject({
+      attention: 'Wants to run make',
+      attentionKind: 'permission',
+    });
+    // The owner answers, the agent goes on, and its turn ends.
+    store.updateSession('s', { state: 'working', attention: null });
+    store.updateSession('s', { state: 'idle', attention: null });
+    watch.turnEnded('s');
+    expect(session()).toMatchObject({
+      state: 'needs_you',
+      attention: 'Changed files in the main checkout of widgets',
+      attentionKind: 'checkout',
+    });
   });
 });

@@ -443,6 +443,32 @@ describe('daemon over its socket', () => {
     expect(output.reason).toContain('backup.sh');
   });
 
+  it('keeps the main checkout attention through a Stop that the report reminder blocks', async () => {
+    const worktree = linkedWorktree();
+    const session = await client.request('sessions.create', { cwd: worktree });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(worktree, 'fix.txt'), 'fix\n');
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+    expect(text).toContain('backup.sh');
+    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
+    const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+    // The agent reports its work, and its turn ends.
+    await client.request('hooks.event', hookEvent('PostToolUse', { tool_name: 'Bash' }, env));
+    expect(
+      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env)),
+    ).toBeNull();
+    expect(daemon.store.getSession(session.id)).toMatchObject({
+      state: 'needs_you',
+      attention: 'Changed files in the main checkout of repo',
+      attentionKind: 'checkout',
+    });
+  });
+
   it('gives no main checkout warning to a session whose folder is the main checkout', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };
