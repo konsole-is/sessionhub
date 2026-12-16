@@ -2,7 +2,7 @@
 feature: voice-waveform-whole-recording
 spec: docs/superpowers/specs/2026-12-16-voice-waveform-whole-recording-design.md
 plan: docs/superpowers/plans/2026-12-16-voice-waveform-whole-recording-plan.md
-tracking_issue: "#150"
+tracking_issue: '#150'
 status: consumer-wave
 ---
 
@@ -14,9 +14,9 @@ status: consumer-wave
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (to base) | Status |
-| --- | --- | --- | --- | --- |
-| #150 | feat/voice-waveform-whole-recording | /home/aegir/Documents/konsole-is/sessionhub-7438e003 | not open yet, to main | in-progress |
+| Issue | Branch                              | Worktree path                                        | PR (to base)          | Status      |
+| ----- | ----------------------------------- | ---------------------------------------------------- | --------------------- | ----------- |
+| #150  | feat/voice-waveform-whole-recording | /home/aegir/Documents/konsole-is/sessionhub-7438e003 | not open yet, to main | in-progress |
 
 ## Bubble-up log
 

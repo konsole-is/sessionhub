@@ -47,9 +47,6 @@ async function load(dir: string, model: SpeechModelId): Promise<void> {
 }
 
 function open(id: number, port: MessagePortMain): void {
-  const send = (event: SpeechEvent) => {
-    if (current?.port === port) port.postMessage(event);
-  };
   if (!engine) {
     port.postMessage({ type: 'error', reason: 'engine', message: 'No speech model is loaded.' });
     port.close();

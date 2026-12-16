@@ -159,7 +159,7 @@ export function useSpeechController(): SpeechController {
         fail(run, error);
       }
     },
-    [client, end, fail, show, showListening],
+    [client, end, fail, showListening],
   );
 
   const type = useCallback(

@@ -31,10 +31,12 @@
 ### Task 1: Decode the whole recording at stop
 
 **Files:**
+
 - Modify: `apps/desktop/src/speech/transcriber.ts`, `apps/desktop/src/speech/worker.ts`, `apps/desktop/src/speech/sherpa.ts`, `apps/desktop/src/speech/sherpa-onnx-node.d.ts`, `apps/desktop/src/main/speech/models.ts`, `apps/desktop/src/shared/bridge.ts`
 - Test: `apps/desktop/src/speech/transcriber.test.ts`, `apps/desktop/src/main/speech/models.test.ts`
 
 **Interfaces:**
+
 - Produces: `export function splitForDecode(samples: Float32Array, max?: number): Float32Array[]` in `transcriber.ts`. `Transcriber` takes `{ recognizer: Recognizer }`, has `push(samples)` and `stop(): Promise<string>`. `Segmenter`, `createSegmenter`, `VAD_FILE` and the `partial` event are removed.
 
 - [ ] **Step 1: Replace the transcriber tests.** `splitForDecode`: an empty array gives `[]`. 480000 samples give one piece. 480001 samples give two pieces whose lengths add up to 480001. a quiet 100 ms at 20 s in 40 s of noise gives a first piece that ends inside that quiet window. `Transcriber`: no decode before `stop`. `stop` decodes the pushed samples once, joined in push order. texts of pieces are trimmed and joined by one space. no sound gives `''`. a decode error rejects `stop`. `push` after `stop` is ignored.
@@ -46,10 +48,12 @@
 ### Task 2: Remove filler words
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/speech/clean-text.ts`
 - Test: `apps/desktop/src/renderer/features/speech/clean-text.test.ts`
 
 **Interfaces:**
+
 - Produces: `cleanDictation(text)` also removes fillers. `dictationInput` is unchanged in shape.
 
 - [ ] **Step 1: Write tests.** `'Um, so I want, uh, this.'` gives `'so I want, this.'`. `'Hmm. Fine'` gives `'Fine'`. `'UHM erm mm ok'` gives `'ok'`. `'umbrella hummus Erma mmm'` is unchanged. `'um'` alone gives `''`, and `dictationInput('um')` gives `null`.
@@ -61,10 +65,12 @@
 ### Task 3: Listen from the first sound, keep 48 levels
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/speech/recorder-worklet.ts`, `recorder.ts`, `useSpeech.tsx`
 - Test: `apps/desktop/src/renderer/features/speech/useSpeech.test.tsx`
 
 **Interfaces:**
+
 - Produces: `SpeechView` listening is `{ phase: 'listening'. levels: number[]. seconds: number }` and transcribing is `{ phase: 'transcribing'. levels: number[] }`. `levels` holds at most `WAVE_BARS = 48` values, oldest first. `seconds` is the samples received divided by 16000, rounded down.
 
 - [ ] **Step 1: Write tests.** The view stays `starting` after the recorder opens and turns `listening` at the first block. 50 blocks give 48 levels, the last two of them the newest. `seconds` after 40 blocks of 800 samples is 2. transcribing keeps the levels of the moment of stop. a stop after the recorder opened and before the first block cancels and types nothing. Replace the `partial` emit in the first test.
@@ -76,10 +82,12 @@
 ### Task 4: The waveform box beside the mic
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/speech/SpeechOverlay.tsx`, `MicButton.tsx`, `Speech.module.css`, `apps/desktop/src/renderer/features/terminal/TerminalView.tsx`
 - Test: `apps/desktop/src/renderer/features/speech/SpeechOverlay.test.tsx`
 
 **Interfaces:**
+
 - Consumes: the `SpeechView` of Task 3.
 
 - [ ] **Step 1: Write tests.** Listening renders a `meter` named "Microphone level" with 48 bars, empty places first, and the clock `0:02`. transcribing renders "Transcribing" and no clock. downloading and error render as before. nothing renders for another session.
