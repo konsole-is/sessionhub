@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 
 /**
  * The file in the private git folder of a worktree (`<common git dir>/worktrees/<name>/`)
@@ -47,11 +48,14 @@ export const GIT_HOOK_NAMES = [
  * came before it, and hands the call on to the hook of that name there. It finds its
  * entry by its folder, so it does not depend on a variable that a tool can drop while it
  * passes on the GIT_CONFIG_* variables. In post-checkout, after `git worktree add`, it
- * first writes the marker.
+ * first writes the marker. In pre-push of a session, it first refuses a push that names a
+ * placeholder branch, so that no remote gets a branch name that sessionhub chose. It lets a
+ * push that deletes such a branch from the remote through.
  */
 const SCRIPT = `#!/bin/sh
 # Written by sessionhub. It runs the repository's own hook of this name.
 name=\${0##*/}
+kept=
 if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; then
   case "$1" in
     *[!0]*) ;;
@@ -63,6 +67,25 @@ if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; 
       fi
       ;;
   esac
+fi
+if [ "$name" = pre-push ] && [ -n "$SESSIONHUB_SESSION" ]; then
+  input=$(cat)
+  kept=1
+  placeholder=
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    # A push of HEAD names the source as it was typed.
+    case "$local_ref" in refs/*) ;; *) local_ref=$(git rev-parse --symbolic-full-name "$local_ref" 2>/dev/null) ;; esac
+    case "$local_ref" in refs/heads/${SESSION_BRANCH_PREFIX}*) placeholder=\${local_ref#refs/heads/} ;; esac
+    case "$remote_ref" in refs/heads/${SESSION_BRANCH_PREFIX}*) placeholder=\${remote_ref#refs/heads/} ;; esac
+    [ -n "$placeholder" ] && break
+  done <<EOF
+$input
+EOF
+  if [ -n "$placeholder" ]; then
+    printf 'sessionhub: the branch %s still has its placeholder name. Rename it with git branch -m <name>, using a name that fits the task, then push again.\\n' "$placeholder" >&2
+    exit 1
+  fi
 fi
 here=$(cd "\${0%/*}" && pwd -P)
 count=\${GIT_CONFIG_COUNT:-0}
@@ -82,6 +105,10 @@ own=$(GIT_CONFIG_COUNT=$index git rev-parse --git-path hooks 2>/dev/null) || exi
 case "$own" in /*) ;; *) own="$(pwd -P)/$own" ;; esac
 [ "$(cd "$own" 2>/dev/null && pwd -P)" = "$here" ] && exit 0
 [ -x "$own/$name" ] || exit 0
+if [ -n "$kept" ]; then
+  if [ -n "$input" ]; then printf '%s\\n' "$input"; fi | "$own/$name" "$@"
+  exit
+fi
 exec "$own/$name" "$@"
 `;
 

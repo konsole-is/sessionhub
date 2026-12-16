@@ -1,0 +1,393 @@
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  RpcError,
+  sessionWorktreePath,
+  type CreatedWorktree,
+  type RepositoryWorktreeSettings,
+} from '@sessionhub/protocol';
+import { preparerFor, type WorktreePreparer } from '../agents/worktree-preparers.ts';
+import { expandHome } from '../config.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
+import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
+import { copyIgnoredFiles } from './copy-ignored-files.ts';
+import { MARKER_FILE } from './hooks.ts';
+import { deleteBranchAt } from './remove-unused.ts';
+import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
+
+/** How long the fetch of the default branch may take before the base falls back. */
+export const FETCH_TIMEOUT_MS = 10_000;
+
+export interface SessionWorktreeOptions {
+  sessionId: string;
+  /** The real path of the folder that the session was to start in, in the main checkout. */
+  startFolder: string;
+  /** The real path of the main checkout. */
+  mainCheckout: string;
+  settings: RepositoryWorktreeSettings;
+  agent: string;
+  /** The agent configuration folder of the session, or null for the agent's default. */
+  configDir: string | null;
+  fetchTimeoutMs?: number;
+  /**
+   * Stops the creation when it aborts: the git command that runs is killed, and the
+   * creation removes what it made and throws `worktree_failed`.
+   */
+  signal?: AbortSignal;
+  /** Finds the preparer of an agent. Tests replace it. */
+  preparerFor?: (agent: string) => WorktreePreparer | null;
+}
+
+export interface SessionWorktree {
+  created: CreatedWorktree;
+  /**
+   * The folder to start the session in: the subfolder of the worktree at the place of the
+   * start folder, or the root of the worktree when the base has no such folder.
+   */
+  cwd: string;
+  /** The files copied from the main checkout, relative to the repository root. */
+  copied: string[];
+  /** The files that the patterns name but that the worktree does not ignore, not copied. */
+  notIgnored: string[];
+  /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
+  baseNote: string;
+  /** Why the agent's preparer could not trust the worktree, or null. */
+  trustError: string | null;
+}
+
+/** The creations that choose a name now, by main checkout, so that two never pick one name. */
+const naming = new Map<string, Promise<unknown>>();
+
+/** The worktree folders that creations of all repositories chose and did not add yet. */
+const reservedFolders = new Set<string>();
+
+/** The marker and a `.git` file hold one short line: a longer file is not one of ours. */
+const SHORT_FILE_BYTES = 4096;
+
+/**
+ * Creates a session worktree for the session `sessionId` in the repository whose main
+ * checkout is `mainCheckout`: a new branch `session/<id>` without upstream, from
+ * `origin/<default branch>` after a fetch, else the local default branch, else HEAD of the
+ * main checkout. The id is the session's short id, made longer until the folder and the
+ * branch are free. Writes the session marker, copies the ignored files that
+ * `settings.copyFiles` and the agent's preparer name, and lets the preparer trust the
+ * worktree; a failed trust does not fail the creation. Throws an RpcError with the code
+ * `worktree_failed` after it removes what it created.
+ */
+export async function createSessionWorktree(
+  options: SessionWorktreeOptions,
+): Promise<SessionWorktree> {
+  const { sessionId, mainCheckout, settings } = options;
+  let made: { path: string; branch: string; baseCommit: string } | null = null;
+  try {
+    const { signal } = options;
+    const base = await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
+    signal?.throwIfAborted();
+    made = await inTurn(mainCheckout, async () => {
+      const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
+      try {
+        return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit }, signal);
+      } finally {
+        reservedFolders.delete(key);
+      }
+    });
+    signal?.throwIfAborted();
+    const path = realpathSync(made.path);
+    await writeSessionMarker(path, sessionId);
+    const preparer = (options.preparerFor ?? preparerFor)(options.agent);
+    const { copied, notIgnored } = await copyIgnoredFiles(mainCheckout, path, [
+      ...settings.copyFiles,
+      ...(preparer?.extraCopyFiles ?? []),
+    ]);
+    signal?.throwIfAborted();
+    const trustError = preparer
+      ? await preparer.trust(mainCheckout, path, options.configDir).then(
+          () => null,
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        )
+      : null;
+    return {
+      created: {
+        path,
+        branch: made.branch,
+        baseCommit: made.baseCommit,
+        baseRef: base.ref,
+        mainCheckout,
+      },
+      cwd: sameSubfolder(options.startFolder, mainCheckout, path),
+      copied,
+      notIgnored,
+      baseNote: base.note,
+      trustError,
+    };
+  } catch (error) {
+    if (made) await rollBackSessionWorktree(mainCheckout, made);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new RpcError(
+      `could not create a worktree for the session: ${message}`,
+      'worktree_failed',
+    );
+  }
+}
+
+/**
+ * Writes the marker of the session `sessionId` into the private git folder of the linked
+ * worktree that holds the folder `worktree`. Resolves false, and writes nothing, for a main
+ * checkout or a folder outside git.
+ */
+export async function writeSessionMarker(worktree: string, sessionId: string): Promise<boolean> {
+  const gitDir = await linkedGitFolder(worktree);
+  if (!gitDir) return false;
+  const marker = join(gitDir, MARKER_FILE);
+  // A symlink at the marker could name any file: replace it and never write through it.
+  if (occupied(marker)) unlinkSync(marker);
+  const fd = openSync(marker, 'wx');
+  try {
+    writeSync(fd, `${sessionId}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  return true;
+}
+
+/**
+ * The session id in the marker of the linked worktree that holds the folder `worktree`.
+ * Null without a marker, and for a main checkout or a folder outside git.
+ */
+export async function sessionMarker(worktree: string): Promise<string | null> {
+  const gitDir = await linkedGitFolder(worktree);
+  const marker = gitDir && readRegularFile(join(gitDir, MARKER_FILE), SHORT_FILE_BYTES);
+  if (!marker || marker.truncated) return null;
+  return marker.bytes.toString('utf8').trim() || null;
+}
+
+/** The private git folder of the linked worktree that holds `folder`, or null. */
+async function linkedGitFolder(folder: string): Promise<string | null> {
+  const output = await tryGit(folder, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--absolute-git-dir',
+    '--git-common-dir',
+  ]);
+  const [gitDir, common] = output?.split('\n') ?? [];
+  if (!gitDir || !common || realpathSync(gitDir) === realpathSync(common)) return null;
+  return gitDir;
+}
+
+/**
+ * Adds the worktree `made` with its new branch, and checks out its files. Removes what it
+ * created when it fails.
+ */
+async function addWorktree(
+  mainCheckout: string,
+  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+  signal: AbortSignal | undefined,
+): Promise<Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>> {
+  const attempt = { ...made, folderExisted: occupied(made.path) };
+  try {
+    await git(
+      mainCheckout,
+      [
+        'worktree',
+        'add',
+        '--quiet',
+        '--no-checkout',
+        '--no-track',
+        '-b',
+        made.branch,
+        made.path,
+        made.baseCommit,
+      ],
+      undefined,
+      await withoutRepoFilters(mainCheckout),
+      undefined,
+      signal,
+    );
+    // The configuration on the new branch can turn on more filters, such as
+    // through includeIf "onbranch:", so the list comes from the worktree.
+    await git(
+      made.path,
+      ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+      undefined,
+      await withoutRepoFilters(made.path),
+      undefined,
+      signal,
+    );
+  } catch (error) {
+    // Git can create the branch, or a part of the folder, before it fails.
+    await rollBackSessionWorktree(mainCheckout, attempt);
+    throw error;
+  }
+  return made;
+}
+
+/** Runs `work` after the earlier work for the same main checkout ends. */
+async function inTurn<T>(mainCheckout: string, work: () => Promise<T>): Promise<T> {
+  const before = naming.get(mainCheckout) ?? Promise.resolve();
+  const run = before.then(work, work);
+  naming.set(mainCheckout, run);
+  try {
+    return await run;
+  } finally {
+    if (naming.get(mainCheckout) === run) naming.delete(mainCheckout);
+  }
+}
+
+interface SessionBase {
+  commit: string;
+  ref: string;
+  note: string;
+}
+
+async function resolveSessionBase(mainCheckout: string, timeoutMs: number): Promise<SessionBase> {
+  const commitOf = (ref: string) =>
+    tryGit(mainCheckout, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  const name = (await defaultBranch(mainCheckout))?.replace(/^origin\//, '') ?? null;
+  let reason = 'the repository has no origin';
+  if (name && (await tryGit(mainCheckout, ['remote', 'get-url', 'origin'])) !== null) {
+    const commit = await fetchFromOrigin(mainCheckout, name, timeoutMs);
+    if (commit) return { commit, ref: `origin/${name}`, note: `origin/${name}` };
+    reason = `the fetch of ${name} from origin failed`;
+  }
+  if (name) {
+    const commit = await commitOf(`refs/heads/${name}`);
+    if (commit) return { commit, ref: name, note: `the local branch ${name}, because ${reason}` };
+  }
+  const head = await commitOf('HEAD');
+  if (!head) throw new Error('the repository has no commit');
+  return {
+    commit: head,
+    ref: 'HEAD',
+    note: 'HEAD of the main checkout, because it has no default branch',
+  };
+}
+
+/**
+ * The folder and the branch of the session worktree, with the shortest id from 8
+ * characters up for which neither exists and no other creation reserved the folder.
+ * Reserves the folder under `key`: the caller releases it when its add ends.
+ */
+async function freeName(
+  sessionId: string,
+  mainCheckout: string,
+  template: string,
+): Promise<{ path: string; branch: string; key: string }> {
+  for (let length = 8; length <= shortId(sessionId, Infinity).length; length++) {
+    const id = shortId(sessionId, length);
+    const path = expandHome(sessionWorktreePath(template, mainCheckout, id));
+    if (!isAbsolute(path))
+      throw new Error(
+        `the worktree folder ${path} is not an absolute path: check the path template`,
+      );
+    const branch = `${SESSION_BRANCH_PREFIX}${id}`;
+    const branchTaken = await tryGit(mainCheckout, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}`,
+    ]);
+    const key = folderKey(path);
+    if (!occupied(path) && branchTaken === null && !reservedFolders.has(key)) {
+      reservedFolders.add(key);
+      return { path, branch, key };
+    }
+  }
+  throw new Error('every folder or branch name for the session is taken: check the path template');
+}
+
+/** One key for the paths that name one folder, through symlinks in its parent too. */
+function folderKey(path: string): string {
+  try {
+    return join(realpathSync(dirname(path)), basename(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The folder of the worktree at the place of the start folder, or its root. */
+function sameSubfolder(startFolder: string, mainCheckout: string, worktree: string): string {
+  const inside = relative(mainCheckout, startFolder);
+  if (!inside || inside.startsWith(`..${sep}`) || inside === '..' || isAbsolute(inside))
+    return worktree;
+  const folder = resolve(worktree, inside);
+  try {
+    const real = realpathSync(folder);
+    if (statSync(real).isDirectory() && real.startsWith(worktree + sep)) return real;
+  } catch {
+    // The base has no such folder.
+  }
+  return worktree;
+}
+
+/**
+ * Removes the session worktree `made` of the main checkout `mainCheckout`, or the part of
+ * it that exists. Call it only before the session runs: it deletes the folder when git
+ * does not remove it, unless the folder is a linked worktree of another repository, or is
+ * no linked worktree and `made.folderExisted` says that it was there before the creation.
+ * Never throws.
+ */
+export async function rollBackSessionWorktree(
+  mainCheckout: string,
+  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
+): Promise<void> {
+  // git status in the worktree runs the filters that its own configuration turns on.
+  let hasGitFile: boolean;
+  try {
+    hasGitFile = occupied(join(made.path, '.git'));
+  } catch {
+    hasGitFile = false;
+  }
+  const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout).catch(() => null);
+  if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
+    // The copied files are ignored, so git keeps a worktree only when it is broken.
+    const common = await tryGit(mainCheckout, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ]);
+    const gitDir = privateGitFolder(made.path);
+    const ours = Boolean(common && gitDir && dirname(gitDir) === join(common, 'worktrees'));
+    try {
+      if (ours || (!gitDir && !made.folderExisted))
+        rmSync(made.path, { recursive: true, force: true });
+      if (ours) rmSync(gitDir!, { recursive: true, force: true });
+    } catch {
+      // A parent of the folder is a file, so there is no folder.
+    }
+  }
+  await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+}
+
+/** True when something, also a dangling symlink, has the name `path`. */
+function occupied(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+
+/** The private git folder that the `.git` file of the worktree `path` names. */
+function privateGitFolder(path: string): string | null {
+  try {
+    const line =
+      readRegularFile(join(path, '.git'), SHORT_FILE_BYTES)?.bytes.toString('utf8').trim() ?? '';
+    if (!line.startsWith('gitdir: ')) return null;
+    const folder = line.slice('gitdir: '.length);
+    return isAbsolute(folder) ? folder : resolve(path, folder);
+  } catch {
+    return null;
+  }
+}

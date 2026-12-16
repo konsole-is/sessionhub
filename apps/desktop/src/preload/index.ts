@@ -11,15 +11,6 @@ function subscribe<A extends unknown[]>(
   return () => ipcRenderer.off(channel, handler);
 }
 
-class BridgeError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.code = code;
-  }
-}
-
 /** Calls a speech handler of the main process, which replies with a result or a message. */
 async function speechCall<T>(channel: string, ...args: unknown[]): Promise<T> {
   const reply = (await ipcRenderer.invoke(channel, ...args)) as
@@ -64,7 +55,8 @@ const bridge: Bridge = {
   async request(method, params) {
     const reply = (await ipcRenderer.invoke(channels.request, method, params)) as
       { ok: true; result: never } | { ok: false; error: { message: string; code: string } };
-    if (!reply.ok) throw new BridgeError(reply.error.message, reply.error.code);
+    // The context bridge keeps only the message of an Error, so the code goes in a plain object.
+    if (!reply.ok) throw { message: reply.error.message, code: reply.error.code };
     return reply.result;
   },
   on(name, listener) {

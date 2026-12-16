@@ -215,6 +215,8 @@ const migrations: string[] = [
   );`,
   // When the wait of a session on outside work started.
   `ALTER TABLE sessions ADD COLUMN waiting_since INTEGER;`,
+  // The worktree that sessionhub created for the session when it started, as JSON.
+  `ALTER TABLE sessions ADD COLUMN created_worktree TEXT;`,
 ];
 
 export type Database = DatabaseSync;

@@ -183,6 +183,41 @@ export const configSchema = z.preprocess(
      * the file invalid.
      */
     shortcuts: z.record(z.string(), z.unknown()).default({}),
+    /** Where new sessions in a git repository start. */
+    worktrees: z
+      .object({
+        /** A new session in a main checkout starts in a new session worktree. */
+        startSessionsInWorktree: z.boolean().default(true),
+        /**
+         * The folder of a new session worktree. `{repo}` is the folder name of the main
+         * checkout, `{repoParent}` the folder that holds it, and `{id}` the session's short id.
+         */
+        path: z.string().min(1).default('{repoParent}/{repo}-{id}'),
+        /**
+         * Patterns, relative to the repository root and in git's syntax, of the ignored files
+         * of the main checkout that sessionhub copies into a new session worktree.
+         */
+        copyFiles: z.array(z.string()).default(['.env', '.env.*']),
+        /**
+         * Settings of single repositories, by the real path of their main checkout. A missing
+         * value follows the global one, and `copyFiles` adds to the global list.
+         */
+        repositories: z
+          .record(
+            z.string(),
+            z.object({
+              startSessionsInWorktree: z.boolean().optional(),
+              copyFiles: z.array(z.string()).optional(),
+            }),
+          )
+          .default({}),
+      })
+      .default({
+        startSessionsInWorktree: true,
+        path: '{repoParent}/{repo}-{id}',
+        copyFiles: ['.env', '.env.*'],
+        repositories: {},
+      }),
   }),
 );
 

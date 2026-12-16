@@ -142,7 +142,11 @@ export const toolSchemas = {
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
   }),
   spawn_session: z.object({
-    cwd: z.string().describe('The folder of the new session.'),
+    cwd: z
+      .string()
+      .describe(
+        'The folder of the new session. Pass your own worktree to let the child work on your branch. Pass the main checkout of the repository to give the child a session worktree on a separate branch, when the setting of the repository is on.',
+      ),
     prompt: z
       .string()
       .describe(
@@ -211,7 +215,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
-    'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
+    'Start a child session in the folder cwd. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   send_to_session:
     'Send a message to your parent session or to one of your direct child sessions. sessionhub types it into the agent of that session. read_status lists your parent and children with their ids.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
@@ -231,5 +235,6 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
+  '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
   '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
 ].join('\n');

@@ -3,6 +3,7 @@ import type {
   ActivityTone,
   Artifact,
   ArtifactKind,
+  CreatedWorktree,
   LineNote,
   Message,
   MessageAuthor,
@@ -31,6 +32,8 @@ export type TitleBy = 'folder' | 'agent' | 'owner';
 export interface SessionRecord extends Session {
   ancestors: number[];
   titleBy: TitleBy;
+  /** The worktree that sessionhub created for the session when it started, if it did. */
+  createdWorktree: CreatedWorktree | null;
 }
 
 /** The last read of a pull request or an issue on a code host. */
@@ -135,6 +138,7 @@ function toSession(row: Row): SessionRecord {
     workspaces: json<string[]>(row.workspaces, []),
     ancestors: json<number[]>(row.ancestors, []),
     titleBy: row.title_by as TitleBy,
+    createdWorktree: json<CreatedWorktree | null>(row.created_worktree, null),
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
     endedAt: (row.ended_at as number | null) ?? null,
@@ -162,6 +166,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   workspaces: 'workspaces',
   ancestors: 'ancestors',
   titleBy: 'title_by',
+  createdWorktree: 'created_worktree',
   createdAt: 'created_at',
   updatedAt: 'updated_at',
   endedAt: 'ended_at',
@@ -169,7 +174,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
 
 function toColumnValue(value: unknown): string | number | null {
   if (typeof value === 'boolean') return value ? 1 : 0;
-  if (Array.isArray(value)) return JSON.stringify(value);
+  if (typeof value === 'object' && value !== null) return JSON.stringify(value);
   if (value === undefined) return null;
   return value as string | number | null;
 }

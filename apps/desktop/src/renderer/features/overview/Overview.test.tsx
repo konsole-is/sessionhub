@@ -85,6 +85,25 @@ describe('Overview', () => {
     expect(screen.queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument();
   });
 
+  it('shows a change in the main checkout with no Allow or Deny', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Changed files in the main checkout of widgets',
+            attentionKind: 'checkout',
+          }),
+        }),
+    });
+    show();
+    expect(
+      await screen.findByText('Changed files in the main checkout of widgets'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+  });
+
   it('says so when the prompt is gone and the answer did nothing', async () => {
     installBridge({
       'overview.get': () =>

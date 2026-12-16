@@ -27,11 +27,12 @@ export interface Session {
   attention: string | null;
   /**
    * Why the session wants the owner: 'permission' for a permission prompt, 'review' for
-   * a code host event, 'question' for a question that the agent asked, and 'overdue' for a
-   * wait on outside work that ran out. Null whenever `attention` is null. An older daemon
-   * leaves it out.
+   * a code host event, 'question' for a question that the agent asked, 'overdue' for a
+   * wait on outside work that ran out, and 'checkout' for files that changed in the main
+   * checkout of a session in a linked worktree. Null whenever `attention` is null. An older
+   * daemon leaves it out.
    */
-  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | null;
+  attentionKind?: 'permission' | 'review' | 'question' | 'overdue' | 'checkout' | null;
   /**
    * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
    * every other state. An older daemon leaves it out.
@@ -175,6 +176,22 @@ export interface Worktree {
    * the main checkout.
    */
   rootOf: Array<{ id: string; title: string }>;
+}
+
+/** A linked worktree that sessionhub created when it started a session. */
+export interface CreatedWorktree {
+  path: string;
+  /** The branch that sessionhub created for it, such as "session/3f9a2c1d". */
+  branch: string;
+  /** The full id of the commit that the branch started at. */
+  baseCommit: string;
+  /** The ref that `baseCommit` came from, such as "origin/main" or "HEAD", for the log. */
+  baseRef: string;
+  /**
+   * The real path of the main checkout. Git cannot find it from the worktree when the
+   * git folder of the main checkout is elsewhere. Missing in records from before it existed.
+   */
+  mainCheckout?: string;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */
@@ -638,6 +655,19 @@ export interface LauncherEntry {
   name: string;
   kind: 'repo' | 'pinned' | 'folder';
   detail: string;
+}
+
+/** A repository in the Repositories settings tab. */
+export interface RepositoryRow {
+  /** The folder name of the main checkout. */
+  name: string;
+  /** The real path of the main checkout, the key of its entry in `worktrees.repositories`. */
+  path: string;
+  /**
+   * False for a repository that the launcher's scan does not find, and that is in the list
+   * only because it has an entry in the configuration.
+   */
+  found: boolean;
 }
 
 export interface RestartStatus {

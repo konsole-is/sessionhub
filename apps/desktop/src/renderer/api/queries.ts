@@ -16,6 +16,7 @@ export const keys = {
   install: ['install'] as const,
   config: ['config'] as const,
   launcher: (query: string) => ['launcher', query] as const,
+  repositories: ['repositories'] as const,
   speechModels: ['speechModels'] as const,
 };
 
@@ -96,6 +97,14 @@ export const useLauncher = (query: string) =>
     placeholderData: (previous: LauncherEntry[] | undefined) => previous,
   });
 
+export const useRepositories = () =>
+  useQuery({
+    queryKey: keys.repositories,
+    queryFn: () => request('repositories.list', {}),
+    // The daemon sends no notice when a repository appears on disk.
+    staleTime: 0,
+  });
+
 /** Marks the queries of a topic stale when the daemon says that its data changed. */
 export function invalidateTopic(
   client: QueryClient,
@@ -107,6 +116,7 @@ export function invalidateTopic(
     void client.invalidateQueries({ queryKey: keys.restart });
     void client.invalidateQueries({ queryKey: ['overview'] });
     void client.invalidateQueries({ queryKey: keys.config });
+    void client.invalidateQueries({ queryKey: keys.repositories });
     void client.invalidateQueries({ queryKey: keys.install });
     return;
   }

@@ -16,6 +16,7 @@ import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
+import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier } from './notifier.ts';
@@ -45,6 +46,13 @@ const HANDLED_HOOKS_KEPT = 1000;
  */
 const REMINDER_TIMEOUT_MS = 1800;
 
+/**
+ * How long the answer to the first hook event of a session waits for the first snapshot of
+ * its main checkout. It must stay below HOOK_ANSWER_MS of the CLI hook, which gives up on
+ * the answer of an event other than Stop.
+ */
+export const FIRST_SNAPSHOT_WAIT_MS = 1200;
+
 export interface DaemonOptions {
   paths: Paths;
   env?: NodeJS.ProcessEnv;
@@ -56,6 +64,10 @@ export interface DaemonOptions {
   pollHosts?: boolean;
   /** How often the daemon reads the spool while it runs. Tests make it short. */
   spoolDrainMs?: number;
+  /** Lists the current folder of each process, or rejects. Tests replace it. */
+  processFolders?: () => Promise<string[]>;
+  /** Reads the main checkout of a session in a linked worktree. Tests make it slow. */
+  readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -73,6 +85,7 @@ export class Daemon {
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
   private readonly turns: TurnReports;
+  private readonly checkoutWatch: MainCheckoutWatch;
   readonly launcher: Launcher;
   private readonly server: SocketServer;
   private readonly paths: Paths;
@@ -114,6 +127,14 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
+      seeMainCheckout: (session) =>
+        Promise.race([
+          this.checkoutWatch.see(session),
+          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+        ]),
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
+      forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
+      claimWorktrees: (session) => this.worktrees.claim(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
@@ -154,6 +175,7 @@ export class Daemon {
       hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
       this.store,
@@ -194,6 +216,11 @@ export class Daemon {
         ]),
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
+    });
+    this.checkoutWatch = new MainCheckoutWatch({
+      store: this.store,
+      notifier: this.notifier,
+      ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
     });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
@@ -257,6 +284,7 @@ export class Daemon {
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.reviews.stop();
         this.sessions.beginStop();
+        await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         this.host.killAll();
@@ -298,22 +326,38 @@ export class Daemon {
 
   /**
    * Applies a hook event that came over the socket. At the end of a turn that left work
-   * unreported, the answer asks Claude Code to keep the agent going with a reminder.
+   * unreported or changed the main checkout, the answer asks Claude Code to keep the agent
+   * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const session = this.handleHook(params);
     const event = params as HookEventParams;
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
-    if (!session || session.outside || event.event !== 'Stop') return null;
+    if (!session || session.outside) return null;
+    if (event.event !== 'Stop') {
+      // An edit that the agent makes before the first snapshot would not warn.
+      await Promise.race([
+        this.checkoutWatch.see(session),
+        new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
+      ]);
+      return null;
+    }
     const again = event.payload.stop_hook_active === true;
-    const reminder = await Promise.race([
-      this.turns.end(session.id, again || !this.config.remindToReport),
-      new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
-    ]).catch(() => null);
-    if (!reminder) return null;
-    this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    const [warning, reminder] = await Promise.all([
+      this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
+      Promise.race([
+        this.turns.end(session.id, again || !this.config.remindToReport),
+        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+      ]).catch(() => null),
+    ]);
+    if (!reminder && !warning) {
+      this.checkoutWatch.turnEnded(session.id);
+      return null;
+    }
+    if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    const reason = [warning, reminder].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.
-    return { stdout: JSON.stringify({ decision: 'block', reason: reminder }) };
+    return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
@@ -344,14 +388,16 @@ export class Daemon {
     path: string,
     line: number,
   ): Promise<void> {
-    const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
-    const [command, ...args] = fillTemplate(this.config.editor, {
-      file,
-      line: String(line),
-      dir: root,
+    await this.sessions.withFolderInUse(root, async () => {
+      const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
+      const [command, ...args] = fillTemplate(this.config.editor, {
+        file,
+        line: String(line),
+        dir: root,
+      });
+      if (!command) throw new RpcError('the editor command is empty', 'invalid');
+      await spawnDetached(command, args, root, this.env);
     });
-    if (!command) throw new RpcError('the editor command is empty', 'invalid');
-    await spawnDetached(command, args, root, this.env);
   }
 
   private handlers(): Handlers {
@@ -394,7 +440,9 @@ export class Daemon {
       'overview.get': ({ sessionId }) => this.overview(sessionId),
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
-        await this.worktrees.openInEditor(this.sessions.get(sessionId), path),
+        await this.sessions.withFolderInUse(path, () =>
+          this.worktrees.openInEditor(this.sessions.get(sessionId), path),
+        ),
         null
       ),
       'worktrees.remove': ({ sessionId, path }) =>
@@ -448,6 +496,7 @@ export class Daemon {
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
+      'repositories.list': () => this.launcher.repositories(),
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
@@ -465,15 +514,17 @@ export class Daemon {
       'install.run': ({ configDir }) => install(configDir, this.cliCommand),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': async ({ caller, tool, args }) => {
-        let sessionId: string | null = null;
+        let session: SessionRecord | null = null;
         try {
-          sessionId = this.mcp.resolveCaller(caller).id;
+          session = this.mcp.resolveCaller(caller);
         } catch {
           // The call itself reports an unknown caller.
         }
         const text = await this.mcp.call(caller, tool, args);
-        if (sessionId) this.turns.noteCall(sessionId, tool, args);
-        return { text };
+        if (!session) return { text };
+        this.turns.noteCall(session.id, tool, args);
+        const warning = await this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS);
+        return { text: warning ? `${text}\n\n${warning}` : text };
       },
       'daemon.stop': () => {
         setImmediate(() => void this.stop());

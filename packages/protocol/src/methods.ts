@@ -7,6 +7,7 @@ import type {
   InstallStatus,
   LauncherEntry,
   Overview,
+  RepositoryRow,
   RestartStatus,
   Session,
   Terminal,
@@ -54,6 +55,16 @@ export interface CreateSessionParams {
   title?: string;
   prompt?: string;
   parentId?: string;
+  /**
+   * Starts the session in `cwd` also when `cwd` is in a main checkout whose repository
+   * starts new sessions in a session worktree. An agent's spawn_session never sets it.
+   */
+  inMainCheckout?: boolean;
+  /**
+   * Refuses the start with the error code `worktree_in_use` when `cwd` is in a linked
+   * worktree that a live session works in, so that the caller can ask the owner first.
+   */
+  warnIfWorktreeInUse?: boolean;
 }
 
 export interface CreateThreadParams {
@@ -195,6 +206,11 @@ export interface Methods {
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
+  /**
+   * The main checkouts that the launcher's scan finds, without linked worktrees, and each
+   * repository with an entry in `worktrees.repositories`, sorted by path.
+   */
+  'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
   'config.get': { params: Record<string, never>; result: Config };
   'config.set': { params: { config: Config }; result: Config };
   'install.status': { params: { configDir?: string }; result: InstallStatus[] };

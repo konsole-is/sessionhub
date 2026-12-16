@@ -48,6 +48,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'git.markRead',
   'restart.status',
   'launcher.search',
+  'repositories.list',
   'config.get',
   'install.status',
   'install.run',

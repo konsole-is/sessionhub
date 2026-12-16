@@ -12,15 +12,19 @@ import {
 } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   currentBranch,
   diffText,
   fetchBranch,
+  fetchFromOrigin,
   filesCommittedSince,
+  GitTimeout,
   headCommit,
+  headCommitOrFail,
   uncommittedFiles,
+  uncommittedFilesOrFail,
   filesOnRef,
   generatedByAttributes,
   repoFiles,
@@ -28,7 +32,13 @@ import {
   resolveBase,
   showFile,
   untrackedFiles,
+  withoutRepoFilters,
 } from './git.ts';
+import {
+  gitThatCannotListConfig,
+  gitThatHoldsFirstFetch,
+  testRepo,
+} from '../worktrees/test-repo.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
@@ -69,6 +79,59 @@ describe('repository', () => {
 
   it('finds no repository outside one', async () => {
     expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
+
+describe('uncommittedFilesOrFail', () => {
+  it('lists the uncommitted files', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await uncommittedFilesOrFail(dir)).toEqual(['notes.txt']);
+  });
+
+  it('rejects when git status fails, where uncommittedFiles gives an empty list', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    writeFileSync(join(dir, '.git', 'index'), 'broken');
+    await expect(uncommittedFilesOrFail(dir)).rejects.toThrow();
+    expect(await uncommittedFiles(dir)).toEqual([]);
+  });
+});
+
+/** A repository whose configuration includes a FIFO that no one writes, so each git call in it hangs. */
+function hangingRepo(): string {
+  const { dir, git } = repo();
+  const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'config');
+  execFileSync('mkfifo', [fifo]);
+  git('config', 'include.path', fifo);
+  return dir;
+}
+
+describe('git calls with a time limit', () => {
+  it('uncommittedFilesOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(uncommittedFilesOrFail(hangingRepo(), 200)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('headCommitOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(headCommitOrFail(hangingRepo(), 200)).rejects.toThrow(GitTimeout);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe('headCommitOrFail', () => {
+  it('gives the commit of HEAD', async () => {
+    const { dir, git } = repo();
+    expect(await headCommitOrFail(dir)).toBe(git('rev-parse', 'HEAD'));
+  });
+
+  it('rejects when HEAD cannot be read, where headCommit gives null', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, '.git', 'refs', 'heads', 'main'), 'broken\n');
+    await expect(headCommitOrFail(dir)).rejects.toThrow();
+    expect(await headCommit(dir)).toBeNull();
   });
 });
 
@@ -857,6 +920,143 @@ describe('uncommittedFiles', () => {
     writeFileSync(join(dir, 'same.txt'), 'bbbb\n');
     expect(await uncommittedFiles(dir)).toContain('same.txt');
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('withoutRepoFilters', () => {
+  const keys = (env: NodeJS.ProcessEnv) =>
+    Object.keys(env).filter((key) => key.startsWith('GIT_CONFIG_KEY_'));
+
+  it('turns off no filter when the repository defines none', async () => {
+    const { dir } = repo();
+    expect(keys(await withoutRepoFilters(dir))).toEqual(keys(process.env));
+  });
+
+  it('turns off a filter that the repository defines', async () => {
+    const { dir, git } = repo();
+    git('config', 'filter.evil.smudge', 'false');
+    const env = await withoutRepoFilters(dir);
+    const values = keys(env).map((key) => env[key]);
+    expect(values).toContain('filter.evil.smudge');
+  });
+
+  it('rejects when git cannot list the configuration', async () => {
+    const { dir } = repo();
+    const bin = gitThatCannotListConfig(
+      mkdtempSync(join(tmpdir(), 'sessionhub-bin-')),
+      basename(dir),
+    );
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    try {
+      await expect(withoutRepoFilters(dir)).rejects.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('fetchFromOrigin', () => {
+  /** A main checkout with a bare origin, and a way to push a new commit to origin. */
+  function withOrigin() {
+    const repo = testRepo();
+    const origin = join(repo.home, 'origin.git');
+    repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, origin);
+    repo.git(repo.dir, 'remote', 'add', 'origin', origin);
+    repo.git(repo.dir, 'fetch', '-q', 'origin');
+    const other = join(repo.home, 'other');
+    repo.git(repo.home, 'clone', '-q', origin, other);
+    let count = 0;
+    const push = () => {
+      writeFileSync(join(other, 'later.txt'), `${++count}\n`);
+      repo.git(other, 'add', 'later.txt');
+      repo.git(other, 'commit', '-q', '-m', `later ${count}`);
+      repo.git(other, 'push', '-q', 'origin', 'main');
+      return repo.git(other, 'rev-parse', 'HEAD');
+    };
+    const originMain = () => repo.git(repo.dir, 'rev-parse', 'refs/remotes/origin/main');
+    return { ...repo, push, originMain };
+  }
+
+  async function holding(home: string) {
+    const git = gitThatHoldsFirstFetch(home);
+    vi.stubEnv('PATH', `${git.bin}:${process.env.PATH}`);
+    return git;
+  }
+
+  const until = async (done: () => boolean) => {
+    while (!done()) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+
+  const settledWithin = (promise: Promise<unknown>, ms: number) =>
+    Promise.race([
+      promise.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+    ]);
+
+  it('fetches from the first URL of origin, as git does, when origin has two', async () => {
+    const repo = withOrigin();
+    const tip = repo.push();
+    const backup = join(repo.home, 'backup.git');
+    repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, backup);
+    repo.git(repo.dir, 'config', '--add', 'remote.origin.url', backup);
+    expect(await fetchFromOrigin(repo.dir, 'main', 10_000)).toBe(tip);
+    expect(repo.originMain()).toBe(tip);
+  });
+
+  it('leaves origin/<branch> at the newer commit when two fetches of one repository overlap', async () => {
+    const repo = withOrigin();
+    const older = repo.push();
+    const git = await holding(repo.home);
+    try {
+      const first = fetchFromOrigin(repo.dir, 'main', 10_000);
+      await until(git.held);
+      const newer = repo.push();
+      const second = fetchFromOrigin(repo.dir, 'main', 10_000);
+      expect(await settledWithin(second, 1000)).toBe(false);
+      git.release();
+      expect(await first).toBe(older);
+      expect(await second).toBe(newer);
+      expect(repo.originMain()).toBe(newer);
+    } finally {
+      git.release();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps origin/<branch> that another writer moved during the fetch, and returns the fetched tip', async () => {
+    const repo = withOrigin();
+    const fetched = repo.push();
+    const git = await holding(repo.home);
+    try {
+      const fetch = fetchFromOrigin(repo.dir, 'main', 10_000);
+      await until(git.held);
+      const newer = repo.push();
+      repo.git(repo.dir, 'fetch', '-q', 'origin');
+      git.release();
+      expect(await fetch).toBe(fetched);
+      expect(repo.originMain()).toBe(newer);
+    } finally {
+      git.release();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not make a fetch of another repository wait', async () => {
+    const held = withOrigin();
+    held.push();
+    const free = withOrigin();
+    const tip = free.push();
+    const git = await holding(held.home);
+    try {
+      const first = fetchFromOrigin(held.dir, 'main', 10_000);
+      await until(git.held);
+      expect(await fetchFromOrigin(free.dir, 'main', 10_000)).toBe(tip);
+      git.release();
+      await first;
+    } finally {
+      git.release();
+      vi.unstubAllEnvs();
+    }
   });
 });
 

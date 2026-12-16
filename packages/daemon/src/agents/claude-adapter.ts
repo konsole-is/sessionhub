@@ -320,8 +320,13 @@ export class ClaudeAdapter {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
           // What the agent said with end_turn stands: a question still waits for the owner,
-          // and a wait on outside work goes on.
-          if (session.attentionKind !== 'question' && session.state !== 'waiting')
+          // and a wait on outside work goes on. Claude Code also sends this notice after the
+          // Stop that set a checkout attention.
+          if (
+            session.attentionKind !== 'question' &&
+            session.attentionKind !== 'checkout' &&
+            session.state !== 'waiting'
+          )
             this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
@@ -456,6 +461,7 @@ export class ClaudeAdapter {
       workspaces: [],
       ancestors: event.ancestors,
       titleBy: 'folder',
+      createdWorktree: null,
       createdAt: now,
       updatedAt: now,
       endedAt: null,

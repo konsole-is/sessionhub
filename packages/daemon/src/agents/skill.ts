@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], or when a piece of work in a sessionhub session is done and the owner will review it.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -119,6 +119,27 @@ for. If the sender waits for an answer, answer with \`send_to_session\` and that
 Once you know what the session is about, call \`name_session\` with a few words that
 name its task, such as "Retry failed restores". The owner sees the title in the sidebar.
 Call it again only when the task changes. A title that the owner chose stays.
+
+## Session worktrees
+
+sessionhub can start a session in a git worktree of its own, on a branch whose name
+starts with \`session/\`, such as \`session/3f9a2c1d\`. That name is a placeholder.
+
+- Work in that worktree. Do not change files in the main checkout of the repository.
+- Rename the branch with \`git branch -m <name>\` before the first push. Choose a name
+  that fits the task and the conventions of the repository.
+- If you push a \`session/\` branch, sessionhub refuses the push and tells you why.
+
+For example, the task is to retry failed restores, on the branch \`session/3f9a2c1d\`.
+Look at the branch names that \`git branch -r\` lists, choose a name in the same style
+for this task, run \`git branch -m <name>\`, and then push.
+
+A child session that you start with \`spawn_session\` starts in the folder that you pass
+as \`cwd\`. If you pass the folder of your own worktree, the child works on your branch.
+If you pass the main checkout, sessionhub creates a session worktree on a separate
+branch for the child, when the setting of the repository is on. Two sessions that edit
+one worktree at the same time can overwrite each other's changes. A child that shares
+your own worktree must work on other files, or wait until you stop.
 
 ## end_turn
 

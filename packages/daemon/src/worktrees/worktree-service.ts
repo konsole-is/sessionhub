@@ -28,7 +28,7 @@ export interface WorktreeServiceOptions {
   env: NodeJS.ProcessEnv;
   /** Fetches the state of the session's new pull request artifacts. */
   pollPullRequests: (sessionId: string) => void;
-  /** Lists the current folder of each process. Tests replace it. */
+  /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
 }
 
@@ -76,7 +76,7 @@ export class WorktreeService {
   async list(session: SessionRecord): Promise<Worktree[]> {
     const claimed = await this.claimed(session);
     await this.detect(claimed);
-    const folders = await this.processFolders();
+    const folders = await this.processFolders().catch(() => []);
     return Promise.all(claimed.map((entry) => this.describe(entry, folders)));
   }
 
@@ -102,7 +102,7 @@ export class WorktreeService {
 
   async remove(session: SessionRecord, path: string): Promise<WorktreeRemoval> {
     const entry = await this.find(session, path);
-    const described = await this.describe(entry, await this.processFolders());
+    const described = await this.describe(entry, await this.processFolders().catch(() => []));
     if (described.state !== 'safe')
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;

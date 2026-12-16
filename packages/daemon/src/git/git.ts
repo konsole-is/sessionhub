@@ -1,8 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
@@ -79,19 +89,34 @@ function spawnGit(
 /**
  * Runs git and resolves with its output. Rejects when git fails, when its output is
  * longer than `maxBuffer` characters, or when the write of `input` fails, as it does
- * when git exits before it reads all of it.
+ * when git exits before it reads all of it. When `signal` aborts, it kills git and rejects.
  */
 function runGit(
   args: string[],
   cwd: string,
-  options: { env?: NodeJS.ProcessEnv; maxBuffer?: number; timeout?: number; input?: string } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    maxBuffer?: number;
+    timeout?: number;
+    input?: string;
+    /** Exit codes other than 0 that count as success. */
+    alsoSucceeds?: readonly number[];
+    signal?: AbortSignal;
+  } = {},
 ): Promise<string> {
-  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
+  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
     const child = spawnGit(args, cwd, env, timeout, input !== undefined);
     let stdout = '';
     let stderr = '';
     let failure: Error | undefined;
+    const stop = () => {
+      failure ??= new Error(`git ${args.join(' ')} was stopped`);
+      killGroup(child);
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+    child.on('close', () => signal?.removeEventListener('abort', stop));
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (chunk: string) => {
       stdout += chunk;
@@ -111,32 +136,44 @@ function runGit(
     child.on('close', (code) => {
       if (failure) reject(failure);
       else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
-      else if (code !== 0) reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
+      else if (code !== 0 && !options.alsoSucceeds?.includes(code ?? -1))
+        reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
       else resolve(stdout);
     });
   });
 }
 
+/**
+ * Runs git. After `timeout` ms it kills git and rejects with GitTimeout. When `signal`
+ * aborts, it kills git and rejects.
+ */
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = 64 * 1024 * 1024,
   env: NodeJS.ProcessEnv = gitEnv(),
+  timeout = GIT_TIMEOUT,
+  signal?: AbortSignal,
 ): Promise<string> {
-  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer });
+  return runGit([...NO_REPO_COMMANDS, ...args], cwd, { env, maxBuffer, timeout, signal });
 }
 
 /**
  * The configuration keys of `root` that match `pattern`, as [scope, key, value] in the
- * order git reads them. Empty when no key matches.
+ * order git reads them. Empty when no key matches. Rejects when git exits with a code
+ * other than 0 or 1, or times out.
  */
-async function configEntries(root: string, pattern: string): Promise<string[][]> {
-  let out: string;
-  try {
-    out = await git(root, ['config', '--show-scope', '-z', '--get-regexp', pattern]);
-  } catch {
-    return [];
-  }
+async function configEntries(
+  root: string,
+  pattern: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[][]> {
+  // --get-regexp exits with 1 when no key matches.
+  const out = await runGit(
+    [...NO_REPO_COMMANDS, 'config', '--show-scope', '-z', '--get-regexp', pattern],
+    root,
+    { timeout, alsoSucceeds: [1] },
+  );
   const fields = out.split('\0');
   const entries: string[][] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
@@ -156,11 +193,16 @@ const TRUSTED_SCOPES = new Set(['system', 'global', 'command']);
 /**
  * An environment that turns off each filter driver that the repository's own
  * configuration defines, so that a diff or a hash of the working tree runs none of its
- * programs. Filters of the user's global configuration, such as Git LFS, stay.
+ * programs. Filters of the user's global configuration, such as Git LFS, stay. Rejects
+ * when git, as it lists the configuration, exits with a code other than 0 or 1, or
+ * times out.
  */
-async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
+export async function withoutRepoFilters(
+  root: string,
+  timeout = GIT_TIMEOUT,
+): Promise<NodeJS.ProcessEnv> {
   const names = new Set(
-    (await configEntries(root, '^filter\\.'))
+    (await configEntries(root, '^filter\\.', timeout))
       .filter(([scope]) => !TRUSTED_SCOPES.has(scope!))
       .map(([, key]) => key!.slice('filter.'.length, key!.lastIndexOf('.'))),
   );
@@ -182,9 +224,14 @@ async function withoutRepoFilters(root: string): Promise<NodeJS.ProcessEnv> {
   return env;
 }
 
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+/** The trimmed output of git, or null when git fails. */
+export async function tryGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
   try {
-    return (await git(cwd, args)).trim();
+    return (await git(cwd, args, undefined, env)).trim();
   } catch {
     return null;
   }
@@ -228,6 +275,23 @@ export async function repository(
   return { main, worktree: top === main ? null : top };
 }
 
+/**
+ * True when the top folder `dir` is a main checkout whose git folder is elsewhere, as after
+ * `git init --separate-git-dir`. False for a linked worktree, a submodule, and a folder that
+ * git cannot read.
+ */
+export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
+  const output = await tryGit(dir, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-dir',
+    '--git-common-dir',
+    '--show-superproject-working-tree',
+  ]);
+  const [gitDir, common, superproject] = output?.split('\n') ?? [];
+  return !!gitDir && gitDir === common && !superproject;
+}
+
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */
 export async function defaultBranch(root: string): Promise<string | null> {
   const remoteHead = await tryGit(root, [
@@ -238,7 +302,11 @@ export async function defaultBranch(root: string): Promise<string | null> {
   ]);
   if (remoteHead) return remoteHead;
   for (const candidate of ['origin/main', 'origin/master', 'main', 'master']) {
-    if (await tryGit(root, ['rev-parse', '--verify', '--quiet', candidate])) return candidate;
+    // The full name, so that a tag called main is never taken for the branch.
+    const ref = candidate.startsWith('origin/')
+      ? `refs/remotes/${candidate}`
+      : `refs/heads/${candidate}`;
+    if (await tryGit(root, ['rev-parse', '--verify', '--quiet', ref])) return candidate;
   }
   return null;
 }
@@ -560,6 +628,58 @@ function removeLeftovers(mirror: string): void {
   for (const folder of folders) remove(join(objects, folder), 'tmp_obj_');
 }
 
+/**
+ * Fetches `branch` of the remote `origin` into `refs/remotes/origin/<branch>` of the bare
+ * repository `gitDir`, whose configuration sessionhub wrote, with `env` from mirrorEnv.
+ * Git reads no configuration of another repository, so it runs only the user's own
+ * programs. Allows HTTPS and SSH, and local paths with `allowFile`, asks for no password,
+ * and starts no gc. Rejects when the fetch fails, and with a GitTimeout after `timeout` ms.
+ */
+async function fetchWithOwnConfig(
+  gitDir: string,
+  env: NodeJS.ProcessEnv,
+  branch: string,
+  options: { timeout: number; filter?: string; allowFile?: boolean },
+): Promise<void> {
+  const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
+    .then((out) => out.trim())
+    .catch(() => '');
+  const ssh: string[] = [];
+  if (!env.GIT_SSH_COMMAND && !configuredSsh) {
+    // Git ranks core.sshCommand above GIT_SSH, and GIT_SSH_COMMAND above both.
+    if (env.GIT_SSH) env.GIT_SSH_COMMAND = shellQuote(env.GIT_SSH);
+    else ssh.push('-c', 'core.sshCommand=ssh -o BatchMode=yes');
+  }
+  await runGit(
+    [
+      ...NO_REPO_COMMANDS,
+      '-c',
+      'protocol.allow=never',
+      '-c',
+      'protocol.https.allow=always',
+      '-c',
+      'protocol.ssh.allow=always',
+      ...(options.allowFile ? ['-c', 'protocol.file.allow=always'] : []),
+      ...ssh,
+      '-c',
+      'core.askPass=',
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'maintenance.auto=false',
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      ...(options.filter ? [`--filter=${options.filter}`] : []),
+      'origin',
+      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+    ],
+    gitDir,
+    { env, timeout: options.timeout },
+  );
+}
+
 async function fetchIntoMirror(
   mirrors: string,
   mirror: string,
@@ -585,42 +705,10 @@ async function fetchIntoMirror(
     await config('remote.origin.promisor', 'true');
     await config('remote.origin.partialclonefilter', 'blob:none');
     const first = (await mirroredTip(mirror, branch)) === null;
-    const configuredSsh = await git(mirror, ['config', '--get', 'core.sshCommand'], undefined, env)
-      .then((out) => out.trim())
-      .catch(() => '');
-    const ssh: string[] = [];
-    if (!env.GIT_SSH_COMMAND && !configuredSsh) {
-      // Git ranks core.sshCommand above GIT_SSH, and GIT_SSH_COMMAND above both.
-      if (env.GIT_SSH) env.GIT_SSH_COMMAND = shellQuote(env.GIT_SSH);
-      else ssh.push('-c', 'core.sshCommand=ssh -o BatchMode=yes');
-    }
-    await runGit(
-      [
-        ...NO_REPO_COMMANDS,
-        '-c',
-        'protocol.allow=never',
-        '-c',
-        'protocol.https.allow=always',
-        '-c',
-        'protocol.ssh.allow=always',
-        ...ssh,
-        '-c',
-        'core.askPass=',
-        '-c',
-        'gc.auto=0',
-        '-c',
-        'maintenance.auto=false',
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-recurse-submodules',
-        '--filter=blob:none',
-        'origin',
-        `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-      ],
-      mirror,
-      { env, timeout: first ? 10 * 60_000 : 60_000 },
-    );
+    await fetchWithOwnConfig(mirror, env, branch, {
+      timeout: first ? 10 * 60_000 : 60_000,
+      filter: 'blob:none',
+    });
     backoff.delete(mirror);
     await git(
       mirror,
@@ -794,6 +882,14 @@ export function headCommit(root: string): Promise<string | null> {
 }
 
 /**
+ * The commit of HEAD in `root`. Rejects when git fails, when the repository has no
+ * commit, or after `timeout` ms.
+ */
+export async function headCommitOrFail(root: string, timeout = GIT_TIMEOUT): Promise<string> {
+  return (await git(root, ['rev-parse', '--verify', 'HEAD'], undefined, undefined, timeout)).trim();
+}
+
+/**
  * The files of the commits that HEAD of `root` has and `commit` has not, or with a null
  * `commit` all commits of HEAD, leaving out commits that a remote branch holds and commits
  * made before `since` (ms). So a pull, a rebase on a remote branch or a checkout of one
@@ -821,14 +917,29 @@ export async function filesCommittedSince(
 
 /**
  * The files of `root` with changes that are not committed, staged or not, and the
- * untracked files that git does not ignore. Runs no filter program of the repository's
- * own configuration. Empty when git fails.
+ * untracked files that git does not ignore. A submodule counts only when its commit
+ * changed. Runs no filter program of the repository's own configuration or of a
+ * submodule's. Empty when git fails.
  */
-export async function uncommittedFiles(root: string): Promise<string[]> {
-  const env = await withoutRepoFilters(root);
-  const entries =
-    (await gitEntries(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], env)) ??
-    [];
+export function uncommittedFiles(root: string): Promise<string[]> {
+  return uncommittedFilesOrFail(root).catch(() => []);
+}
+
+/** The files that uncommittedFiles lists. Rejects when git fails or after about twice `timeout` ms. */
+export async function uncommittedFilesOrFail(
+  root: string,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const env = await withoutRepoFilters(root, timeout);
+  const output = await git(
+    root,
+    // Git reads the files of a submodule with the submodule's own filters.
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
+    undefined,
+    env,
+    timeout,
+  );
+  const entries = output.split('\0').filter(Boolean);
   const files: string[] = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
@@ -837,6 +948,127 @@ export async function uncommittedFiles(root: string): Promise<string[]> {
     if (/^[RC]|^.[RC]/.test(entry)) index++;
   }
   return files;
+}
+
+/**
+ * The untracked files of `root` that git ignores, relative to `root`. Without `inside`, a
+ * folder that git ignores as a whole is one entry that ends in "/", and git does not look
+ * into it. With `inside`, a folder relative to `root`, every such file in that folder is an
+ * entry of its own. Throws when git fails.
+ */
+export async function ignoredFiles(root: string, inside: string | null = null): Promise<string[]> {
+  const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'];
+  const out = await git(
+    root,
+    inside === null ? [...args, '--directory'] : ['--literal-pathspecs', ...args, '--', inside],
+  );
+  return out.split('\0').filter(Boolean);
+}
+
+/**
+ * Which of `paths`, relative to the worktree `root`, git ignores there. Throws when git
+ * fails.
+ */
+export async function ignoredIn(root: string, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  // check-ignore exits with 1 when it ignores none of the paths.
+  const out = await runGit([...NO_REPO_COMMANDS, 'check-ignore', '--stdin', '-z'], root, {
+    input: paths.map((path) => `${path}\0`).join(''),
+    alsoSucceeds: [1],
+  });
+  return out.split('\0').filter(Boolean);
+}
+
+/**
+ * True when git accepts `name` as the name of a branch. A leading "-" is refused too, so
+ * that the name never reads as an option.
+ */
+async function isBranchName(name: string): Promise<boolean> {
+  if (name.startsWith('-')) return false;
+  try {
+    // check-ref-format reads no repository, so no configuration of one applies.
+    await runGit(['check-ref-format', `refs/heads/${name}`], tmpdir());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The last fetchFromOrigin of each repository, by the real path of its common git folder. */
+const originFetches = new Map<string, Promise<string | null>>();
+
+/**
+ * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
+ * it unless another git moved that ref during the fetch, and returns its commit. The
+ * configuration of `root` runs no program. Writes no FETCH_HEAD and asks for no password.
+ * Null when the fetch fails or takes longer than `timeoutMs`.
+ */
+export async function fetchFromOrigin(
+  root: string,
+  branch: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!common) return null;
+  let key: string;
+  try {
+    key = realpathSync(common);
+  } catch {
+    return null;
+  }
+  const before = originFetches.get(key) ?? Promise.resolve();
+  const deadline = Date.now() + timeoutMs;
+  const work = async () => {
+    const left = deadline - Date.now();
+    return left > 0 ? fetchOnce(root, branch, left) : null;
+  };
+  const run = before.then(work, work);
+  originFetches.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (originFetches.get(key) === run) originFetches.delete(key);
+  }
+}
+
+async function fetchOnce(root: string, branch: string, timeoutMs: number): Promise<string | null> {
+  if (!(await isBranchName(branch))) return null;
+  // Git fetches from the first URL of a remote, and `config --get` gives the last.
+  const raw = (await tryGit(root, ['config', '--get-all', 'remote.origin.url']))?.split('\n')[0];
+  const facts = await tryGit(root, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+    '--show-object-format',
+  ]);
+  const [common, format] = facts?.split('\n') ?? [];
+  if (!raw || !common || !format) return null;
+  // A URL without a scheme or a host is a path, relative to the main checkout.
+  const url = /^[a-z][a-z0-9+.-]*:\/\/|^[^/]+:/i.test(raw) ? raw : resolve(root, raw);
+  const scratch = mkdtempSync(join(tmpdir(), 'sessionhub-fetch-'));
+  try {
+    await git(scratch, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, '.']);
+    const env = mirrorEnv(scratch, { GIT_TERMINAL_PROMPT: '0' });
+    env.GIT_OBJECT_DIRECTORY = join(common, 'objects');
+    await git(scratch, ['config', 'remote.origin.url', url], undefined, env);
+    const ref = `refs/remotes/origin/${branch}`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
+    // The commits that root has already, so that the fetch sends only what is new.
+    const haves = [ref, 'HEAD'];
+    for (const [index, have] of haves.entries()) {
+      const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${have}^{commit}`]);
+      if (commit) await git(scratch, ['update-ref', `refs/haves/${index}`, commit], undefined, env);
+    }
+    await fetchWithOwnConfig(scratch, env, branch, { timeout: timeoutMs, allowFile: true });
+    const tip = (await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim();
+    // Fails when another git moved the ref during the fetch, and its value then stays.
+    await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
+    return tip;
+  } catch {
+    return null;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function untrackedFiles(root: string): Promise<string[]> {

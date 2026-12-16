@@ -12,7 +12,13 @@ interface LauncherProps {
 
 const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 
-/** Finds a folder by name or path and starts an agent in it. Tab picks the agent. */
+/** How a start goes on after a refusal: in the main checkout, or with no question. */
+type Retry = { cwd: string; label: string; params: { inMainCheckout?: true } };
+
+const codeOf = (failure: unknown) =>
+  failure instanceof Error && 'code' in failure ? failure.code : undefined;
+
+/** Finds a folder by name or path and starts an agent for it. */
 export function Launcher({ onClose, onStarted }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
@@ -30,12 +36,42 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
   const agent = agents[agentIndex % Math.max(agents.length, 1)];
   const active = Math.min(index, Math.max(entries.length - 1, 0));
   const optionId = (position: number) => `${listId}-${position}`;
+  const [retry, setRetry] = useState<Retry | null>(null);
 
-  const start = (cwd: string) =>
+  const create = (cwd: string, params: { inMainCheckout?: true; warnIfWorktreeInUse?: true }) =>
     void starting.run(async () => {
-      const session = await request('sessions.create', { cwd, ...(agent ? { agent } : {}) });
-      onStarted(session.id);
+      setRetry(null);
+      try {
+        const session = await request('sessions.create', {
+          cwd,
+          ...params,
+          ...(agent ? { agent } : {}),
+        });
+        onStarted(session.id);
+      } catch (failure) {
+        const code = codeOf(failure);
+        if (code === 'worktree_failed')
+          setRetry({ cwd, label: 'Start in the main checkout', params: { inMainCheckout: true } });
+        else if (code === 'worktree_in_use')
+          setRetry({
+            cwd,
+            label: 'Start anyway',
+            params: params.inMainCheckout ? { inMainCheckout: true } : {},
+          });
+        throw failure;
+      }
     });
+
+  // Without inMainCheckout, the daemon starts a session in a main checkout in a new
+  // session worktree when the repository's setting says so.
+  const start = (cwd: string, inMainCheckout = false) =>
+    create(cwd, {
+      ...(inMainCheckout ? { inMainCheckout: true } : {}),
+      warnIfWorktreeInUse: true,
+    });
+
+  // Tab then moves the focus to the retry button, and no longer picks the agent.
+  const retryShown = retry !== null && starting.error !== null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -44,13 +80,13 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setIndex(Math.max(active - 1, 0));
-    } else if (event.key === 'Tab' && agents.length > 1) {
+    } else if (event.key === 'Tab' && agents.length > 1 && !retryShown) {
       event.preventDefault();
       // The footer names the agent that is starting, so it stays the same until the start ends.
       if (!starting.busy) setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
     } else if (event.key === 'Enter' && entries[active] && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      start(entries[active].path);
+      start(entries[active].path, event.shiftKey);
     }
   };
 
@@ -93,7 +129,18 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
       {entries.length === 0 && <p className={styles.none}>No folder matches.</p>}
       <footer className={styles.footer} aria-live="polite">
         {starting.error ? (
-          <span className={styles.error}>{starting.error}</span>
+          <>
+            <span className={styles.error}>{starting.error}</span>
+            {retry && (
+              <button
+                type="button"
+                className={styles.retry}
+                onClick={() => create(retry.cwd, retry.params)}
+              >
+                {retry.label}
+              </button>
+            )}
+          </>
         ) : starting.busy ? (
           <span>
             Starting <strong>{agent ?? 'the agent'}</strong>
@@ -103,6 +150,7 @@ export function Launcher({ onClose, onStarted }: LauncherProps) {
             <span>
               Enter starts <strong>{agent ?? 'the agent'}</strong>
             </span>
+            <span>Shift+Enter starts in the main checkout</span>
             {agents.length > 1 && <span>Tab picks another agent</span>}
             <span>Esc closes</span>
           </>

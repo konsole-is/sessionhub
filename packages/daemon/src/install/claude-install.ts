@@ -1,22 +1,13 @@
 import { execFile } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { RpcError, type InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
+import { writeAtomically } from '../fs/atomic-write.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,8 +51,11 @@ function isDefaultDir(configDir: string): boolean {
   return resolve(configDir) === resolve(join(homedir(), '.claude'));
 }
 
-/** Claude keeps user-scope MCP servers in ~/.claude.json, or in .claude.json inside CLAUDE_CONFIG_DIR. */
-function mcpFile(configDir: string): string {
+/**
+ * Claude keeps user-scope MCP servers and the trust of each folder in ~/.claude.json, or
+ * in .claude.json inside CLAUDE_CONFIG_DIR.
+ */
+export function claudeJsonFile(configDir: string): string {
   return isDefaultDir(configDir)
     ? join(homedir(), '.claude.json')
     : join(configDir, '.claude.json');
@@ -176,8 +170,8 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
 }
 
 function registeredServer(configDir: string): McpServer | undefined {
-  return readJson<{ mcpServers?: Record<string, McpServer> }>(mcpFile(configDir), {}).mcpServers
-    ?.sessionhub;
+  return readJson<{ mcpServers?: Record<string, McpServer> }>(claudeJsonFile(configDir), {})
+    .mcpServers?.sessionhub;
 }
 
 /**
@@ -202,24 +196,6 @@ function readSettings(file: string): Settings {
       'invalid_settings',
     );
   return value as Settings;
-}
-
-/**
- * Replaces `file` in one step: a reader sees the old content or the new, never a part.
- * The file keeps its permissions.
- */
-function writeAtomically(file: string, content: string): void {
-  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`);
-  const mode = existsSync(file) ? statSync(file).mode & 0o7777 : 0o600;
-  try {
-    writeFileSync(temp, content, { mode });
-    // The umask can take bits away from the mode that writeFileSync sets.
-    chmodSync(temp, mode);
-    renameSync(temp, file);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
 }
 
 /** The file of the sessionhub skill in a Claude configuration folder. */
@@ -280,7 +256,7 @@ export async function uninstall(configDirInput: string): Promise<UninstallResult
     await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], claudeEnv(configDir));
     result.mcp = true;
   } catch (error) {
-    result.mcpLeftIn = mcpFile(configDir);
+    result.mcpLeftIn = claudeJsonFile(configDir);
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
       result.mcpError = `claude mcp remove failed: ${(error as Error).message}`;
   }

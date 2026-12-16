@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -83,14 +83,6 @@ function plainTitle(session: SessionRecord): string {
 
 function sessionLabel(session: SessionRecord): string {
   return `${session.id} "${plainTitle(session)}"`;
-}
-
-function isFolder(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -429,22 +421,24 @@ export class McpTools {
       : `The owner named this session "${session.title}", so the title stays.`;
   }
 
-  private declareWorkspace(
+  private async declareWorkspace(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.declare_workspace>,
-  ): string {
-    const given = resolve(session.cwd, args.path);
-    if (!isFolder(given)) throw new RpcError(`${given} is not a folder`, 'invalid');
-    const path = realpathSync(given);
-    if (!session.workspaces.includes(path)) {
-      this.store.updateSession(session.id, { workspaces: [...session.workspaces, path] });
-      this.store.addActivity(
-        session.id,
-        `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
-      );
-    }
-    changesChanged(this.notifier, this.store, session.id);
-    return `Recorded ${path}.`;
+  ): Promise<string> {
+    // The record runs in the same step as the check of the cleanups, so a cleanup that
+    // starts later sees the declared folder.
+    return this.sessions.withFolderInUse(resolve(session.cwd, args.path), (path) => {
+      const { workspaces } = this.store.getSession(session.id)!;
+      if (!workspaces.includes(path)) {
+        this.store.updateSession(session.id, { workspaces: [...workspaces, path] });
+        this.store.addActivity(
+          session.id,
+          `Also works in ${path}${args.purpose ? `: ${args.purpose}` : ''}`,
+        );
+      }
+      changesChanged(this.notifier, this.store, session.id);
+      return `Recorded ${path}.`;
+    });
   }
 }
 

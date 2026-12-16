@@ -6,3 +6,4 @@ export * from './model.ts';
 export * from './phase-links.ts';
 export * from './rpc.ts';
 export * from './version.ts';
+export * from './worktree-settings.ts';
