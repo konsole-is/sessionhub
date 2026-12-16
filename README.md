@@ -1,16 +1,17 @@
 # sessionhub
 
-One AI coding agent is easy to follow. Five at once are not: you have a terminal for each, you cannot tell which one is stuck on a question, and at the end you have a pile of changes to read. sessionhub is a desktop app that keeps all of those agents in one window and tells you what each one did.
+One AI coding agent is easy to follow. Five at once are chaos: a terminal for each, no idea which one is stuck on a question, and a mountain of changes to read at the end. sessionhub is a desktop app that keeps all of those agents in one window and tells you what each one did.
 
 sessionhub is not another code editor. It is mission control for your agents.
 
-- Keeps your focus in one place: every agent and its work in one window.
-- See at a glance which agents need you and which are still working.
-- Review and iterate on code changes right in the app.
-- Manage your git changes and pull requests in one place.
-- Review threads on GitHub get answered and resolved for you.
-- Steer your agents with your voice.
-- Close the window or restart your computer, and your agents pick up where they left off.
+- One window for every agent. Stop hunting through terminal tabs.
+- Know who needs you. Agents that wait for you stand out, even when the app is minimized.
+- Read the story, not the scrollback. Every agent keeps a live summary of what it did and what comes next.
+- Review like a pull request, fix like a chat. Comment on a line, and the agent picks it up.
+- Ship without leaving the app. Your git changes, pull requests and CI checks sit next to the agent that made them.
+- Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
+- Talk instead of type. Hold a key and speak your next instruction.
+- Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
 ## Supported agents
 
