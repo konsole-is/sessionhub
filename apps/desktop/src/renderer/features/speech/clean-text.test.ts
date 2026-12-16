@@ -21,6 +21,33 @@ describe('cleanDictation', () => {
   it('keeps letters outside ASCII', () => {
     expect(cleanDictation('café — naïve')).toBe('café — naïve');
   });
+
+  it('removes filler words with the comma after them', () => {
+    expect(cleanDictation('Um, so I want, uh, this.')).toBe('so I want, this.');
+  });
+
+  it('removes filler words in any case', () => {
+    expect(cleanDictation('UHM erm Mm ok')).toBe('ok');
+  });
+
+  it('removes a filler word that stands as a sentence of its own', () => {
+    expect(cleanDictation('Hmm. Fine')).toBe('Fine');
+    expect(cleanDictation('Done. Um. Next.')).toBe('Done. Next.');
+  });
+
+  it('keeps an ellipsis', () => {
+    expect(cleanDictation('wait... ok')).toBe('wait... ok');
+  });
+
+  it('keeps the period of a sentence that ends with a filler word', () => {
+    expect(cleanDictation('I said uh.')).toBe('I said.');
+  });
+
+  it('keeps words that only start or end like a filler word', () => {
+    expect(cleanDictation('umbrella hummus Erma mmm uh-huh')).toBe(
+      'umbrella hummus Erma mmm uh-huh',
+    );
+  });
 });
 
 describe('dictationInput', () => {
@@ -32,6 +59,7 @@ describe('dictationInput', () => {
     expect(dictationInput(' \n ')).toBeNull();
     expect(dictationInput('')).toBeNull();
     expect(dictationInput('\x1b\x07')).toBeNull();
+    expect(dictationInput('um')).toBeNull();
   });
 
   it('never gives a carriage return or a newline', () => {
