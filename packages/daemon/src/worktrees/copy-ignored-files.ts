@@ -1,6 +1,6 @@
 import { cpSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { git, ignoredFiles } from '../git/git.ts';
+import { git, ignoredFiles, ignoredIn } from '../git/git.ts';
 
 /** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
 function segments(pattern: string): string[] {
@@ -55,11 +55,10 @@ function escape(char: string): string {
  */
 function looksInto(pattern: string, folder: string): boolean {
   if (pattern === '' || pattern.startsWith('#') || pattern.startsWith('!')) return false;
-  const plain = pattern.replace(/^\\/, '');
   const parts = segments(folder);
-  if (!plain.replace(/\/$/, '').includes('/'))
-    return parts.some((part) => segmentMatches(part, plain.replace(/\/$/, '')));
-  const wanted = segments(plain);
+  if (!pattern.replace(/\/$/, '').includes('/'))
+    return parts.some((part) => segmentMatches(part, pattern.replace(/\/$/, '')));
+  const wanted = segments(pattern);
   for (let index = 0; index < Math.min(wanted.length, parts.length); index++) {
     if (wanted[index] === '**') return true;
     if (!segmentMatches(parts[index]!, wanted[index]!)) return false;
@@ -89,7 +88,8 @@ async function matching(root: string, patterns: readonly string[], paths: string
 
 /**
  * Copies the untracked files of the folder `from` that git ignores and that `patterns` match
- * into the same place in the folder `to`, and returns their paths relative to `from`.
+ * into the same place in the folder `to`, and returns their paths relative to `from` in
+ * `copied`. A file that git does not ignore in `to` is not copied: it is in `notIgnored`.
  * `patterns` use git's ignore syntax: they apply in list order, the last one that matches a
  * path decides, and one that starts with "!" takes a path out. A pattern without a slash
  * does not look into a folder that git ignores as a whole, unless it names that folder.
@@ -100,9 +100,9 @@ export async function copyIgnoredFiles(
   from: string,
   to: string,
   patterns: readonly string[],
-): Promise<string[]> {
+): Promise<{ copied: string[]; notIgnored: string[] }> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
-  if (active.length === 0) return [];
+  if (active.length === 0) return { copied: [], notIgnored: [] };
   const candidates = new Set<string>();
   for (const entry of await ignoredFiles(from)) {
     if (!entry.endsWith('/')) candidates.add(entry);
@@ -110,8 +110,10 @@ export async function copyIgnoredFiles(
       for (const file of await ignoredFiles(from, entry)) candidates.add(file);
   }
   const target = realpathSync(to);
+  const matched = (await matching(from, active, [...candidates])).sort();
+  const ignored = new Set(await ignoredIn(to, matched));
   const copied: string[] = [];
-  for (const path of (await matching(from, active, [...candidates])).sort()) {
+  for (const path of matched.filter((file) => ignored.has(file))) {
     const destination = join(to, path);
     if (exists(destination) || !insideFolder(target, dirname(destination))) continue;
     mkdirSync(dirname(destination), { recursive: true });
@@ -122,7 +124,7 @@ export async function copyIgnoredFiles(
     });
     copied.push(path);
   }
-  return copied;
+  return { copied, notIgnored: matched.filter((file) => !ignored.has(file)) };
 }
 
 /**

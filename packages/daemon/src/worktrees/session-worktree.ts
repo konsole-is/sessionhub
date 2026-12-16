@@ -50,6 +50,8 @@ export interface SessionWorktree {
   cwd: string;
   /** The files copied from the main checkout, relative to the repository root. */
   copied: string[];
+  /** The files that the patterns name but that the worktree does not ignore, not copied. */
+  notIgnored: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
   baseNote: string;
   /** Why the agent's preparer could not trust the worktree, or null. */
@@ -93,7 +95,7 @@ export async function createSessionWorktree(
     const path = realpathSync(made.path);
     await writeSessionMarker(path, sessionId);
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
-    const copied = await copyIgnoredFiles(mainCheckout, path, [
+    const { copied, notIgnored } = await copyIgnoredFiles(mainCheckout, path, [
       ...settings.copyFiles,
       ...(preparer?.extraCopyFiles ?? []),
     ]);
@@ -107,6 +109,7 @@ export async function createSessionWorktree(
       created: { path, branch: made.branch, baseCommit: made.baseCommit, baseRef: base.ref },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,
+      notIgnored,
       baseNote: base.note,
       trustError,
     };

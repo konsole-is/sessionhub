@@ -252,13 +252,7 @@ export class SessionService {
       await firstSnapshot;
       const now = this.get(record.id);
       // The parent can be archived, or the daemon stopped, while the start waited.
-      if (
-        this.stopping ||
-        this.archiving.has(record.id) ||
-        now.state === 'archived' ||
-        now.state === 'ended'
-      )
-        return publicSession(now);
+      if (!this.mayLaunch(record.id)) return publicSession(now);
       // The shell expands the variable, so no character of the prompt reaches the
       // shell's line editor or its history.
       const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
@@ -850,6 +844,10 @@ export class SessionService {
     const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
     if (made.copied.length > 0)
       notes.push(`Copied from the main checkout: ${made.copied.join(', ')}`);
+    if (made.notIgnored.length > 0)
+      notes.push(
+        `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
+      );
     if (made.trustError)
       notes.push(`Could not mark the worktree as trusted for ${agent}: ${made.trustError}`);
     if (made.cwd === path && folder !== mainCheckout)
@@ -923,6 +921,13 @@ export class SessionService {
     return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
   }
 
+  /** False once the daemon stops, or once the session is archived, being archived or ended. */
+  private mayLaunch(sessionId: string): boolean {
+    if (this.stopping || this.archiving.has(sessionId)) return false;
+    const session = this.store.getSession(sessionId);
+    return !!session && session.state !== 'archived' && session.state !== 'ended';
+  }
+
   private async startAgentTerminal(
     session: SessionRecord,
     command: string,
@@ -947,7 +952,8 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
-    this.host.write(record.id, command + '\r');
+    // The normal stop or archive closes the shell.
+    if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);

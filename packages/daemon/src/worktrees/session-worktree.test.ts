@@ -454,6 +454,28 @@ describe('createSessionWorktree', () => {
     },
   );
 
+  it('looks into an ignored folder that a pattern names with an escaped [', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '/[[]ab]/\n' });
+    mkdirSync(join(repo.dir, '[ab]'));
+    writeFileSync(join(repo.dir, '[ab]/.env'), 'A=1\n');
+    const result = await create(repo, { settings: settings({ copyFiles: ['\\[ab]/.env'] }) });
+    expect(result.copied).toEqual(['[ab]/.env']);
+  });
+
+  it('copies no file that only an uncommitted rule of the main checkout ignores', async () => {
+    const repo = testRepo();
+    // Names that a global ignore file of the machine is unlikely to name.
+    commit(repo, { '.gitignore': 'kept.secret\n' });
+    writeFileSync(join(repo.dir, '.gitignore'), 'kept.secret\nnew.secret\n');
+    writeFileSync(join(repo.dir, 'kept.secret'), 'A=1\n');
+    writeFileSync(join(repo.dir, 'new.secret'), 'SECRET=1\n');
+    const result = await create(repo, { settings: settings({ copyFiles: ['*.secret'] }) });
+    expect(result.copied).toEqual(['kept.secret']);
+    expect(result.notIgnored).toEqual(['new.secret']);
+    expect(existsSync(join(result.created.path, 'new.secret'))).toBe(false);
+  });
+
   it('looks into an ignored folder for a class that starts with ]', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': 'a/\n' });

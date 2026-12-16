@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
+import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
@@ -1418,6 +1419,9 @@ describe('daemon over its socket', () => {
     it('starts a session in a main checkout in a new session worktree', async () => {
       await turnOn();
       writeFileSync(join(repo, '.gitignore'), '.env\n');
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: gitTestEnv });
+      git('add', '.gitignore');
+      git('commit', '-q', '-m', 'ignore .env');
       writeFileSync(join(repo, '.env'), 'A=1\n');
       const session = await client.request('sessions.create', { cwd: repo });
       const folder = join(home, `repo-${shortOf(session.id)}`);
@@ -1621,6 +1625,46 @@ describe('daemon over its socket', () => {
       const created = daemon.store.getSession(session.id)?.createdWorktree;
       expect(created?.path).toBe(realpathSync(join(home, `separate-${shortOf(session.id)}`)));
       expect(session.cwd).toBe(created?.path);
+    });
+
+    it('logs the files that it did not copy because the session worktree does not ignore them', async () => {
+      await turnOn();
+      await setConfig({
+        worktrees: {
+          startSessionsInWorktree: true,
+          path: '{repoParent}/{repo}-{id}',
+          copyFiles: ['new.secret'],
+          repositories: {},
+        },
+      });
+      // A name that a global ignore file of the machine is unlikely to name.
+      writeFileSync(join(repo, '.gitignore'), 'new.secret\n');
+      writeFileSync(join(repo, 'new.secret'), 'A=1\n');
+      const session = await client.request('sessions.create', { cwd: repo });
+      expect(activityOf(session.id).join('\n')).toContain(
+        'Did not copy, because the session worktree does not ignore them: new.secret',
+      );
+    });
+
+    it('writes no agent command when the daemon stops while the shell starts', async () => {
+      const host = (daemon as unknown as { host: TerminalHost }).host;
+      let release = () => {};
+      const hold = new Promise<void>((done) => (release = done));
+      let entered = () => {};
+      const waiting = new Promise<void>((done) => (entered = done));
+      vi.spyOn(host, 'waitForOutput').mockImplementation(async () => {
+        entered();
+        await hold;
+      });
+      const writes = vi.spyOn(host, 'write');
+      const start = daemon.sessions.create({ cwd: repo, inMainCheckout: true }).catch(() => null);
+      await waiting;
+      const stopped = daemon.stop();
+      await new Promise((done) => setTimeout(done, 50));
+      release();
+      await stopped;
+      await start;
+      expect(writes.mock.calls.filter(([, data]) => String(data).includes(fakeAgent))).toEqual([]);
     });
 
     it('trusts a new session worktree for its agent when the main checkout is trusted', async () => {

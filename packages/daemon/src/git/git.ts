@@ -92,7 +92,14 @@ function spawnGit(
 function runGit(
   args: string[],
   cwd: string,
-  options: { env?: NodeJS.ProcessEnv; maxBuffer?: number; timeout?: number; input?: string } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    maxBuffer?: number;
+    timeout?: number;
+    input?: string;
+    /** Exit codes other than 0 that count as success. */
+    alsoSucceeds?: readonly number[];
+  } = {},
 ): Promise<string> {
   const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
   return new Promise((resolve, reject) => {
@@ -119,7 +126,8 @@ function runGit(
     child.on('close', (code) => {
       if (failure) reject(failure);
       else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
-      else if (code !== 0) reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
+      else if (code !== 0 && !options.alsoSucceeds?.includes(code ?? -1))
+        reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
       else resolve(stdout);
     });
   });
@@ -941,6 +949,20 @@ export async function ignoredFiles(root: string, inside: string | null = null): 
     root,
     inside === null ? [...args, '--directory'] : ['--literal-pathspecs', ...args, '--', inside],
   );
+  return out.split('\0').filter(Boolean);
+}
+
+/**
+ * Which of `paths`, relative to the worktree `root`, git ignores there. Throws when git
+ * fails.
+ */
+export async function ignoredIn(root: string, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  // check-ignore exits with 1 when it ignores none of the paths.
+  const out = await runGit([...NO_REPO_COMMANDS, 'check-ignore', '--stdin', '-z'], root, {
+    input: paths.map((path) => `${path}\0`).join(''),
+    alsoSucceeds: [1],
+  });
   return out.split('\0').filter(Boolean);
 }
 
