@@ -201,7 +201,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   read_status:
     'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:
-    'Report what the session did and what comes next, for the sessionhub overview. It replaces the summary and phases, so call read_status first.',
+    'Report what the session did, what it works on now and what comes next, for the sessionhub overview. Call it before you start a phase or step, with that phase or step as doing, and when a turn ends with progress. It replaces the summary and phases, so call read_status first.',
   explain_changes:
     'Group the changed files into changes a person can review, with a summary and notes.',
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
@@ -223,6 +223,7 @@ export const toolDescriptions: Record<ToolName, string> = {
 
 export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
+  '- Before you start a phase or step of the work, call read_status, then report_status with that phase or step as doing, so that the overview shows what you work on now. Add the phase or step when the work starts something new.',
   '- When a turn ends with progress, call read_status, then report_status with a short recap of the whole session: what it did and what is left. Keep the phases that read_status returns, and change them. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
