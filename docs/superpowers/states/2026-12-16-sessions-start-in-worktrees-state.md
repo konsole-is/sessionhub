@@ -24,7 +24,7 @@ status: consumer-wave
 | Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
 | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
 | foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | in-progress |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    | #109 → feat/sessions-start-in-worktrees | self-merged |
 | #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | in-progress |
 | #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          | #108 → feat/sessions-start-in-worktrees | self-merged |
 | #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | in-progress |
@@ -33,13 +33,13 @@ status: consumer-wave
 
 ## Contracts
 
-| Name                      | Realization       | Realized in | Status  |
-| ------------------------- | ----------------- | ----------- | ------- |
-| `worktree-settings`       | pre-merge stub PR | #105        | locked  |
-| `created-worktree-record` | pre-merge stub PR | #105        | locked  |
-| `worktree-preparer`       | pre-merge stub PR | #105        | locked  |
-| `session-branch-prefix`   | pre-merge stub PR | #105        | locked  |
-| `session-worktree-path`   | in #109           | #109        | pending |
+| Name                      | Realization       | Realized in | Status |
+| ------------------------- | ----------------- | ----------- | ------ |
+| `worktree-settings`       | pre-merge stub PR | #105        | locked |
+| `created-worktree-record` | pre-merge stub PR | #105        | locked |
+| `worktree-preparer`       | pre-merge stub PR | #105        | locked |
+| `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
+| `session-worktree-path`   | in #109           | #109        | locked |
 
 ## Bubble-up log
 
