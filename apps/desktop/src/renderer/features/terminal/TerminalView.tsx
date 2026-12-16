@@ -10,8 +10,7 @@ import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { phaseLinkContext, Phases } from '../overview/Phases.tsx';
-import { MicButton } from '../speech/MicButton.tsx';
-import { SpeechOverlay } from '../speech/SpeechOverlay.tsx';
+import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
 import { shownSide, type Side } from './side.ts';
@@ -327,7 +326,7 @@ export function TerminalView({
         <header className={styles.bar}>
           <span>{session.agent}</span>
           <span className={styles.cwd}>{session.cwd}</span>
-          {agent && <MicButton sessionId={session.id} />}
+          {agent && <SpeechControls sessionId={session.id} />}
         </header>
         {agent ? (
           <TerminalPane
@@ -356,7 +355,6 @@ export function TerminalView({
             <ErrorText error={action.error} />
           </div>
         )}
-        <SpeechOverlay sessionId={session.id} />
       </section>
       {sideShown && (
         <>
