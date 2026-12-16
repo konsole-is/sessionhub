@@ -330,6 +330,22 @@ describe('codex', () => {
     expect(read(configToml())).toBe(content);
   });
 
+  it.each([
+    ['untrusted then trusted', 'trust_level = "untrusted"\ntrust_level = "trusted"'],
+    ['a bare key then a quoted key', 'trust_level = "trusted"\n"trust_level" = "trusted"'],
+  ])('two trust_level keys in one table (%s) leave the file unchanged', async (_, body) => {
+    const content = `[projects."${mainCheckout}"]\n${body}\n`;
+    write(configToml(), content);
+    await preparer('codex').trust(mainCheckout, worktree, null);
+    expect(read(configToml())).toBe(content);
+  });
+
+  it('reads a quoted trust_level key as a bare one', async () => {
+    write(configToml(), `[projects."${mainCheckout}"]\n'trust_level' = "trusted"\n`);
+    await preparer('codex').trust(mainCheckout, worktree, null);
+    expect(read(configToml())).toContain(`[projects."${worktree}"]`);
+  });
+
   it('a key with an escape out of the Unicode range leaves the file unchanged', async () => {
     const content =
       `[projects."${mainCheckout}"]\ntrust_level = "trusted"\n\n` +

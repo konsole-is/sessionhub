@@ -8,7 +8,9 @@ const PROJECT_HEADER = /^\s*\[\s*projects\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\
 const ANY_HEADER = /^\s*\[/;
 /** Any other line that names the projects table: a header, a dotted key or an inline table. */
 const OTHER_PROJECTS = /^\s*(?:\[\[?\s*)?(?:projects|"projects"|'projects')\s*[.=\]]/;
-const TRUSTED = /^\s*trust_level\s*=\s*(?:"trusted"|'trusted')\s*(?:#.*)?$/;
+const TRUST_LEVEL_KEY = /^\s*(?:trust_level|"trust_level"|'trust_level')\s*=/;
+const TRUSTED =
+  /^\s*(?:trust_level|"trust_level"|'trust_level')\s*=\s*(?:"trusted"|'trusted')\s*(?:#.*)?$/;
 
 const ESCAPES: Record<string, string> = {
   b: '\b',
@@ -54,8 +56,9 @@ function encodeKey(path: string): string {
 
 /**
  * The project tables of a config.toml, keyed by path, as the lines of each table's body.
- * Null when a project key does not decode or comes twice, or when any other line starts
- * with the key `projects`, as a header or not, in any table.
+ * Null when a project key comes twice or does not decode, when a project table sets
+ * `trust_level`, `"trust_level"` or `'trust_level'` twice, or when any other line, in any
+ * table, starts with `projects`, `"projects"` or `'projects'` as a key, as a header or not.
  */
 function projectTables(lines: string[]): Map<string, string[]> | null {
   const tables = new Map<string, string[]>();
@@ -75,6 +78,8 @@ function projectTables(lines: string[]): Map<string, string[]> | null {
       current?.push(line);
     }
   }
+  for (const body of tables.values())
+    if (body.filter((line) => TRUST_LEVEL_KEY.test(line)).length > 1) return null;
   return tables;
 }
 
