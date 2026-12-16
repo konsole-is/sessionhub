@@ -25,7 +25,7 @@ export function resolveWorktreeSettings(
   return {
     startSessionsInWorktree: entry?.startSessionsInWorktree ?? startSessionsInWorktree,
     path,
-    copyFiles: [...new Set([...copyFiles, ...(entry?.copyFiles ?? [])])],
+    copyFiles: [...copyFiles, ...(entry?.copyFiles ?? [])],
     overridden: entry !== undefined,
   };
 }

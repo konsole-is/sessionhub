@@ -41,6 +41,20 @@ describe('resolveWorktreeSettings', () => {
     });
   });
 
+  it('keeps every pattern in order, also one that repeats a global pattern after a negation', () => {
+    const config = configSchema.parse({
+      worktrees: {
+        copyFiles: ['.env', '!.env'],
+        repositories: { '/home/u/shop': { copyFiles: ['.env'] } },
+      },
+    });
+    expect(resolveWorktreeSettings(config, '/home/u/shop').copyFiles).toEqual([
+      '.env',
+      '!.env',
+      '.env',
+    ]);
+  });
+
   it('a repository without an entry follows the global value after the owner turns it off', () => {
     const config = configSchema.parse({
       worktrees: {
