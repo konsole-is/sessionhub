@@ -168,6 +168,8 @@ export class Daemon {
           ),
           ...this.store.testLinksOf(sessionId, root).map((link) => link.testPath),
         ]),
+      linkedTests: (sessionId, root) =>
+        new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
     });
     this.claude = new ClaudeAdapter({
       turns: this.turns,

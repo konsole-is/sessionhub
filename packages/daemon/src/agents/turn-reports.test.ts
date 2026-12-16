@@ -18,11 +18,15 @@ function repo(): { dir: string; git: (...args: string[]) => string } {
   return { dir, git };
 }
 
-/** A turn tracker for one session in `dir`, whose explanations cover `covered`. */
-function setup(dir: string, covered: string[] = []) {
+/**
+ * A turn tracker for one session in `dir`, whose explanations cover `covered` and whose test
+ * links hold the tests `linked`.
+ */
+function setup(dir: string, covered: string[] = [], linked: string[] = []) {
   const turns = new TurnReports({
     roots: async () => [dir],
     covered: () => new Set(covered),
+    linkedTests: () => new Set(linked),
   });
   return turns;
 }
@@ -85,7 +89,7 @@ describe('TurnReports', () => {
 
   it('asks for coverage when the turn changed a test file and sent none', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['restore_test.go']);
+    const turns = setup(dir, ['restore_test.go'], ['restore_test.go']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
     turns.noteCall('s1', 'link_tests');
@@ -106,7 +110,7 @@ describe('TurnReports', () => {
 
   it('is satisfied by a test link with a coverage file', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['restore.test.ts']);
+    const turns = setup(dir, ['restore.test.ts'], ['restore.test.ts']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.test.ts'), 'export {};\n');
     turns.noteCall('s1', 'link_tests', { coverage_file: 'coverage/lcov.info' });
@@ -116,9 +120,39 @@ describe('TurnReports', () => {
 
   it('is satisfied by a coverage report of the full suite', async () => {
     const { dir } = repo();
-    const turns = setup(dir, ['test_restore.py']);
+    const turns = setup(dir, ['test_restore.py'], ['test_restore.py']);
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'test_restore.py'), 'def test_restore(): pass\n');
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBeNull();
+  });
+
+  it('names the changed test files that no test link holds, and asks for link_tests', async () => {
+    const { dir } = repo();
+    const turns = setup(
+      dir,
+      ['restore.go', 'restore_test.go', 'backup_test.go'],
+      ['backup_test.go'],
+    );
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    writeFileSync(join(dir, 'backup_test.go'), 'package app\n');
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBe(
+      'sessionhub: Test files changed in this turn that no test link holds: restore_test.go. Call link_tests to link each one to the code file that it tests. Then end your reply.',
+    );
+  });
+
+  it('does not ask to link a test file that the turn deleted', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'test');
+    const turns = setup(dir, ['restore_test.go']);
+    await turns.start('s1', Date.now());
+    rmSync(join(dir, 'restore_test.go'));
     turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
     turns.noteCall('s1', 'report_status');
     expect(await turns.end('s1', false)).toBeNull();
@@ -214,7 +248,11 @@ describe('TurnReports', () => {
     // The branch of a new worktree starts at a commit of a remote branch.
     joined.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     const roots = [dir];
-    const turns = new TurnReports({ roots: async () => [...roots], covered: () => new Set() });
+    const turns = new TurnReports({
+      roots: async () => [...roots],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
     await turns.start('s1', Date.now());
     roots.push(joined.dir);
     writeFileSync(join(joined.dir, 'committed.go'), 'package app\n');
@@ -237,6 +275,7 @@ describe('TurnReports', () => {
       return new TurnReports({
         roots: async () => [root],
         covered: () => new Set(options.covered ?? []),
+        linkedTests: () => new Set(),
         earlierWork: async () => new Map([[root, earlier()]]),
         earlierWorkMs: options.earlierWorkMs,
       });
@@ -303,6 +342,7 @@ describe('TurnReports', () => {
       const turns = new TurnReports({
         roots: async () => [dir],
         covered: () => new Set(),
+        linkedTests: () => new Set(),
         earlierWork: () => new Promise(() => {}),
         earlierWorkMs: 20,
       });
