@@ -45,6 +45,11 @@ export interface SessionServiceOptions {
    * core.hooksPath, so that a worktree that the agent makes names its session.
    */
   gitHooksDir?: string;
+  /**
+   * Takes the first snapshot of the main checkout of a session that starts in a new
+   * session worktree.
+   */
+  seeMainCheckout?: (session: SessionRecord) => void;
 }
 
 /**
@@ -136,6 +141,7 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
+  private readonly seeMainCheckout: ((session: SessionRecord) => void) | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -157,6 +163,7 @@ export class SessionService {
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
+    this.seeMainCheckout = options.seeMainCheckout ?? null;
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -229,6 +236,7 @@ export class SessionService {
           throw refusal;
         }
         const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        if (placed.createdWorktree) this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
       });

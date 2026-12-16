@@ -19,8 +19,11 @@ import {
   diffText,
   fetchBranch,
   filesCommittedSince,
+  GitTimeout,
   headCommit,
+  headCommitOrFail,
   uncommittedFiles,
+  uncommittedFilesOrFail,
   filesOnRef,
   generatedByAttributes,
   githubSlug,
@@ -70,6 +73,59 @@ describe('repository', () => {
 
   it('finds no repository outside one', async () => {
     expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
+
+describe('uncommittedFilesOrFail', () => {
+  it('lists the uncommitted files', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    expect(await uncommittedFilesOrFail(dir)).toEqual(['notes.txt']);
+  });
+
+  it('rejects when git status fails, where uncommittedFiles gives an empty list', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+    writeFileSync(join(dir, '.git', 'index'), 'broken');
+    await expect(uncommittedFilesOrFail(dir)).rejects.toThrow();
+    expect(await uncommittedFiles(dir)).toEqual([]);
+  });
+});
+
+/** A repository whose configuration includes a FIFO that no one writes, so each git call in it hangs. */
+function hangingRepo(): string {
+  const { dir, git } = repo();
+  const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'config');
+  execFileSync('mkfifo', [fifo]);
+  git('config', 'include.path', fifo);
+  return dir;
+}
+
+describe('git calls with a time limit', () => {
+  it('uncommittedFilesOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(uncommittedFilesOrFail(hangingRepo(), 200)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('headCommitOrFail gives up after its time limit', async () => {
+    const started = Date.now();
+    await expect(headCommitOrFail(hangingRepo(), 200)).rejects.toThrow(GitTimeout);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe('headCommitOrFail', () => {
+  it('gives the commit of HEAD', async () => {
+    const { dir, git } = repo();
+    expect(await headCommitOrFail(dir)).toBe(git('rev-parse', 'HEAD'));
+  });
+
+  it('rejects when HEAD cannot be read, where headCommit gives null', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, '.git', 'refs', 'heads', 'main'), 'broken\n');
+    await expect(headCommitOrFail(dir)).rejects.toThrow();
+    expect(await headCommit(dir)).toBeNull();
   });
 });
 

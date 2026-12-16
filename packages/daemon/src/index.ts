@@ -1,1 +1,1 @@
-export { Daemon, type DaemonOptions } from './daemon.ts';
+export { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from './daemon.ts';

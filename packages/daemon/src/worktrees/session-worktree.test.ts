@@ -552,6 +552,16 @@ describe('removeCreatedWorktree', () => {
     expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
   });
 
+  it('resolves when the folder path is a symlink loop', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    symlinkSync(folder, folder);
+    const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    await expect(
+      removeCreatedWorktree(repo.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+    ).resolves.toBeUndefined();
+  });
+
   it('keeps a folder that existed before the attempt', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');

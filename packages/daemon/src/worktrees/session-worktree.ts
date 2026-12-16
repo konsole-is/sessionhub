@@ -316,9 +316,13 @@ export async function removeCreatedWorktree(
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
 ): Promise<void> {
   // git status in the worktree runs the filters that its own configuration turns on.
-  const env = await withoutRepoFilters(
-    occupied(join(made.path, '.git')) ? made.path : mainCheckout,
-  );
+  let hasGitFile: boolean;
+  try {
+    hasGitFile = occupied(join(made.path, '.git'));
+  } catch {
+    hasGitFile = false;
+  }
+  const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout);
   if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     // The copied files are ignored, so git keeps a worktree only when it is broken.
     const common = await tryGit(mainCheckout, [
