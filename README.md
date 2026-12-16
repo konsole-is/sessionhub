@@ -113,6 +113,15 @@ A vertical handle sits between the agent terminal and the strip. Drag it to chan
 
 The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the single key and the shortcut of each. In the open menu, Up and Down move, Enter or the single key of an item runs the item, and Escape closes the menu.
 
+### File links in the terminal
+
+A file path in the agent terminal or a shell, such as `src/retry.ts:30`, is a link when it names a file in one of the session's folders. Paths that a program marks as links (OSC 8 `file://` links) work the same way. Move the pointer over the path to see where the link goes. Hold Ctrl (Command on macOS) and click the path:
+
+- A file that the session changed opens in the Changes tab, at the line of the path.
+- Any other file opens in the editor command of the configuration, after you click Open in the prompt.
+
+A plain click selects text as before. A path outside the session's folders, a folder, or a file that does not exist is not a link.
+
 ### Speech to text
 
 You can speak a prompt instead of typing it. The speech becomes text on this computer. No audio and no text leave it.

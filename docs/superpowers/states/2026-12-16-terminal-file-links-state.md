@@ -3,7 +3,7 @@ feature: terminal-file-links
 spec: docs/superpowers/specs/2026-12-16-terminal-file-links-design.md
 plan: docs/superpowers/plans/2026-12-16-terminal-file-links-plan.md
 tracking_issue: #125
-status: planning
+status: review
 ---
 
 # Terminal file links — orchestration state
