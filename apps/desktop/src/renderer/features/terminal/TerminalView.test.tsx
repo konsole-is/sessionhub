@@ -22,6 +22,9 @@ vi.mock('@xterm/xterm', () => ({
       element.append(this.textarea);
     }
     attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     onData() {}
     onResize() {}
     focus() {

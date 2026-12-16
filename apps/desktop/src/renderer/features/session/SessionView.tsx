@@ -39,8 +39,8 @@ interface SessionViewProps {
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
   /** Opens a pull request or an issue in the Git tab, by its URL. */
   onOpenGitItem?: (url: string) => void;
-  /** Opens a file in the Changes tab. */
-  onOpenFile?: (path: string) => void;
+  /** Opens a file in the Changes tab, at a line when it has one. */
+  onOpenFile?: (path: string, line?: number) => void;
   connectionEpoch: number;
   shell: ShellControl;
   actions?: Ref<SessionActions>;

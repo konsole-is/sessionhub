@@ -177,6 +177,45 @@ describe('ChangesView', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  describe('a file request with a line', () => {
+    const show = (line: number | undefined) => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(
+        <ChangesView
+          sessionId="s1"
+          focus={{ path: '/work/widgets-api/retry.go', ...(line ? { line } : {}), nonce: 1 }}
+        />,
+      );
+    };
+    const scrolledLine = () =>
+      (scrollIntoView.mock.contexts.at(-1) as HTMLElement | undefined)?.getAttribute('data-line');
+
+    it('scrolls to a line that the diff shows, and keeps the diff', async () => {
+      show(20);
+      await waitFor(() => expect(scrolledLine()).toBe('20'));
+      expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('shows the whole file for a line that the diff hides, and scrolls to it', async () => {
+      show(12);
+      await waitFor(() => expect(scrolledLine()).toBe('12'));
+      expect(screen.getByRole('button', { name: 'Whole file' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
+
+    it('scrolls nowhere without a line', async () => {
+      show(undefined);
+      await screen.findByRole('button', { name: 'Diff' });
+      await frames();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+
   it('scrolls to a thread that arrived while the view was hidden', async () => {
     let current = changesView();
     installBridge({

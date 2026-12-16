@@ -178,6 +178,20 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it('locates files of the session from the folder of a terminal', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    expect(
+      await client.request('files.locate', {
+        terminalId: terminal!.id,
+        paths: ['restore.go:3', 'restore.go', 'missing.go'],
+      }),
+    ).toEqual([null, { root: repo, path: 'restore.go' }, null]);
+    await expect(
+      client.request('files.locate', { terminalId: 'no-such-terminal', paths: ['restore.go'] }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
