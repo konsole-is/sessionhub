@@ -233,6 +233,7 @@ describe('sessionhub mcp', () => {
         'reply_to_comment',
         'report_coverage',
         'report_status',
+        'send_to_session',
         'spawn_session',
       ]);
       expect(client.getInstructions()).toContain('reply_to_comment');
