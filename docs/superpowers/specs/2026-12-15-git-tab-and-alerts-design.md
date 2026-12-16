@@ -1,6 +1,6 @@
 # Git tab, review alerts and a neutral code host layer
 
-Date: 2026-12-15. Status: draft for the owner's review.
+Date: 2026-12-15. Status: approved by the owner on 2026-12-16.
 
 The owner agreed on the screens of this design on the boards GitTab and GitAlerts of the sessionhub UI sketch (https://claude.ai/artifact/AVAvdFytcsHpKE1GaEUax8#artboard-GitTab). This document writes down what those boards decided, and adds the parts that a board cannot show: the data, the rules, and the code structure.
 
