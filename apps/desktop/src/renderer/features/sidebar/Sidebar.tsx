@@ -12,6 +12,7 @@ import type { GroupedSessions } from './grouping.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
+import logoUrl from '../../assets/logo.svg';
 import styles from './Sidebar.module.css';
 
 interface SidebarProps {
@@ -112,7 +113,7 @@ export function Sidebar({
   return (
     <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
       <div className={styles.brand}>
-        <span className={styles.logo} aria-hidden="true" />
+        <img className={styles.logo} src={logoUrl} alt="" />
         sessionhub
         <button
           type="button"
