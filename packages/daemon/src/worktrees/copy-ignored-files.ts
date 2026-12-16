@@ -9,7 +9,7 @@ function segments(pattern: string): string[] {
 
 /**
  * True when the folder name `name` matches the segment `glob` of a git pattern. As in git,
- * `*` and `?` also match a leading dot.
+ * `*` and `?` also match a leading dot. True also for a glob that it cannot read.
  */
 function segmentMatches(name: string, glob: string): boolean {
   let source = '';
@@ -21,6 +21,8 @@ function segmentMatches(name: string, glob: string): boolean {
     else if (char === '[') {
       const end = glob.indexOf(']', index + 2);
       if (end === -1) source += '\\[';
+      // A POSIX class such as [:alpha:]: git decides when it matches the files.
+      else if (glob.slice(index + 1, end).includes('[')) return true;
       else {
         const inside = glob
           .slice(index + 1, end)

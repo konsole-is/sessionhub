@@ -910,6 +910,21 @@ export async function ignoredFiles(root: string, inside: string | null = null): 
 }
 
 /**
+ * True when git accepts `name` as the name of a branch. A leading "-" is refused too, so
+ * that the name never reads as an option.
+ */
+async function isBranchName(name: string): Promise<boolean> {
+  if (name.startsWith('-')) return false;
+  try {
+    // check-ref-format reads no repository, so no configuration of one applies.
+    await runGit(['check-ref-format', `refs/heads/${name}`], tmpdir());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
  * it, and returns its commit. The configuration of `root` runs no program. Writes no
  * FETCH_HEAD and asks for no password. Null when the fetch fails or takes longer than
@@ -920,7 +935,7 @@ export async function fetchFromOrigin(
   branch: string,
   timeoutMs: number,
 ): Promise<string | null> {
-  if (!BRANCH.test(branch)) return null;
+  if (!(await isBranchName(branch))) return null;
   const raw = await tryGit(root, ['config', '--get', 'remote.origin.url']);
   const facts = await tryGit(root, [
     'rev-parse',

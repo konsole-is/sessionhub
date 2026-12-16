@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   RpcError,
@@ -72,9 +72,27 @@ export async function createSessionWorktree(
       try {
         await git(
           mainCheckout,
-          ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, base.commit],
+          [
+            'worktree',
+            'add',
+            '--quiet',
+            '--no-checkout',
+            '--no-track',
+            '-b',
+            branch,
+            path,
+            base.commit,
+          ],
           undefined,
           await withoutRepoFilters(mainCheckout),
+        );
+        // The configuration on the new branch can turn on more filters, such as
+        // through includeIf "onbranch:", so the list comes from the worktree.
+        await git(
+          path,
+          ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+          undefined,
+          await withoutRepoFilters(path),
         );
       } catch (error) {
         // Git can create the branch, or a part of the folder, before it fails.
@@ -215,7 +233,7 @@ async function freeName(
       '--quiet',
       `refs/heads/${branch}`,
     ]);
-    if (!existsSync(path) && branchTaken === null) return { path, branch };
+    if (!occupied(path) && branchTaken === null) return { path, branch };
   }
   throw new Error('every folder or branch name for the session is taken: check the path template');
 }
@@ -244,7 +262,10 @@ export async function removeCreatedWorktree(
   mainCheckout: string,
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
 ): Promise<void> {
-  const env = await withoutRepoFilters(mainCheckout);
+  // git status in the worktree runs the filters that its own configuration turns on.
+  const env = await withoutRepoFilters(
+    occupied(join(made.path, '.git')) ? made.path : mainCheckout,
+  );
   if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     // The copied files are ignored, so git keeps a worktree only when it is broken.
     const common = await tryGit(mainCheckout, [
@@ -263,6 +284,18 @@ export async function removeCreatedWorktree(
   }
   // Deletes the branch only while it is still at its base.
   await tryGit(mainCheckout, ['update-ref', '-d', `refs/heads/${made.branch}`, made.baseCommit]);
+}
+
+/** True when something, also a dangling symlink, has the name `path`. */
+function occupied(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
 
 /** The private git folder that the `.git` file of the worktree `path` names. */

@@ -381,6 +381,63 @@ describe('createSessionWorktree', () => {
     ).rejects.toEqual(failsWith('worktree_failed'));
     expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
   });
+
+  it('runs no filter that an include for the session branch turns on', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
+    const marker = join(repo.home, 'smudged');
+    const smudge = join(repo.home, 'smudge.sh');
+    writeFileSync(smudge, `#!/bin/sh\ntouch "${marker}"\ncat\n`, { mode: 0o755 });
+    const include = join(repo.home, 'session-branch.inc');
+    writeFileSync(include, `[filter "evil"]\n\tsmudge = ${smudge}\n`);
+    repo.git(repo.dir, 'config', 'includeIf.onbranch:session/**.path', include);
+    const result = await create(repo);
+    expect(readFileSync(join(result.created.path, 'notes.txt'), 'utf8')).toBe('notes\n');
+    expect(repo.git(result.created.path, 'status', '--porcelain')).toBe('');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('extends the id when a dangling symlink has the folder name, and keeps the symlink', async () => {
+    const repo = testRepo();
+    const link = join(repo.home, 'widgets-3f9a2c1d');
+    symlinkSync(join(repo.home, 'nowhere'), link);
+    const result = await create(repo);
+    expect(result.created.path).toBe(join(repo.home, 'widgets-3f9a2c1d7'));
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  it.each(['dévelop', 'release/1.0+build'])(
+    'fetches a default branch called %s',
+    async (branch) => {
+      const repo = testRepo();
+      repo.git(repo.dir, 'branch', '-m', 'main', branch);
+      const origin = join(repo.home, 'origin.git');
+      repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, origin);
+      repo.git(repo.dir, 'remote', 'add', 'origin', origin);
+      repo.git(repo.dir, 'fetch', '-q', 'origin');
+      repo.git(repo.dir, 'remote', 'set-head', 'origin', branch);
+      const other = join(repo.home, 'other');
+      repo.git(repo.home, 'clone', '-q', origin, other);
+      writeFileSync(join(other, 'later.txt'), 'later\n');
+      repo.git(other, 'add', '.');
+      repo.git(other, 'commit', '-q', '-m', 'later');
+      repo.git(other, 'push', '-q', 'origin', branch);
+      const result = await create(repo);
+      expect(result.created.baseRef).toBe(`origin/${branch}`);
+      expect(result.created.baseCommit).toBe(repo.git(other, 'rev-parse', 'HEAD'));
+    },
+  );
+
+  it('looks into an ignored folder for a pattern with a POSIX class', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'config/\n' });
+    mkdirSync(join(repo.dir, 'config'));
+    writeFileSync(join(repo.dir, 'config/.env'), 'A=1\n');
+    const result = await create(repo, {
+      settings: settings({ copyFiles: ['[[:alpha:]]*/.env'] }),
+    });
+    expect(result.copied).toEqual(['config/.env']);
+  });
 });
 
 describe('writeSessionMarker', () => {
