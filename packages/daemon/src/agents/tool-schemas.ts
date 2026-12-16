@@ -196,6 +196,21 @@ export const toolSchemas = {
       .describe(
         'The outside work that you watch, in one short line, such as "CI on #120". Required with "external", not allowed otherwise.',
       ),
+    options: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(60)
+          .refine((text) => [...text].every((char) => char >= ' '), 'one line of text'),
+      )
+      .min(2)
+      .max(4)
+      .optional()
+      .describe(
+        'Optional short answers to the question, such as ["Approve", "Deny"] or ["Merge now", "Wait for CI"]: 2 to 4 different lines of at most 60 characters. The owner picks one with a button, and sessionhub types it to you as the reply. Give them when a short answer is enough. Allowed only with "answer".',
+      ),
   }),
 } as const;
 
@@ -222,7 +237,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
   end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends.',
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends.',
 };
 
 export const serverInstructions = [
@@ -236,5 +251,5 @@ export const serverInstructions = [
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
-  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
+  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, and options when a short answer is enough, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
 ].join('\n');

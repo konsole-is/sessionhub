@@ -99,6 +99,37 @@ describe('McpTools.call', () => {
     ).rejects.toMatchObject({ code: 'invalid' });
   });
 
+  it('records a question with short answer options', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const reply = await tools.call(caller, 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Merge it?',
+      options: [' Approve ', 'Deny'],
+    });
+    expect(reply).toContain('Approve');
+    expect(reply).toContain('Deny');
+  });
+
+  it('refuses answer options that do not fit a button', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const question = { waiting_for: 'answer', question: 'Merge it?' };
+    for (const args of [
+      { waiting_for: 'nothing', options: ['Approve', 'Deny'] },
+      { waiting_for: 'external', waiting_on: 'CI on #120', options: ['Approve', 'Deny'] },
+      { ...question, options: ['Approve'] },
+      { ...question, options: ['A', 'B', 'C', 'D', 'E'] },
+      { ...question, options: ['Approve', ' '] },
+      { ...question, options: ['Approve', 'x'.repeat(61)] },
+      { ...question, options: ['Approve', 'Deny\nnow'] },
+      { ...question, options: ['Approve', ' Approve'] },
+    ])
+      await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
+
   it('records a turn that waits on outside work, and refuses a line without it', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

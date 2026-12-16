@@ -66,6 +66,7 @@ describe('TurnReports', () => {
       waitingFor: 'answer',
       question: 'Merge it?',
       waitingOn: null,
+      options: null,
     });
     await turns.start('s1', Date.now());
     expect(turns.turnEnd('s1')).toBeNull();
@@ -75,7 +76,12 @@ describe('TurnReports', () => {
     const turns = setup(repo().dir);
     turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
     turns.noteCall('s1', 'end_turn', { waiting_for: 'nothing' });
-    expect(turns.turnEnd('s1')).toEqual({ waitingFor: 'nothing', question: null, waitingOn: null });
+    expect(turns.turnEnd('s1')).toEqual({
+      waitingFor: 'nothing',
+      question: null,
+      waitingOn: null,
+      options: null,
+    });
   });
 
   it('keeps what an outside wait waits on', () => {
@@ -85,7 +91,18 @@ describe('TurnReports', () => {
       waitingFor: 'external',
       question: null,
       waitingOn: 'CI on #120',
+      options: null,
     });
+  });
+
+  it('keeps the answer options of a question', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Merge it?',
+      options: [' Approve ', 'Deny'],
+    });
+    expect(turns.turnEnd('s1')).toMatchObject({ options: ['Approve', 'Deny'] });
   });
 
   it('forgets the choice when the session ends', () => {
