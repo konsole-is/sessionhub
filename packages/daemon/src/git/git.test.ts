@@ -18,6 +18,7 @@ import {
   currentBranch,
   diffText,
   fetchBranch,
+  fetchFromOrigin,
   filesCommittedSince,
   GitTimeout,
   headCommit,
@@ -34,7 +35,11 @@ import {
   untrackedFiles,
   withoutRepoFilters,
 } from './git.ts';
-import { gitThatCannotListConfig } from '../worktrees/test-repo.ts';
+import {
+  gitThatCannotListConfig,
+  gitThatHoldsFirstFetch,
+  testRepo,
+} from '../worktrees/test-repo.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-git-'));
@@ -956,6 +961,101 @@ describe('withoutRepoFilters', () => {
     try {
       await expect(withoutRepoFilters(dir)).rejects.toThrow();
     } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('fetchFromOrigin', () => {
+  /** A main checkout with a bare origin, and a way to push a new commit to origin. */
+  function withOrigin() {
+    const repo = testRepo();
+    const origin = join(repo.home, 'origin.git');
+    repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, origin);
+    repo.git(repo.dir, 'remote', 'add', 'origin', origin);
+    repo.git(repo.dir, 'fetch', '-q', 'origin');
+    const other = join(repo.home, 'other');
+    repo.git(repo.home, 'clone', '-q', origin, other);
+    let count = 0;
+    const push = () => {
+      writeFileSync(join(other, 'later.txt'), `${++count}\n`);
+      repo.git(other, 'add', 'later.txt');
+      repo.git(other, 'commit', '-q', '-m', `later ${count}`);
+      repo.git(other, 'push', '-q', 'origin', 'main');
+      return repo.git(other, 'rev-parse', 'HEAD');
+    };
+    const originMain = () => repo.git(repo.dir, 'rev-parse', 'refs/remotes/origin/main');
+    return { ...repo, push, originMain };
+  }
+
+  async function holding(home: string) {
+    const git = gitThatHoldsFirstFetch(home);
+    vi.stubEnv('PATH', `${git.bin}:${process.env.PATH}`);
+    return git;
+  }
+
+  const until = async (done: () => boolean) => {
+    while (!done()) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+
+  const settledWithin = (promise: Promise<unknown>, ms: number) =>
+    Promise.race([
+      promise.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+    ]);
+
+  it('leaves origin/<branch> at the newer commit when two fetches of one repository overlap', async () => {
+    const repo = withOrigin();
+    const older = repo.push();
+    const git = await holding(repo.home);
+    try {
+      const first = fetchFromOrigin(repo.dir, 'main', 10_000);
+      await until(git.held);
+      const newer = repo.push();
+      const second = fetchFromOrigin(repo.dir, 'main', 10_000);
+      expect(await settledWithin(second, 1000)).toBe(false);
+      git.release();
+      expect(await first).toBe(older);
+      expect(await second).toBe(newer);
+      expect(repo.originMain()).toBe(newer);
+    } finally {
+      git.release();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps origin/<branch> that another writer moved during the fetch, and returns the fetched tip', async () => {
+    const repo = withOrigin();
+    const fetched = repo.push();
+    const git = await holding(repo.home);
+    try {
+      const fetch = fetchFromOrigin(repo.dir, 'main', 10_000);
+      await until(git.held);
+      const newer = repo.push();
+      repo.git(repo.dir, 'fetch', '-q', 'origin');
+      git.release();
+      expect(await fetch).toBe(fetched);
+      expect(repo.originMain()).toBe(newer);
+    } finally {
+      git.release();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not make a fetch of another repository wait', async () => {
+    const held = withOrigin();
+    held.push();
+    const free = withOrigin();
+    const tip = free.push();
+    const git = await holding(held.home);
+    try {
+      const first = fetchFromOrigin(held.dir, 'main', 10_000);
+      await until(git.held);
+      expect(await fetchFromOrigin(free.dir, 'main', 10_000)).toBe(tip);
+      git.release();
+      await first;
+    } finally {
+      git.release();
       vi.unstubAllEnvs();
     }
   });

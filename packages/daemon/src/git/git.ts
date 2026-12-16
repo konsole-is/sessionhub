@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -982,17 +983,44 @@ async function isBranchName(name: string): Promise<boolean> {
   }
 }
 
+/** The last fetchFromOrigin of each repository, by the real path of its common git folder. */
+const originFetches = new Map<string, Promise<string | null>>();
+
 /**
  * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
- * it, and returns its commit. The configuration of `root` runs no program. Writes no
- * FETCH_HEAD and asks for no password. Null when the fetch fails or takes longer than
- * `timeoutMs`.
+ * it unless another git moved that ref during the fetch, and returns its commit. The
+ * configuration of `root` runs no program. Writes no FETCH_HEAD and asks for no password.
+ * Null when the fetch fails or takes longer than `timeoutMs`.
  */
 export async function fetchFromOrigin(
   root: string,
   branch: string,
   timeoutMs: number,
 ): Promise<string | null> {
+  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!common) return null;
+  let key: string;
+  try {
+    key = realpathSync(common);
+  } catch {
+    return null;
+  }
+  const before = originFetches.get(key) ?? Promise.resolve();
+  const deadline = Date.now() + timeoutMs;
+  const work = async () => {
+    const left = deadline - Date.now();
+    return left > 0 ? fetchOnce(root, branch, left) : null;
+  };
+  const run = before.then(work, work);
+  originFetches.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (originFetches.get(key) === run) originFetches.delete(key);
+  }
+}
+
+async function fetchOnce(root: string, branch: string, timeoutMs: number): Promise<string | null> {
   if (!(await isBranchName(branch))) return null;
   const raw = await tryGit(root, ['config', '--get', 'remote.origin.url']);
   const facts = await tryGit(root, [
@@ -1011,17 +1039,18 @@ export async function fetchFromOrigin(
     const env = mirrorEnv(scratch, { GIT_TERMINAL_PROMPT: '0' });
     env.GIT_OBJECT_DIRECTORY = join(common, 'objects');
     await git(scratch, ['config', 'remote.origin.url', url], undefined, env);
+    const ref = `refs/remotes/origin/${branch}`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
     // The commits that root has already, so that the fetch sends only what is new.
-    const haves = [`refs/remotes/origin/${branch}`, 'HEAD'];
-    for (const [index, ref] of haves.entries()) {
-      const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    const haves = [ref, 'HEAD'];
+    for (const [index, have] of haves.entries()) {
+      const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${have}^{commit}`]);
       if (commit) await git(scratch, ['update-ref', `refs/haves/${index}`, commit], undefined, env);
     }
     await fetchWithOwnConfig(scratch, env, branch, { timeout: timeoutMs, allowFile: true });
-    const tip = (
-      await git(scratch, ['rev-parse', '--verify', `refs/remotes/origin/${branch}`], undefined, env)
-    ).trim();
-    await git(root, ['update-ref', `refs/remotes/origin/${branch}`, tip]);
+    const tip = (await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim();
+    // Fails when another git moved the ref during the fetch, and its value then stays.
+    await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
     return tip;
   } catch {
     return null;

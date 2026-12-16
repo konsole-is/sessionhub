@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,4 +59,45 @@ export function gitThatCannotListConfig(home: string, inFolder: string): string 
     { mode: 0o755 },
   );
   return bin;
+}
+
+/**
+ * A folder for the front of PATH with a git whose first fetch, after it ends, waits until
+ * `release` is called before it exits. `held` is true from the moment the fetch ended.
+ * Every other call runs the real git.
+ */
+export function gitThatHoldsFirstFetch(home: string): {
+  bin: string;
+  held: () => boolean;
+  release: () => void;
+} {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = join(home, 'holding-git');
+  mkdirSync(bin);
+  const hold = join(bin, 'hold');
+  const held = join(bin, 'held');
+  const released = join(bin, 'released');
+  writeFileSync(hold, '');
+  writeFileSync(
+    join(bin, 'git'),
+    [
+      '#!/bin/sh',
+      'fetch=0',
+      'for arg; do [ "$arg" = fetch ] && fetch=1; done',
+      `if [ $fetch = 1 ] && rm '${hold}' 2>/dev/null; then`,
+      `  '${real}' "$@"; code=$?`,
+      `  touch '${held}'`,
+      `  while [ ! -e '${released}' ]; do sleep 0.02; done`,
+      '  exit $code',
+      'fi',
+      `exec '${real}' "$@"`,
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  return {
+    bin,
+    held: () => existsSync(held),
+    release: () => writeFileSync(released, ''),
+  };
 }
