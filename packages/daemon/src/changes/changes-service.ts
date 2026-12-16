@@ -14,6 +14,7 @@ import { RpcError } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeGithubCopies, type AgentRunning } from './thread-copies.ts';
+import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
@@ -256,6 +257,26 @@ export class ChangesService {
       }
     }
     return refs;
+  }
+
+  /**
+   * For each worktree that the session made, whose work is not finished, the changed files
+   * that no change explains. Such a worktree holds only the session's own work, so these
+   * files need an explanation whatever turn changed them.
+   */
+  async unexplainedWork(session: SessionRecord): Promise<Map<string, string[]>> {
+    const work = new Map<string, string[]>();
+    for (const ref of await this.roots(session)) {
+      if (ref.sessionId !== session.id || !ref.isGit) continue;
+      if ((await worktreeMaker(ref.root)) !== session.id) continue;
+      const workspace = await this.workspace(ref);
+      if (finished(workspace)) continue;
+      const files = workspace.changes
+        .filter((change) => change.kind === 'unexplained')
+        .flatMap((change) => change.files.map((file) => file.path));
+      if (files.length > 0) work.set(ref.root, files);
+    }
+    return work;
   }
 
   /**

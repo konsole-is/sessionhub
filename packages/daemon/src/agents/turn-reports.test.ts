@@ -227,6 +227,99 @@ describe('TurnReports', () => {
     expect(reminder).not.toContain('restore.go');
   });
 
+  describe('work of earlier turns', () => {
+    /** A tracker whose session left `earlier` unexplained in its worktree `root` before this turn. */
+    function withEarlier(
+      root: string,
+      earlier: () => string[],
+      options: { covered?: string[]; earlierWorkMs?: number } = {},
+    ) {
+      return new TurnReports({
+        roots: async () => [root],
+        covered: () => new Set(options.covered ?? []),
+        earlierWork: async () => new Map([[root, earlier()]]),
+        earlierWorkMs: options.earlierWorkMs,
+      });
+    }
+
+    it('names the unexplained files of earlier turns at the end of a turn that changed nothing', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go', 'backoff.go']);
+      await turns.start('s1', Date.now());
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('Earlier turns changed files that no explanation covers');
+      expect(reminder).toContain('retry.go, backoff.go');
+      expect(reminder).toContain('explain_changes');
+      expect(reminder).toContain('report_status');
+    });
+
+    it('names each earlier file once, in later turns only the new ones', async () => {
+      const { dir } = repo();
+      const earlier = ['retry.go'];
+      const turns = withEarlier(dir, () => earlier);
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', false)).toContain('retry.go');
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', false)).toBeNull();
+      earlier.push('backoff.go');
+      await turns.start('s1', Date.now());
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('backoff.go');
+      expect(reminder).not.toContain('retry.go');
+    });
+
+    it('does not name an earlier file that an explanation covers', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go'], { covered: ['retry.go'] });
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', false)).toBeNull();
+    });
+
+    it('names a file that this turn changed only as a file of this turn', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['restore.go']);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('no explanation covers: restore.go.');
+      expect(reminder).not.toContain('Earlier turns');
+    });
+
+    it('names the files of this turn and of earlier turns, and asks for one explanation', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go']);
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('no explanation covers: backup.sh.');
+      expect(reminder).toContain(
+        'Earlier turns changed files that no explanation covers: retry.go.',
+      );
+      expect(reminder!.match(/explain_changes/g)).toHaveLength(1);
+    });
+
+    it('still names the files of this turn when the earlier work takes too long to read', async () => {
+      const { dir } = repo();
+      const turns = new TurnReports({
+        roots: async () => [dir],
+        covered: () => new Set(),
+        earlierWork: () => new Promise(() => {}),
+        earlierWorkMs: 20,
+      });
+      await turns.start('s1', Date.now());
+      writeFileSync(join(dir, 'backup.sh'), 'echo backup\n');
+      const reminder = await turns.end('s1', false);
+      expect(reminder).toContain('backup.sh');
+    });
+
+    it('does not name earlier files when the agent stops again after a reminder', async () => {
+      const { dir } = repo();
+      const turns = withEarlier(dir, () => ['retry.go']);
+      await turns.start('s1', Date.now());
+      expect(await turns.end('s1', true)).toBeNull();
+    });
+  });
+
   it('is null for a session whose turn it did not see start', async () => {
     const { dir } = repo();
     expect(await setup(dir).end('s1', false)).toBeNull();

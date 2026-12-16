@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { MARKER_FILE } from '../worktrees/hooks.ts';
+import { testRepo } from '../worktrees/test-repo.ts';
 import { ChangesService, workspaceDiff } from './changes-service.ts';
 
 function repo() {
@@ -93,6 +95,57 @@ describe('ChangesService.view', () => {
     expect((await changes.view(session)).workspaces[0]!.branch).toBe('feat/retries');
     git('switch', '-q', '--detach');
     expect((await changes.view(session)).workspaces[0]!.branch).toBeNull();
+  });
+});
+
+describe('ChangesService.unexplainedWork', () => {
+  /**
+   * A main checkout with an uncommitted change, and two worktrees with work in them: feat-a,
+   * made by the session "s", and feat-b, made by another session. Both are folders of "s".
+   */
+  function setup() {
+    const { home, dir, git } = testRepo();
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(join(dir, 'base.txt'), 'changed by someone\n');
+    const worktree = (name: string, maker: string) => {
+      const path = join(home, name);
+      git(dir, 'worktree', 'add', '-q', path, '-b', `feat/${name}`);
+      writeFileSync(join(dir, '.git/worktrees', name, MARKER_FILE), `${maker}\n`);
+      writeFileSync(join(path, 'retry.ts'), 'export const retry = 1;\n');
+      git(path, 'add', '.');
+      git(path, 'commit', '-q', '-m', 'retry');
+      writeFileSync(join(path, 'backoff.ts'), 'export const backoff = 1;\n');
+      return path;
+    };
+    const own = worktree('feat-a', 's');
+    const other = worktree('feat-b', 'stranger');
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 's', cwd: dir, workspaces: [own, other] }));
+    const changes = new ChangesService(store, () => false);
+    return { own, store, changes, session: () => store.getSession('s')! };
+  }
+
+  it('lists the committed and uncommitted files of a worktree that the session made', async () => {
+    const { own, changes, session } = setup();
+    const work = await changes.unexplainedWork(session());
+    expect([...work.keys()]).toEqual([own]);
+    expect(work.get(own)!.sort()).toEqual(['backoff.ts', 'retry.ts']);
+  });
+
+  it('leaves out the files that an explanation covers', async () => {
+    const { own, store, changes, session } = setup();
+    store.replaceExplanations('s', own, [
+      { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }] },
+    ]);
+    expect((await changes.unexplainedWork(session())).get(own)).toEqual(['backoff.ts']);
+  });
+
+  it('leaves out a worktree whose files are all explained', async () => {
+    const { own, store, changes, session } = setup();
+    store.replaceExplanations('s', own, [
+      { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }, { path: 'backoff.ts' }] },
+    ]);
+    expect((await changes.unexplainedWork(session())).size).toBe(0);
   });
 });
 
