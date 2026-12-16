@@ -21,24 +21,24 @@ status: foundational-wave
 
 ## PRs / worktrees
 
-| Issue                                | Branch                                                | Worktree path                                                      | PR (→ base) | Status      |
-| ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | ----------- | ----------- |
-| foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces |             | in-progress |
-| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |             | not-started |
-| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |             | not-started |
-| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |             | not-started |
-| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |             | not-started |
-| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |             | not-started |
-| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |             | not-started |
+| Issue                                | Branch                                                | Worktree path                                                      | PR (→ base)                             | Status      |
+| ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- | ----------- |
+| foundation (towards #99, #100, #102) | feat/sessions-start-in-worktrees--worktree-interfaces | .claude/worktrees/sessions-start-in-worktrees--worktree-interfaces | #105 → feat/sessions-start-in-worktrees | self-merged |
+| #99                                  | feat/sessions-start-in-worktrees--repositories-tab    | .claude/worktrees/sessions-start-in-worktrees--repositories-tab    |                                         | not-started |
+| #100                                 | feat/sessions-start-in-worktrees--create-worktree     | .claude/worktrees/sessions-start-in-worktrees--create-worktree     |                                         | not-started |
+| #101                                 | feat/sessions-start-in-worktrees--push-check          | .claude/worktrees/sessions-start-in-worktrees--push-check          |                                         | not-started |
+| #102                                 | feat/sessions-start-in-worktrees--trust               | .claude/worktrees/sessions-start-in-worktrees--trust               |                                         | not-started |
+| #103                                 | feat/sessions-start-in-worktrees--checkout-warning    | .claude/worktrees/sessions-start-in-worktrees--checkout-warning    |                                         | not-started |
+| #104                                 | feat/sessions-start-in-worktrees--cleanup             | .claude/worktrees/sessions-start-in-worktrees--cleanup             |                                         | not-started |
 
 ## Contracts
 
-| Name                      | Realization       | Realized in   | Status  |
-| ------------------------- | ----------------- | ------------- | ------- |
-| `worktree-settings`       | pre-merge stub PR | foundation PR | pending |
-| `created-worktree-record` | pre-merge stub PR | foundation PR | pending |
-| `worktree-preparer`       | pre-merge stub PR | foundation PR | pending |
-| `session-branch-prefix`   | pre-merge stub PR | foundation PR | pending |
+| Name                      | Realization       | Realized in | Status |
+| ------------------------- | ----------------- | ----------- | ------ |
+| `worktree-settings`       | pre-merge stub PR | #105        | locked |
+| `created-worktree-record` | pre-merge stub PR | #105        | locked |
+| `worktree-preparer`       | pre-merge stub PR | #105        | locked |
+| `session-branch-prefix`   | pre-merge stub PR | #105        | locked |
 
 ## Bubble-up log
 
