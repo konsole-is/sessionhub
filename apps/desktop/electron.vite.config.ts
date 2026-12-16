@@ -2,8 +2,9 @@ import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 
-// Only the packages in "dependencies" stay outside the bundles: node-pty, whose native
-// binding cannot be bundled. Everything else, the workspace packages included, is bundled.
+// Only the packages in "dependencies" stay outside the bundles: node-pty and sherpa-onnx-node,
+// whose native bindings cannot be bundled. Everything else, the workspace packages included,
+// is bundled.
 export default defineConfig({
   main: {
     build: {
@@ -12,6 +13,8 @@ export default defineConfig({
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
           // The CLI and the daemon, for the packaged app.
           cli: resolve(import.meta.dirname, 'src/cli/index.ts'),
+          // The speech process, which the main process starts with utilityProcess.fork.
+          speech: resolve(import.meta.dirname, 'src/speech/worker.ts'),
         },
       },
     },

@@ -52,3 +52,19 @@ describe('configSchema terminal.shellRows', () => {
     expect(configSchema.safeParse({ terminal: { shellColumns: 5 } }).success).toBe(false);
   });
 });
+
+describe('configSchema speech', () => {
+  it('gives a configuration without speech the Moonshine model', () => {
+    expect(configSchema.parse({}).speech).toEqual({ model: 'moonshine-base' });
+  });
+
+  it('keeps the Parakeet model', () => {
+    expect(configSchema.parse({ speech: { model: 'parakeet-tdt-0.6b' } }).speech.model).toBe(
+      'parakeet-tdt-0.6b',
+    );
+  });
+
+  it('refuses a speech model that it does not know', () => {
+    expect(configSchema.safeParse({ speech: { model: 'whisper' } }).success).toBe(false);
+  });
+});

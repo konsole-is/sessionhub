@@ -9,3 +9,8 @@ allowBuilds:
   esbuild: false
   # electron-builder pulls in the Windows installer tool; sessionhub ships no Windows build.
   electron-winstaller: false
+# sherpa-onnx-node loads its native binary from a package for each system and CPU. The macOS
+# release builds an arm64 app and an x64 app on one Mac, so pnpm installs both CPUs.
+supportedArchitectures:
+  os: [current]
+  cpu: [current, x64, arm64]

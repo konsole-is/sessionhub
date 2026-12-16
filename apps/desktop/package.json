@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
     "@sessionhub/cli": "workspace:*",

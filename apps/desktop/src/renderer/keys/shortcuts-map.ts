@@ -20,7 +20,8 @@ export type ActionId =
   | 'moveUp'
   | 'moveDown'
   | 'nextShellTab'
-  | 'prevShellTab';
+  | 'prevShellTab'
+  | 'pushToTalk';
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
@@ -77,6 +78,8 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     moveDown: 'Shift+ArrowDown',
     nextShellTab: 'Mod+PageDown',
     prevShellTab: 'Mod+PageUp',
+    // Held while the owner speaks. Option+Space on macOS.
+    pushToTalk: 'Alt+Space',
     letterTerminal: 'T',
     letterRename: 'R',
     letterArchive: 'A',

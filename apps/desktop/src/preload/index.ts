@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { Bridge, ConnectionState } from '../shared/bridge.ts';
+import type { Bridge, ConnectionState, SpeechEvent } from '../shared/bridge.ts';
 import { channels } from '../shared/bridge.ts';
 
 function subscribe<A extends unknown[]>(
@@ -19,6 +19,45 @@ class BridgeError extends Error {
     this.code = code;
   }
 }
+
+/** Calls a speech handler of the main process, which replies with a result or a message. */
+async function speechCall<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const reply = (await ipcRenderer.invoke(channel, ...args)) as
+    { ok: true; result: T } | { ok: false; message: string };
+  if (!reply.ok) throw new Error(reply.message);
+  return reply.result;
+}
+
+const speechListeners = new Set<(event: SpeechEvent) => void>();
+const emitSpeech = (event: SpeechEvent) => {
+  for (const listener of speechListeners) listener(event);
+};
+// The port of the open run. The page sends its audio on it and gets the text back.
+let speechPort: MessagePort | null = null;
+
+function dropSpeechPort(): void {
+  speechPort?.close();
+  speechPort = null;
+}
+
+ipcRenderer.on(channels.speechPort, (event) => {
+  dropSpeechPort();
+  const port = event.ports[0];
+  if (!port) return;
+  speechPort = port;
+  port.onmessage = (message) => {
+    const data = message.data as SpeechEvent;
+    emitSpeech(data);
+    if (data.type === 'final' || data.type === 'error') {
+      if (speechPort === port) dropSpeechPort();
+    }
+  };
+});
+ipcRenderer.on(channels.speechEvent, (_event, event: SpeechEvent) => {
+  // An error ends the run, also when it comes from the main process.
+  if (event.type === 'error') dropSpeechPort();
+  emitSpeech(event);
+});
 
 const bridge: Bridge = {
   platform: process.platform,
@@ -60,6 +99,22 @@ const bridge: Bridge = {
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
+  speech: {
+    start: (model) => speechCall(channels.speechStart, model),
+    pushAudio: (samples) => speechPort?.postMessage(samples),
+    stop: () => speechCall(channels.speechStop),
+    cancel() {
+      dropSpeechPort();
+      return speechCall(channels.speechCancel);
+    },
+    onEvent(listener) {
+      speechListeners.add(listener);
+      return () => speechListeners.delete(listener);
+    },
+    listModels: () => speechCall(channels.speechListModels),
+    deleteModel: (model) => speechCall(channels.speechDeleteModel, model),
+    requestMicrophone: () => speechCall(channels.speechRequestMicrophone),
+  },
 };
 
 contextBridge.exposeInMainWorld('sessionhub', bridge);

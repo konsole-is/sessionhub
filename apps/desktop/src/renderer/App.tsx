@@ -13,6 +13,8 @@ import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
+import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
+import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
@@ -81,6 +83,8 @@ export function App() {
   );
   const shortcuts = useShortcuts();
   const shortcutMap = shortcuts.map;
+  const speech = useSpeechController();
+  const talk = speech.talk;
   const shell = useKeyedAction();
   const runShell = shell.run;
   const openShell = useCallback(
@@ -186,6 +190,15 @@ export function App() {
         inTextField: isTextField(event.target),
         inTerminal: isTerminal(event.target),
       };
+      // The key never reaches the terminal, its repeats while it is held included.
+      if (isTalkKey(input, shortcutMap)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (view !== 'session' || !selected) return;
+        // The overlay shows on the agent terminal.
+        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) setTab('terminal');
+        return;
+      }
       const action = appShortcut(input, shortcutMap);
       const header = sessionActions.current;
       if (!action) {
@@ -269,7 +282,23 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keydown', onEscape);
     };
-  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab]);
+  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab, talk]);
+
+  useEffect(() => {
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!releasesTalk(event, shortcutMap) || !talk({ kind: 'keyup' }, null)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // While the window has no focus, the keyup of a held key never comes.
+    const onBlur = () => void talk({ kind: 'blur' }, null);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [shortcutMap, talk]);
 
   const openSettings = useCallback(() => setView('settings'), []);
   const closeSettings = useCallback(() => setView('session'), []);
@@ -277,88 +306,90 @@ export function App() {
 
   return (
     <FocusZonesProvider value={zones}>
-      <div className={styles.app}>
-        <TitleBar />
-        {connection.state !== 'connected' && (
-          <div className={styles.connection} role="status">
-            {connection.state === 'connecting'
-              ? 'Starting the sessionhub daemon'
-              : 'The daemon stopped. Reconnecting'}
-          </div>
-        )}
-        <div className={styles.body}>
-          <Sidebar
-            grouped={grouped}
-            selectedId={selected?.id ?? null}
-            switchTargetId={switchTarget}
-            onSelect={select}
-            onOpenLauncher={() => setLauncherOpen(true)}
-            onOpenRestart={() => setRestartOpen(true)}
-            onOpenSettings={openSettings}
-            width={sidebarWidth}
-          />
-          <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
-          {view === 'settings' ? (
-            <SettingsView
-              onClose={closeSettings}
-              backLabel={selected ? 'Back to the session' : 'Back'}
-            />
-          ) : selected ? (
-            <SessionView
-              key={selected.id}
-              session={selected}
-              childCount={childCount}
-              tab={tab}
-              onTab={setTab}
-              focus={focus?.sessionId === selected.id ? focus.focus : null}
-              onFocusHandled={clearFocus}
-              onShowSession={select}
-              onOpenThreads={(prUrl) => {
-                setTab('changes');
-                setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
-              }}
-              connectionEpoch={connection.epoch}
-              shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
-              actions={sessionActions}
-              onOpenSettings={openSettings}
-              shellPlacement={placements[selected.id] ?? noPlacement}
-              onShellPlacement={placeShellsOf(selected.id)}
-            />
-          ) : (
-            <div className={styles.empty}>
-              <p>No session is open.</p>
-              {launcherKeys.length > 0 ? (
-                <p>
-                  Press{' '}
-                  {launcherKeys.map((key) => (
-                    <Kbd key={key}>{key}</Kbd>
-                  ))}{' '}
-                  to open a repo and start an agent in it.
-                </p>
-              ) : (
-                <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
-              )}
-              <p>
-                <button type="button" className={styles.link} onClick={openSettings}>
-                  Open Settings
-                </button>{' '}
-                to change the configuration and the shortcuts.
-              </p>
+      <SpeechContext value={speech}>
+        <div className={styles.app}>
+          <TitleBar />
+          {connection.state !== 'connected' && (
+            <div className={styles.connection} role="status">
+              {connection.state === 'connecting'
+                ? 'Starting the sessionhub daemon'
+                : 'The daemon stopped. Reconnecting'}
             </div>
           )}
+          <div className={styles.body}>
+            <Sidebar
+              grouped={grouped}
+              selectedId={selected?.id ?? null}
+              switchTargetId={switchTarget}
+              onSelect={select}
+              onOpenLauncher={() => setLauncherOpen(true)}
+              onOpenRestart={() => setRestartOpen(true)}
+              onOpenSettings={openSettings}
+              width={sidebarWidth}
+            />
+            <SidebarResizer width={sidebarWidth} onWidth={setSidebarWidth} />
+            {view === 'settings' ? (
+              <SettingsView
+                onClose={closeSettings}
+                backLabel={selected ? 'Back to the session' : 'Back'}
+              />
+            ) : selected ? (
+              <SessionView
+                key={selected.id}
+                session={selected}
+                childCount={childCount}
+                tab={tab}
+                onTab={setTab}
+                focus={focus?.sessionId === selected.id ? focus.focus : null}
+                onFocusHandled={clearFocus}
+                onShowSession={select}
+                onOpenThreads={(prUrl) => {
+                  setTab('changes');
+                  setFocus({ sessionId: selected.id, focus: { prUrl, nonce: Date.now() } });
+                }}
+                connectionEpoch={connection.epoch}
+                shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
+                actions={sessionActions}
+                onOpenSettings={openSettings}
+                shellPlacement={placements[selected.id] ?? noPlacement}
+                onShellPlacement={placeShellsOf(selected.id)}
+              />
+            ) : (
+              <div className={styles.empty}>
+                <p>No session is open.</p>
+                {launcherKeys.length > 0 ? (
+                  <p>
+                    Press{' '}
+                    {launcherKeys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}{' '}
+                    to open a repo and start an agent in it.
+                  </p>
+                ) : (
+                  <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
+                )}
+                <p>
+                  <button type="button" className={styles.link} onClick={openSettings}>
+                    Open Settings
+                  </button>{' '}
+                  to change the configuration and the shortcuts.
+                </p>
+              </div>
+            )}
+          </div>
+          {launcherOpen && (
+            <Launcher
+              onClose={() => setLauncherOpen(false)}
+              onStarted={(sessionId) => {
+                setLauncherOpen(false);
+                setTab('terminal');
+                select(sessionId);
+              }}
+            />
+          )}
+          {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
         </div>
-        {launcherOpen && (
-          <Launcher
-            onClose={() => setLauncherOpen(false)}
-            onStarted={(sessionId) => {
-              setLauncherOpen(false);
-              setTab('terminal');
-              select(sessionId);
-            }}
-          />
-        )}
-        {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
-      </div>
+      </SpeechContext>
     </FocusZonesProvider>
   );
 }
