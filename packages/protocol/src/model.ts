@@ -151,6 +151,11 @@ export interface CreatedWorktree {
   baseCommit: string;
   /** The ref that `baseCommit` came from, such as "origin/main" or "HEAD", for the log. */
   baseRef: string;
+  /**
+   * The real path of the main checkout. Git cannot find it from the worktree when the
+   * git folder of the main checkout is elsewhere. Missing in records from before it existed.
+   */
+  mainCheckout?: string;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */

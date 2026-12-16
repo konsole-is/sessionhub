@@ -112,4 +112,11 @@ starts with \`session/\`, such as \`session/3f9a2c1d\`. That name is a placehold
 For example, the task is to retry failed restores, on the branch \`session/3f9a2c1d\`.
 Look at the branch names that \`git branch -r\` lists, choose a name in the same style
 for this task, run \`git branch -m <name>\`, and then push.
+
+A child session that you start with \`spawn_session\` starts in the folder that you pass
+as \`cwd\`. If you pass the folder of your own worktree, the child works on your branch.
+If you pass the main checkout, sessionhub creates a session worktree on a separate
+branch for the child, when the setting of the repository is on. Two sessions that edit
+one worktree at the same time can overwrite each other's changes. A child that shares
+your own worktree must work on other files, or wait until you stop.
 `;

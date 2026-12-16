@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { headCommitOrFail, repository, uncommittedFilesOrFail } from '../git/git.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { realOrSame } from './folders-in-use.ts';
 
 /** The most file paths that a warning names. */
 const NAMED_FILES = 5;
@@ -83,6 +84,33 @@ function warningText(
     `If you made these changes, move the work into ${worktree} and restore the main checkout. The owner can also change the main checkout while you work. Do not touch a change that you did not make.`,
   );
   return lines.join('\n');
+}
+
+/**
+ * The main checkout and the linked worktree that hold the folder of `session`, or null when
+ * the folder is not in a linked worktree or its main checkout is not known.
+ */
+async function watchedRepository(
+  session: SessionRecord,
+): Promise<{ main: string; worktree: string } | null> {
+  const repo = await repository(session.cwd);
+  if (!repo?.worktree) return null;
+  const created = session.createdWorktree;
+  if (created?.mainCheckout && realOrSame(created.path) === realOrSame(repo.worktree))
+    return { main: created.mainCheckout, worktree: repo.worktree };
+  // Git names the git folder of the repository, which is the main checkout only when it
+  // holds a ".git" entry. A git folder elsewhere does not lead back to its checkout.
+  if (!hasEntry(join(repo.main, '.git'))) return null;
+  return { main: repo.main, worktree: repo.worktree };
+}
+
+function hasEntry(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -209,8 +237,8 @@ export class MainCheckoutWatch {
 
   private async compare(session: SessionRecord): Promise<string | null> {
     if (session.outside) return null;
-    const repo = await repository(session.cwd);
-    if (!repo?.worktree) return null;
+    const repo = await watchedRepository(session);
+    if (!repo) return null;
     let now: MainCheckoutState;
     let timer: NodeJS.Timeout | undefined;
     try {

@@ -116,7 +116,11 @@ export const toolSchemas = {
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
   spawn_session: z.object({
-    cwd: z.string().describe('The folder of the new session.'),
+    cwd: z
+      .string()
+      .describe(
+        'The folder of the new session. Pass your own worktree to let the child work on your branch. Pass the main checkout of the repository to give the child a session worktree on a separate branch, when the setting of the repository is on.',
+      ),
     prompt: z
       .string()
       .describe(
@@ -151,7 +155,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   spawn_session:
-    'Start a child session in another folder, for work across repositories. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
+    'Start a child session in the folder cwd. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',

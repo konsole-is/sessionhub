@@ -71,6 +71,7 @@ export interface SpeechBridge {
 export interface Bridge {
   /** The value of `process.platform` in the main process, such as "linux" or "darwin". */
   platform: string;
+  /** Rejects with `{ message, code }`, not an Error, when the daemon refuses the call. */
   request<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>;
   on<N extends NotificationName>(name: N, listener: (params: Notifications[N]) => void): () => void;
   /** Calls the listener now with the current state, and again on each change. */

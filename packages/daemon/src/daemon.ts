@@ -116,6 +116,11 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
+      seeMainCheckout: (session) =>
+        Promise.race([
+          this.checkoutWatch.see(session),
+          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+        ]),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       claimWorktrees: (session) => this.worktrees.claim(session),
     });
@@ -236,6 +241,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         this.github.stop();
         this.sessions.beginStop();
+        await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         this.host.killAll();

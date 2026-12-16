@@ -1,18 +1,19 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import type {
   Config,
-  CreateSessionParams,
   CreatedWorktree,
+  CreateSessionParams,
   RestartStatus,
   Session,
   Terminal,
 } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, resolveWorktreeSettings } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { expandHome, fillTemplate } from '../config.ts';
+import { isSeparateMainCheckout, repository } from '../git/git.ts';
 import {
   changesChanged,
   overviewChanged,
@@ -30,6 +31,12 @@ import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import {
+  createSessionWorktree,
+  rollBackSessionWorktree,
+  sessionMarker,
+  writeSessionMarker,
+} from '../worktrees/session-worktree.ts';
 import {
   isWithin,
   processFolders,
@@ -51,10 +58,30 @@ export interface SessionServiceOptions {
    * core.hooksPath, so that a worktree that the agent makes names its session.
    */
   gitHooksDir?: string;
+  /**
+   * Takes the first snapshot of the main checkout of a session that starts in a new
+   * session worktree. The agent starts when the promise settles.
+   */
+  seeMainCheckout?: (session: SessionRecord) => Promise<void>;
   /** Lists the current folder of each process. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
+}
+
+/**
+ * How long a stop of the daemon waits for the starts that place their session. A start
+ * fetches for at most 10 seconds before it creates the worktree.
+ */
+const SETTLE_STARTS_MS = 15_000;
+
+/** The real path of `path`, or `path` itself when it does not exist. */
+function realPathOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
@@ -131,10 +158,17 @@ export class SessionService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly readProcesses: () => Promise<ProcessRow[]>;
   private readonly gitHooksDir: string | null;
+  private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  /** The number of children of each session that are starting and not yet stored. */
+  private readonly startingChildren = new Map<string, number>();
+  /** The starts that have not launched their agent, failed or given up yet. */
+  private readonly placings = new Set<Promise<unknown>>();
+  /** The last admission to each linked worktree, by its real path. */
+  private readonly admissions = new Map<string, Promise<unknown>>();
   /**
    * The session worktrees that an archive checks and removes now, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
@@ -155,6 +189,7 @@ export class SessionService {
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;
+    this.seeMainCheckout = options.seeMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
@@ -195,20 +230,106 @@ export class SessionService {
         params.prompt,
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
-    // From the last wait to the insert of the record, nothing awaits, so a cleanup that
-    // starts later sees the new session.
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
-    if (params.parentId) this.checkParent(params.parentId);
-    const cwd = this.absoluteFolder(params.cwd, params.parentId);
+    const parentId = params.parentId ?? null;
+    if (parentId) this.checkParent(parentId);
+    const folder = this.absoluteFolder(params.cwd, parentId);
+    const id = randomUUID();
+    // Holds a place among the parent's children while the start awaits, so that
+    // starts at the same time cannot pass the limit together.
+    if (parentId) this.startingChildren.set(parentId, this.startingCount(parentId) + 1);
+    let placeHeld = parentId !== null;
+    const releasePlace = () => {
+      if (!placeHeld || !parentId) return;
+      placeHeld = false;
+      const count = this.startingCount(parentId) - 1;
+      if (count > 0) this.startingChildren.set(parentId, count);
+      else this.startingChildren.delete(parentId);
+    };
+    let firstSnapshot: Promise<void> | undefined;
+    const placing = (async () => {
+      const repo = await this.repositoryOf(folder);
+      const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
+      // From the check of the linked worktree's holders until the insert, one start at a time.
+      return this.inAdmission(linked, async () => {
+        const placed = await this.placeSession(id, folder, repo, agent, params);
+        // From the last wait to the insert, nothing awaits, so a cleanup that starts later
+        // sees the new session.
+        await this.waitForCleanup(realOrSame(placed.cwd));
+        const refusal = this.stopping
+          ? new RpcError('sessionhub is stopping', 'unavailable')
+          : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
+            ? new RpcError('the parent session is archived', 'invalid')
+            : !existsSync(placed.cwd)
+              ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
+              : null;
+        if (refusal) {
+          if (placed.createdWorktree)
+            await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
+          throw refusal;
+        }
+        const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
+        releasePlace();
+        return inserted;
+      });
+    })();
+    // The start stays tracked until its agent launched, so that a stop waits for it.
+    const starting = (async () => {
+      let record: SessionRecord;
+      try {
+        record = await placing;
+      } finally {
+        releasePlace();
+      }
+      await firstSnapshot;
+      const now = this.get(record.id);
+      // The parent can be archived, or the daemon stopped, while the start waited.
+      if (!this.mayLaunch(record.id)) return publicSession(now);
+      // The shell expands the variable, so no character of the prompt reaches the
+      // shell's line editor or its history.
+      const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
+        /(["']?)\{prompt\}\1/g,
+        '"$SESSIONHUB_PROMPT"',
+      );
+      const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
+      await this.startAgentTerminal(
+        now,
+        command,
+        params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
+      );
+      this.notifier.changed('sessions');
+      return publicSession(this.get(record.id));
+    })();
+    this.placings.add(starting);
+    try {
+      return await starting;
+    } finally {
+      this.placings.delete(starting);
+    }
+  }
+
+  /** Stores a new session and its first lines of activity. */
+  private insertNewSession(
+    id: string,
+    folder: string,
+    title: string | undefined,
+    titleBy: 'owner' | 'agent',
+    agent: string,
+    parentId: string | null,
+    placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
+  ): SessionRecord {
+    const { cwd, createdWorktree, notes } = placed;
     const now = Date.now();
     const record: SessionRecord = {
-      id: randomUUID(),
-      title: title || basename(cwd),
+      id,
+      title: title || basename(folder),
       cwd,
       agent,
       state: 'starting',
       outside: false,
-      parentId: params.parentId ?? null,
+      parentId,
       agentSessionId: null,
       configDir: null,
       transcriptPath: null,
@@ -218,7 +339,7 @@ export class SessionService {
       workspaces: [],
       ancestors: [],
       titleBy: title ? titleBy : 'folder',
-      createdWorktree: null,
+      createdWorktree,
       createdAt: now,
       updatedAt: now,
       endedAt: null,
@@ -226,21 +347,30 @@ export class SessionService {
     this.store.insertSession(record);
     if (record.parentId)
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
+    for (const note of notes) this.store.addActivity(record.id, note);
     this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
-    // The shell expands the variable, so no character of the prompt reaches the
-    // shell's line editor or its history.
-    const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
-      /(["']?)\{prompt\}\1/g,
-      '"$SESSIONHUB_PROMPT"',
-    );
-    const command = params.prompt ? `${agentConfig.command} ${promptArgs}` : agentConfig.command;
-    await this.startAgentTerminal(
-      record,
-      command,
-      params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-    );
-    this.notifier.changed('sessions');
-    return publicSession(this.get(record.id));
+    return record;
+  }
+
+  /** The children of the session `parentId` that are starting and not yet stored. */
+  private startingCount(parentId: string): number {
+    return this.startingChildren.get(parentId) ?? 0;
+  }
+
+  /**
+   * Runs `work` after the earlier admissions to the linked worktree `worktree` settle. A
+   * null `worktree` runs it at once.
+   */
+  private async inAdmission<T>(worktree: string | null, work: () => Promise<T>): Promise<T> {
+    if (worktree === null) return work();
+    const before = this.admissions.get(worktree) ?? Promise.resolve();
+    const run = before.then(work, work);
+    this.admissions.set(worktree, run);
+    try {
+      return await run;
+    } finally {
+      if (this.admissions.get(worktree) === run) this.admissions.delete(worktree);
+    }
   }
 
   rename(sessionId: string, title: string): void {
@@ -551,6 +681,32 @@ export class SessionService {
     this.stopping = true;
   }
 
+  /**
+   * Waits up to `limitMs` for the starts that have not launched their agent, such as one
+   * that creates its worktree. After beginStop, each of them launches no agent, and one
+   * that did not store its session yet stores nothing and removes the worktree that it
+   * created. Call it after beginStop and before the store closes.
+   */
+  async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
+    await Promise.race([Promise.allSettled([...this.placings]), limit]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * The repository of the folder `folder`, as git.ts's repository() gives it, except that a
+   * main checkout whose git folder is elsewhere is a main checkout and not a linked worktree.
+   */
+  private async repositoryOf(
+    folder: string,
+  ): Promise<{ main: string; worktree: string | null } | null> {
+    const found = await repository(folder);
+    if (found?.worktree && (await isSeparateMainCheckout(found.worktree)))
+      return { main: found.worktree, worktree: null };
+    return found;
+  }
+
   /** Moves a session that ran outside sessionhub into a hosted terminal. */
   async takeOver(sessionId: string): Promise<Session> {
     const session = this.get(sessionId);
@@ -825,6 +981,81 @@ export class SessionService {
     return realpathSync(folder);
   }
 
+  /**
+   * The folder that a new session starts in, for the real path `folder` that it was started
+   * in, and the lines for its activity log. In a main checkout whose repository starts
+   * sessions in a session worktree, it creates one, unless `params.inMainCheckout` is set.
+   * In a linked worktree, it marks the worktree as the session's when no live session holds
+   * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
+   * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
+   */
+  private async placeSession(
+    sessionId: string,
+    folder: string,
+    repo: { main: string; worktree: string | null } | null,
+    agent: string,
+    params: CreateSessionParams,
+  ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
+    const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
+    if (!repo) return inPlace;
+    if (repo.worktree) {
+      const worktree = realpathSync(repo.worktree);
+      const holders = await this.liveHolders(worktree);
+      if (params.warnIfWorktreeInUse === true && holders.length > 0)
+        throw new RpcError(
+          `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${worktree}`,
+          'worktree_in_use',
+        );
+      if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
+      return inPlace;
+    }
+    if (params.inMainCheckout === true) return inPlace;
+    const mainCheckout = realpathSync(repo.main);
+    const settings = resolveWorktreeSettings(this.config(), mainCheckout);
+    if (!settings.startSessionsInWorktree) return inPlace;
+    const made = await createSessionWorktree({
+      sessionId,
+      startFolder: folder,
+      mainCheckout,
+      settings,
+      agent,
+      configDir: null,
+    });
+    const { path, branch } = made.created;
+    const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
+    if (made.copied.length > 0)
+      notes.push(`Copied from the main checkout: ${made.copied.join(', ')}`);
+    if (made.notIgnored.length > 0)
+      notes.push(
+        `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
+      );
+    if (made.trustError)
+      notes.push(`Could not mark the worktree as trusted for ${agent}: ${made.trustError}`);
+    if (made.cwd === path && folder !== mainCheckout)
+      notes.push(
+        `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
+      );
+    return { cwd: made.cwd, createdWorktree: made.created, notes };
+  }
+
+  /**
+   * The live sessions that work in the linked worktree `worktree`, a real path: those whose
+   * folder or a declared workspace is in it, and the session that its marker names.
+   */
+  private async liveHolders(worktree: string): Promise<SessionRecord[]> {
+    const marked = await sessionMarker(worktree);
+    const inside = (path: string) => path === worktree || path.startsWith(worktree + sep);
+    return this.store
+      .listSessions()
+      .filter((session) => session.state !== 'ended' && session.state !== 'archived')
+      .filter(
+        (session) =>
+          session.id === marked ||
+          inside(session.cwd) ||
+          session.workspaces.some((workspace) => inside(realPathOr(workspace))),
+      );
+  }
+
   /** Throws when a session cannot start a child session now. */
   private checkParent(parentId: string): void {
     const parent = this.get(parentId);
@@ -841,7 +1072,7 @@ export class SessionService {
     const live = this.store
       .childrenOf(parentId)
       .filter((child) => child.state !== 'ended' && child.state !== 'archived');
-    if (live.length >= MAX_LIVE_CHILDREN)
+    if (live.length + this.startingCount(parentId) >= MAX_LIVE_CHILDREN)
       throw new RpcError(
         `a session can run at most ${MAX_LIVE_CHILDREN} child sessions at a time: wait for one to end, or stop one`,
         'invalid',
@@ -871,6 +1102,13 @@ export class SessionService {
     return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
   }
 
+  /** False once the daemon stops, or once the session is archived, being archived or ended. */
+  private mayLaunch(sessionId: string): boolean {
+    if (this.stopping || this.archiving.has(sessionId)) return false;
+    const session = this.store.getSession(sessionId);
+    return !!session && session.state !== 'archived' && session.state !== 'ended';
+  }
+
   private async startAgentTerminal(
     session: SessionRecord,
     command: string,
@@ -895,7 +1133,8 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
-    this.host.write(record.id, command + '\r');
+    // The normal stop or archive closes the shell.
+    if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);
