@@ -6,10 +6,10 @@ tracking_issue: #98
 feature_branch: feat/sessions-start-in-worktrees
 feature_worktree: .claude/worktrees/sessions-start-in-worktrees
 sub_pr_approval: autonomous
-sub_pr_review_loop: off
+sub_pr_review_loop: on # owner: review locally until clean first, then run the Copilot loop on each sub-PR
 sub_pr_target: feature-branch
 integration_pr:
-status: planning
+status: foundational-wave
 ---
 
 # Sessions start in worktrees: orchestration state
@@ -46,9 +46,8 @@ status: planning
 
 ## Pending snapshot
 
-1. Owner reviews the plan. Gate: owner's answer.
-2. Invoke `feature-dev-workflow:developing-a-feature`: confirm `sub_pr_approval`, `sub_pr_review_loop` and `sub_pr_target` with the owner, then build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees`.
-3. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
+1. Build the foundation PR (Task 1) into `feat/sessions-start-in-worktrees` with `feature-dev-workflow:fanning-out-with-worktrees`. Review it locally until clean, then run `feature-dev-workflow:copilot-review-loop`, then self-merge.
+2. After the foundation PR merges, fan out the six consumer PRs with `feature-dev-workflow:fanning-out-with-worktrees`.
 
 ## Resume checklist
 
