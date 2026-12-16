@@ -391,6 +391,27 @@ describe('createSessionWorktree', () => {
     expect(repo.git(repo.dir, 'rev-parse', 'origin/main')).toBe(remoteTip);
   });
 
+  it('fetches the new tip of origin into a shallow clone', async () => {
+    const repo = testRepo();
+    for (const name of ['second', 'third']) {
+      writeFileSync(join(repo.dir, `${name}.txt`), `${name}\n`);
+      repo.git(repo.dir, 'add', '.');
+      repo.git(repo.dir, 'commit', '-q', '-m', name);
+    }
+    const origin = join(repo.home, 'origin.git');
+    repo.git(repo.home, 'clone', '-q', '--bare', repo.dir, origin);
+    const shallow = join(repo.home, 'shallow');
+    repo.git(repo.home, 'clone', '-q', '--depth', '1', `file://${origin}`, shallow);
+    expect(repo.git(shallow, 'rev-parse', '--is-shallow-repository')).toBe('true');
+    writeFileSync(join(repo.dir, 'later.txt'), 'later\n');
+    repo.git(repo.dir, 'add', '.');
+    repo.git(repo.dir, 'commit', '-q', '-m', 'later');
+    repo.git(repo.dir, 'push', '-q', origin, 'main');
+    const result = await create(repo, { startFolder: shallow, mainCheckout: shallow });
+    expect(result.created.baseRef).toBe('origin/main');
+    expect(result.created.baseCommit).toBe(repo.git(repo.dir, 'rev-parse', 'HEAD'));
+  });
+
   it('matches a name that starts with a dot with *, as git does', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.config/\n' });
