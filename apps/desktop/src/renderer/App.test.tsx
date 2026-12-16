@@ -1298,11 +1298,13 @@ describe('App session switcher', () => {
     expect(row(/Ship docs/)).not.toHaveAttribute('data-switch-target');
   });
 
-  it('goes back to the session that was open before with one Ctrl+Tab', async () => {
+  it('steps down the sidebar from the open session, and wraps at the end', async () => {
     setup(threeSessions, liveTerminals());
     await agentTextarea();
     const user = userEvent.setup();
-    await user.keyboard('{Control>}{Tab}{Tab}{/Control}');
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+    await user.keyboard('{Control>}{Tab}{/Control}');
     expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
     await user.keyboard('{Control>}{Tab}{/Control}');
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();

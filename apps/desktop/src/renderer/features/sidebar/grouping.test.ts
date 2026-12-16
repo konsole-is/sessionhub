@@ -24,19 +24,27 @@ const session = (id: string, patch: Partial<Session> = {}): Session => ({
 });
 
 describe('groupSessions', () => {
-  it('puts sessions that need the owner first, then working, then idle, newest first within each', () => {
+  it('lists active sessions oldest first, whatever their state or last update', () => {
     const grouped = groupSessions([
-      session('idle-old', { updatedAt: 1 }),
-      session('working', { state: 'working' }),
-      session('idle-new', { updatedAt: 5 }),
-      session('needs', { state: 'needs_you' }),
+      session('newest', { createdAt: 3, state: 'needs_you' }),
+      session('oldest', { createdAt: 1, updatedAt: 1 }),
+      session('middle', { createdAt: 2, state: 'working', updatedAt: 9 }),
     ]);
-    expect(grouped.active.map((group) => group.session.id)).toEqual([
-      'needs',
-      'working',
-      'idle-new',
-      'idle-old',
-    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['oldest', 'middle', 'newest']);
+  });
+
+  it('keeps each session in its place when sessions change state', () => {
+    const before = [
+      session('a', { createdAt: 1 }),
+      session('b', { createdAt: 2 }),
+      session('c', { createdAt: 3 }),
+    ];
+    const after = [
+      session('a', { createdAt: 1, state: 'working', updatedAt: 10 }),
+      session('b', { createdAt: 2, updatedAt: 5 }),
+      session('c', { createdAt: 3, state: 'needs_you', updatedAt: 11 }),
+    ];
+    expect(navigationOrder(groupSessions(after))).toEqual(navigationOrder(groupSessions(before)));
   });
 
   it('nests children under an active parent, oldest first', () => {
@@ -67,9 +75,9 @@ describe('groupSessions', () => {
 describe('navigationOrder', () => {
   it('visits a parent, then its children, then the next group', () => {
     const grouped = groupSessions([
-      session('p', { state: 'needs_you' }),
+      session('p'),
       session('c', { parentId: 'p' }),
-      session('q'),
+      session('q', { createdAt: 1 }),
     ]);
     expect(navigationOrder(grouped)).toEqual(['p', 'c', 'q']);
   });
