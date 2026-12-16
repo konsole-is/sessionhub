@@ -1,10 +1,14 @@
 import { useId, useState } from 'react';
-import type { Phase, PhaseItem, PullRequestStatus } from '@sessionhub/protocol';
+import {
+  phaseLinks,
+  type Artifact,
+  type Phase,
+  type PhaseItem,
+  type PhaseLink,
+} from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
+import { Icon, type IconName } from '../../components/Icon.tsx';
 import styles from './Overview.module.css';
-
-/** The state of each pull request that the session tracks, by its URL. */
-export type PullRequestStates = ReadonlyMap<string, PullRequestStatus['state']>;
 
 const phaseLabel: Record<Phase['state'], string> = {
   done: 'Done',
@@ -18,13 +22,7 @@ const phaseLabel: Record<Phase['state'], string> = {
  * the owner, until the owner opens or closes it. That choice stays with the title of the
  * phase across reports, also when phases are added or removed above it.
  */
-export function Phases({
-  phases,
-  pullRequests = new Map(),
-}: {
-  phases: Phase[];
-  pullRequests?: PullRequestStates;
-}) {
+export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseLinkContext }) {
   const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
   const seen = new Map<string, number>();
   return (
@@ -39,7 +37,7 @@ export function Phases({
           <PhaseRow
             key={key}
             phase={phase}
-            pullRequests={pullRequests}
+            links={links}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
           />
@@ -51,12 +49,12 @@ export function Phases({
 
 function PhaseRow({
   phase,
-  pullRequests,
+  links,
   open,
   onToggle,
 }: {
   phase: Phase;
-  pullRequests: PullRequestStates;
+  links: PhaseLinkContext;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -74,7 +72,7 @@ function PhaseRow({
         {items.length === 0 ? (
           <div className={styles.phaseTitle}>
             {title}
-            <PullRequestLink url={phase.pullRequest} states={pullRequests} />
+            <LinkLabels step={phase} context={links} />
           </div>
         ) : (
           <>
@@ -88,7 +86,7 @@ function PhaseRow({
               <span className={styles.phaseTitle}>{title}</span>{' '}
               <span className={styles.muted}>· {itemCount(items)}</span>
             </button>
-            <PullRequestLink url={phase.pullRequest} states={pullRequests} />
+            <LinkLabels step={phase} context={links} />
           </>
         )}
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
@@ -106,7 +104,7 @@ function PhaseRow({
                   {item.state !== 'done' && item.state !== 'next' && (
                     <span className={styles.muted}> · {phaseLabel[item.state]}</span>
                   )}
-                  <PullRequestLink url={item.pullRequest} states={pullRequests} />
+                  <LinkLabels step={item} context={links} />
                   {item.note && <div className={styles.muted}>{item.note}</div>}
                 </div>
               </li>
@@ -125,26 +123,136 @@ export function itemCount(items: PhaseItem[]): string {
   return done > 0 ? `${steps}, ${done} done` : steps;
 }
 
+/** What the labels of the links need from the session: states, artifacts and where to open them. */
+export interface PhaseLinkContext {
+  /** The state of each pull request and issue that the session tracks, by its URL. */
+  states?: ReadonlyMap<string, string>;
+  artifacts?: Artifact[];
+  /** The URLs of the pull requests and issues that the Git tab of the session lists. */
+  gitUrls?: ReadonlySet<string>;
+  /** Opens a pull request or an issue of `gitUrls` in the Git tab. */
+  onOpenGitItem?: (url: string) => void;
+  /** Opens a file in the Changes tab. */
+  onOpenFile?: (path: string) => void;
+  /** Shows an artifact in the side panel. */
+  onShowArtifact?: (id: number) => void;
+}
+
+function openArtifact(artifact: Artifact): void {
+  if (artifact.url) void bridge().openUrl(artifact.url);
+  else if (artifact.path) void bridge().openPath(artifact.path);
+}
+
+/** The last part of a path, such as "Phases.tsx". */
+function basename(path: string): string {
+  return path.replace(/\/+$/, '').split('/').pop() || path;
+}
+
+/** The name of a web page by its host, such as "example.com". */
+function hostName(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+/** Text that shows in full, or its start with an ellipsis. */
+function short(text: string, length = 32): string {
+  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
+}
+
 /**
- * The number of a pull request, such as "#48", as a link that opens it in the browser.
- * It takes the color of the pull request's state when the session tracks it.
+ * The links of a phase or a step as labels after its title. A click opens the link in the
+ * app where it can: a pull request or an issue in the Git tab, an artifact in the side
+ * panel, a file in the Changes tab. Shift and a click open it in the browser, as a web page
+ * always opens.
  */
-function PullRequestLink({ url, states }: { url: string | undefined; states: PullRequestStates }) {
-  const number = url?.match(/\/pull\/(\d+)/)?.[1];
-  if (!url || !number) return null;
+function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
+  const links = phaseLinks(step);
+  if (links.length === 0) return null;
+  return (
+    <>
+      {links.map((link, index) => (
+        <LinkLabel key={index} link={link} context={context} />
+      ))}
+    </>
+  );
+}
+
+function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
+  let icon: IconName;
+  let text: string;
+  let href: string | undefined;
+  let title: string;
+  let state: string | undefined;
+  let inApp: (() => void) | undefined;
+  let outside: (() => void) | undefined;
+  switch (link.kind) {
+    case 'pr':
+    case 'issue': {
+      const { url } = link;
+      icon = link.kind === 'pr' ? 'pullRequest' : 'issue';
+      text = link.number > 0 ? `#${link.number}` : hostName(url);
+      href = url;
+      state = context.states?.get(url);
+      const onOpen = context.onOpenGitItem;
+      inApp = onOpen && context.gitUrls?.has(url) ? () => onOpen(url) : undefined;
+      outside = () => void bridge().openUrl(url);
+      title = `${link.kind === 'pr' ? 'Pull request' : 'Issue'} ${url}`;
+      break;
+    }
+    case 'artifact': {
+      const artifact = context.artifacts?.find((candidate) => candidate.id === link.artifactId);
+      if (!artifact) return null;
+      icon = 'document';
+      text = short(artifact.title);
+      href = artifact.url ?? undefined;
+      state = artifact.pr?.state;
+      const onShow = context.onShowArtifact;
+      inApp = onShow ? () => onShow(artifact.id) : undefined;
+      outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
+      title = artifact.title;
+      break;
+    }
+    case 'file': {
+      const { path } = link;
+      icon = 'file';
+      text = short(basename(path));
+      const onOpen = context.onOpenFile;
+      inApp = onOpen ? () => onOpen(path) : undefined;
+      title = path;
+      break;
+    }
+    case 'web': {
+      const { url } = link;
+      icon = 'external';
+      text = short(hostName(url));
+      href = url;
+      outside = () => void bridge().openUrl(url);
+      title = url;
+      break;
+    }
+  }
+  const open = inApp ?? outside;
   return (
     <>
       {' '}
       <a
-        className={styles.phasePullRequest}
-        href={url}
-        data-pr-state={states.get(url)}
+        className={styles.phaseLink}
+        href={href ?? '#'}
+        title={inApp && outside ? `${title}\nShift and a click open it outside the app.` : title}
+        data-kind={link.kind}
+        data-pr-state={state}
         onClick={(event) => {
           event.preventDefault();
-          void bridge().openUrl(url);
+          event.stopPropagation();
+          if (event.shiftKey && outside) outside();
+          else open?.();
         }}
       >
-        #{number}
+        <Icon name={icon} size={12} />
+        {text}
       </a>
     </>
   );

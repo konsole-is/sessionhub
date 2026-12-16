@@ -1,10 +1,10 @@
-import type { Phase, PhaseItem } from '@sessionhub/protocol';
+import { firstPullRequest, phaseLinks, type Phase, type PhaseItem } from '@sessionhub/protocol';
 
 /**
  * The phases of a new report, with the done work of the previous report that it left out
  * put back: a done phase or step whose title the new report has nowhere, the done steps of
- * a phase that it sends without them, and a pull request link that it drops from a phase
- * or step of the same title. Work that is not done may be dropped, because plans change.
+ * a phase that it sends without them, and each pull request link that it drops from a
+ * phase or step of the same title. Work that is not done may be dropped, because plans change.
  * `kept` names each thing that was put back, for the reply to the agent.
  */
 export function keepPhaseHistory(
@@ -22,19 +22,14 @@ export function keepPhaseHistory(
   for (const old of previous) {
     const phase = phases.find((candidate) => candidate.title === old.title);
     if (!phase) continue;
-    if (old.pullRequest && !phase.pullRequest) {
-      phase.pullRequest = old.pullRequest;
-      kept.push(`the pull request of "${phase.title}"`);
-    }
+    if (keepPullRequests(old, phase)) kept.push(`the pull request of "${phase.title}"`);
     const oldItems = old.items ?? [];
     oldItems.forEach((oldItem, index) => {
       const items = phase.items ?? [];
       const item = items.find((candidate) => candidate.title === oldItem.title);
       if (item) {
-        if (oldItem.pullRequest && !item.pullRequest) {
-          item.pullRequest = oldItem.pullRequest;
+        if (keepPullRequests(oldItem, item))
           kept.push(`the pull request of the step "${item.title}" of "${phase.title}"`);
-        }
       } else if (oldItem.state === 'done' && !titles.has(oldItem.title)) {
         phase.items = insertInPlace(items, oldItems, index, { ...oldItem });
         kept.push(`the step "${oldItem.title}" of "${phase.title}"`);
@@ -48,6 +43,17 @@ export function keepPhaseHistory(
     kept.push(`the phase "${old.title}"`);
   });
   return { phases, kept };
+}
+
+/** Adds the pull request links of `old` that `step` lacks to `step`. Says whether it added one. */
+function keepPullRequests(old: PhaseItem, step: PhaseItem): boolean {
+  const links = phaseLinks(step);
+  const urls = new Set(links.map((link) => ('url' in link ? link.url : null)));
+  const dropped = phaseLinks(old).filter((link) => link.kind === 'pr' && !urls.has(link.url));
+  if (dropped.length === 0) return false;
+  step.links = [...links, ...dropped];
+  step.pullRequest = firstPullRequest(step.links);
+  return true;
 }
 
 /**

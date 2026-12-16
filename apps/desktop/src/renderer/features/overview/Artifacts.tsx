@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Artifact } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -25,6 +25,12 @@ function open(artifact: Artifact): void {
   else if (artifact.path) void bridge().openPath(artifact.path);
 }
 
+/** A request to show an artifact, with a new nonce for each request. */
+export interface ArtifactFocus {
+  id: number;
+  nonce: number;
+}
+
 /** Remembers the chosen filter, for every session and the next start. */
 const FILTER = 'sessionhub.artifactFilter';
 
@@ -40,9 +46,12 @@ function readFilter(): ArtifactFilter {
 export function Artifacts({
   artifacts,
   onOpenThreads,
+  focus = null,
 }: {
   artifacts: Artifact[];
   onOpenThreads: (prUrl: string) => void;
+  /** An artifact to show and focus, such as one that a phase links to. */
+  focus?: ArtifactFocus | null;
 }) {
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
@@ -52,6 +61,19 @@ export function Artifacts({
   const filters = availableFilters(artifacts);
   const active = filters.includes(filter) ? filter : 'all';
   const shown = filterArtifacts(artifacts, active);
+  // A filter that hides the artifact gives way for this view, and stays the stored choice.
+  const [handled, setHandled] = useState<number | null>(null);
+  if (focus && focus.nonce !== handled) {
+    setHandled(focus.nonce);
+    if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
+  }
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (!focus) return;
+    const link = list.current?.querySelector<HTMLElement>(`[data-artifact="${focus.id}"] a`);
+    link?.scrollIntoView?.({ block: 'nearest' });
+    link?.focus();
+  }, [focus]);
 
   return (
     <>
@@ -70,9 +92,9 @@ export function Artifacts({
               ))}
             </div>
           )}
-          <ul className={styles.artifacts}>
+          <ul ref={list} className={styles.artifacts}>
             {shown.map((artifact) => (
-              <li key={artifact.id} className={styles.artifact}>
+              <li key={artifact.id} className={styles.artifact} data-artifact={artifact.id}>
                 <span className={styles.kind}>{kindLabel[artifact.kind]}</span>
                 <div className={styles.artifactMain}>
                   <a

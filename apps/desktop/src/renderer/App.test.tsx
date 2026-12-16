@@ -1609,3 +1609,56 @@ describe('App review alerts', () => {
     );
   });
 });
+
+describe('App phase links', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  const withLinks = (links: NonNullable<Overview['status']>['phases'][number]['links']) =>
+    overviewOf({
+      status: {
+        summary: 'Working on it.',
+        phases: [{ title: 'Release', state: 'doing', links }],
+        diagram: null,
+        at: 1,
+      },
+    });
+
+  it.each(['backoff.go', '/work/widgets-api/backoff.go'])(
+    'opens a linked file in the Changes tab, by the path %s',
+    async (path) => {
+      setup([session({ id: 's1' })], {
+        'overview.get': () => withLinks([{ kind: 'file', path }]),
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({ changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])] }),
+            ],
+          }),
+        'files.read': () => ({ content: fileContent }),
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+      await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+      expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /backoff\.go/, current: true }),
+        ).toBeInTheDocument(),
+      );
+    },
+  );
+
+  it('opens a linked pull request in the Git tab', async () => {
+    const item = prItem(7, { url: prUrl, title: 'Retry restores' });
+    setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'git.get': () => ({ items: [prItem(5), item], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('link', { name: '#7' }));
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
+  });
+});

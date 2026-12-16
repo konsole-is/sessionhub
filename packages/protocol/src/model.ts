@@ -47,12 +47,28 @@ export interface Terminal {
 
 export type PhaseState = 'done' | 'doing' | 'waiting' | 'next';
 
+/**
+ * A link of a phase or a step: a pull request or an issue of a code host, an artifact of
+ * the session, a file, or a web page.
+ */
+export type PhaseLink =
+  | { kind: 'pr' | 'issue'; url: string; number: number }
+  | { kind: 'artifact'; artifactId: number }
+  /** A path relative to the repository of the session, or an absolute path. */
+  | { kind: 'file'; path: string }
+  | { kind: 'web'; url: string };
+
 /** One step of a phase. */
 export interface PhaseItem {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the pull request that the step is tied to. */
+  /** What the step links to. Reports from before links have none and may have `pullRequest`. */
+  links?: PhaseLink[] | undefined;
+  /**
+   * The URL of the first pull request of `links`, for an app of an earlier release, which
+   * shows no other link. Read `phaseLinks`, which gives the links of both shapes.
+   */
   pullRequest?: string | undefined;
 }
 
@@ -60,7 +76,9 @@ export interface Phase {
   title: string;
   state: PhaseState;
   note?: string | undefined;
-  /** The URL of the pull request that the phase is tied to. */
+  /** As in a step. */
+  links?: PhaseLink[] | undefined;
+  /** As in a step. */
   pullRequest?: string | undefined;
   /** The steps of the phase, in order. Missing from reports without steps. */
   items?: PhaseItem[] | undefined;

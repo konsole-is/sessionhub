@@ -16,7 +16,25 @@ const pullRequest = z
     'a pull request URL',
   )
   .optional()
-  .describe('The URL of the pull request that this is tied to, if any.');
+  .describe('The URL of a pull request that this is tied to. The same as one link in links.');
+/** A link of a phase or a step: a web address or a file path, without other URL schemes. */
+const links = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(2048)
+      .refine((text) => [...text].every((char) => char >= ' '), 'one line of text')
+      .refine(
+        (text) => !/^[a-z][a-z0-9+.-]+:/i.test(text) || /^https?:\/\//i.test(text),
+        'an https link or a file path',
+      ),
+  )
+  .max(20)
+  .optional()
+  .describe(
+    'Links of this phase or step: the URL of a pull request, an issue, an artifact or a web page, or the path of a file, relative to the repository root. The overview shows each as a label that opens it.',
+  );
 
 export const toolSchemas = {
   read_status: z.object({}),
@@ -35,8 +53,9 @@ export const toolSchemas = {
           state: phaseState,
           note,
           pull_request: pullRequest,
+          links,
           items: z
-            .array(z.object({ title, state: phaseState, note, pull_request: pullRequest }))
+            .array(z.object({ title, state: phaseState, note, pull_request: pullRequest, links }))
             .max(50)
             .optional()
             .describe('Optional steps of the phase, in order. The overview shows them collapsed.'),
@@ -45,7 +64,7 @@ export const toolSchemas = {
       .max(30)
       .optional()
       .describe(
-        'Optional phases of the work, in order. Call read_status first and change the phases it returns. A done phase or step, or a pull request link, that this report leaves out is kept.',
+        'Optional phases of the work, in order. Call read_status first and change the phases it returns. A done phase or step, or a pull request in links, that this report leaves out is kept.',
       ),
     diagram: z
       .string()

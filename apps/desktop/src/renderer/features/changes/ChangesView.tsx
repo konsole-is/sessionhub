@@ -37,6 +37,30 @@ function locate(view: View, ref: FileRef | null): Located | null {
   return null;
 }
 
+/**
+ * The file at `path`: a changed file of a workspace whose root holds it, or of any workspace
+ * for a relative path. Else the path in the first workspace, which shows that it has no changes.
+ */
+function fileAt(view: View, path: string): FileRef | null {
+  for (const workspace of view.workspaces) {
+    const relative = path.startsWith(`${workspace.root}/`)
+      ? path.slice(workspace.root.length + 1)
+      : path.startsWith('/')
+        ? null
+        : path.replace(/^\.\//, '');
+    if (relative !== null && locate(view, { root: workspace.root, path: relative }))
+      return { root: workspace.root, path: relative };
+  }
+  const workspace =
+    view.workspaces.find((candidate) => path.startsWith(`${candidate.root}/`)) ??
+    view.workspaces[0];
+  if (!workspace) return null;
+  return {
+    root: workspace.root,
+    path: path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path,
+  };
+}
+
 function firstFile(view: View): FileRef | null {
   for (const workspace of view.workspaces) {
     const file = workspace.changes[0]?.files[0];
@@ -111,8 +135,14 @@ export function ChangesView({
   // to settle. A failed refetch uses up the request, so the view does not jump much later.
   if (view && (!isStale || error) && !isFetching && focus && handledFocus !== focus.nonce) {
     setHandledFocus(focus.nonce);
-    const thread = findFocusedThread(view.threads, focus);
-    if (thread) {
+    const file = focus.path ? fileAt(view, focus.path) : null;
+    const thread = focus.path ? null : findFocusedThread(view.threads, focus);
+    if (file) {
+      setSelected(file);
+      setTestPath(null);
+      setFocusedThread(null);
+      setScrollTarget(null);
+    } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
       const owner = locate(view, thread) ? null : testOwner(view, thread);

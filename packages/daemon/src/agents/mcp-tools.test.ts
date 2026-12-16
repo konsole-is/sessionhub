@@ -430,7 +430,7 @@ describe('McpTools read_status', () => {
     });
   });
 
-  it('keeps the pull request of a phase and of a step, and returns it as report_status takes it', async () => {
+  it('takes the pull request of a phase and of a step as one link, and returns it in links', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
     const linked = [
@@ -455,7 +455,75 @@ describe('McpTools read_status', () => {
       },
     ]);
     const read = JSON.parse(await tools.call(caller, 'read_status', {}));
-    expect(read.phases).toEqual(linked);
+    expect(read.phases).toEqual([
+      {
+        title: 'Fix the flaky tests',
+        state: 'doing',
+        links: ['https://github.com/acme/widgets/pull/7'],
+        items: [
+          {
+            title: 'Hook timing',
+            state: 'done',
+            links: ['https://github.com/acme/widgets/pull/8'],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('reads each link by its kind, and read_status gives the links back as they came', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const doc = store.addArtifact('a', {
+      kind: 'claude',
+      title: 'Plan',
+      url: 'https://example.com/a/1',
+    });
+    const report = store.addArtifact('a', {
+      kind: 'file',
+      title: 'Report',
+      path: '/tmp/report.md',
+    });
+    const links = [
+      'https://github.com/acme/widgets/pull/7',
+      'https://github.com/acme/widgets/issues/3',
+      'https://example.com/a/1',
+      '/tmp/report.md',
+      'https://example.com/docs',
+      'src/app.ts',
+    ];
+    await tools.call(caller, 'report_status', {
+      summary: 'Links.',
+      phases: [{ title: 'Build', state: 'doing', links }],
+    });
+    expect(store.getStatus('a')!.phases[0]).toEqual({
+      title: 'Build',
+      state: 'doing',
+      links: [
+        { kind: 'pr', url: links[0], number: 7 },
+        { kind: 'issue', url: links[1], number: 3 },
+        { kind: 'artifact', artifactId: doc.id },
+        { kind: 'artifact', artifactId: report.id },
+        { kind: 'web', url: 'https://example.com/docs' },
+        { kind: 'file', path: 'src/app.ts' },
+      ],
+      pullRequest: links[0],
+    });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.phases[0].links).toEqual(links);
+  });
+
+  it('refuses a link with a scheme other than http and https', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (const link of ['javascript:alert(1)', 'file:///etc/passwd', 'a\nb'])
+      await expect(
+        tools.call(caller, 'report_status', {
+          summary: 'x',
+          phases: [{ title: 'A', state: 'done', links: [link] }],
+        }),
+      ).rejects.toThrow();
+    expect(store.getStatus('a')).toBeNull();
   });
 
   it('refuses a pull request link that is not a GitHub pull request', async () => {
@@ -510,7 +578,7 @@ describe('McpTools read_status', () => {
     store.addArtifact('a', { kind: 'pr', title: 'Not linked', url: url(2) });
     const reply = await tools.call(caller, 'report_status', {
       summary: 'One',
-      phases: [{ title: 'Build', state: 'doing', pull_request: url(1) }],
+      phases: [{ title: 'Build', state: 'doing', links: [url(1)] }],
     });
     expect(reply).toContain(
       `No phase or step links these pull requests of the session: ${url(2)}.`,

@@ -36,6 +36,10 @@ interface SessionViewProps {
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
+  /** Opens a pull request or an issue in the Git tab, by its URL. */
+  onOpenGitItem?: (url: string) => void;
+  /** Opens a file in the Changes tab. */
+  onOpenFile?: (path: string) => void;
   connectionEpoch: number;
   shell: ShellControl;
   actions?: Ref<SessionActions>;
@@ -56,6 +60,8 @@ export function SessionView({
   gitTarget = null,
   onShowSession,
   onOpenThreads,
+  onOpenGitItem,
+  onOpenFile,
   connectionEpoch,
   shell,
   actions,
@@ -155,6 +161,8 @@ export function SessionView({
               sessionId={session.id}
               onShowSession={onShowSession}
               onOpenThreads={onOpenThreads}
+              {...(onOpenGitItem ? { onOpenGitItem } : {})}
+              {...(onOpenFile ? { onOpenFile } : {})}
             />
           )}
         </div>

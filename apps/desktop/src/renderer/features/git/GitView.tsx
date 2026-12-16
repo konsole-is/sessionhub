@@ -39,18 +39,20 @@ export function GitView({
 }) {
   const { data: view, error } = useGit(sessionId);
   const [filter, setFilter] = useState<GitFilter>('all');
-  const [selectedKey, setSelectedKey] = useState<string | null>(target?.key ?? null);
-  const [targeted, setTargeted] = useState<number | null>(target?.nonce ?? null);
-  if (target && target.nonce !== targeted) {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [targeted, setTargeted] = useState<number | null>(null);
+  const items = view?.items ?? [];
+  // A target by URL waits for the items, which give its key.
+  const targetKey = target?.key ?? items.find((item) => item.url === target?.url)?.key;
+  if (target && targetKey && target.nonce !== targeted) {
     setTargeted(target.nonce);
     setFilter('all');
-    setSelectedKey(target.key);
+    setSelectedKey(targetKey);
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLUListElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
 
-  const items = view?.items ?? [];
   const shown = filterItems(items, filter);
   const selected = items.find((item) => item.key === selectedKey) ?? shown[0] ?? null;
   // The row that Tab reaches: the selected one, else the first, when a filter hides it.
@@ -136,7 +138,7 @@ export function GitView({
             sessionId={sessionId}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
-            target={target?.key === selected.key ? target : null}
+            target={target && targetKey === selected.key ? target : null}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         ) : (
