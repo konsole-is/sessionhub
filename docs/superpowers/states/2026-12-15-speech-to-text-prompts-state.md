@@ -26,7 +26,7 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 | ----- | ----------------------------------------- | ------------------------------------------------ | ---------------------------------- | ----------- |
 | #66   | feat/speech-to-text-prompts--shared-types | (removed)                                        | #70 to feat/speech-to-text-prompts | self-merged |
 | #67   | feat/speech-to-text-prompts--engine       | .claude/worktrees/speech-to-text-prompts--engine | to feat/speech-to-text-prompts     | in-progress |
-| #68   | feat/speech-to-text-prompts--ui           | .claude/worktrees/speech-to-text-prompts--ui     | to feat/speech-to-text-prompts     | in-progress |
+| #68   | feat/speech-to-text-prompts--ui           | (removed)                                        | #76 to feat/speech-to-text-prompts | self-merged |
 
 ## Contracts
 
@@ -39,11 +39,11 @@ The owner granted on 2026-12-15: file issues, work autonomously, review every PR
 
 ## Bubble-up log
 
-- _No concerns yet._
+- 2026-12-16: The UI PR asked that the engine send the `error` event before it rejects `start`, and that `cancel()` resolve when no run is open. Also, a cancel during a download must not abort the download. Sent to the engine agent as engine requirements. The contract shape is unchanged.
 
 ## Pending snapshot
 
-1. #67 and #68 build in parallel worktrees. Review each PR locally (spec pass, then quality), check CI, squash-merge, close its issue.
+1. #68 merged as #76. #67 builds in its worktree. Review each PR locally (spec pass, then quality), check CI, squash-merge, close its issue.
 2. Run the feature checkpoint, then open the integration PR with `Closes #64`.
 
 ## Resume checklist
