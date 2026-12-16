@@ -23,7 +23,12 @@ describe('Store', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const first = new Store(openDatabase(file));
     first.insertSession(sessionRecord({ id: 'a' }));
-    const created = { path: '/w/repo-3f9a2c1d', branch: 'session/3f9a2c1d', base: 'origin/main' };
+    const created = {
+      path: '/w/repo-3f9a2c1d',
+      branch: 'session/3f9a2c1d',
+      baseCommit: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+      baseRef: 'origin/main',
+    };
     first.insertSession(sessionRecord({ id: 'b', createdWorktree: created }));
     first.insertSession(sessionRecord({ id: 'c' }));
     first.updateSession('c', { createdWorktree: created });

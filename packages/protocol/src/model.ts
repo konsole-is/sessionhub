@@ -146,8 +146,10 @@ export interface CreatedWorktree {
   path: string;
   /** The branch that sessionhub created for it, such as "session/3f9a2c1d". */
   branch: string;
-  /** The ref that the branch started from, such as "origin/main". */
-  base: string;
+  /** The full id of the commit that the branch started at. */
+  baseCommit: string;
+  /** The ref that `baseCommit` came from, such as "origin/main" or "HEAD", for the log. */
+  baseRef: string;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */
