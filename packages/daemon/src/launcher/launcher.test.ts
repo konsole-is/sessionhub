@@ -1,10 +1,30 @@
-import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
+import type * as gitModule from '../git/git.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { findRepositories, fuzzyScore, Launcher } from './launcher.ts';
+
+/** Counts the git probes of folders with a .git file that run at the same time. */
+const probes = vi.hoisted(() => ({ active: 0, most: 0 }));
+vi.mock('../git/git.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof gitModule>();
+  return {
+    ...original,
+    isSeparateMainCheckout: async (dir: string) => {
+      probes.active++;
+      probes.most = Math.max(probes.most, probes.active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await original.isSeparateMainCheckout(dir);
+      } finally {
+        probes.active--;
+      }
+    },
+  };
+});
 
 function tree(): string {
   const root = mkdtempSync(join(tmpdir(), 'sessionhub-launcher-'));
@@ -155,5 +175,18 @@ describe('Launcher.repositories', () => {
     symlinkSync(join(dir, 'vendor'), join(root, 'vendor'));
     const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
     expect(await launcher.repositories()).toEqual([]);
+  });
+
+  it('repositories runs at most 16 git probes at a time', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sessionhub-launcher-'));
+    for (let index = 0; index < 40; index++) {
+      mkdirSync(join(root, `linked-${index}`));
+      writeFileSync(join(root, `linked-${index}`, '.git'), 'gitdir: /nowhere\n');
+    }
+    probes.most = 0;
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [root] }));
+    expect(await launcher.repositories()).toEqual([]);
+    expect(probes.most).toBeGreaterThan(1);
+    expect(probes.most).toBeLessThanOrEqual(16);
   });
 });

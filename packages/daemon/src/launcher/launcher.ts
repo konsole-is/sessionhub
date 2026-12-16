@@ -173,17 +173,20 @@ export class Launcher {
    */
   async repositories(): Promise<RepositoryRow[]> {
     const found = new Set<string>();
+    const limited = limiter(SCAN_CONCURRENCY);
     await Promise.all(
-      (await this.scan()).map(async (path) => {
-        try {
-          // A linked worktree, a submodule and a main checkout made with --separate-git-dir
-          // each have a .git file, not a .git folder.
-          const gitFolder = (await stat(join(path, '.git'))).isDirectory();
-          if (gitFolder || (await isSeparateMainCheckout(path))) found.add(await realpath(path));
-        } catch {
-          // The folder went away after the scan.
-        }
-      }),
+      (await this.scan()).map((path) =>
+        limited(async () => {
+          try {
+            // A linked worktree, a submodule and a main checkout made with --separate-git-dir
+            // each have a .git file, not a .git folder.
+            const gitFolder = (await stat(join(path, '.git'))).isDirectory();
+            if (gitFolder || (await isSeparateMainCheckout(path))) found.add(await realpath(path));
+          } catch {
+            // The folder went away after the scan.
+          }
+        }),
+      ),
     );
     const paths = new Set([...found, ...Object.keys(this.config().worktrees.repositories)]);
     return [...paths]
