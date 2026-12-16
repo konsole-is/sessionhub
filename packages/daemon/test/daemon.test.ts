@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
-import { Daemon, type DaemonOptions } from '../src/daemon.ts';
+import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
@@ -514,6 +514,26 @@ describe('daemon over its socket', () => {
     const caller = { sessionEnv: session.id, parentPid: 0 };
     const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
     expect(text).toContain('backup.sh');
+  });
+
+  it('answers the first hook of a session within its wait when the main checkout never reads', async () => {
+    let release = () => {};
+    const hold = new Promise<void>((done) => (release = done));
+    await restartDaemon(() => {}, {
+      readMainCheckout: async (main) => {
+        const state = await readMainCheckout(main);
+        await hold;
+        return state;
+      },
+    });
+    const session = await client.request('sessions.create', { cwd: linkedWorktree() });
+    const started = Date.now();
+    await client.request(
+      'hooks.event',
+      hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, { sessionEnv: session.id }),
+    );
+    expect(Date.now() - started).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 250);
+    release();
   });
 
   it('gives no main checkout warning to a session whose folder is the main checkout', async () => {

@@ -40,6 +40,13 @@ const HANDLED_HOOKS_KEPT = 1000;
  */
 const REMINDER_TIMEOUT_MS = 1800;
 
+/**
+ * How long the answer to the first hook event of a session waits for the first snapshot of
+ * its main checkout. It must stay below HOOK_ANSWER_MS of the CLI hook, which gives up on
+ * the answer of an event other than Stop.
+ */
+export const FIRST_SNAPSHOT_WAIT_MS = 1200;
+
 export interface DaemonOptions {
   paths: Paths;
   env?: NodeJS.ProcessEnv;
@@ -277,7 +284,7 @@ export class Daemon {
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
-        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+        new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
       return null;
     }
