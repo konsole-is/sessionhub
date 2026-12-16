@@ -1,13 +1,15 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
+import { cellText } from './file-links.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
+import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
 export interface TerminalPaneProps {
@@ -21,7 +23,23 @@ export interface TerminalPaneProps {
   autoFocus?: boolean;
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
+  /** Turns the paths that the terminal shows into links. Without it, the terminal shows no links. */
+  fileLinks?: FileLinkSource;
   ref?: Ref<TerminalHandle>;
+}
+
+/** The key that a click on a link needs, so that a plain click still selects text. */
+const LINK_KEY = platform === 'mac' ? 'Cmd' : 'Ctrl';
+const opensLink = (event: MouseEvent) => (platform === 'mac' ? event.metaKey : event.ctrlKey);
+
+/** What the tooltip of a link says, by where the link goes. */
+export const linkTipText = (link: FileLink) =>
+  `${link.changed ? 'Show in Changes' : 'Open in editor'} (${LINK_KEY}+click)`;
+
+interface LinkTip {
+  text: string;
+  x: number;
+  y: number;
 }
 
 /** What a parent can do with a terminal pane. */
@@ -38,6 +56,7 @@ export function TerminalPane({
   connectionEpoch,
   autoFocus = false,
   zone,
+  fileLinks,
   ref,
 }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -56,9 +75,47 @@ export function TerminalPane({
   useEffect(() => {
     rightClickSetting.current = rightClick;
   }, [rightClick]);
+  // Read through a ref, so that a new source does not rebuild the terminal.
+  const links = useRef(fileLinks);
+  useEffect(() => {
+    links.current = fileLinks;
+  }, [fileLinks]);
+  const [tip, setTip] = useState<LinkTip | null>(null);
 
   useEffect(() => {
     const element = host.current!;
+    let disposed = false;
+    const showTip = (event: MouseEvent, text: string) => {
+      const box = pane.current?.getBoundingClientRect();
+      if (!box || disposed) return;
+      setTip({ text, x: event.clientX - box.left + 12, y: event.clientY - box.top + 16 });
+    };
+    const hideTip = () => setTip(null);
+    let hovers = 0;
+    // A link that a program marks with OSC 8. A file link opens as a path does, and a web
+    // link opens in the browser.
+    const linkHandler: ILinkHandler = {
+      allowNonHttpProtocols: true,
+      activate: (event, url) => {
+        if (!opensLink(event)) return;
+        if (/^https?:\/\//.test(url)) void bridge().openUrl(url);
+        const source = links.current;
+        if (url.startsWith('file:') && source)
+          void source.findUrl(terminalId, url).then((link) => link && source.open(link));
+      },
+      hover: (event, url) => {
+        if (/^https?:\/\//.test(url)) return showTip(event, `${url} (${LINK_KEY}+click)`);
+        // The answer can come after the pointer left the link, which then shows no tooltip.
+        const hover = ++hovers;
+        void links.current
+          ?.findUrl(terminalId, url)
+          .then((link) => link && hover === hovers && showTip(event, linkTipText(link)));
+      },
+      leave: () => {
+        hovers++;
+        hideTip();
+      },
+    };
     const term = new Terminal({
       fontFamily: token('--font-mono'),
       fontSize,
@@ -70,12 +127,32 @@ export function TerminalPane({
         selectionBackground: token('--text-selection'),
       },
       cursorBlink: true,
+      linkHandler,
     });
-    let disposed = false;
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
     terminal.current = term;
+    const linkProvider = term.registerLinkProvider({
+      provideLinks(y, callback) {
+        const source = links.current;
+        const line = term.buffer.active.getLine(y - 1);
+        if (!source || !line) return callback(undefined);
+        const { text, cells } = cellText(line);
+        void source.find(terminalId, text).then((found) => {
+          if (disposed || found.length === 0) return callback(undefined);
+          callback(
+            found.map(({ start, end, link }): ILink => ({
+              range: { start: { x: cells[start]! + 1, y }, end: { x: cells[end]!, y } },
+              text: text.slice(start, end),
+              activate: (event) => opensLink(event) && source.open(link),
+              hover: (event) => showTip(event, linkTipText(link)),
+              leave: hideTip,
+            })),
+          );
+        });
+      },
+    });
 
     const write = (data: string) =>
       void request('terminals.write', { terminalId, data }).catch(() => {});
@@ -103,10 +180,13 @@ export function TerminalPane({
       }
       return false;
     });
+    // A program that tracks the mouse, such as Claude Code, selects text itself, so xterm.js
+    // has no selection after a drag. A right-click there must not paste the selected text back.
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
       if (term.hasSelection()) copy();
-      else if (rightClickSetting.current === 'paste') void paste();
+      else if (rightClickSetting.current === 'paste' && term.modes.mouseTrackingMode === 'none')
+        void paste();
     };
     element.addEventListener('contextmenu', onContextMenu);
     // A paste from the Edit menu (Command+V on macOS) with only an image on the clipboard
@@ -177,6 +257,8 @@ export function TerminalPane({
 
     return () => {
       disposed = true;
+      setTip(null);
+      linkProvider.dispose();
       observer.disconnect();
       element.removeEventListener('contextmenu', onContextMenu);
       element.removeEventListener('paste', onPaste, true);
@@ -191,6 +273,11 @@ export function TerminalPane({
   return (
     <div ref={pane} className={styles.pane}>
       <div ref={host} className={styles.host} />
+      {tip && (
+        <div className={styles.linkTip} role="tooltip" style={{ left: tip.x, top: tip.y }}>
+          {tip.text}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
   ChangesView,
   DiffFile,
+  FileLocation,
   FileRole,
   PullRequestStatus,
   TestLink,
@@ -37,6 +38,8 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 export const TOO_BIG = 15;
 const MAX_UNTRACKED_BYTES = 1_000_000;
 const MAX_READ_BYTES = 8 * 1024 * 1024;
+/** The most paths that one `files.locate` request can name, so one request stays cheap. */
+const MAX_LOCATE_PATHS = 64;
 
 interface RootRef {
   root: string;
@@ -334,6 +337,32 @@ export class ChangesService {
     if (!isInside(real, full) || target === null || !isInside(real, target + '/'))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
+  }
+
+  /**
+   * The regular files that `paths` name, each read from `cwd` and found in one of the
+   * session's folders, also through a symlink that stays inside that folder. Null for any
+   * other path.
+   */
+  async locate(
+    session: SessionRecord,
+    cwd: string,
+    paths: string[],
+  ): Promise<Array<FileLocation | null>> {
+    if (paths.length > MAX_LOCATE_PATHS)
+      throw new RpcError(`at most ${MAX_LOCATE_PATHS} paths at once`, 'invalid');
+    const roots = (await this.roots(session)).flatMap((ref) => {
+      const real = realPath(ref.root);
+      return real === null ? [] : [{ root: ref.root, real }];
+    });
+    // The deepest folder wins, so a file in a nested repository belongs to it.
+    roots.sort((a, b) => b.real.length - a.real.length);
+    return paths.map((path) => {
+      const target = realPath(resolve(cwd, path));
+      if (target === null || !isFile(target)) return null;
+      const owner = roots.find((candidate) => isInside(candidate.real, target));
+      return owner ? { root: owner.root, path: relative(owner.real, target) } : null;
+    });
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */

@@ -109,7 +109,11 @@ const CodeLine = memo(function CodeLine({
     .join(' ');
   return (
     <>
-      <tr className={classes} onPointerEnter={line !== null ? () => onEnterLine(line) : undefined}>
+      <tr
+        className={classes}
+        data-line={line ?? undefined}
+        onPointerEnter={line !== null ? () => onEnterLine(line) : undefined}
+      >
         <td className={styles.number}>{oldNo ?? ''}</td>
         <td className={styles.number}>
           {line !== null ? (

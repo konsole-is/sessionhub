@@ -311,6 +311,72 @@ describe('ChangesService.resolveFile', () => {
   });
 });
 
+describe('ChangesService.locate', () => {
+  it('finds files from the folder of a terminal, by relative and absolute paths', async () => {
+    const { dir } = repo();
+    mkdirSync(join(dir, 'src', 'deep'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'deep', 'a.ts'), 'a\n');
+    const { changes, session } = service(dir);
+    expect(
+      await changes.locate(session, join(dir, 'src'), [
+        'deep/a.ts',
+        './deep/a.ts',
+        join(dir, 'base.txt'),
+        '../base.txt',
+      ]),
+    ).toEqual([
+      { root: dir, path: 'src/deep/a.ts' },
+      { root: dir, path: 'src/deep/a.ts' },
+      { root: dir, path: 'base.txt' },
+      { root: dir, path: 'base.txt' },
+    ]);
+  });
+
+  it('gives null for a missing file, a folder and a file outside the folders of the session', async () => {
+    const { dir } = repo();
+    const other = repo();
+    mkdirSync(join(dir, 'src'));
+    const { changes, session } = service(dir);
+    expect(
+      await changes.locate(session, dir, ['gone.ts', 'src', join(other.dir, 'base.txt')]),
+    ).toEqual([null, null, null]);
+  });
+
+  it('follows a symlink inside the folder, and gives null for one that leaves it', async () => {
+    const { dir } = repo();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-outside-')));
+    writeFileSync(join(outside, 'secret.txt'), 'secret\n');
+    symlinkSync(join(outside, 'secret.txt'), join(dir, 'escape.txt'));
+    symlinkSync(join(dir, 'base.txt'), join(dir, 'alias.txt'));
+    const { changes, session } = service(dir);
+    expect(await changes.locate(session, dir, ['escape.txt', 'alias.txt'])).toEqual([
+      null,
+      { root: dir, path: 'base.txt' },
+    ]);
+  });
+
+  it('finds a file in another workspace of the session', async () => {
+    const { dir } = repo();
+    const other = repo();
+    const { changes, session } = service(dir, [other.dir]);
+    expect(await changes.locate(session, dir, [join(other.dir, 'base.txt')])).toEqual([
+      { root: other.dir, path: 'base.txt' },
+    ]);
+  });
+
+  it('refuses too many paths at once', async () => {
+    const { dir } = repo();
+    const { changes, session } = service(dir);
+    await expect(
+      changes.locate(
+        session,
+        dir,
+        Array.from({ length: 65 }, (_, index) => `f${index}.ts`),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+});
+
 describe('ChangesService.readFile', () => {
   it('reads a file of the folder and refuses a FIFO without blocking', async () => {
     const { dir } = repo();

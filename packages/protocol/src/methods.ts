@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  FileLocation,
   GitAlert,
   GitView,
   InstallStatus,
@@ -80,6 +81,8 @@ export interface Methods {
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
   'sessions.archive': { params: { sessionId: string }; result: null };
+  /** Archives each of the sessions that still ended, and returns how many it archived. */
+  'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
@@ -162,6 +165,14 @@ export interface Methods {
     result: null;
   };
   'files.read': { params: ReadFileParams; result: { content: string } };
+  /**
+   * The regular files of the session that `paths` name, read from the terminal's folder, in
+   * order. Null for a path that names no file in one of the session's folders. At most 64 paths.
+   */
+  'files.locate': {
+    params: { terminalId: string; paths: string[] };
+    result: Array<FileLocation | null>;
+  };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
     params: { sessionId: string; root: string; path: string; reviewed: boolean };

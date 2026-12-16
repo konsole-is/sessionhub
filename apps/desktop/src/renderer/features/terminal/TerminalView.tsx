@@ -17,11 +17,12 @@ import { PaneResizer } from './PaneResizer.tsx';
 import { shownSide, type Side } from './side.ts';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
+import { useFileLinks } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
 type Settings = Pick<
   TerminalPaneProps,
-  'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch'
+  'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch' | 'fileLinks'
 >;
 
 /** The smallest width, in pixels, that a drag or a key leaves to the agent terminal or the strip. */
@@ -202,10 +203,14 @@ export function TerminalView({
   onSide: (side: Side | null) => void;
   /** Opens a pull request or an issue that a phase links to, by its URL. */
   onOpenGitItem?: (url: string) => void;
-  /** Opens a file that a phase links to. */
-  onOpenFile?: (path: string) => void;
+  /**
+   * Opens a file in the Changes tab: one that a phase links to, or a changed file that a
+   * path in a terminal names, at its line.
+   */
+  onOpenFile?: (path: string, line?: number) => void;
 }) {
   const listed = useTerminals(session.id).data;
+  const fileLinks = useFileLinks(session.id, onOpenFile);
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
@@ -284,6 +289,7 @@ export function TerminalView({
     scrollback: config?.terminal.scrollback ?? 10000,
     rightClick: config?.terminal.rightClick ?? 'paste',
     connectionEpoch,
+    fileLinks: fileLinks.source,
   };
 
   if (session.outside) {
@@ -438,6 +444,7 @@ export function TerminalView({
           </div>
         </>
       )}
+      {fileLinks.dialog}
     </div>
   );
 }

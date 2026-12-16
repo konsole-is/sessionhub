@@ -558,6 +558,12 @@ export interface Workspace {
   pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
 }
 
+/** A file in a folder of a session: the folder's root, as the Changes view lists it, and the path in it. */
+export interface FileLocation {
+  root: string;
+  path: string;
+}
+
 export interface ChangesView {
   sessionId: string;
   workspaces: Workspace[];

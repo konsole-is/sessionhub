@@ -77,7 +77,7 @@ You can also run `sessionhub install --config-dir <folder>`. Without `--config-d
 
 To remove sessionhub from a configuration folder, run `sessionhub uninstall --config-dir <folder>`. It picks the folder in the same way as the install. It removes the sessionhub hooks from `settings.json`, the `sessionhub` skill and the MCP server registration. The hooks of other tools stay. It does not need a running daemon.
 
-With the MCP server, Claude can start a child session in another folder (`spawn_session`). Sessions nest at most 3 levels below a session that you started, and one session runs at most 10 child sessions at a time. A Claude that you start in a Shell tab of a session is a session of its own, not that session.
+With the MCP server, Claude can start a child session in another folder (`spawn_session`). Sessions nest at most 3 levels below a session that you started, and one session runs at most 10 child sessions at a time. A session and its direct child sessions can send messages to each other (`send_to_session`), for example when a child finishes its work. A Claude that you start in a Shell tab of a session is a session of its own, not that session.
 
 After the install, Claude sessions that you start in another terminal also appear in sessionhub, marked "outside". sessionhub cannot type comments into such a session. To move it into sessionhub, exit Claude in the other terminal. Then open the session in sessionhub and click Take over on its Terminal tab: sessionhub resumes the session in its own terminal.
 
@@ -112,6 +112,15 @@ When you close a shell, its tab goes away and the next tab of its row opens, or 
 A vertical handle sits between the agent terminal and the strip. Drag it to change the width of the agent terminal and the strip. A horizontal handle sits between two shell rows. Drag it to change the height of the rows above and below it. You can also put the focus on a handle with Tab and press Left or Right for the vertical handle, or Up or Down for a horizontal handle. Hold Shift for a larger step. A double click on the vertical handle gives the agent terminal and the strip the same width. A double click on a horizontal handle gives every shell row the same height. The agent terminal and the strip stay at least 160 pixels wide, and each row stays at least 100 pixels high. The app keeps the width, and the heights for each number of rows, for the next start.
 
 The session header shows the Shell button and a More button. The More menu holds Open in editor, External terminal, Rename, Stop or Reopen, Archive and Settings, with the single key and the shortcut of each. In the open menu, Up and Down move, Enter or the single key of an item runs the item, and Escape closes the menu.
+
+### File links in the terminal
+
+A file path in the agent terminal or a shell, such as `src/retry.ts:30`, is a link when it names a file in one of the session's folders. Paths that a program marks as links (OSC 8 `file://` links) work the same way. Move the pointer over the path to see where the link goes. Hold Ctrl (Command on macOS) and click the path:
+
+- A file that the session changed opens in the Changes tab, at the line of the path.
+- Any other file opens in the editor command of the configuration, after you click Open in the prompt.
+
+A plain click selects text as before. A path outside the session's folders, a folder, or a file that does not exist is not a link.
 
 ### Speech to text
 

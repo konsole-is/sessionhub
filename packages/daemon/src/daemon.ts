@@ -360,6 +360,7 @@ export class Daemon {
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
       'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
@@ -423,6 +424,11 @@ export class Daemon {
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
       }),
+      'files.locate': async ({ terminalId, paths }) => {
+        const terminal = this.store.getTerminal(terminalId);
+        if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
+        return this.changes.locate(this.sessions.get(terminal.sessionId), terminal.cwd, paths);
+      },
       'files.openInEditor': async ({ sessionId, root, path, line }) => (
         await this.openInEditor(sessionId, root, path, line),
         null

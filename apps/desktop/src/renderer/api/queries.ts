@@ -44,12 +44,14 @@ export const useWorktrees = (sessionId: string) =>
  * With `active` false, the query keeps its data and does not refetch. When `active` turns true,
  * a query that went stale in the meantime refetches.
  */
+/** The query of a session's Changes view, for a read outside a component. */
+export const changesQuery = (sessionId: string) => ({
+  queryKey: keys.changes(sessionId),
+  queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
+});
+
 export const useChanges = (sessionId: string, active = true) =>
-  useQuery({
-    queryKey: keys.changes(sessionId),
-    queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
-    enabled: active,
-  });
+  useQuery({ ...changesQuery(sessionId), enabled: active });
 
 export const useTerminals = (sessionId: string) =>
   useQuery({

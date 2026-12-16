@@ -43,7 +43,7 @@ export interface SessionServiceOptions {
 const PROCESSES_FRESH_MS = 2000;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
-const PROMPT_LIMIT_BYTES = 100 * 1024;
+export const PROMPT_LIMIT_BYTES = 100 * 1024;
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
@@ -274,6 +274,33 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+  }
+
+  /**
+   * Archives each of the sessions that is known and still ended when its turn comes, and
+   * returns how many it archived. Unlike archive, it leaves the sessions that they started
+   * alone, so a session that still runs stays open.
+   */
+  async archiveEnded(sessionIds: string[]): Promise<number> {
+    const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
+    for (const id of ids) this.archiving.add(id);
+    let archived = 0;
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          this.inTurn(id, async () => {
+            if (this.store.getSession(id)?.state !== 'ended') return;
+            await this.stopNow(id);
+            this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            archived += 1;
+          }),
+        ),
+      );
+    } finally {
+      for (const id of ids) this.archiving.delete(id);
+    }
+    this.notifier.changed('sessions');
+    return archived;
   }
 
   /** Runs work after the earlier stop, reopen or archive of the session settled. */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
@@ -119,7 +119,10 @@ export function ChangesView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
-  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
+    null,
+  );
+  const mainScroller = useRef<HTMLDivElement>(null);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -141,7 +144,7 @@ export function ChangesView({
       setSelected(file);
       setTestPath(null);
       setFocusedThread(null);
-      setScrollTarget(null);
+      setScrollTarget(focus.line !== undefined ? { line: focus.line } : null);
     } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
@@ -173,8 +176,16 @@ export function ChangesView({
         frame = requestAnimationFrame(attempt);
         return;
       }
-      const element = document.getElementById(`thread-${scrollTarget.threadId}`);
+      const element =
+        'threadId' in scrollTarget
+          ? document.getElementById(`thread-${scrollTarget.threadId}`)
+          : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
       if (element) element.scrollIntoView({ block: 'center' });
+      // A line that the diff hides shows in the whole file, which loads and then scrolls.
+      if (!element && 'line' in scrollTarget && mode === 'diff') {
+        setMode('file');
+        return;
+      }
       // A thread that is not there by now does not render, such as one in a test file that failed
       // to load. A later file load must not scroll to it.
       if (element || ++tries >= 120) setScrollTarget(null);
@@ -182,7 +193,7 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient]);
+  }, [scrollTarget, queryClient, mode]);
 
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
@@ -295,7 +306,7 @@ export function ChangesView({
           />
         )}
         {/* A click in the file view focuses it, so the keys that scroll start there. */}
-        <div className={styles.main} tabIndex={-1} data-main-scroller>
+        <div ref={mainScroller} className={styles.main} tabIndex={-1} data-main-scroller>
           <ErrorText error={error?.message ?? null} />
           {main}
         </div>
