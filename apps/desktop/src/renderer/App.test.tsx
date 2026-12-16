@@ -168,6 +168,33 @@ describe('App session actions', () => {
     expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
   });
 
+  it('asks before it clears the ended sessions, and clears only the ones it asked about', async () => {
+    const { request } = setup(
+      [
+        session({ state: 'idle' }),
+        session({ id: 's2', title: 'Old fix', state: 'ended', endedAt: 2 }),
+        session({ id: 's3', title: 'Older fix', state: 'ended', endedAt: 1 }),
+      ],
+      { 'sessions.archiveEnded': () => 2 },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the ended sessions' }));
+    const dialog = screen.getByRole('dialog', { name: 'Clear 2 ended sessions?' });
+    expect(callsOf(request, 'sessions.archiveEnded')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    expect(request).toHaveBeenCalledWith('sessions.archiveEnded', { sessionIds: ['s2', 's3'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('clears nothing when the owner cancels', async () => {
+    const { request } = setup([session({ state: 'idle' }), session({ id: 's2', state: 'ended' })]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the ended sessions' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(callsOf(request, 'sessions.archiveEnded')).toHaveLength(0);
+  });
+
   it('opens the session in the editor on Ctrl+Shift+E', async () => {
     const { request } = setup([session()], { 'sessions.openInEditor': () => null });
     await screen.findByRole('heading', { name: 'Add retries' });

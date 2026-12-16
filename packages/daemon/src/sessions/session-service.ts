@@ -276,6 +276,33 @@ export class SessionService {
     this.notifier.changed('sessions');
   }
 
+  /**
+   * Archives each of the sessions that is known and still ended when its turn comes, and
+   * returns how many it archived. Unlike archive, it leaves the sessions that they started
+   * alone, so a session that still runs stays open.
+   */
+  async archiveEnded(sessionIds: string[]): Promise<number> {
+    const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
+    for (const id of ids) this.archiving.add(id);
+    let archived = 0;
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          this.inTurn(id, async () => {
+            if (this.store.getSession(id)?.state !== 'ended') return;
+            await this.stopNow(id);
+            this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            archived += 1;
+          }),
+        ),
+      );
+    } finally {
+      for (const id of ids) this.archiving.delete(id);
+    }
+    this.notifier.changed('sessions');
+    return archived;
+  }
+
   /** Runs work after the earlier stop, reopen or archive of the session settled. */
   private inTurn<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(sessionId) ?? Promise.resolve();

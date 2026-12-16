@@ -81,6 +81,8 @@ export interface Methods {
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
   'sessions.archive': { params: { sessionId: string }; result: null };
+  /** Archives each of the sessions that still ended, and returns how many it archived. */
+  'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };

@@ -675,6 +675,31 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
+  it('clears only the sessions that still ended, and keeps a live session that one of them started', async () => {
+    const ended = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: ended.id });
+    const live = await client.request('sessions.create', { cwd: repo });
+    await daemon.sessions.stop(ended.id);
+    const cleared = await client.request('sessions.archiveEnded', {
+      sessionIds: [ended.id, ended.id, live.id, 'gone'],
+    });
+    expect(cleared).toBe(1);
+    expect(daemon.sessions.get(ended.id).state).toBe('archived');
+    expect(daemon.sessions.get(child.id).state).not.toBe('archived');
+    expect(daemon.sessions.get(child.id).state).not.toBe('ended');
+    expect(daemon.sessions.get(live.id).state).not.toBe('archived');
+  });
+
+  it('does not clear an ended session that a reopen sent first starts again', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await daemon.sessions.stop(session.id);
+    const reopen = daemon.sessions.reopen(session.id);
+    const cleared = client.request('sessions.archiveEnded', { sessionIds: [session.id] });
+    await reopen;
+    expect(await cleared).toBe(0);
+    expect(daemon.sessions.get(session.id).state).not.toBe('archived');
+  });
+
   it('reports a missing folder, not a missing command, when the external terminal cannot start', async () => {
     await setConfig({ externalTerminal: 'sh -c true' });
     const folder = join(home, 'gone');
