@@ -167,7 +167,7 @@ export class TurnReports {
       const said = (args ?? {}) as { waiting_for?: unknown; question?: unknown };
       this.ends.set(sessionId, {
         waitingFor: said.waiting_for === 'answer' ? 'answer' : 'nothing',
-        question: typeof said.question === 'string' ? said.question : null,
+        question: typeof said.question === 'string' ? said.question.trim() : null,
       });
     }
     const turn = this.turns.get(sessionId);

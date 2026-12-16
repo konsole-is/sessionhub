@@ -74,6 +74,29 @@ describe('McpTools.resolveCaller', () => {
 describe('McpTools.call', () => {
   const caller = { sessionEnv: 'a', parentPid: 0 };
 
+  it('records a turn that waits for an answer, and one that waits for nothing', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(
+      await tools.call(caller, 'end_turn', { waiting_for: 'answer', question: ' Merge it? ' }),
+    ).toContain('Merge it?');
+    expect(await tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).toContain('idle');
+  });
+
+  it('refuses an answer without a question, and a question without an answer', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'answer' })).rejects.toMatchObject(
+      { code: 'invalid' },
+    );
+    await expect(
+      tools.call(caller, 'end_turn', { waiting_for: 'nothing', question: 'Merge it?' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await expect(
+      tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'x'.repeat(161) }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
   it('refuses an unknown tool', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
