@@ -894,9 +894,9 @@ export async function ignoredFiles(root: string, inside: string | null = null): 
 
 /**
  * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
- * it, and returns its commit. Git runs in a new bare repository that holds only the URL,
- * so the configuration of `root` runs no program, and the objects go straight into `root`.
- * Null when the fetch fails or takes longer than `timeoutMs`.
+ * it, and returns its commit. The configuration of `root` runs no program. Writes no
+ * FETCH_HEAD and asks for no password. Null when the fetch fails or takes longer than
+ * `timeoutMs`.
  */
 export async function fetchFromOrigin(
   root: string,

@@ -244,9 +244,8 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 
 /**
  * Removes the session worktree `made` of the main checkout `mainCheckout`, or the part of
- * it that exists, right after sessionhub created it, when the start of its session fails.
- * Call it only before the session runs: it deletes the folder when git does not remove it.
- * The branch goes only while it is still at its base commit. Never throws.
+ * it that exists. Call it only before the session runs: it deletes the folder when git
+ * does not remove it. Never throws.
  */
 export async function removeCreatedWorktree(
   mainCheckout: string,
