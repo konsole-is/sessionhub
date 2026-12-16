@@ -145,6 +145,19 @@ describe('TurnReports', () => {
     );
   });
 
+  it('does not ask to link a test file that the turn deleted', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'test');
+    const turns = setup(dir, ['restore_test.go']);
+    await turns.start('s1', Date.now());
+    rmSync(join(dir, 'restore_test.go'));
+    turns.noteCall('s1', 'report_coverage', { coverage_file: 'coverage/lcov.info' });
+    turns.noteCall('s1', 'report_status');
+    expect(await turns.end('s1', false)).toBeNull();
+  });
+
   it('does not ask for coverage when the turn changed no test file and linked no test', async () => {
     const { dir } = repo();
     const turns = setup(dir, ['restore.go']);

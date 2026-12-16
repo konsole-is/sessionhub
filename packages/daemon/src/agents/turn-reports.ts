@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles } from '../git/git.ts';
 
@@ -192,7 +192,8 @@ export class TurnReports {
       const tests = [...files].filter((rel) => TEST_FILE.test(rel));
       if (tests.length > 0) testsChanged = true;
       const linked = this.options.linkedTests(sessionId, root);
-      unlinkedTests.push(...tests.filter((rel) => !linked.has(rel)));
+      // A deleted test file cannot be linked.
+      unlinkedTests.push(...tests.filter((rel) => !linked.has(rel) && existsSync(join(root, rel))));
       const covered = this.options.covered(sessionId, root);
       for (const rel of files)
         if (!covered.has(rel)) {
