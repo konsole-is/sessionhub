@@ -192,13 +192,14 @@ export class Daemon {
       hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
+      dropDone: (sessionId) => void this.turns.dropDone(sessionId),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
       this.store,
       (id) => this.sessions.agentRunning(id),
       mirrors,
-      (session) => this.worktrees.claim(session),
+      (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
     this.mcp = new McpTools({
       store: this.store,
@@ -406,18 +407,15 @@ export class Daemon {
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
       // The owner can stop or archive the session while the answer is computed.
       const now = this.store.getSession(session.id)?.state;
+      // The agent goes on with its work, so a done report of this turn no longer holds. A
+      // session that stopped meanwhile keeps its report.
+      let redo: string | null = null;
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
-        this.store.updateSession(session.id, { state: 'working', attention: null });
+        if (this.turns.dropDone(session.id))
+          redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
+        this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
-      }
-      // The agent goes on with its work, so a done report of this turn no longer holds.
-      const redo = this.turns.dropDone(session.id)
-        ? `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`
-        : null;
-      if (this.store.getSession(session.id)?.done) {
-        this.store.updateSession(session.id, { done: null });
-        this.notifier.changed('sessions');
       }
       const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
       // The form that Claude Code reads from the output of a Stop hook.

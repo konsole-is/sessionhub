@@ -14,7 +14,7 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
-import { findDoneBlockers, openStatus, pullRequestEndsDone, unexcused } from './done-check.ts';
+import { findDoneBlockers, openStatus, endDoneForPullRequest, unexcused } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -201,10 +201,9 @@ export class McpTools {
     const deadline = Date.now() + DONE_CHECK_MS;
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
-    const before = folders(session);
     const run = this.agentRun(session.id);
     try {
-      return await this.checkDone(session, args, call, deadline, before, folders, run);
+      return await this.checkDone(session, args, call, deadline, folders, run);
     } catch (error) {
       // A failed check of the current call leaves no earlier "done" of the turn standing. A
       // call that a later one or a new run of the agent replaced leaves their state alone.
@@ -231,7 +230,6 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.end_turn>,
     call: number,
     deadline: number,
-    before: string | null,
     folders: (record: SessionRecord | null) => string | null,
     run: string | null,
   ): Promise<string> {
@@ -239,13 +237,18 @@ export class McpTools {
     const check = (async () => {
       // A folder in or below a .git entry that git did not take as a repository is in a
       // repository whose metadata git cannot read: the check reports that repository.
-      const roots = (await this.changes.ownRoots(session)).flatMap((ref) => {
+      // ownRoots adds the worktrees that the session made to its folders: the check reads the
+      // folders of the record that it returns.
+      const own = await this.changes.ownRoots(session);
+      const current = own.session;
+      const roots = own.roots.flatMap((ref) => {
         if (ref.isGit) return [ref.root];
         const above = gitEntryAbove(ref.root);
         return above ? [above] : [];
       });
-      const missing = [session.cwd, ...session.workspaces].filter((dir) => !existsSync(dir));
-      return findDoneBlockers(this.store, session, roots, missing);
+      const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
+      const blockers = await findDoneBlockers(this.store, current, roots, missing);
+      return { blockers, checked: folders(current) };
     })();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
@@ -254,7 +257,9 @@ export class McpTools {
     });
     // The check can fail after the call gave up on it.
     check.catch(() => {});
-    const blockers = await Promise.race([check, late]).finally(() => clearTimeout(timer));
+    const { blockers, checked } = await Promise.race([check, late]).finally(() =>
+      clearTimeout(timer),
+    );
     const refersTo = (item: (typeof leftOut)[number]) =>
       item.refers_to === undefined ? [] : [item.refers_to].flat();
     // Things that changed while git ran make this call stale.
@@ -269,7 +274,7 @@ export class McpTools {
       this.agentRun(session.id) !== run
     )
       throw new RpcError('the session stopped while the check ran', 'invalid');
-    if (folders(now) !== before)
+    if (folders(now) !== checked)
       throw new RpcError(
         'the folders of the session changed while the check ran. Call end_turn again',
         'invalid',
@@ -553,18 +558,13 @@ export class McpTools {
       ...(args.path ? { path: resolve(session.cwd, args.path) } : {}),
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
-    const current = this.store.getSession(session.id);
     if (
       created &&
       args.kind === 'pr' &&
       args.url &&
-      current &&
-      pullRequestEndsDone(current, args.url)
-    ) {
-      this.dropDone(session.id);
-      this.store.updateSession(session.id, { done: null });
+      endDoneForPullRequest(this.store, session.id, args.url, (id) => this.dropDone(id))
+    )
       this.notifier.changed('sessions');
-    }
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);

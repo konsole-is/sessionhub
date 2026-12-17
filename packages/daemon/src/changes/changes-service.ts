@@ -203,7 +203,8 @@ function toTestLink(root: string, link: TestLinkRecord): TestLink {
 }
 
 /** Adds the worktrees that the session and the sessions it started made to their folders. */
-export type ClaimWorktrees = (session: SessionRecord) => Promise<void>;
+/** With `ownOnly`, it claims only the worktrees of the folders of the session itself. */
+export type ClaimWorktrees = (session: SessionRecord, ownOnly?: boolean) => Promise<void>;
 
 /**
  * Builds the changes view of a session: the diff of each folder it works in, grouped
@@ -266,10 +267,11 @@ export class ChangesService {
 
   /**
    * The folders of the session itself, without those of its children: each git root, and
-   * each folder outside git, as `roots` gives them.
+   * each folder outside git, as `roots` gives them. `session` is the record whose folders
+   * it read, after it claimed the worktrees that the session made.
    */
-  async ownRoots(session: SessionRecord): Promise<RootRef[]> {
-    await this.claimWorktrees(session);
+  async ownRoots(session: SessionRecord): Promise<{ session: SessionRecord; roots: RootRef[] }> {
+    await this.claimWorktrees(session, true);
     const current = this.store.getSession(session.id) ?? session;
     const refs: RootRef[] = [];
     const seen = new Set<string>();
@@ -281,7 +283,7 @@ export class ChangesService {
       seen.add(root);
       refs.push({ root, isGit: gitRoot !== null, sessionId: current.id });
     }
-    return refs;
+    return { session: current, roots: refs };
   }
 
   /**

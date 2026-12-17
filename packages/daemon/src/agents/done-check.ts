@@ -164,13 +164,31 @@ function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
  */
 export function pullRequestEndsDone(session: SessionRecord, url: string): boolean {
   const done = session.done;
-  if (!done || session.state === 'ended' || session.state === 'archived') return false;
+  if (!done || session.state === 'archived') return false;
   return (
     unexcused(
       [{ key: url, why: '' }],
       done.leftOut.flatMap((item) => item.refersTo ?? []),
     ).length > 0
   );
+}
+
+/**
+ * Clears the done report of the session, and its done choice with `dropDone`, when
+ * `pullRequestEndsDone` says that the pull request at `url` ends it. Returns whether it
+ * cleared the report: the caller tells the app.
+ */
+export function endDoneForPullRequest(
+  store: Store,
+  sessionId: string,
+  url: string,
+  dropDone: (sessionId: string) => void,
+): boolean {
+  const session = store.getSession(sessionId);
+  if (!session || !pullRequestEndsDone(session, url)) return false;
+  store.updateSession(sessionId, { done: null });
+  dropDone(sessionId);
+  return true;
 }
 
 /** The blockers that no `refersTo` names, compared without case and outer spaces. */

@@ -877,6 +877,20 @@ describe('guidance on CI', () => {
   });
 });
 
+/** Makes `change` run once ownRoots has read the folders of the session, as git starts. */
+function afterOwnRoots(change: () => void) {
+  const original = ChangesService.prototype.ownRoots;
+  const spy = vi.spyOn(ChangesService.prototype, 'ownRoots').mockImplementation(async function (
+    this: ChangesService,
+    session,
+  ) {
+    const result = await original.call(this, session);
+    change();
+    return result;
+  });
+  return () => spy.mockRestore();
+}
+
 describe('end_turn done', () => {
   const caller = { sessionEnv: 'a', parentPid: 0 };
   const report = {
@@ -1132,9 +1146,11 @@ describe('end_turn done', () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
     await tools.call(caller, 'end_turn', report);
+    const extra = repo();
+    const restore = afterOwnRoots(() => store.updateSession('a', { workspaces: [extra] }));
     const call = tools.call(caller, 'end_turn', report);
-    store.updateSession('a', { workspaces: [repo()] });
     await expect(call).rejects.toThrow('the folders of the session changed');
+    restore();
     expect(store.getSession('a')!.done).toBeNull();
   });
 
@@ -1226,6 +1242,22 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('accepts done on the first call when the check claims a worktree of the session', async () => {
+    const { store, tools } = setup();
+    const made = folder();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const own = vi.spyOn(ChangesService.prototype, 'ownRoots').mockImplementation(async () => {
+      store.updateSession('a', { workspaces: [made] });
+      return { session: store.getSession('a')!, roots: [] };
+    });
+    try {
+      await tools.call(caller, 'end_turn', report);
+    } finally {
+      own.mockRestore();
+    }
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();
@@ -1251,9 +1283,11 @@ describe('end_turn done', () => {
   it('stores nothing when a folder joined the session while git ran', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const extra = repo();
+    const restore = afterOwnRoots(() => store.updateSession('a', { workspaces: [extra] }));
     const call = tools.call(caller, 'end_turn', report);
-    store.updateSession('a', { workspaces: [repo()] });
     await expect(call).rejects.toThrow('the folders of the session changed');
+    restore();
     expect(store.getSession('a')!.done).toBeNull();
   });
 

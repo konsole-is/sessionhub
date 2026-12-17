@@ -370,6 +370,33 @@ describe('daemon over its socket', () => {
     expect(await doneOf()).toBeNull();
   });
 
+  it('keeps the done report of a session that the owner stops while the Stop waits', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    await client.request('mcp.call', {
+      caller,
+      tool: 'end_turn',
+      args: {
+        waiting_for: 'done',
+        delivered: [{ item: 'Fix', delivered: 'The fix' }],
+        summary: 'Done.',
+      },
+    });
+    const watch = (daemon as unknown as { checkoutWatch: { check: () => Promise<string | null> } })
+      .checkoutWatch;
+    const check = vi.spyOn(watch, 'check').mockImplementation(async () => {
+      daemon.store.updateSession(session.id, { state: 'ended' });
+      return 'A warning.';
+    });
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    check.mockRestore();
+    expect(JSON.parse(answer!.stdout).reason).not.toContain('call end_turn again');
+    expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
+  });
+
   it('answers nothing to a Stop that follows a reminder', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };

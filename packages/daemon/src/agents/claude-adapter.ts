@@ -12,7 +12,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
-import { pullRequestEndsDone } from './done-check.ts';
+import { endDoneForPullRequest } from './done-check.ts';
 
 const payloadSchema = z
   .object({
@@ -559,11 +559,8 @@ export class ClaudeAdapter {
       }
     }
     // A new pull request that the done report does not name ends the done state.
-    const current = this.store.getSession(session.id);
-    if (current && added.some((url) => pullRequestEndsDone(current, url))) {
-      this.store.updateSession(session.id, { done: null });
-      this.turns?.dropDone(session.id);
-    }
+    for (const url of added)
+      endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }
 
