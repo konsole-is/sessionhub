@@ -201,7 +201,7 @@ export interface CodeHost extends HostLinks {
    * The newest open pull requests of each repository `slugs`, by the slug that was asked
    * for. Each entry and each of its rows give the slug of the repository as the host names
    * it. A repository that the host gives no data for gives no entry, as does each repository
-   * of a request that failed. Rejects only when every request fails. It gives at most 50 of
+   * of a request that failed. Rejects only when every request fails. It gives at most 100 of
    * each repository, so an older one that asks the owner can come only through
    * `reviewRequested`.
    */

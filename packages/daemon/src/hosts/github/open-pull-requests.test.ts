@@ -68,6 +68,7 @@ describe('GithubHost.openPullRequests', () => {
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain('repository(owner: "acme", name: "widgets")');
     expect(queries[0]).toContain('repository(owner: "acme", name: "gone")');
+    expect(queries[0]).toContain('pullRequests(states: OPEN, first: 100,');
     expect(read.get('acme/widgets')).toEqual({
       slug: 'acme/widgets',
       pullRequests: [row(7, { draft: true, reviewRequested: true }), row(8, { author: 'ghost' })],
@@ -150,6 +151,7 @@ describe('GithubHost.reviewRequested', () => {
     });
     expect(await host.reviewRequested()).toEqual([row(4, { reviewRequested: true })]);
     expect(queries[0]).toContain('is:open is:pr review-requested:@me');
+    expect(queries[0]).toContain('first: 50');
   });
 
   it('reads every page of the search', async () => {

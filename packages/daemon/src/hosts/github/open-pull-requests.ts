@@ -1,15 +1,18 @@
 import type { HostPullRequestRow, HostRepositoryPullRequests } from '../code-host.ts';
 import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
 
-/** Open pull requests per repository, and per page of the search. */
-const FIRST = 50;
+/** Open pull requests per repository. GitHub gives at most 100 per page. */
+const PER_REPOSITORY = 100;
+
+/** Pull requests per page of the search. */
+const PER_PAGE = 50;
 
 /** Pages of the search that one read asks for at most. */
 const MAX_PAGES = 10;
 
 /**
  * Repositories per query. GitHub refuses a query that can give more than 500,000 nodes, and
- * each repository can give 50 pull requests with 20 review requests each.
+ * each repository can give 100 pull requests with 20 review requests each.
  */
 const REPOSITORIES_PER_QUERY = 25;
 
@@ -102,7 +105,7 @@ async function queryRepositories(graphql: GraphqlRunner, slugs: string[]): Promi
     const [owner, name] = slug.split('/');
     return (
       `r${r}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) ` +
-      `{ nameWithOwner pullRequests(states: OPEN, first: ${FIRST}, orderBy: { field: UPDATED_AT, direction: DESC }) ` +
+      `{ nameWithOwner pullRequests(states: OPEN, first: ${PER_REPOSITORY}, orderBy: { field: UPDATED_AT, direction: DESC }) ` +
       `{ nodes { ${FIELDS} } } }`
     );
   });
@@ -123,7 +126,7 @@ export async function reviewRequested(graphql: GraphqlRunner): Promise<HostPullR
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
     const data = (await graphql(
-      `query { search(query: "is:open is:pr review-requested:@me", type: ISSUE, first: ${FIRST}` +
+      `query { search(query: "is:open is:pr review-requested:@me", type: ISSUE, first: ${PER_PAGE}` +
         `${after ? `, after: ${JSON.stringify(after)}` : ''}) ` +
         `{ nodes { ... on PullRequest { repository { nameWithOwner } ${FIELDS} } } ` +
         `pageInfo { hasNextPage endCursor } } }`,
