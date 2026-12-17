@@ -15,6 +15,65 @@ import type { Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
 
+/** What a block of a review and its threads tells the agent, before the first reference. */
+const REVIEW_GUIDE = [
+  'Answer each sessionhub comment below with reply_to_comment and its comment id. An answer to a thread goes into that thread, and resolved: true resolves it.',
+  'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
+].join('\n');
+
+/**
+ * The blocks of auto-fix for one item: each waiting review with the waiting threads that it
+ * started, and the threads of a review without text under the author of their first comment.
+ * A thread whose review is on the item but does not wait, and each other entry, stay a
+ * block of their own. Blocks keep the order of their first entry.
+ */
+function groupReviewBlocks(
+  item: HostItem,
+  parts: Array<{ entry: WaitingEntry; block: string }>,
+): string[] {
+  const threads = item.pullRequest?.threads ?? [];
+  const reviews = new Set((item.pullRequest?.reviews ?? []).map((review) => review.id));
+  const waitingReviews = new Set(
+    parts.filter(({ entry }) => entry.kind === 'review').map(({ entry }) => entry.id),
+  );
+  type Group = { head: string | null; author: string; threads: string[] };
+  const groups = new Map<string, Group>();
+  const slots: Array<string | Group> = [];
+  const groupOf = (id: string, author: string): Group => {
+    let group = groups.get(id);
+    if (!group) {
+      group = { head: null, author, threads: [] };
+      groups.set(id, group);
+      slots.push(group);
+    }
+    return group;
+  };
+  for (const { entry, block } of parts) {
+    if (entry.kind === 'review') {
+      groupOf(entry.id, '').head = block;
+      continue;
+    }
+    const thread =
+      entry.kind === 'thread' ? threads.find((other) => other.id === entry.threadId) : undefined;
+    const reviewId = thread?.reviewId ?? null;
+    if (reviewId !== null && (waitingReviews.has(reviewId) || !reviews.has(reviewId))) {
+      const author = thread?.comments[0]?.author.login ?? '';
+      groupOf(reviewId, author).threads.push(block);
+      continue;
+    }
+    slots.push(block);
+  }
+  return slots.map((slot) => {
+    if (typeof slot === 'string') return slot;
+    if (slot.threads.length === 0) return slot.head!;
+    const count = `${slot.threads.length} thread${slot.threads.length === 1 ? '' : 's'}`;
+    const head = slot.head
+      ? `${slot.head}\n\nIts threads:`
+      : `Review by ${slot.author} with ${count}:`;
+    return [REVIEW_GUIDE, head, ...slot.threads].join('\n\n');
+  });
+}
+
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
 
@@ -218,7 +277,8 @@ export class ThreadService {
   /**
    * Sends what auto-fix found on the items of the session `sessionId` as Send to fix does, in
    * as few messages as fit, with the owner's instructions at the end of each. A review thread
-   * that the session has no copy of stays waiting. Records what it sent, and resolves with
+   * that the session has no copy of stays waiting. A review goes in one block with its threads,
+   * as groupReviewBlocks puts them. Records what it sent, and resolves with
    * the ids it sent by item key. Sends nothing, and records nothing, when the agent does not
    * take the messages.
    */
@@ -233,7 +293,7 @@ export class ThreadService {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
       for (const { item, entries } of due) {
-        const blocks: string[] = [];
+        const parts: Array<{ entry: WaitingEntry; block: string }> = [];
         for (const entry of entries) {
           const threadId =
             entry.kind === 'thread'
@@ -242,7 +302,7 @@ export class ThreadService {
           if (threadId === null) continue;
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
-          blocks.push(formatComment(this.get(threadId), '', quote));
+          parts.push({ entry, block: formatComment(this.get(threadId), '', quote) });
           this.store.addMessage({
             threadId,
             author: 'you',
@@ -251,6 +311,7 @@ export class ThreadService {
           });
           sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
         }
+        const blocks = groupReviewBlocks(item, parts);
         if (blocks.length > 0) items.push({ label: `${item.repo} #${item.number}`, blocks });
       }
       return { texts: autoFixMessages(items, instructions), sent };

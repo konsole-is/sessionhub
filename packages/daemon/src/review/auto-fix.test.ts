@@ -1,6 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { defaultConfig, type Config, type HostComment } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  type Config,
+  type HostComment,
+  type HostReview,
+  type HostReviewThread,
+  type PullRequestDetail,
+} from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -31,6 +38,30 @@ class FakeTerminals extends EventEmitter {
     this.written.push(data);
   }
 }
+
+const review = (id: string, login: string, body: string): HostReview => ({
+  id,
+  author: { login, bot: true },
+  state: 'commented',
+  body,
+  submittedAt: Date.now() + 2000,
+});
+
+const reviewThread = (
+  id: string,
+  reviewId: string | null,
+  login: string,
+  body: string,
+): HostReviewThread => ({
+  id,
+  path: 'src/export.ts',
+  startLine: null,
+  line: 3,
+  resolved: false,
+  outdated: false,
+  reviewId,
+  comments: [{ ...comment(`${id}_C`, login, body), author: { login, bot: true } }],
+});
 
 const comment = (id: string, login: string, body: string): HostComment => ({
   id,
@@ -74,9 +105,52 @@ async function setup({ read = true } = {}) {
     });
     await reviews.poll(true);
   };
+  /**
+   * Lets the host answer with the read of PR plus `reviews` and `threads`, and reads it again.
+   * The session has no folder of the repository, so the threads are stored here, as a read
+   * stores them in a session that has one.
+   */
+  const addReviews = async ({
+    reviews: added = [],
+    threads = [],
+  }: Partial<Pick<PullRequestDetail, 'reviews' | 'threads'>>) => {
+    for (const thread of threads) {
+      if (store.findHostThread('A', thread.id) !== null) continue;
+      store.createThread({
+        sessionId: 'A',
+        root: '/r',
+        path: thread.path,
+        fromLine: thread.line,
+        toLine: thread.line,
+        host: { host: 'github', hostName: 'GitHub', prUrl: PR, threadId: thread.id, outdated: false },
+      });
+    }
+    const read = prRead();
+    code.answer = () => ({
+      ...read,
+      detail: {
+        ...read.detail,
+        reviews: [...read.detail.reviews, ...added],
+        threads: [...read.detail.threads, ...threads],
+      },
+    });
+    await reviews.poll(true);
+  };
   const typed = () => terminals.written.join('');
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
-  return { store, terminals, code, settings, reviews, threads, autoFix, add, typed, waiting };
+  return {
+    store,
+    terminals,
+    code,
+    settings,
+    reviews,
+    threads,
+    autoFix,
+    add,
+    addReviews,
+    typed,
+    waiting,
+  };
 }
 
 describe('AutoFix', () => {
@@ -195,6 +269,80 @@ describe('AutoFix', () => {
     await reviews.poll(true);
     await autoFix.run();
     expect(typed()).toContain('merge conflicts');
+  });
+
+  it('sends a bot review with its threads as one block, each with its own reference', async () => {
+    const { autoFix, settings, addReviews, typed, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'Two findings, one suppressed.')],
+      threads: [
+        reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.'),
+        reviewThread('T_b', 'R_bot', 'copilot', 'Name the constant.'),
+      ],
+    });
+    await autoFix.run();
+    const text = typed();
+    const order = [
+      'reply_to_comment',
+      'Two findings, one suppressed.',
+      'Its threads:',
+      'Check for null.',
+      'Name the constant.',
+    ].map((part) => text.indexOf(part));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(text).toContain('ask_owner');
+    expect(text.match(/\[sessionhub comment/g)).toHaveLength(3);
+    expect(waiting().map((entry) => entry.kind)).toEqual(['conflict']);
+  });
+
+  it('groups the threads of a review without text under the author of its first comment', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      threads: [
+        reviewThread('T_a', 'R_empty', 'octocat', 'Check for null.'),
+        reviewThread('T_b', 'R_empty', 'octocat', 'Name the constant.'),
+      ],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('Review by octocat with 2 threads:');
+    expect(typed().match(/\[sessionhub comment/g)).toHaveLength(2);
+  });
+
+  it('sends a thread alone when the owner already read its review', async () => {
+    const { autoFix, settings, reviews, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ reviews: [review('R_bot', 'copilot', 'One finding.')] });
+    reviews.markRead(KEY, ['R_bot']);
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'One finding.')],
+      threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('Check for null.');
+    expect(typed()).not.toContain('One finding.');
+    expect(typed()).not.toContain('Its threads:');
+  });
+
+  it('sends a review alone when the owner already read its threads', async () => {
+    const { autoFix, settings, reviews, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')] });
+    reviews.markRead(KEY, ['T_a_C']);
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'One finding.')],
+      threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('One finding.');
+    expect(typed()).not.toContain('Check for null.');
+    expect(typed()).not.toContain('Its threads:');
   });
 
   it('lets the session hand an entry back with a question, which waits until the owner reads it', async () => {
