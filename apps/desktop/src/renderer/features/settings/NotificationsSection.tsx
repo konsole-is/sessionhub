@@ -22,8 +22,6 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
         notifications: { ...current.reviews.notifications, [field]: value },
       },
     }));
-  const previewId = useId();
-  const previewHidden = useHiddenBySearch();
   return (
     <>
       <SettingsGroup
@@ -48,18 +46,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
           faded={!settings.enabled}
           onSave={(value) => set('notWhileLooking', value)}
         />
-        <div className={`${styles.row} ${styles.wide}`} hidden={previewHidden}>
-          <div className={styles.rowText}>
-            <span id={previewId} className={styles.label}>
-              A notification
-            </span>
-          </div>
-          <div aria-labelledby={previewId} role="group" className={styles.preview}>
-            <strong>acme/widgets #5: octocat commented</strong>
-            <br />
-            Please rename this to fetchWidgets.
-          </div>
-        </div>
+        <NotificationPreview />
       </SettingsGroup>
       <SettingsGroup id="sound">
         <CheckSetting
@@ -82,5 +69,25 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
         </SelectSetting>
       </SettingsGroup>
     </>
+  );
+}
+
+/** A notification as it shows, which hides during a search unless its group matches whole. */
+function NotificationPreview() {
+  const previewId = useId();
+  const hidden = useHiddenBySearch();
+  return (
+    <div className={`${styles.row} ${styles.wide}`} hidden={hidden}>
+      <div className={styles.rowText}>
+        <span id={previewId} className={styles.label}>
+          A notification
+        </span>
+      </div>
+      <div aria-labelledby={previewId} role="group" className={styles.preview}>
+        <strong>acme/widgets #5: octocat commented</strong>
+        <br />
+        Please rename this to fetchWidgets.
+      </div>
+    </div>
   );
 }

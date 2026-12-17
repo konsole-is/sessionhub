@@ -50,6 +50,12 @@ describe('The search of Settings', () => {
     expect(screen.getByRole('group', { name: 'A notification', hidden: true })).not.toBeVisible();
   });
 
+  it('shows the notification preview when its group matches by title', async () => {
+    const { user } = await openSettings('general');
+    await user.type(searchBox(), 'desktop notif');
+    expect(screen.getByRole('group', { name: 'A notification' })).toBeVisible();
+  });
+
   it('finds a group with an editor of its own by its words', async () => {
     const { user } = await openSettings('general');
     await user.type(searchBox(), 'codex');
