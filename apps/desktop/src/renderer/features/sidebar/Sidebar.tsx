@@ -94,7 +94,7 @@ function SessionLink({
 /**
  * A row with a button that shows on hover or focus: Stop in the Done group, Reopen in the
  * Ended group. Like the rows, the button is no tab stop: the arrow keys reach it, and Alt+S
- * reopens the selected session.
+ * stops or reopens the selected session.
  */
 function ActionLink({
   action,

@@ -771,9 +771,9 @@ export class SessionService {
   }
 
   /**
-   * Moves each done session from the Done group to Ended: it stops a done session that is
-   * still open, unless it started outside sessionhub, and marks the done report of an ended one as cleared. The report stays.
-   * Returns how many it moved.
+   * Moves each done session from the Done group to Ended. It stops a done session that is
+   * still open, unless it started outside sessionhub, and marks the done report of an ended
+   * one as cleared. The report stays. Returns how many it moved.
    */
   async clearDone(sessionIds: string[]): Promise<number> {
     const now = Date.now();
