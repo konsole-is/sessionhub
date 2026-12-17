@@ -204,6 +204,28 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(await read('gone.txt', 'base')).toEqual({ content: 'deleted by the pull request\n' });
   });
 
+  it('reads a file at the pin that the view expects, and refuses another commit with outdated', async () => {
+    const session = await start();
+    const read = (path: string, side: 'head' | 'base', at?: string) =>
+      client.request('reviews.readFile', {
+        sessionId: session.id,
+        path,
+        side,
+        ...(at ? { at } : {}),
+      });
+    expect(await read('changed.txt', 'head', repo.head)).toEqual({ content: 'one\nTWO\nthree\n' });
+    expect(await read('changed.txt', 'base', repo.mergeBase)).toEqual({
+      content: 'one\ntwo\nthree\n',
+    });
+    await expect(read('changed.txt', 'head', repo.mergeBase)).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    await expect(read('changed.txt', 'base', repo.head)).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    expect(await read('changed.txt', 'head')).toEqual({ content: 'one\nTWO\nthree\n' });
+  });
+
   it('refuses get and readFile for a session that is no review session', async () => {
     const plain = await client.request('sessions.create', { cwd: repo.dir });
     await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({

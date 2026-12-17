@@ -304,15 +304,19 @@ export class ReviewSessionService {
 
   /**
    * The file at `path` at the pinned head, or at the pinned merge base for `side` "base".
-   * Rejects with `invalid` for a session that is no review session.
+   * Rejects with `invalid` for a session that is no review session, and with `outdated` when
+   * the commit `at` is given and is not the current pin of that side.
    */
   async readFile(
     sessionId: string,
     path: string,
     side: 'head' | 'base' = 'head',
+    at?: string,
   ): Promise<ResultOf<'reviews.readFile'>> {
     const review = this.reviewOf(sessionId);
     const commit = side === 'base' ? review.base : review.head;
+    if (at !== undefined && at !== commit)
+      throw new RpcError(`the pinned ${side} is ${commit}, not ${at}`, 'outdated');
     return { content: await fileAt(review.mainCheckout, commit, path) };
   }
 
