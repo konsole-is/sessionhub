@@ -73,6 +73,7 @@ export class CiSender {
   private running = false;
   private again = false;
   private readonly ready = new Map<string, ReadyResult>();
+  private readonly held = new Set<string>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -95,6 +96,19 @@ export class CiSender {
         process.stderr.write(`CI results failed: ${error.message}\n`);
       });
     });
+  }
+
+  /**
+   * Types nothing into the session `sessionId` until `release`, while the daemon answers a
+   * hook that can keep the agent's turn going. The results stay due.
+   */
+  hold(sessionId: string): void {
+    this.held.add(sessionId);
+  }
+
+  release(sessionId: string): void {
+    this.held.delete(sessionId);
+    this.schedule();
   }
 
   /** Sends what is due now. A call while a run is busy makes that run look once more. */
@@ -157,7 +171,7 @@ export class CiSender {
           this.ready.delete(key);
           this.removeLogs(sessionId, ref, null);
         }
-      if (send.length > 0) await this.send(session!, send, settings);
+      if (send.length > 0 && !this.held.has(sessionId)) await this.send(session!, send, settings);
     }
   }
 
@@ -170,7 +184,8 @@ export class CiSender {
   take(sessionId: string, at: 'tool' | 'stop', endedWithWait: boolean): string | null {
     const { store, reviews, notifier, config } = this.options;
     const settings = config().reviews;
-    if (!settings.ciResults) return null;
+    // A late hook of an agent that stopped must not take what it never reads.
+    if (!settings.ciResults || !this.options.sessions.agentRunning(sessionId)) return null;
     const taken = reviews.ciDue().filter((entry) => {
       const ready = this.ready.get(entry.key);
       return (
@@ -265,7 +280,7 @@ export class CiSender {
         ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send'
       );
     });
-    if (sent.length === 0) return;
+    if (sent.length === 0 || this.held.has(session.id)) return;
     // A turn that started during the downloads takes the results through its hooks.
     if (this.viaHook(now)) {
       for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);

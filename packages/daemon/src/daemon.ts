@@ -366,12 +366,6 @@ export class Daemon {
               this.store.getSession(session.id)?.state === 'waiting',
             )
           : null;
-    if (event.event === 'Stop' && ci) {
-      // The answer blocks the stop, so the turn goes on. Until then, the state that the Stop
-      // set would let the sender type another result into the running turn.
-      this.store.updateSession(session.id, { state: 'working', attention: null });
-      overviewChanged(this.notifier, this.store, session.id);
-    }
     if (event.event !== 'Stop') {
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
@@ -386,22 +380,31 @@ export class Daemon {
         }),
       };
     }
-    const again = event.payload.stop_hook_active === true;
-    const [warning, reminder] = await Promise.all([
-      this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
-      Promise.race([
-        this.turns.end(session.id, again || !this.config.remindToReport),
-        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
-      ]).catch(() => null),
-    ]);
-    if (!reminder && !warning && !ci) {
-      this.checkoutWatch.turnEnded(session.id);
-      return null;
+    // The state that the Stop set shows only once the answer is known: a blocked stop goes on
+    // with the turn, and the sender must not type into it meanwhile.
+    this.ciSender.hold(session.id);
+    try {
+      const again = event.payload.stop_hook_active === true;
+      const [warning, reminder] = await Promise.all([
+        this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
+        Promise.race([
+          this.turns.end(session.id, again || !this.config.remindToReport),
+          new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+        ]).catch(() => null),
+      ]);
+      if (!reminder && !warning && !ci) {
+        this.checkoutWatch.turnEnded(session.id);
+        return null;
+      }
+      if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+      this.store.updateSession(session.id, { state: 'working', attention: null });
+      overviewChanged(this.notifier, this.store, session.id);
+      const reason = [warning, reminder, ci].filter(Boolean).join('\n\n');
+      // The form that Claude Code reads from the output of a Stop hook.
+      return { stdout: JSON.stringify({ decision: 'block', reason }) };
+    } finally {
+      this.ciSender.release(session.id);
     }
-    if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
-    const reason = [warning, reminder, ci].filter(Boolean).join('\n\n');
-    // The form that Claude Code reads from the output of a Stop hook.
-    return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */

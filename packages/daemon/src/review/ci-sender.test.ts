@@ -434,6 +434,27 @@ describe('CiSender hook notes', () => {
     expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
   });
 
+  it('gives nothing to a late hook of an agent that stopped, and keeps the result due', async () => {
+    const { store, terminals, sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    terminals.alive.delete('term-A');
+    expect(sender.take('A', 'stop', false)).toBeNull();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('types nothing into a held session until it is released', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    sender.hold('A');
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    sender.release('A');
+    await sender.run();
+    expect(typed()).toContain('1 of 2 checks failed');
+  });
+
   it('gives nothing to the hook while CI results are off', async () => {
     const { sender, settle, settings } = await working();
     await settle({ 5: ciRead(failing) });

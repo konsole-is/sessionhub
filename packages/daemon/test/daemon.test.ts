@@ -229,6 +229,8 @@ describe('daemon over its socket', () => {
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
     expect(output.decision).toBe('block');
     expect(output.reason).toContain('backup.sh');
+    // The reminder keeps the turn going.
+    expect(daemon.sessions.get(session.id).state).toBe('working');
   });
 
   describe('CI results in hook answers', () => {
