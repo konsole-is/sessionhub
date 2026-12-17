@@ -9,6 +9,8 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 /** Takes a database back to version 3, the version before the code host rename. */
 function toVersion3(db: Database): void {
   db.exec(`
+    DROP TABLE review_comments;
+    DROP TABLE reviews;
     ALTER TABLE sessions DROP COLUMN done;
     DROP TABLE ci_results;
     ALTER TABLE sessions DROP COLUMN attention_options;

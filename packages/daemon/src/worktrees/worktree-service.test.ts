@@ -1,8 +1,8 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { testRepo } from './test-repo.ts';
 import { WorktreeService } from './worktree-service.ts';
@@ -229,6 +229,42 @@ describe('WorktreeService.list', () => {
     store.updateSession('s', { workspaces: [] });
     await service.list(session());
     expect(graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it('labels the worktree of a review session, in use while it lives and safe once archived', async () => {
+    const { pushCommit, service, session, store, graphql } = setup();
+    store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+    pushCommit();
+    const [live] = await service.list(session());
+    expect(live).toMatchObject({ label: 'Review of #171', state: 'in_use', pullRequest: null });
+    expect(graphql).not.toHaveBeenCalled();
+    expect(store.artifactsOf(['s'])).toEqual([]);
+    store.updateSession('s', { state: 'archived' });
+    const [archived] = await service.list(session());
+    expect(archived).toMatchObject({ label: 'Review of #171', state: 'safe' });
+  });
+
+  it('keeps an archived review worktree with uncommitted files or a git lock', async () => {
+    const { worktree, git, service, session, store } = setup();
+    store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+    store.updateSession('s', { state: 'archived' });
+    writeFileSync(join(worktree, 'dirty.txt'), 'x\n');
+    expect((await service.list(session()))[0]).toMatchObject({
+      state: 'unsaved',
+      reason: '1 uncommitted file.',
+    });
+    rmSync(join(worktree, 'dirty.txt'));
+    git(worktree, 'worktree', 'lock', worktree);
+    expect((await service.list(session()))[0]).toMatchObject({
+      state: 'in_use',
+      reason: 'The worktree is locked in git.',
+    });
+  });
+
+  it('gives no label to a worktree of another session', async () => {
+    const { service, session } = setup();
+    const [worktree] = await service.list(session());
+    expect(worktree!.label ?? null).toBeNull();
   });
 
   it('ends the done state for a found open pull request that left_out does not name, not a merged one', async () => {

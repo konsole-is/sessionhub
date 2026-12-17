@@ -210,6 +210,11 @@ export interface Worktree {
   state: WorktreeState;
   /** Why it has that state, such as "3 uncommitted files". */
   reason: string;
+  /**
+   * What the worktree is for when its name does not say it, such as "Review of #171" for the
+   * worktree of a review session. Null or missing for any other worktree.
+   */
+  label?: string | null;
   pullRequest: { url: string; number: number; state: PullRequestStatus['state'] } | null;
   /** The folder of the repository's main checkout. */
   mainCheckout: string;
@@ -234,6 +239,8 @@ export interface CreatedWorktree {
    * git folder of the main checkout is elsewhere. Missing in records from before it existed.
    */
   mainCheckout?: string;
+  /** True when the worktree holds code that the owner does not trust, such as a pull request to review. */
+  untrustedCode?: boolean;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */

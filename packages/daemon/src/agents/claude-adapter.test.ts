@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
@@ -442,6 +442,24 @@ describe('ClaudeAdapter', () => {
       ['issue', 'app #3'],
       ['pr', 'app #7'],
     ]);
+  });
+
+  it('does not add a pull request as an artifact of a review session', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    store.insertReview(reviewRecord({ sessionId: 'hosted' }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr create --fill' },
+          tool_response: { stdout: 'https://github.com/acme/widgets/pull/7' },
+        },
+        { sessionEnv: 'hosted' },
+      ),
+    );
+    expect(store.artifactsOf(['hosted'])).toEqual([]);
   });
 
   it('ends the done state when a hook records a new pull request that left_out does not name', () => {

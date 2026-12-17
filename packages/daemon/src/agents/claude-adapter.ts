@@ -1,3 +1,4 @@
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
@@ -542,7 +543,9 @@ export class ClaudeAdapter {
     const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
       (link) => link.kind !== 'pr',
     );
-    const pullRequests = opened ? findArtifactLinks(opened) : [];
+    // The pull request of a review session is never the session's own work.
+    const pullRequests =
+      opened && !isReviewSession(this.store, session.id) ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
     const added: string[] = [];
     for (const link of [...pullRequests, ...links]) {

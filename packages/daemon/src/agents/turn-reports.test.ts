@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TurnReports } from './turn-reports.ts';
+import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-turn-'));
@@ -273,6 +273,28 @@ describe('TurnReports', () => {
     await turns.start('s1', Date.now());
     writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
     turns.noteCall('s1', 'report_status');
+    expect(await endSaid(turns)).toBeNull();
+  });
+
+  it('asks a session that only reads for end_turn alone, whatever its turn changed', async () => {
+    const { dir } = repo();
+    const turns = new TurnReports({
+      roots: async () => [dir],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+      earlierWork: async () => new Map([[dir, ['earlier.go']]]),
+      readsOnly: (sessionId) => sessionId === 's1',
+    });
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    turns.noteCall('s1', 'link_tests', {});
+    turns.notePullRequest('s1', 'https://github.com/acme/widgets/pull/5');
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toBe(
+      `sessionhub: Call end_turn last: ${END_TURN_CHOICES} Then end your reply.`,
+    );
+    await turns.start('s1', Date.now());
     expect(await endSaid(turns)).toBeNull();
   });
 

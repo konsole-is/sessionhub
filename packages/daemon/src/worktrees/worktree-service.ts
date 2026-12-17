@@ -14,7 +14,7 @@ import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isWithin, processFolders } from './folders-in-use.ts';
@@ -223,8 +223,10 @@ export class WorktreeService {
 
   private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
-    const pr = await this.matchedPullRequest(entry);
+    const review = this.reviewOf(entry);
+    const pr = review ? null : await this.matchedPullRequest(entry);
     const base = {
+      label: review ? `Review of #${review.number}` : null,
       path: worktree.path,
       name: basename(worktree.path),
       branch: worktree.branch,
@@ -242,10 +244,16 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    const unsaved = await this.unsavedWork(worktree, pr);
+    if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
+      return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    const unsaved = review
+      ? await uncommittedWork(worktree.path)
+      : await this.unsavedWork(worktree, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
       return { ...base, state: 'pr_open', reason: `Pull request #${pr.number} is ${pr.state}.` };
@@ -263,8 +271,8 @@ export class WorktreeService {
     worktree: LinkedWorktree,
     pr: FoundPullRequest | null,
   ): Promise<string | null> {
-    const files = (await uncommittedFiles(worktree.path)).length;
-    if (files > 0) return `${files} uncommitted ${files === 1 ? 'file' : 'files'}.`;
+    const uncommitted = await uncommittedWork(worktree.path);
+    if (uncommitted) return uncommitted;
     if (!worktree.head) return null;
     if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
     let count: number;
@@ -277,6 +285,12 @@ export class WorktreeService {
     }
     if (count === 0) return null;
     return `${count} ${count === 1 ? 'commit is' : 'commits are'} on no remote branch.`;
+  }
+
+  /** The review of the review session that made the worktree, or null. */
+  private reviewOf(entry: Claimed): ReviewRecord | null {
+    const { madeBy } = entry.worktree;
+    return madeBy ? this.store.review(madeBy) : null;
   }
 
   /** The pull request of the worktree's branch that the session tracks, or null. */
@@ -327,7 +341,7 @@ export class WorktreeService {
     }> = [];
     for (const entry of claimed) {
       const { branch } = entry.worktree;
-      if (!branch || this.trackedPullRequest(entry)) continue;
+      if (!branch || this.trackedPullRequest(entry) || this.reviewOf(entry)) continue;
       const remotes = await hostRemotes(entry.main);
       const repos = new Map(
         [...remotes.values()].map((repo) => [`${repo.host}:${repo.slug}`, repo]),
@@ -465,4 +479,10 @@ function realOrSame(path: string): string {
   } catch {
     return path;
   }
+}
+
+/** A note that says how many files of the worktree at `path` are uncommitted, or null for none. */
+async function uncommittedWork(path: string): Promise<string | null> {
+  const files = (await uncommittedFiles(path)).length;
+  return files > 0 ? `${files} uncommitted ${files === 1 ? 'file' : 'files'}.` : null;
 }

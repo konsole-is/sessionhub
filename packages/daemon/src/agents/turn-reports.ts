@@ -51,6 +51,11 @@ export interface TurnReportsOptions {
   earlierWork?: (sessionId: string) => Promise<Map<string, string[]>>;
   /** How long the end of a turn waits for earlierWork before it goes on without it. */
   earlierWorkMs?: number | undefined;
+  /**
+   * True for a session that reads and does not change files, such as a review session. Its
+   * reminder asks only for end_turn, because the files of its folders are not its own work.
+   */
+  readsOnly?: (sessionId: string) => boolean;
 }
 
 function modifiedAt(path: string): number | null {
@@ -225,6 +230,10 @@ export class TurnReports {
     const turn = this.turns.get(sessionId);
     this.turns.delete(sessionId);
     if (!turn || again) return null;
+    if (this.options.readsOnly?.(sessionId))
+      return this.ends.has(sessionId)
+        ? null
+        : `sessionhub: Call end_turn last: ${END_TURN_CHOICES} Then end your reply.`;
     const earlierWork = this.earlierWork(sessionId);
     const missing: string[] = [];
     const missingKeys = new Set<string>();

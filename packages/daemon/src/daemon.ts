@@ -15,6 +15,7 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
+import { isReviewSession } from './review-sessions/is-review-session.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -140,6 +141,7 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
+      cliCommand: this.cliCommand,
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
@@ -151,10 +153,6 @@ export class Daemon {
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
-    });
-    this.reviewSessions = new ReviewSessionService({
-      hosts,
-      repositories: () => this.launcher.repositories(),
     });
     this.threads = new ThreadService({
       store: this.store,
@@ -235,6 +233,7 @@ export class Daemon {
         ]),
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
+      readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
@@ -251,6 +250,13 @@ export class Daemon {
       startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
+    this.reviewSessions = new ReviewSessionService({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      hosts,
+      repositories: () => this.launcher.repositories(),
+    });
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
@@ -574,8 +580,8 @@ export class Daemon {
       'reviews.candidates': () => this.reviewSessions.candidates(),
       'reviews.start': (params) => this.reviewSessions.start(params),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
-      'reviews.readFile': ({ sessionId, path, side }) =>
-        this.reviewSessions.readFile(sessionId, path, side),
+      'reviews.readFile': ({ sessionId, path, side, at }) =>
+        this.reviewSessions.readFile(sessionId, path, side, at),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
