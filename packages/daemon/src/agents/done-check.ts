@@ -141,15 +141,21 @@ async function submodules(root: string): Promise<string[] | null> {
     GIT_TIMEOUT_MS,
   ).catch((): null => null);
   if (entries === null) return null;
-  const inside = (path: string) => {
-    const rel = relative(realpathSync(root), path);
-    return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-  };
-  return entries
-    .map((entry) => join(root, entry.slice(entry.indexOf('\t') + 1)))
-    .filter((path) => existsSync(join(path, '.git')))
-    .map((path) => realpathSync(path))
-    .filter(inside);
+  // A folder that is removed while the check runs makes the index unreadable for it.
+  try {
+    const real = realpathSync(root);
+    const inside = (path: string) => {
+      const rel = relative(real, path);
+      return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    };
+    return entries
+      .map((entry) => join(root, entry.slice(entry.indexOf('\t') + 1)))
+      .filter((path) => existsSync(join(path, '.git')))
+      .map((path) => realpathSync(path))
+      .filter(inside);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -175,11 +181,12 @@ function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
 
 /**
  * Whether a pull request that the session got after its done report ends the done state:
- * true when the report is live and its left_out names no such URL.
+ * true when the owner did not clear the report and its left_out names no such URL.
  */
 export function pullRequestEndsDone(session: SessionRecord, url: string): boolean {
   const done = session.done;
-  if (!done || session.state === 'archived') return false;
+  // A report that the owner cleared stays as the record of the session.
+  if (!done || done.clearedAt !== null || session.state === 'archived') return false;
   return (
     unexcused(
       [{ key: url, why: '' }],
