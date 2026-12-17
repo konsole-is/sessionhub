@@ -423,6 +423,20 @@ describe('App session actions', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
   });
 
+  it('opens a live review session at the start when it is the only live session', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([
+      session({
+        id: 'r1',
+        title: 'Review the lease fix',
+        review: { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' },
+      }),
+    ]);
+    expect(
+      await screen.findByRole('heading', { name: 'Review the lease fix' }),
+    ).toBeInTheDocument();
+  });
+
   it('keeps Settings open when Escape closes a dialog over it', async () => {
     setup([session()]);
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -453,6 +467,8 @@ describe('App session actions', () => {
         .getByRole('button', { name: /Add retries/ })
         .focus(),
     );
+    press({ code: 'ArrowDown', key: 'ArrowDown' });
+    expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus();
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     const gear = screen.getByRole('button', { name: 'Settings' });
@@ -1901,8 +1917,8 @@ describe('App: starting a session', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     expect(await screen.findByRole('alert')).toHaveTextContent('no agent named fake');
-    expect(screen.queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument();
     const main = within(screen.getByRole('main'));
+    expect(main.queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument();
     await userEvent.setup().click(main.getByRole('button', { name: 'Close' }));
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
     expect(sidebar.queryByText('widgets-api')).not.toBeInTheDocument();
