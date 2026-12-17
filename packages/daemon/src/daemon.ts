@@ -414,6 +414,8 @@ export class Daemon {
       'sessions.takeOver': ({ sessionId }) => this.sessions.takeOver(sessionId),
       'sessions.answer': ({ sessionId, allow }) => this.sessions.answerPermission(sessionId, allow),
       'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
+      'sessions.sendPrompt': ({ sessionId, text, submit }) =>
+        this.sessions.sendPrompt(sessionId, text, submit),
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),

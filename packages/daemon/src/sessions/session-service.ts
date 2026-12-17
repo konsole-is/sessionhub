@@ -907,10 +907,15 @@ export class SessionService {
   }
 
   /**
-   * Types a message into the agent's input box. Returns false when the agent does not run.
-   * Await refreshAgents first, so that no text reaches a shell whose agent just exited.
+   * Types a message into the agent's input box and submits it. With `submit` false, the text
+   * stays in the input box. Returns false when the agent does not run. Await refreshAgents
+   * first, so that no text reaches a shell whose agent just exited.
    */
-  sendToAgent(sessionId: string, text: string): boolean {
+  sendToAgent(
+    sessionId: string,
+    text: string,
+    { submit = true }: { submit?: boolean } = {},
+  ): boolean {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -922,6 +927,7 @@ export class SessionService {
     const type = async () => {
       if (!this.host.isAlive(id)) return;
       this.host.write(id, toInputText(text));
+      if (!submit) return;
       await pause(SUBMIT_DELAY_MS);
       if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
       await pause(SUBMIT_DELAY_MS);
@@ -933,6 +939,21 @@ export class SessionService {
       if (this.typing.get(id) === typed) this.typing.delete(id);
     };
     void typed.then(done, done);
+    return true;
+  }
+
+  /**
+   * Types a saved prompt into the agent, and submits it when `submit` is true. Returns false
+   * when the agent does not run. A submitted prompt makes the session count as working, as an
+   * answer option does.
+   */
+  async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
+    await this.refreshAgents();
+    if (!this.sendToAgent(sessionId, text, { submit })) return false;
+    if (submit) {
+      this.store.updateSession(sessionId, { state: 'working', attention: null });
+      this.notifier.changed('sessions');
+    }
     return true;
   }
 

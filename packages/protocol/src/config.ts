@@ -183,6 +183,12 @@ export const configSchema = z.preprocess(
      * the file invalid.
      */
     shortcuts: z.record(z.string(), z.unknown()).default({}),
+    /**
+     * The saved prompts that the prompt bar sends to an agent, in the order that the bar shows
+     * them. The bar leaves out a prompt whose name or text is empty, which Settings keeps while
+     * the owner types it. The daemon does not read it.
+     */
+    prompts: z.array(z.object({ name: z.string(), text: z.string() })).default([]),
     /** Where new sessions in a git repository start. */
     worktrees: z
       .object({

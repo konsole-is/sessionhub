@@ -25,6 +25,7 @@ import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
+import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
 
@@ -1106,6 +1107,33 @@ describe('daemon over its socket', () => {
       attentionKind: 'question',
     });
     expect(await choose(0)).toBe(false);
+  });
+
+  it('types a saved prompt into the agent, and presses Enter only when asked to', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const send = (text: string, submit: boolean) =>
+      client.request('sessions.sendPrompt', { sessionId: session.id, text, submit });
+
+    daemon.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention: 'What next?',
+      attentionKind: 'question',
+    });
+    expect(await send('draft order', false)).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('draft order'));
+    await new Promise((resolve) => setTimeout(resolve, 3 * SUBMIT_DELAY_MS));
+    expect(daemon.host.buffer(terminal!.id)).not.toContain('got: draft order');
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
+
+    // The Enter submits what the input holds: the draft and the prompt.
+    expect(await send(' and ship it', true)).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('got: draft order and ship it'));
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'working', attention: null });
+
+    await daemon.sessions.stop(session.id);
+    expect(await send('run the review loop', true)).toBe(false);
   });
 
   it('answers a permission prompt whose choices stand inside a box', async () => {
