@@ -360,6 +360,8 @@ export class Daemon {
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const session = this.handleHook(params);
     const event = params as HookEventParams;
+    // A done check of the turn before must not store its report in the new turn.
+    if (session && event.event === 'UserPromptSubmit') this.mcp.newTurn(session.id);
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     // Taken before the first wait: the end of the turn also wakes the sender, which would
@@ -396,9 +398,6 @@ export class Daemon {
     const run = agentRun();
     try {
       const again = event.payload.stop_hook_active === true;
-      // Work that the agent did after end_turn "done" ends the done state, before the
-      // reminder reads the choice of the turn.
-      await this.mcp.recheckDone(session.id, REMINDER_TIMEOUT_MS);
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
         Promise.race([

@@ -22,8 +22,8 @@ export interface DoneBlocker {
 
 /**
  * The open work of a session: each phase and step of its last status report that is not
- * done; each git folder of its own, and each initialized submodule that the index of such a
- * folder tracks, with uncommitted files or with a git status that sessionhub could not read;
+ * done; each git folder of its own, and each initialized submodule in it at any depth, with
+ * uncommitted files or with a git status that sessionhub could not read;
  * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
  * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
@@ -35,10 +35,17 @@ export async function findDoneBlockers(
   gitRoots: string[],
   missing: string[] = [],
 ): Promise<DoneBlocker[]> {
-  const found = await inBatches(gitRoots, (root) => submodules(root));
-  // A submodule can also be a folder of the session: each folder is checked once.
-  const folders = [...new Set([...gitRoots, ...found.flatMap((paths) => paths ?? [])])];
-  const unreadable = new Set(gitRoots.filter((_, index) => found[index] === null));
+  // A submodule can also be a folder of the session: each folder is checked once. The walk
+  // goes into the submodules of submodules too.
+  const seen = new Set(gitRoots);
+  const unreadable = new Set<string>();
+  for (let level = gitRoots; level.length > 0;) {
+    const found = await inBatches(level, (root) => submodules(root));
+    level.forEach((root, index) => found[index] === null && unreadable.add(root));
+    level = found.flat().filter((path): path is string => !!path && !seen.has(path));
+    for (const path of level) seen.add(path);
+  }
+  const folders = [...seen];
   const results = await inBatches(folders, (root) =>
     uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
   );

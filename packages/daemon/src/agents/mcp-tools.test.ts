@@ -1258,26 +1258,52 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
-  it('ends the done state when a recheck finds work that left_out does not name', async () => {
+  it('refuses done for a dirty submodule inside a submodule', async () => {
     const { store, tools } = setup();
-    const dir = repo();
-    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
-    await tools.call(caller, 'end_turn', report);
-    expect(await tools.recheckDone('a', 10_000)).toBe(false);
-    writeFileSync(join(dir, 'late.txt'), 'late\n');
-    expect(await tools.recheckDone('a', 10_000)).toBe(true);
-    expect(store.getSession('a')!.done).toBeNull();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    const add = (into: string, from: string, path: string) => {
+      git(into, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', from, path);
+      git(into, 'commit', '-q', '-m', path);
+    };
+    const leaf = repo();
+    writeFileSync(join(leaf, 'a.txt'), 'a\n');
+    git(leaf, 'add', '.');
+    git(leaf, 'commit', '-q', '-m', 'init');
+    const middle = repo();
+    git(middle, 'commit', '-q', '--allow-empty', '-m', 'init');
+    add(middle, leaf, 'leaf');
+    const outer = repo();
+    add(outer, middle, 'middle');
+    git(
+      outer,
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'update',
+      '-q',
+      '--init',
+      '--recursive',
+    );
+    const nested = join(outer, 'middle', 'leaf');
+    writeFileSync(join(nested, 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    const left = {
+      ...report,
+      left_out: [{ item: 'Parents', reason: 'Later', refers_to: [outer, join(outer, 'middle')] }],
+    };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow(
+      `refers_to "${realpathSync(nested)}"`,
+    );
   });
 
-  it('keeps the done report when a recheck finds only work that left_out names', async () => {
+  it('stores no report from a check that a new prompt made stale', async () => {
     const { store, tools } = setup();
-    const dir = repo();
-    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
-    const left = { ...report, left_out: [{ item: 'Repo', reason: 'Later', refers_to: dir }] };
-    await tools.call(caller, 'end_turn', left);
-    writeFileSync(join(dir, 'late.txt'), 'late\n');
-    expect(await tools.recheckDone('a', 10_000)).toBe(false);
-    expect(store.getSession('a')!.done).not.toBeNull();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    tools.newTurn('a');
+    await expect(call).rejects.toThrow('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).toBeNull();
   });
 
   it('checks many folders of a session and names only the dirty one', async () => {

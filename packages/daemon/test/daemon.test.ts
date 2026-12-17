@@ -397,28 +397,6 @@ describe('daemon over its socket', () => {
     expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
   });
 
-  it('ends the done state at a Stop when the agent changed a file after end_turn done', async () => {
-    const session = await client.request('sessions.create', { cwd: repo });
-    const env = { sessionEnv: session.id };
-    const caller = { sessionEnv: session.id, parentPid: 0 };
-    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
-    await client.request('mcp.call', {
-      caller,
-      tool: 'end_turn',
-      args: {
-        waiting_for: 'done',
-        delivered: [{ item: 'Fix', delivered: 'The fix' }],
-        summary: 'Done.',
-      },
-    });
-    expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
-    writeFileSync(join(repo, 'late.txt'), 'late\n');
-    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
-    expect(JSON.parse(answer!.stdout).decision).toBe('block');
-    expect(daemon.store.getSession(session.id)!.done).toBeNull();
-  });
-
   it('leaves a reopened session alone when the Stop of its old run returns', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
