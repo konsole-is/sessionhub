@@ -208,15 +208,16 @@ describe('CodeView', () => {
     /** The code of the two hunks, with its selection kept, in a scroller like the file view's. */
     function Keyed() {
       const [selection, setSelection] = useState<LineRange | null>(null);
+      const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
       return (
         <div data-main-scroller>
           <CodeView
-            rows={diffRows(hunks, lines)}
+            rows={diffRows(hunks, lines, expanded)}
             tokens={null}
             threads={[]}
             selection={selection}
             onSelect={setSelection}
-            onExpandGap={vi.fn()}
+            onExpandGap={(from, to) => setExpanded((keys) => new Set(keys).add(gapKey(from, to)))}
             composer={
               selection && (
                 <Composer
@@ -273,6 +274,16 @@ describe('CodeView', () => {
       expect(line(6)).toHaveFocus();
       height.mockRestore();
       row.mockRestore();
+    });
+
+    it('focuses the first line of a gap that Enter shows, and Down goes on from it', async () => {
+      const user = userEvent.setup();
+      render(<Keyed />);
+      act(() => gap(12).focus());
+      await user.keyboard('{Enter}');
+      expect(line(7)).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(line(8)).toHaveFocus();
     });
 
     it('selects a line with Enter and extends the selection with Shift and Enter', async () => {

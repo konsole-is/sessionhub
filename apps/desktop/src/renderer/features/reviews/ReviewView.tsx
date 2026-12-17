@@ -602,19 +602,29 @@ export function ReviewView({
                             </div>
                           ))}
                           {firstPath !== null && (
-                            <Composer
-                              placeholder="Ask the review session about the whole pull request"
-                              onSend={(body) =>
-                                request('threads.create', {
-                                  sessionId,
-                                  root: view.workspace.root,
-                                  path: firstPath,
-                                  fromLine: null,
-                                  toLine: null,
-                                  body,
-                                })
-                              }
-                            />
+                            // A part of its own, so Shift and an arrow pass it without entering
+                            // its text box.
+                            <div
+                              data-part
+                              data-part-self
+                              tabIndex={-1}
+                              role="group"
+                              aria-label="Ask about the whole pull request"
+                            >
+                              <Composer
+                                placeholder="Ask the review session about the whole pull request"
+                                onSend={(body) =>
+                                  request('threads.create', {
+                                    sessionId,
+                                    root: view.workspace.root,
+                                    path: firstPath,
+                                    fromLine: null,
+                                    toLine: null,
+                                    body,
+                                  })
+                                }
+                              />
+                            </div>
                           )}
                         </section>
                       )}

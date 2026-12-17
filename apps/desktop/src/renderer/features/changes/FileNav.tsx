@@ -210,6 +210,8 @@ function GroupHead({
           type="button"
           className={styles.navChangeTitle}
           data-group-title
+          // While the file on screen is folded away, its group stands in for it.
+          aria-current={current && !open ? 'true' : undefined}
           onClick={onTitle}
           onKeyDown={(event) => {
             if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;

@@ -287,6 +287,19 @@ export function CodeView({
     if (line?.isConnected) line.focus();
   }, [selection]);
 
+  // The first line of a gap that Enter showed, which takes the focus from the gap's button
+  // once its lines render. A file that still loads can render the gap again first.
+  const shown = useRef<number | null>(null);
+  useEffect(() => {
+    const from = shown.current;
+    if (from === null) return;
+    const first = table.current?.querySelector<HTMLElement>(
+      `tr[data-line="${from}"] [data-line-button]`,
+    );
+    if (first) first.focus();
+    if (first || !rows.some((row) => row.kind === 'gap' && row.from === from)) shown.current = null;
+  }, [rows]);
+
   // The line where a drag started, and whether it reached another line. A drag that stays on
   // its line is a click.
   const drag = useRef<{ anchor: number; extend: boolean; moved: boolean } | null>(null);
@@ -352,7 +365,10 @@ export function CodeView({
                     type="button"
                     data-gap-button
                     disabled={!onExpandGap}
-                    onClick={() => onExpandGap?.(row.from, row.to)}
+                    onClick={(event) => {
+                      if (event.currentTarget === document.activeElement) shown.current = row.from;
+                      onExpandGap?.(row.from, row.to);
+                    }}
                   >
                     ··· {plural(count, 'unchanged line')}
                     {row.context && <span className={styles.gapContext}> · {row.context}</span>}

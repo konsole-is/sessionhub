@@ -1235,4 +1235,13 @@ describe('ReviewView with the keyboard', () => {
     expect(move('up')).toBe(true);
     expect(draft).toHaveFocus();
   });
+
+  it('reaches the question about the whole pull request with Shift Down, not its text box', async () => {
+    bridge(reviewView({ comments: [reviewComment({ id: 1, toLine: 20 })] }));
+    show();
+    const draft = await screen.findByRole('group', { name: /^Draft comment/ });
+    act(() => draft.focus());
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('group', { name: 'Ask about the whole pull request' })).toHaveFocus();
+  });
 });

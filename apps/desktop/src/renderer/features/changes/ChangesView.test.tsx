@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
 import type { Move } from '../../keys/focus-map.ts';
@@ -446,6 +446,15 @@ describe('ChangesView', () => {
       expect(screen.getByRole('article').contains(document.activeElement)).toBe(true);
       expect(move('left')).toBe(true);
       expect(selectedFile()).toHaveFocus();
+    });
+
+    it('goes back to the name of the folded group that holds the file with Shift Left', async () => {
+      await show();
+      const head = document.querySelector<HTMLElement>('nav [data-group-head][data-current]')!;
+      await userEvent.setup().click(within(head).getByRole('button', { name: /^Fold / }));
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('left')).toBe(true);
+      expect(head.querySelector('[data-group-title]')).toHaveFocus();
     });
 
     it('reaches the comment form of the selected lines with Shift Down, not its text box', async () => {
