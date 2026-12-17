@@ -14,6 +14,10 @@ interface ComposerProps {
    * text, Escape leaves the field and keeps it.
    */
   onCancel?: () => void;
+  /** The text of the field, for a parent that sends it with a button of its own. */
+  value?: string;
+  /** Called on each change of the text, with `value`. */
+  onChange?: (text: string) => void;
 }
 
 /** A message field that grows with its text. Enter sends, Shift+Enter adds a new line. */
@@ -23,8 +27,12 @@ export function Composer({
   allowEmpty = false,
   autoFocus = false,
   onCancel,
+  value,
+  onChange,
 }: ComposerProps) {
-  const [text, setText] = useState('');
+  const [own, setOwn] = useState('');
+  const text = value ?? own;
+  const setText = onChange ?? setOwn;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = !sending && (allowEmpty || text.trim().length > 0);

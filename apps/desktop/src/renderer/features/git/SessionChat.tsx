@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { HostItem, Message, Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -31,7 +32,7 @@ export function askedThread(
  * "Yes, go ahead as you propose."; either closes the question and lets the session finish
  * the fix. Close without answering marks the entry as read and tells the session nothing.
  * Otherwise the field asks the session, which answers here without changing code, and Send
- * to fix has it make the change. While a fix runs, the field adds to that fix.
+ * to fix has it make the change, with the text of the field as its instruction. While a fix runs, the field adds to that fix.
  */
 export function SessionChat({
   item,
@@ -56,7 +57,9 @@ export function SessionChat({
   const asked = question
     ? messages.findLast((message) => message.author === 'agent' && message.body === question)
     : undefined;
-  const fixing = thread?.fix === true && !thread.resolved;
+  // The daemon clears fix after it posted the answer of the fix, which comes after resolved.
+  const fixing = thread?.fix === true;
+  const [draft, setDraft] = useState('');
   const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
   const send = (body: string, fix: boolean) =>
     request('git.ask', { key: item.key, sessionId, entry, body, fix });
@@ -116,7 +119,16 @@ export function SessionChat({
           </>
         ) : (
           !fixing && (
-            <Button size="sm" disabled={action.busy} onClick={() => run(() => send('', true))}>
+            <Button
+              size="sm"
+              disabled={action.busy}
+              onClick={() =>
+                run(async () => {
+                  await send(draft.trim(), true);
+                  setDraft('');
+                })
+              }
+            >
               Send to fix
             </Button>
           )
@@ -133,6 +145,8 @@ export function SessionChat({
                 ? `Message ${name} about the conflicts`
                 : `Message ${name}`
         }
+        value={draft}
+        onChange={setDraft}
         // A conflict can only be sent to fix, so a message about it is a note for the fix.
         onSend={(body) => send(body, Boolean(question) || fixing || entry.kind === 'conflict')}
       />

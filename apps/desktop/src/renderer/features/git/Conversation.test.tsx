@@ -397,6 +397,34 @@ describe('The private chat with the session', () => {
     expect(asks[0]).toMatchObject({ entry: { kind: 'thread', id: 'T1' }, body: '', fix: true });
   });
 
+  it('sends the text of the message field as the instruction of Send to fix', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return asked('T1', { fix: true });
+      },
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await user.type(within(box).getByRole('textbox', { name: /^Message/ }), 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0]).toMatchObject({ body: 'Rename it.', fix: true });
+  });
+
+  it('offers no post of an answer that the fix still posts after it resolved the entry', async () => {
+    show(item(), {}, vi.fn(), [asked('IC_1', { fix: true, resolved: true }, 'comment')]);
+    await openConversation();
+    const chat = within(entry('erin commented')).getByRole('region', {
+      name: 'With Claude, only you see this',
+    });
+    expect(chat).toHaveTextContent('Yes, it is.');
+    expect(within(chat).queryByRole('button', { name: /Post to|Send to fix/ })).toBeNull();
+    expect(within(chat).getByRole('textbox', { name: 'Add to the fix' })).toBeInTheDocument();
+  });
+
   it('shows the private answer with a button that posts only it to the code host', async () => {
     const user = userEvent.setup();
     const posts: unknown[] = [];
