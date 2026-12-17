@@ -15,6 +15,7 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
+import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
@@ -83,6 +84,7 @@ export class Daemon {
   private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
+  readonly reviewSessions = new ReviewSessionService();
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -549,6 +551,15 @@ export class Daemon {
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
+      'reviews.candidates': () => this.reviewSessions.candidates(),
+      'reviews.start': (params) => this.reviewSessions.start(params),
+      'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
+      'reviews.readFile': ({ sessionId, path, side }) =>
+        this.reviewSessions.readFile(sessionId, path, side),
+      'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
+      'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
+      'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
+      'reviews.submit': (params) => this.reviewSessions.submit(params),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),

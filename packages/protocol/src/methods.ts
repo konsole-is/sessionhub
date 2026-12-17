@@ -9,6 +9,10 @@ import type {
   Overview,
   RepositoryRow,
   RestartStatus,
+  ReviewCandidates,
+  ReviewComment,
+  ReviewEvent,
+  ReviewView,
   Session,
   Terminal,
   Thread,
@@ -210,6 +214,72 @@ export interface Methods {
   'threads.postToHost': { params: { messageId: number }; result: Thread };
   /** The name of `threads.postToHost` before the rename, for an app of the older release. */
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
+  /** The repositories and the open pull requests that the owner can start a review of. */
+  'reviews.candidates': { params: Record<string, never>; result: ReviewCandidates };
+  /**
+   * Starts a review session for the pull request `number` of the main checkout `repo`, or
+   * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
+   */
+  'reviews.start': { params: { repo: string; number: number }; result: Session };
+  /** Fails with the code `invalid` for a session that is not a review session. */
+  'reviews.get': { params: { sessionId: string }; result: ReviewView };
+  /**
+   * The file at `path` at the pinned head, or with `side: 'base'` at the pinned merge base, such
+   * as the old content of a deleted file. Null when that commit has no such file.
+   */
+  'reviews.readFile': {
+    params: { sessionId: string; path: string; side?: 'head' | 'base' };
+    result: { content: string | null };
+  };
+  /**
+   * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
+   * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
+   * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
+   */
+  'reviews.addDraft': {
+    params:
+      | {
+          sessionId: string;
+          path: string;
+          fromLine: number | null;
+          toLine: number;
+          head: string;
+          body: string;
+          origin: 'you' | 'answer';
+        }
+      | { sessionId: string; replyTo: string; body: string; origin: 'you' | 'answer' };
+    result: ReviewComment;
+  };
+  /**
+   * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
+   * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
+   * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
+   * when `head` is not the pinned head.
+   */
+  'reviews.updateComment': {
+    params: {
+      sessionId: string;
+      id: number;
+      action: 'accept' | 'reject' | 'delete' | 'edit';
+      body?: string;
+      fromLine?: number | null;
+      toLine?: number;
+      head?: string;
+    };
+    result: ReviewComment | null;
+  };
+  /** Asks the review session to propose comments for the whole pull request. */
+  'reviews.propose': { params: { sessionId: string }; result: boolean };
+  /**
+   * Sends one GitHub review with every draft that is not outdated, and returns how many went
+   * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
+   * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
+   * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
+   */
+  'reviews.submit': {
+    params: { sessionId: string; event: ReviewEvent; body: string; head: string };
+    result: { submitted: number };
+  };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
   /**
@@ -231,7 +301,8 @@ export type ParamsOf<M extends MethodName> = Methods[M]['params'];
 export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
-export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git';
+export type Topic =
+  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
