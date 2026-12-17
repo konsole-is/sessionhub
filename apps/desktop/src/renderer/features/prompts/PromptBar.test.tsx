@@ -182,6 +182,17 @@ describe('PromptBar', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
+    it('keeps the focus on the button when Enter closes the full prompt', async () => {
+      cutShipIt();
+      const { sendPrompt, user } = setup();
+      await user.tab();
+      await user.keyboard('{Enter}{Enter}');
+      expect(screen.getByRole('button', { name: 'Show full prompt' })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+      expect(sendPrompt).not.toHaveBeenCalled();
+    });
+
     it('gives the focus back to the bar when a new pick hides the focused button', async () => {
       cutShipIt();
       const { sendPrompt, onClose, user } = setup();

@@ -50,13 +50,22 @@ export function PromptBar({
   const text = shown[index]?.text ?? '';
 
   // The button shows only when the fixed height cuts the picked prompt. A new width of the
-  // column wraps the text again, so the observer measures it again.
+  // column wraps the text again, so the observer measures it again. A hidden button loses
+  // the focus, and the bar closes when the focus leaves it, so the bar takes the focus back
+  // when the button hides while it has the focus.
+  const more = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const element = preview.current;
     if (!element || full) return setCut(false);
     // The open box scrolls, and the closed box keeps that scroll, so it starts at the top again.
     element.scrollTop = 0;
-    const measure = () => setCut(element.scrollHeight > element.clientHeight + 1);
+    const measure = () => {
+      const next = element.scrollHeight > element.clientHeight + 1;
+      setCut(next);
+      if (!next && document.activeElement === more.current) {
+        bar.current?.focus({ preventScroll: true });
+      }
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
@@ -64,14 +73,18 @@ export function PromptBar({
     return () => observer.disconnect();
   }, [text, full]);
 
-  // A hidden button loses the focus, and the bar closes when the focus leaves it. So the bar
-  // takes the focus back when the button hides while it has the focus.
-  const more = useRef<HTMLButtonElement>(null);
+  // A long list scrolls in the bar, so the bar scrolls to a prompt that a key picks. It moves
+  // only the bar: a scroll of the column would move the terminal under it.
+  const chips = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!cut && !full && document.activeElement === more.current) {
-      bar.current?.focus({ preventScroll: true });
-    }
-  }, [cut, full]);
+    const box = bar.current;
+    const chip = chips.current?.children[index];
+    if (!box || !chip) return;
+    const outer = box.getBoundingClientRect();
+    const inner = chip.getBoundingClientRect();
+    if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
+    else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom;
+  }, [index]);
 
   // Set when the bar closes, so that a send that answers later does not close a newer bar.
   // StrictMode runs the cleanup and then the setup once more, so the setup must clear it.
@@ -137,7 +150,7 @@ export function PromptBar({
     >
       {shown.length > 0 ? (
         <>
-          <div className={styles.chips}>
+          <div ref={chips} className={styles.chips}>
             {shown.map((prompt, at) => (
               <button
                 key={at}
