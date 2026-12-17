@@ -5,7 +5,10 @@ import {
   autoFixMessages,
   DEFAULT_REVIEW_INSTRUCTIONS,
 } from '@sessionhub/protocol/auto-fix';
-import { DEFAULT_AUTO_FIX_RULE } from '@sessionhub/protocol/agent-instructions';
+import {
+  DEFAULT_AUTO_FIX_RULE,
+  DEFAULT_CI_INSTRUCTIONS,
+} from '@sessionhub/protocol/agent-instructions';
 import { playAlertSound, soundNames } from '../alerts/sounds.ts';
 import { Button } from '../../components/Button.tsx';
 import {
@@ -26,9 +29,9 @@ const example =
   '> Please rename this to fetchWidgets.';
 
 /**
- * The Review alerts section of Settings: what waits for the owner in the Git tab, and auto-fix,
- * which sends new review feedback to the session of its pull request or issue. `onSave` saves
- * the field `field` with the change `change`.
+ * The Review alerts section of Settings: what waits for the owner in the Git tab, auto-fix,
+ * which sends new review feedback to the session of its pull request or issue, and CI results.
+ * `onSave` saves the field `field` with the change `change`.
  */
 export function ReviewAlertsSection({
   reviews,
@@ -44,7 +47,10 @@ export function ReviewAlertsSection({
       ...current,
       waits: { ...current.waits, [kind]: value },
     }));
-  const set = <K extends 'autoFix' | 'sendWhen' | 'instructions' | 'autoFixRule'>(
+  const set = <
+    K extends
+      'autoFix' | 'sendWhen' | 'instructions' | 'autoFixRule' | 'ciResults' | 'ciInstructions',
+  >(
     field: K,
     value: Reviews[K],
   ) => onSave(`reviews.${field}`, (current) => ({ ...current, [field]: value }));
@@ -103,6 +109,21 @@ export function ReviewAlertsSection({
         defaultValue={DEFAULT_AUTO_FIX_RULE}
         error={errors['reviews.autoFixRule']}
         onSave={(value) => set('autoFixRule', value)}
+      />
+      <CheckSetting
+        label="Tell the session about CI results"
+        hint="When all checks on the latest commit of a pull request finish, the session that owns it gets the result: a failure with the log files of the failed checks, and a pass when the session waits for it. Sessions then do not watch CI themselves."
+        checked={reviews.ciResults}
+        error={errors['reviews.ciResults']}
+        onSave={(value) => set('ciResults', value)}
+      />
+      <TextAreaSetting
+        label="Your instructions for CI results"
+        hint="They end each message with CI results."
+        value={reviews.ciInstructions}
+        defaultValue={DEFAULT_CI_INSTRUCTIONS}
+        error={errors['reviews.ciInstructions']}
+        onSave={(value) => set('ciInstructions', value)}
       />
       <Notifications reviews={reviews} onSave={onSave} errors={errors} />
     </>

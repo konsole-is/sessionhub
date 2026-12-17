@@ -861,3 +861,18 @@ describe('McpTools send_to_session', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('guidance on CI', () => {
+  const rule =
+    'When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.';
+  const flat = (text: string) => text.replaceAll(/\s+/g, ' ');
+
+  it('the skill names the CI rule where it describes a wait on outside work', () => {
+    const endTurn = SKILL_MARKDOWN.split('\n## ').find((part) => part.startsWith('end_turn'))!;
+    expect(flat(endTurn)).toContain(rule);
+  });
+
+  it('the end_turn description names the CI rule', () => {
+    expect(toolDescriptions.end_turn).toContain(rule);
+  });
+});
