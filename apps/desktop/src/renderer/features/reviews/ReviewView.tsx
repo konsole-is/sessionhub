@@ -210,7 +210,7 @@ export function ReviewView({
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
 }) {
-  const { data: view, error } = useReview(sessionId, visible);
+  const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const [selected, setSelected] = useState<string | null>(null);
   // A linked test that the pull request does not change, open in full over its code file.
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -334,7 +334,9 @@ export function ReviewView({
 
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
-  if (focus && handledFocus !== focus.nonce) {
+  // Data from while the view was hidden can lack the file or the thread, so the request waits
+  // for its refetch to settle. A failed refetch uses up the request.
+  if (focus && handledFocus !== focus.nonce && (!isStale || error) && !isFetching) {
     setHandledFocus(focus.nonce);
     const root = view.workspace.root;
     const thread = focus.path ? null : findFocusedThread(view.threads, focus);

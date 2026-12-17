@@ -825,6 +825,33 @@ describe('ReviewView focus', () => {
     expect(onFocusHandled).toHaveBeenCalled();
   });
 
+  it('waits for a refetch of the review before it handles a request', async () => {
+    let answer: () => View | Promise<View> = () => reviewView();
+    installBridge({
+      'reviews.get': () => answer(),
+      'reviews.readFile': () => ({ content: fileContent }),
+    });
+    const onFocusHandled = vi.fn();
+    const { client, rerender } = renderWithQueries(
+      <ReviewView sessionId="s1" focus={null} onFocusHandled={onFocusHandled} />,
+    );
+    await screen.findByText('retry.go', { selector: 'code' });
+    let finish: (view: View) => void = () => {};
+    answer = () => new Promise<View>((resolve) => (finish = resolve));
+    void client.invalidateQueries({ queryKey: ['reviews', 's1'] });
+    rerender(
+      <ReviewView
+        sessionId="s1"
+        focus={{ path: 'clock.go', nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+      />,
+    );
+    expect(onFocusHandled).not.toHaveBeenCalled();
+    finish(twoFiles());
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
+    await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
+  });
+
   it('opens the file of a private thread and scrolls to it', async () => {
     const view = twoFiles();
     bridge({ ...view, threads: [thread({ id: 7, path: 'clock.go', fromLine: 5, toLine: 5 })] });
