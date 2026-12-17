@@ -45,6 +45,16 @@ function mapLine(hunks: Hunk[], line: number): number | null {
   return line + shift;
 }
 
+/**
+ * The file of the diff `files` that was at `path` at the earlier commit, or null when the diff
+ * does not change it. A file that the newer commit added at that path is another file.
+ */
+export function oldSideFile(files: DiffFile[], path: string): DiffFile | null {
+  return (
+    files.find((file) => file.status !== 'added' && (file.oldPath ?? file.path) === path) ?? null
+  );
+}
+
 /** Where a comment is: a path, and its lines on the new side, `fromLine` null for one line. */
 export interface LinePlace {
   path: string;
@@ -58,7 +68,7 @@ export interface LinePlace {
  * of the place changed, as `mapLines` says.
  */
 export function mapPlace(files: DiffFile[], place: LinePlace): LinePlace | null {
-  const diff = files.find((file) => (file.oldPath ?? file.path) === place.path) ?? null;
+  const diff = oldSideFile(files, place.path);
   const lines = mapLines(diff, place.fromLine ?? place.toLine, place.toLine);
   if (!lines) return null;
   return {

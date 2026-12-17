@@ -36,7 +36,7 @@ import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
 import { reviewCandidates } from './candidates.ts';
-import { mapPlace } from './line-map.ts';
+import { mapPlace, oldSideFile } from './line-map.ts';
 import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -745,7 +745,7 @@ function movedThread(
   thread: Thread,
 ): { path: string; fromLine: number | null; toLine: number | null } | null {
   if (thread.toLine === null) {
-    const diff = files.find((file) => (file.oldPath ?? file.path) === thread.path);
+    const diff = oldSideFile(files, thread.path);
     if (diff?.status === 'deleted') return null;
     return { path: diff?.path ?? thread.path, fromLine: thread.fromLine, toLine: null };
   }

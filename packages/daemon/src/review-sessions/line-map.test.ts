@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DiffFile } from '@sessionhub/protocol';
 import { testRepo } from '../worktrees/test-repo.ts';
-import { mapLines, mapPlace } from './line-map.ts';
+import { mapLines, mapPlace, oldSideFile } from './line-map.ts';
 import { pinnedDiff } from './pinned-diff.ts';
 
 /** Lines "1" to "n", one per line. */
@@ -117,6 +117,29 @@ describe('mapPlace', { timeout: 30_000 }, () => {
       fromLine: 3,
       toLine: 4,
     });
+  });
+
+  it('follows a rename, not a new file at the old path', () => {
+    const file = (patch: Partial<DiffFile>): DiffFile => ({
+      path: 'a.txt',
+      oldPath: null,
+      status: 'added',
+      binary: false,
+      additions: 1,
+      deletions: 0,
+      hunks: [],
+      ...patch,
+    });
+    const files = [
+      file({ path: 'a.txt', status: 'added' }),
+      file({ path: 'z.txt', oldPath: 'a.txt', status: 'renamed' }),
+    ];
+    expect(mapPlace(files, { path: 'a.txt', fromLine: null, toLine: 3 })).toEqual({
+      path: 'z.txt',
+      fromLine: null,
+      toLine: 3,
+    });
+    expect(oldSideFile(files, 'a.txt')?.path).toBe('z.txt');
   });
 
   it('keeps a comment on one line on one line', async () => {
