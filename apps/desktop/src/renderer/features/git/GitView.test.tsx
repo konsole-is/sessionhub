@@ -367,6 +367,19 @@ describe('GitView with the keyboard', () => {
     expect(row).toHaveFocus();
   });
 
+  it('moves from the main column that the tab shortcut focuses into the item and to the rows', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    await screen.findByRole('link', { name: 'Add widget export' });
+    const main = document.querySelector<HTMLElement>('[data-main-scroller]')!;
+    act(() => main.focus());
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
+    act(() => main.focus());
+    expect(move('left')).toBe(true);
+    expect(row).toHaveFocus();
+  });
+
   it('goes from the filters to the selected row with Shift Down', async () => {
     show(view([prItem(5), issueItem(7)]));
     const user = userEvent.setup();
