@@ -1586,6 +1586,8 @@ describe('project tools', () => {
       ],
     });
     const stepId = projects.get(projectId).steps[0]!.id;
+    // The setup is no change that a test looks at.
+    for (const sessionId of ['a', 'b']) projects.markRead(sessionId);
     return { ...env, projectId, stepId };
   }
 
@@ -1747,5 +1749,39 @@ describe('project tools', () => {
       'Status recorded.\nStep "Export command" belongs to Export (Sam). Ask for it with propose_plan_change.',
     );
     expect(store.getStatus('a')!.phases[0]!.stepId).toBeUndefined();
+  });
+
+  it('puts the change note last in the answer of the next tool call, once', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'summary', text: 'CSV and JSON export' }],
+      sessionId: 'a',
+    });
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).toBe(
+      `Named the session "Export".\n${PROJECT_CHANGED_NOTE}`,
+    );
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).toBe(
+      'Named the session "Export".',
+    );
+    expect(await tools.call(as('a'), 'name_session', { title: 'Plan' })).toBe(
+      'Named the session "Plan".',
+    );
+  });
+
+  it('gives no note with read_project, and read_project clears the change', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
+    expect(await tools.call(as('b'), 'read_project', {})).not.toContain(PROJECT_CHANGED_NOTE);
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).not.toContain(
+      PROJECT_CHANGED_NOTE,
+    );
+  });
+
+  it('ends the answer of report_status with the note, for any agent', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
+    const answer = await tools.call(as('b'), 'report_status', { summary: 'Export' });
+    expect(answer.split('\n').at(-1)).toBe(PROJECT_CHANGED_NOTE);
   });
 });

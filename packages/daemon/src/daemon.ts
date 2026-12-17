@@ -15,6 +15,7 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { loadIdentity } from './projects/identity.ts';
+import { ChangeNotes } from './projects/change-notes.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
@@ -91,6 +92,7 @@ export class Daemon {
   readonly reviewSessions: ReviewSessionService;
   readonly reviewPoller: ReviewPoller;
   readonly projects: ProjectService;
+  private readonly changeNotes: ChangeNotes;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -154,6 +156,12 @@ export class Daemon {
       identity: loadIdentity(this.store, this.paths.stateDir),
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
+    });
+    this.changeNotes = new ChangeNotes({
+      store: this.store,
+      projects: this.projects,
+      sessions: this.sessions,
+      notifier: this.notifier,
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
@@ -311,6 +319,7 @@ export class Daemon {
       WAIT_CHECK_MS,
     );
     this.waitTimer.unref();
+    this.changeNotes.start();
     if (this.pollHosts) {
       this.reviews.start();
       this.reviewPoller.start();
@@ -339,6 +348,7 @@ export class Daemon {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        this.changeNotes.stop();
         this.reviews.stop();
         const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
@@ -399,7 +409,10 @@ export class Daemon {
     // type the same result.
     const ci =
       event.event === 'PostToolUse'
-        ? this.ciSender.take(session.id, 'tool', false)
+        ? joinNotes(
+            this.ciSender.take(session.id, 'tool', false),
+            this.projects.takeNote(session.id, Date.now()),
+          )
         : event.event === 'Stop'
           ? this.ciSender.take(
               session.id,
@@ -424,6 +437,7 @@ export class Daemon {
     // The state that the Stop set shows only once the answer is known: a blocked stop goes on
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
+    this.changeNotes.hold(session.id);
     const agentRun = () =>
       this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
     const run = agentRun();
@@ -461,6 +475,7 @@ export class Daemon {
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
       this.ciSender.release(session.id);
+      this.changeNotes.release(session.id);
     }
   }
 
@@ -684,4 +699,10 @@ export class Daemon {
 /** Whether `dir` holds a Claude settings file or Claude state file. */
 function holdsClaudeConfig(dir: string): boolean {
   return existsSync(join(dir, 'settings.json')) || existsSync(join(dir, '.claude.json'));
+}
+
+/** The CI text and the project change note of one hook answer, with a blank line between. */
+function joinNotes(ci: string | null, note: string | null): string | null {
+  const parts = [ci, note].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join('\n\n') : null;
 }

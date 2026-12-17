@@ -390,7 +390,14 @@ export class McpTools {
     const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
-    const args = parsed.data as never;
+    const result = await this.run(name, session, parsed.data as never);
+    // read_project reads the change itself, and clears the mark.
+    if (name === 'read_project') return result;
+    const note = this.projects.takeNote(session.id, Date.now());
+    return note === null ? result : `${result}\n${note}`;
+  }
+
+  private async run(name: ToolName, session: SessionRecord, args: never): Promise<string> {
     switch (name) {
       case 'read_status':
         return this.readStatus(session);

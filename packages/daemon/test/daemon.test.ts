@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Config, RpcClient } from '@sessionhub/protocol';
+import { PROJECT_CHANGED_NOTE, type Config, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
@@ -278,6 +278,53 @@ describe('daemon over its socket', () => {
           ),
         ),
       ).toBeNull();
+    });
+
+    /** Sessions a and b in one project, and a plan change that session a made. */
+    const projectChangeByA = async () => {
+      const a = await client.request('sessions.create', { cwd: repo });
+      const b = await client.request('sessions.create', { cwd: repo });
+      const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+      for (const sessionId of [a.id, b.id])
+        daemon.projects.request(
+          projectId,
+          { kind: 'joinSession', sessionId },
+          { sessionId: null, confirmed: [] },
+        );
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [{ kind: 'add', title: 'Export command', after: null, sessionId: null }],
+        sessionId: a.id,
+      });
+      return { a, b };
+    };
+    const afterTool = (sessionId: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, { sessionEnv: sessionId }),
+      );
+
+    it('adds the project change note to the next answer after a tool, once', async () => {
+      ciNotes(null);
+      const { a, b } = await projectChangeByA();
+      const answer = await afterTool(b.id);
+      expect(JSON.parse(answer!.stdout)).toEqual({
+        hookSpecificOutput: {
+          hookEventName: 'PostToolUse',
+          additionalContext: PROJECT_CHANGED_NOTE,
+        },
+      });
+      expect(await afterTool(b.id)).toBeNull();
+      expect(await afterTool(a.id)).toBeNull();
+    });
+
+    it('joins a CI result and the project change note with a blank line', async () => {
+      const { b } = await projectChangeByA();
+      ciNotes('CI failed.');
+      const answer = await afterTool(b.id);
+      expect(JSON.parse(answer!.stdout).hookSpecificOutput.additionalContext).toBe(
+        `CI failed.\n\n${PROJECT_CHANGED_NOTE}`,
+      );
     });
 
     it('blocks the Stop with the reminder and the CI result together', async () => {

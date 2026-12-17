@@ -229,7 +229,9 @@ describe('sessionhub mcp', () => {
         'explain_changes',
         'link_tests',
         'name_session',
+        'propose_plan_change',
         'propose_review_comments',
+        'read_project',
         'read_status',
         'reply_to_comment',
         'report_coverage',
@@ -237,6 +239,10 @@ describe('sessionhub mcp', () => {
         'send_to_session',
         'spawn_session',
       ]);
+      // The agent sees each kind of plan change in the schema of the tool.
+      const propose = tools.find((tool) => tool.name === 'propose_plan_change')!;
+      for (const kind of ['summary', 'add', 'rename', 'move', 'assign', 'remove'])
+        expect(JSON.stringify(propose.inputSchema)).toContain(`"${kind}"`);
       expect(client.getInstructions()).toContain('reply_to_comment');
       expect(client.getInstructions()).toContain('call read_status, then report_status');
       expect(client.getInstructions()).toContain('End every turn with end_turn');
