@@ -454,6 +454,8 @@ describe('App session actions', () => {
         .focus(),
     );
     press({ code: 'ArrowDown', key: 'ArrowDown' });
+    expect(screen.getByRole('button', { name: 'Start a review' })).toHaveFocus();
+    press({ code: 'ArrowDown', key: 'ArrowDown' });
     press({ code: 'ArrowDown', key: 'ArrowDown' });
     const gear = screen.getByRole('button', { name: 'Settings' });
     expect(gear).toHaveFocus();
@@ -1901,8 +1903,8 @@ describe('App: starting a session', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     expect(await screen.findByRole('alert')).toHaveTextContent('no agent named fake');
-    expect(screen.queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument();
     const main = within(screen.getByRole('main'));
+    expect(main.queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument();
     await userEvent.setup().click(main.getByRole('button', { name: 'Close' }));
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
     expect(sidebar.queryByText('widgets-api')).not.toBeInTheDocument();
