@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -242,6 +242,23 @@ describe('WorktreeService.list', () => {
     store.updateSession('s', { state: 'archived' });
     const [archived] = await service.list(session());
     expect(archived).toMatchObject({ label: 'Review of #171', state: 'safe' });
+  });
+
+  it('keeps an archived review worktree with uncommitted files or a git lock', async () => {
+    const { worktree, git, service, session, store } = setup();
+    store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+    store.updateSession('s', { state: 'archived' });
+    writeFileSync(join(worktree, 'dirty.txt'), 'x\n');
+    expect((await service.list(session()))[0]).toMatchObject({
+      state: 'unsaved',
+      reason: '1 uncommitted file.',
+    });
+    rmSync(join(worktree, 'dirty.txt'));
+    git(worktree, 'worktree', 'lock', worktree);
+    expect((await service.list(session()))[0]).toMatchObject({
+      state: 'in_use',
+      reason: 'The worktree is locked in git.',
+    });
   });
 
   it('gives no label to a worktree of another session', async () => {

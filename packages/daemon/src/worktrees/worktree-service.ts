@@ -244,15 +244,16 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    // A review session only reads the pull request, so its worktree holds no work of its own.
-    if (review)
-      return this.store.getSession(review.sessionId)?.state === 'archived'
-        ? { ...base, state: 'safe', reason: 'The review session is archived.' }
-        : { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
-    const unsaved = await this.unsavedWork(worktree, pr);
+    if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
+      return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    const unsaved = review
+      ? await uncommittedWork(worktree.path)
+      : await this.unsavedWork(worktree, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
       return { ...base, state: 'pr_open', reason: `Pull request #${pr.number} is ${pr.state}.` };
@@ -270,8 +271,8 @@ export class WorktreeService {
     worktree: LinkedWorktree,
     pr: FoundPullRequest | null,
   ): Promise<string | null> {
-    const files = (await uncommittedFiles(worktree.path)).length;
-    if (files > 0) return `${files} uncommitted ${files === 1 ? 'file' : 'files'}.`;
+    const uncommitted = await uncommittedWork(worktree.path);
+    if (uncommitted) return uncommitted;
     if (!worktree.head) return null;
     if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
     let count: number;
@@ -478,4 +479,10 @@ function realOrSame(path: string): string {
   } catch {
     return path;
   }
+}
+
+/** A note that says how many files of the worktree at `path` are uncommitted, or null for none. */
+async function uncommittedWork(path: string): Promise<string | null> {
+  const files = (await uncommittedFiles(path)).length;
+  return files > 0 ? `${files} uncommitted ${files === 1 ? 'file' : 'files'}.` : null;
 }
