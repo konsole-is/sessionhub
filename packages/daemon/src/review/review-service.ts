@@ -231,6 +231,13 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
+    // A comment that its author changed after auto-fix sent or skipped it is new feedback.
+    const sendTimes = this.store.hostSendTimes(member.key);
+    for (const comment of read.detail.comments) {
+      const at = sendTimes.get(comment.id);
+      if (at !== undefined && comment.editedAt !== null && comment.editedAt > at)
+        this.store.removeHostSend(member.key, comment.id);
+    }
     const options = this.waitingOptions(member.key);
     const waitingBefore =
       viewer && previous?.baselined && previous.detail

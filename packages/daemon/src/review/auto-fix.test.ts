@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
   type Config,
@@ -315,6 +315,36 @@ describe('AutoFix', () => {
     });
     await autoFix.run();
     expect(typed()).toBe('');
+  });
+
+  it('sends a comment again when its author edits it after auto-fix sent it', async () => {
+    const { autoFix, settings, add, typed } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.waitingBots = ['coverage-bot'];
+    await autoFix.run();
+    const report = {
+      ...comment('IC_cov', 'coverage-bot', 'Coverage 80%.'),
+      author: { login: 'coverage-bot', bot: true },
+    };
+    await add(report);
+    await autoFix.run();
+    expect(typed()).toContain('Coverage 80%.');
+    await add({ ...report, body: 'Coverage 70%.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    // A second message waits until the first one is typed.
+    await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
+  });
+
+  it('sends a comment that waited at the turn-on once its author edits it', async () => {
+    const { autoFix, settings, add, typed } = await setup();
+    const old = comment('IC_old', 'erin', 'Rename it.');
+    await add(old);
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    expect(typed()).toBe('');
+    await add({ ...old, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    expect(typed()).toContain('Rename it to fetchWidgets.');
   });
 
   it('groups the threads of a review without text under the author of its first comment', async () => {
