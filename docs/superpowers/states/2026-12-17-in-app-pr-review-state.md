@@ -41,6 +41,7 @@ status: wave-2
 
 ## Bubble-up log
 
+- 2026-12-17: Copilot on #185 found that `reviews.readFile` reads the current pin, so a re-pin between `reviews.get` and a file read caches new content under the old commit. Decision: #185 adds an optional `at?: string` to `reviews.readFile` (the expected pinned commit of that side; `outdated` when it is not the current pin) and refetches the review on `outdated`. Propagation: #173 implements the daemon check in `readFile` once #185's protocol line is on main (or adds the identical line when it merges first).
 - 2026-12-17: Copilot on #180 asked for a head on addDraft, updateComment and submit, nullable reply lines, and a base side on readFile. Applied in #180 and in the plan's Tasks 1, 3, 4, 7, 9, 13 and 14. An evaluator also noted that #175 should document the other refusals (unknown replyTo, line edit without head, a submitted comment, approve on own PR, merged or closed PR) in the doc comments when it builds the handlers; carried into the #175 dispatch.
 
 ## Pending snapshot
