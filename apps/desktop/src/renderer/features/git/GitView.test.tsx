@@ -401,7 +401,7 @@ describe('GitView with the keyboard', () => {
     expect(actions[0]).toHaveFocus();
   });
 
-  it('walks the commits, the checks and the linked pull requests with Down', async () => {
+  it('walks the commits and the checks with Down', async () => {
     const user = userEvent.setup();
     show(
       view([
