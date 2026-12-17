@@ -52,7 +52,9 @@ function View() {
           <textarea aria-label="Comment" />
         </div>
         <div data-part data-part-self tabIndex={-1} aria-label="Scroller">
-          <button type="button">Inside the scroller</button>
+          <button type="button" aria-current="true">
+            Current inside the scroller
+          </button>
         </div>
       </div>
     </div>
@@ -98,7 +100,7 @@ describe('useParts', () => {
     expect(screen.getByRole('article', { name: 'Entry' })).toHaveFocus();
   });
 
-  it('focuses a part marked to take the focus itself, not its first control', () => {
+  it('focuses a part marked to take the focus itself, not a control in it', () => {
     render(<View />);
     focus(screen.getByRole('textbox', { name: 'Comment' }));
     expect(move('down')).toBe(true);

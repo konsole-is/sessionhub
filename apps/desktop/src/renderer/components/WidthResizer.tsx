@@ -35,8 +35,8 @@ export function useStoredWidth(
 
 /**
  * The handle on the right edge of a column. Drag it, or use the arrow keys when it has focus,
- * to change the width. A double click or Enter sets the default width again. It sits on the border of
- * the column, so the border is the place to grab.
+ * to change the width. A double click or Enter sets the default width again. It sits on the
+ * border of the column, so the border is the place to grab.
  */
 export function WidthResizer({
   label,

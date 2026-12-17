@@ -10,15 +10,15 @@ const current =
 const shown = (element: Element) => !element.closest('[hidden]');
 
 /**
- * Puts the focus in a part: on its current item, the first element in it with `aria-current`,
- * `aria-selected` or `aria-checked`. Else, for a part marked `data-part-self`, on the part
- * itself. Else on its first focusable control, else on the part itself when it has a
- * `tabindex`. False when nothing in the part took the focus.
+ * Puts the focus in a part. A part marked `data-part-self` takes it itself, such as a column
+ * that scrolls. Any other part focuses its current item, the first element in it with
+ * `aria-current`, `aria-selected` or `aria-checked`, else its first focusable control, else
+ * the part itself when it has a `tabindex`. False when nothing in the part took the focus.
  */
 export function focusPart(part: HTMLElement): boolean {
   const target =
-    [...part.querySelectorAll<HTMLElement>(current)].find(shown) ??
     (part.hasAttribute('data-part-self') ? part : null) ??
+    [...part.querySelectorAll<HTMLElement>(current)].find(shown) ??
     [...part.querySelectorAll<HTMLElement>(focusable)].find(shown) ??
     (part.hasAttribute('tabindex') ? part : null);
   target?.focus();
