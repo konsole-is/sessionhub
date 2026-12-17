@@ -7,7 +7,7 @@ feature_branch: feat/in-app-pr-review
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: foundational-wave
+status: wave-2
 ---
 
 # In-app pull request review: orchestration state
@@ -21,27 +21,27 @@ status: foundational-wave
 
 ## PRs / worktrees
 
-| Issue | Branch                      | Worktree path                                               | PR (to base) | Status      |
-| ----- | --------------------------- | ----------------------------------------------------------- | ------------ | ----------- |
-| #172  | feat/review-protocol        | /home/aegir/Documents/konsole-is/sessionhub-review-protocol | #180 → main  | draft       |
-| #173  | feat/review-session-start   |                                                             |              | not-started |
-| #174  | feat/review-candidates      |                                                             |              | not-started |
-| #175  | feat/review-comments-submit |                                                             |              | not-started |
-| #176  | feat/review-new-commits     |                                                             |              | not-started |
-| #177  | feat/reviews-sidebar        |                                                             |              | not-started |
-| #178  | feat/review-view            |                                                             |              | not-started |
+| Issue | Branch                      | Worktree path                                                    | PR (to base) | Status      |
+| ----- | --------------------------- | ---------------------------------------------------------------- | ------------ | ----------- |
+| #172  | feat/review-protocol        | /home/aegir/Documents/konsole-is/sessionhub-review-protocol      | #180 → main  | self-merged |
+| #173  | feat/review-session-start   | /home/aegir/Documents/konsole-is/sessionhub-review-session-start |              | in-progress |
+| #174  | feat/review-candidates      | /home/aegir/Documents/konsole-is/sessionhub-review-candidates    |              | in-progress |
+| #175  | feat/review-comments-submit |                                                                  |              | not-started |
+| #176  | feat/review-new-commits     |                                                                  |              | not-started |
+| #177  | feat/reviews-sidebar        | /home/aegir/Documents/konsole-is/sessionhub-reviews-sidebar      |              | in-progress |
+| #178  | feat/review-view            | /home/aegir/Documents/konsole-is/sessionhub-review-view          |              | in-progress |
 
 ## Contracts
 
 | Name              | Realization       | Realized in | Status  |
 | ----------------- | ----------------- | ----------- | ------- |
-| `review-protocol` | pre-merge stub PR | #172        | pending |
-| `review-messages` | pre-merge stub PR | #172        | pending |
+| `review-protocol` | pre-merge stub PR | #180        | locked  |
+| `review-messages` | pre-merge stub PR | #180        | locked  |
 | `review-store`    | sequential        | #173        | pending |
 
 ## Bubble-up log
 
-- No concerns yet.
+- 2026-12-17: Copilot on #180 asked for a head on addDraft, updateComment and submit, nullable reply lines, and a base side on readFile. Applied in #180 and in the plan's Tasks 1, 3, 4, 7, 9, 13 and 14. An evaluator also noted that #175 should document the other refusals (unknown replyTo, line edit without head, a submitted comment, approve on own PR, merged or closed PR) in the doc comments when it builds the handlers; carried into the #175 dispatch.
 
 ## Pending snapshot
 
