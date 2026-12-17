@@ -570,29 +570,6 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'conflict' }]);
   });
 
-  it('tells the session that an answer sent while its question waits answers that question', async () => {
-    const { threads, reopen, typed, store } = withItem([{ id: 'A' }], ['A']);
-    reopen('A');
-    const thread = await threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: '',
-      fix: true,
-    });
-    threads.askOwner('A', thread.id, 'Rename it in the public API too?');
-    await threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: 'Yes, go ahead as you propose.',
-      fix: true,
-    });
-    await vi.waitFor(() => expect(typed()).toContain('This answers your question. Act on it'));
-    expect(store.hostQuestions().get(KEY)?.has('T1')).toBeFalsy();
-    expect(store.getThread(thread.id)!.fix).toBe(true);
-  });
-
   it('sends a plain fix request without the answer wording when no question waits', async () => {
     const { threads, reopen, typed } = withItem([{ id: 'A' }], ['A']);
     reopen('A');

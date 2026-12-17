@@ -198,7 +198,13 @@ export class ThreadService {
     const hostName = item.hostName;
     const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
     // A fix request while the session's question waits answers that question.
-    const answering = params.fix && (this.store.hostQuestions().get(item.key)?.has(ref) ?? false);
+    const answering =
+      params.fix &&
+      item.waiting.some(
+        (entry) =>
+          entry.question !== undefined &&
+          (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
+      );
     const instruction = !params.fix
       ? 'Answer with reply_to_comment. Do not change code unless I ask you to.'
       : params.entry.kind === 'conflict'

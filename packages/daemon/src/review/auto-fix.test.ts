@@ -312,6 +312,43 @@ describe('AutoFix', () => {
     expect(item.waiting.map((entry) => entry.id)).toContain('IC_ask');
   });
 
+  describe('a fix request about an entry that the session asked the owner about', () => {
+    const asking = async () => {
+      const context = await setup();
+      context.settings.reviews.autoFix = true;
+      await context.autoFix.run();
+      await context.add({ ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() });
+      await context.autoFix.run();
+      const thread = context.store.findHostThread('A', 'IC_ask')!;
+      context.threads.askOwner('A', thread, 'Rename it in the public API too?');
+      const key = context.reviews.gitView('A').items[0]!.key;
+      const fix = (body: string) =>
+        context.threads.ask({
+          key,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_ask' },
+          body,
+          fix: true,
+        });
+      return { ...context, key, fix };
+    };
+
+    it('tells the session that it answers its question while the question waits', async () => {
+      const { fix, typed } = await asking();
+      await fix('Yes, go ahead as you propose.');
+      await vi.waitFor(() => expect(typed()).toContain('This answers your question. Act on it'));
+    });
+
+    it('is a plain fix request once the owner closed the question without answering', async () => {
+      const { fix, typed, reviews, key, waiting } = await asking();
+      reviews.markRead(key, ['IC_ask']);
+      expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+      await fix('Rename it everywhere.');
+      await vi.waitFor(() => expect(typed()).toContain('Rename it everywhere.'));
+      expect(typed()).not.toContain('This answers your question');
+    });
+  });
+
   it('sends a merge conflict that comes back after the pull request was clean', async () => {
     const { autoFix, settings, code, reviews, typed } = await setup();
     settings.reviews.autoFix = true;
