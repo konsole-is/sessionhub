@@ -782,10 +782,16 @@ export class SessionService {
       const session = this.store.getSession(id);
       if (!session?.done || session.done.clearedAt !== null) continue;
       if (session.state === 'idle') {
-        // sessionhub cannot stop a session that started in a terminal outside it.
-        if (session.outside) continue;
-        await this.stop(id);
-        if (this.store.getSession(id)?.done?.clearedAt != null) cleared++;
+        // The check runs again in the turn, because work queued before it can make the
+        // session work again. sessionhub cannot stop a session that started outside it.
+        const stopped = await this.inTurn(id, async () => {
+          const current = this.store.getSession(id);
+          if (current?.state !== 'idle' || current.outside) return false;
+          if (!current.done || current.done.clearedAt !== null) return false;
+          await this.stopNow(id);
+          return true;
+        });
+        if (stopped) cleared++;
         continue;
       }
       if (session.state !== 'ended') continue;

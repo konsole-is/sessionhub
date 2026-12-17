@@ -1252,6 +1252,29 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).done!.clearedAt).toBeNull();
   });
 
+  it('does not stop a done session on Clear when work queued before it makes the session work again', async () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const session = await client.request('sessions.create', { cwd: repo });
+    daemon.store.updateSession(session.id, { state: 'idle', done: report });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Queued work, such as a reopen or a new prompt, that runs before the stop of Clear.
+    const queued = (
+      daemon.sessions as unknown as {
+        inTurn: (id: string, work: () => Promise<void>) => Promise<void>;
+      }
+    ).inTurn(session.id, async () => {
+      await held;
+      daemon.store.updateSession(session.id, { state: 'working', done: null });
+    });
+    const cleared = client.request('sessions.clearDone', { sessionIds: [session.id] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await queued;
+    expect(await cleared).toBe(0);
+    expect(daemon.sessions.get(session.id).state).toBe('working');
+  });
+
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const session = await client.request('sessions.create', { cwd: repo });
