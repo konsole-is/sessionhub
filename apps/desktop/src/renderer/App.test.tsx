@@ -459,6 +459,29 @@ describe('App session actions', () => {
     ]);
   });
 
+  it('moves between the sessions list and Settings with Shift Right and Shift Left', async () => {
+    setup([session()]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    const row = within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+      name: /Add retries/,
+    });
+    expect(row).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+  });
+
+  it('moves from the sessions list into the empty view with Shift Right', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    const user = userEvent.setup();
+    act(() => screen.getByRole('button', { name: 'Settings' }).focus());
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('button', { name: 'Open Settings' })).toHaveFocus();
+  });
+
   it('runs no session shortcut while Settings shows, and puts the focus on its heading', async () => {
     const { request } = setup([session()], { 'sessions.openInEditor': () => null });
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -2201,6 +2224,31 @@ describe('App projects', () => {
     );
     await user.click(screen.getByRole('button', { name: /Export API/ }));
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+  });
+
+  it('moves into the project view with Shift Right from its row, through its parts, and back', async () => {
+    setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () =>
+        projectView({
+          sessionIds: ['s1'],
+          steps: [projectStep({ id: 'st1', title: 'Export command', sessionId: 's1' })],
+        }),
+      'overview.get': () => {
+        throw new Error('no overview');
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    const view = await screen.findByRole('region', { name: 'Session export' });
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(within(view).getByRole('button', { name: 'Edit the summary' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('region', { name: 'Plan' })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveFocus();
   });
 
   it('opens the session that holds a step from the plan of the project view', async () => {

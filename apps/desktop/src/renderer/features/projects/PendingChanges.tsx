@@ -35,7 +35,7 @@ export function PendingChanges({
 }: PendingChangesProps) {
   if (pending.length === 0) return null;
   return (
-    <section className={styles.box} aria-label="Plan changes that wait for you">
+    <section className={styles.box} aria-label="Plan changes that wait for you" data-part>
       <h2 className={styles.heading}>
         {pending.length === 1
           ? 'A plan change waits for you'

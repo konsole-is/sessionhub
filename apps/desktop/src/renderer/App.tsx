@@ -25,11 +25,12 @@ import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
-import { itemStep, nextZone, type Move, type Zone } from './keys/focus-map.ts';
+import { itemStep, nextZone, pageZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
   claimMove,
   focusMainScrollerWhenReady,
+  useFocusZone,
   useZoneRegistry,
 } from './keys/FocusZones.tsx';
 import { keyParts } from './keys/shortcuts-map.ts';
@@ -235,9 +236,10 @@ export function App() {
     (from: Element, move: Move, plain: boolean): boolean => {
       if (!plain && claimMove(from, move)) return true;
       let zone = zones.zoneOf(from);
-      // With the focus on no control, a move starts from the open tab.
+      // With the focus on no control, a move starts from the page or the open tab.
       if (!zone) {
         if (from !== document.body || plain) return false;
+        if (zones.has(pageZone)) return zones.focusZone(pageZone);
         if (tab === 'terminal') return goToZone(agentZone);
         zone = panelZone;
       }
@@ -249,6 +251,7 @@ export function App() {
       const target = nextZone(zone, move, {
         shellRows: zones.shellRowCount(),
         phases: zones.has({ kind: 'phases' }),
+        page: zones.has(pageZone),
         tab,
         lastShellRow: zones.lastShellRow(),
       });
@@ -520,26 +523,7 @@ export function App() {
                 onOpenPromptSettings={openPromptSettings}
               />
             ) : (
-              <div className={styles.empty}>
-                <p>No session is open.</p>
-                {launcherKeys.length > 0 ? (
-                  <p>
-                    Press{' '}
-                    {launcherKeys.map((key) => (
-                      <Kbd key={key}>{key}</Kbd>
-                    ))}{' '}
-                    to open a repo and start an agent in it.
-                  </p>
-                ) : (
-                  <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
-                )}
-                <p>
-                  <button type="button" className={styles.link} onClick={openSettings}>
-                    Open Settings
-                  </button>{' '}
-                  to change the configuration and the shortcuts.
-                </p>
-              </div>
+              <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
             )}
           </div>
           {launcherOpen && (
@@ -556,5 +540,39 @@ export function App() {
         </div>
       </SpeechContext>
     </FocusZonesProvider>
+  );
+}
+
+/** The main column with no session open: how to start one, and a link to Settings. */
+function EmptyView({
+  launcherKeys,
+  onOpenSettings,
+}: {
+  launcherKeys: string[];
+  onOpenSettings: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusZone(pageZone, ref);
+  return (
+    <div ref={ref} className={styles.empty}>
+      <p>No session is open.</p>
+      {launcherKeys.length > 0 ? (
+        <p>
+          Press{' '}
+          {launcherKeys.map((key) => (
+            <Kbd key={key}>{key}</Kbd>
+          ))}{' '}
+          to open a repo and start an agent in it.
+        </p>
+      ) : (
+        <p>Click Open a repo in the sidebar to start an agent in a repo.</p>
+      )}
+      <p>
+        <button type="button" className={styles.link} onClick={onOpenSettings}>
+          Open Settings
+        </button>{' '}
+        to change the configuration and the shortcuts.
+      </p>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useRefElement } from './FocusZones.tsx';
 
 export interface ArrowListOptions {
   /** A selector for the items of the list, such as `[data-git-row]`. */
@@ -45,8 +46,8 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
   // After every render, because a render can add, remove or reset items.
   useLayoutEffect(markStop);
 
+  const element = useRefElement(ref);
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const onFocusIn = (event: FocusEvent) => {
       const item = itemsOf(element).find((candidate) => candidate === event.target);
@@ -82,5 +83,5 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
     };
     // The items are read on each event, so the listeners stay for the life of the element.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref]);
+  }, [element]);
 }

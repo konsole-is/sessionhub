@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import type { Move, Zone } from './focus-map.ts';
 
 interface Entry {
@@ -232,8 +241,8 @@ export function useOwnMoves(
   useEffect(() => {
     handlerRef.current = handler;
   });
+  const element = useRefElement(ref);
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const onMove = (event: Event) => {
       const { detail } = event as CustomEvent<Move>;
@@ -242,5 +251,17 @@ export function useOwnMoves(
     };
     element.addEventListener(MOVE_EVENT, onMove);
     return () => element.removeEventListener(MOVE_EVENT, onMove);
-  }, [ref]);
+  }, [element]);
+}
+
+/**
+ * The element of ref after each render, so an effect can depend on it. A component that
+ * renders its element only once its data loads gets it on that render.
+ */
+export function useRefElement<T extends HTMLElement>(ref: RefObject<T | null>): T | null {
+  const [element, setElement] = useState<T | null>(null);
+  useLayoutEffect(() => {
+    if (ref.current !== element) setElement(ref.current);
+  });
+  return element;
 }

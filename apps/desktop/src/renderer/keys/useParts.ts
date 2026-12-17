@@ -37,6 +37,19 @@ function focusFirstOf(parts: HTMLElement[]): boolean {
   return parts.some((part) => focusPart(part));
 }
 
+const columnsOf = (view: HTMLElement) => {
+  const marked = [...view.querySelectorAll<HTMLElement>('[data-part-column]')].filter(shown);
+  return marked.length > 0 ? marked : [view];
+};
+
+/**
+ * Focuses the first part of a view that takes the focus, in the order of its columns and
+ * parts, as useParts reads them. False when none does.
+ */
+export function focusFirstPart(view: HTMLElement): boolean {
+  return focusFirstOf(columnsOf(view).flatMap(partsOf));
+}
+
 /**
  * Lets Shift and an arrow move between the parts of a view, the element of ref. The columns
  * of the view are its `data-part-column` elements, or the view itself when it has none. The
@@ -51,8 +64,7 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
   useOwnMoves(ref, (move: Move, target: HTMLElement) => {
     const view = ref.current;
     if (!view) return false;
-    const marked = [...view.querySelectorAll<HTMLElement>('[data-part-column]')].filter(shown);
-    const columns = marked.length > 0 ? marked : [view];
+    const columns = columnsOf(view);
     const column = columns.find((item) => item.contains(target));
     if (!column) return false;
     const parts = partsOf(column);
