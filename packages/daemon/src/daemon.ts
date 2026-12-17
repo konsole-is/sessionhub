@@ -218,6 +218,7 @@ export class Daemon {
       threads: this.threads,
       changes: this.changes,
       notifier: this.notifier,
+      projects: this.projects,
       dropDone: (sessionId) => this.turns.dropDone(sessionId),
     });
     this.turns = new TurnReports({

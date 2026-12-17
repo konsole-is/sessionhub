@@ -1,8 +1,16 @@
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
-import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
-import { firstPullRequest, phaseLinks, RpcError } from '@sessionhub/protocol';
+import type {
+  Artifact,
+  McpCaller,
+  PendingPlanChange,
+  PhaseItem,
+  PhaseState,
+  PlanChange,
+  ProjectView,
+} from '@sessionhub/protocol';
+import { firstPullRequest, phaseLinks, RpcError, stopText } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
@@ -14,6 +22,8 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
+import type { ProjectService } from '../projects/project-service.ts';
+import { linkPhases } from '../projects/step-links.ts';
 import { keepPhaseHistory } from './phase-history.ts';
 import {
   type DoneBlocker,
@@ -31,6 +41,7 @@ export interface McpToolsOptions {
   threads: ThreadService;
   changes: ChangesService;
   notifier: Notifier;
+  projects: ProjectService;
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
   /**
@@ -128,6 +139,7 @@ export class McpTools {
   private readonly threads: ThreadService;
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
+  private readonly projects: ProjectService;
   private readonly dropDone: (sessionId: string) => void;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
@@ -139,6 +151,7 @@ export class McpTools {
     this.threads = options.threads;
     this.changes = options.changes;
     this.notifier = options.notifier;
+    this.projects = options.projects;
     this.dropDone = options.dropDone ?? (() => {});
     this.storeProposals = options.storeProposals;
   }
@@ -383,6 +396,10 @@ export class McpTools {
         return this.readStatus(session);
       case 'report_status':
         return this.reportStatus(session, args);
+      case 'read_project':
+        return this.readProject(session);
+      case 'propose_plan_change':
+        return this.proposePlanChange(session, args);
       case 'explain_changes':
         return this.explainChanges(session, args);
       case 'link_tests':
@@ -451,7 +468,9 @@ export class McpTools {
       ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
-    const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
+    const history = keepPhaseHistory(previous?.phases ?? [], reported);
+    const kept = history.kept;
+    const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
     // Open work that the done report does not account for ends the done state.
@@ -499,7 +518,65 @@ export class McpTools {
             `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Put each in the links of the phase or step that holds the work.`,
           ]
         : []),
+      ...refused,
     ].join('\n');
+  }
+
+  /** The project of the session as JSON. Counts as a read for the change note. */
+  private readProject(session: SessionRecord): string {
+    const view = this.projects.get(this.projectIdOf(session));
+    this.projects.markRead(session.id);
+    const titleOf = (sessionId: string | null) =>
+      sessionId === null ? null : (this.store.getSession(sessionId)?.title ?? sessionId);
+    return JSON.stringify(
+      {
+        project: { name: view.project.name, summary: view.project.summary },
+        steps: view.steps.map((step) => {
+          const artifacts = step.sessionId ? this.store.artifactsOf([step.sessionId]) : [];
+          return {
+            id: step.id,
+            title: step.title,
+            state: step.state,
+            session: titleOf(step.sessionId),
+            mine: step.sessionId === session.id,
+            links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
+          };
+        }),
+        sessions: view.sessionIds.flatMap((id) => {
+          const member = this.store.getSession(id);
+          return member
+            ? [{ id, title: member.title, state: member.state, mine: id === session.id }]
+            : [];
+        }),
+        repositories: view.repositories,
+        pending: view.pending.map((pending) => pendingText(pending, titleOf)),
+      },
+      null,
+      2,
+    );
+  }
+
+  private proposePlanChange(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.propose_plan_change>,
+  ): string {
+    const projectId = this.projectIdOf(session);
+    const view = this.projects.get(projectId);
+    const result = this.projects.changePlan({
+      projectId,
+      changes: args.changes.map((change) => planChangeOf(change, view)),
+      reason: args.reason,
+      sessionId: session.id,
+    });
+    if (!result.applied) return stopText(result.pending);
+    return ['The plan changed.', ...result.skipped].join('\n');
+  }
+
+  /** The project of the session. Fails for a session outside a project. */
+  private projectIdOf(session: SessionRecord): string {
+    const projectId = this.projects.projectOf(session.id);
+    if (projectId === null) throw new RpcError('This session is not in a project.', 'invalid');
+    return projectId;
   }
 
   private async explainChanges(
@@ -714,7 +791,74 @@ type ToolStep = {
   note?: string | undefined;
   pull_request?: string | undefined;
   links?: string[] | undefined;
+  step_id?: string | undefined;
 };
+
+type ToolPlanChange = z.infer<typeof toolSchemas.propose_plan_change>['changes'][number];
+
+/** A change of propose_plan_change as the project takes it. An `add` without `after` goes last. */
+function planChangeOf(change: ToolPlanChange, view: ProjectView): PlanChange {
+  switch (change.kind) {
+    case 'summary':
+      return change;
+    case 'add':
+      return {
+        kind: 'add',
+        title: change.title,
+        after: change.after === undefined ? (view.steps.at(-1)?.id ?? null) : change.after,
+        sessionId: change.session_id ?? null,
+      };
+    case 'rename':
+      return { kind: 'rename', stepId: change.step_id, title: change.title };
+    case 'move':
+      return { kind: 'move', stepId: change.step_id, after: change.after };
+    case 'assign':
+      return { kind: 'assign', stepId: change.step_id, sessionId: change.session_id };
+    case 'remove':
+      return { kind: 'remove', stepId: change.step_id };
+  }
+}
+
+/** A pending plan change as read_project shows it, with the changes in the shape that propose_plan_change takes. */
+function pendingText(
+  pending: PendingPlanChange,
+  titleOf: (sessionId: string | null) => string | null,
+) {
+  return {
+    id: pending.id,
+    reason: pending.reason,
+    requested_by: titleOf(pending.requestedBy),
+    changes: pending.changes.map((change) => {
+      switch (change.kind) {
+        case 'summary':
+          return change;
+        case 'add':
+          return {
+            kind: 'add',
+            title: change.title,
+            after: change.after,
+            session_id: change.sessionId,
+          };
+        case 'rename':
+          return { kind: 'rename', step_id: change.stepId, title: change.title };
+        case 'move':
+          return { kind: 'move', step_id: change.stepId, after: change.after };
+        case 'assign':
+          return { kind: 'assign', step_id: change.stepId, session_id: change.sessionId };
+        case 'remove':
+          return { kind: 'remove', step_id: change.stepId };
+      }
+    }),
+    touches: pending.touches.map((touch) => ({
+      step_id: touch.stepId,
+      step: touch.stepTitle,
+      session: touch.sessionTitle,
+      state: touch.state,
+      phases_done: touch.phasesDone,
+      phases_total: touch.phasesTotal,
+    })),
+  };
+}
 
 /** A phase or step as report_status takes it, without its steps. */
 function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
@@ -724,6 +868,7 @@ function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
     state: step.state,
     ...(step.note === undefined ? {} : { note: step.note }),
     ...(links.length > 0 ? { links } : {}),
+    ...(step.stepId === undefined ? {} : { step_id: step.stepId }),
   };
 }
 
@@ -732,7 +877,7 @@ function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
  * link, after `links`, unless `links` has it.
  */
 function modelStep(
-  { title, state, note, pull_request, links = [] }: ToolStep,
+  { title, state, note, pull_request, links = [], step_id }: ToolStep,
   artifacts: Artifact[],
 ): PhaseItem {
   const texts = [...new Set([...links, ...(pull_request === undefined ? [] : [pull_request])])];
@@ -744,5 +889,6 @@ function modelStep(
     ...(note === undefined ? {} : { note }),
     ...(read.length > 0 ? { links: read } : {}),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(step_id === undefined ? {} : { stepId: step_id }),
   };
 }

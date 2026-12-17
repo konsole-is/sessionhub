@@ -52,6 +52,11 @@ export class ProjectService {
     this.now = options.now ?? Date.now;
   }
 
+  /** The id of the project that the session is in, or null. */
+  projectOf(sessionId: string): string | null {
+    return this.store.projectOfSession(sessionId);
+  }
+
   /** Oldest first. */
   list(): Project[] {
     return this.store.projects();
