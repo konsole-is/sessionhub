@@ -1,4 +1,9 @@
-import type { IssueDetail, PullRequestDetail, PullRequestStatus } from '@sessionhub/protocol';
+import type {
+  IssueDetail,
+  PullRequestDetail,
+  PullRequestStatus,
+  ReviewCandidate,
+} from '@sessionhub/protocol';
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {
@@ -89,6 +94,15 @@ export interface PullRequestCandidate {
   headRefOid: string;
   /** The owner of the repository that holds the head branch, lower case. */
   headOwner: string | null;
+}
+
+/** An open pull request that the owner can review, as the host gives it. */
+export type HostPullRequestRow = Omit<ReviewCandidate, 'repoPath'>;
+
+/** The open pull requests of one repository, with its current "owner/repo" in lower case. */
+export interface HostRepositoryPullRequests {
+  slug: string;
+  pullRequests: HostPullRequestRow[];
 }
 
 /** A branch to look for in the repository `slug` of a host. */
@@ -183,4 +197,15 @@ export interface CodeHost extends HostLinks {
    * when the host cannot give it, such as for a log that expired.
    */
   checkLog(slug: string, logId: string): Promise<string>;
+  /**
+   * The newest open pull requests of each repository `slugs`, by the slug that was asked
+   * for. Each entry and each of its rows give the slug of the repository as the host names
+   * it. A repository that the host gives no data for gives no entry, as does each repository
+   * of a request that failed. Rejects only when every request fails. It gives at most 100 of
+   * each repository, so an older one that asks the owner can come only through
+   * `reviewRequested`.
+   */
+  openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>>;
+  /** The open pull requests, in any repository, that ask the owner for a review. */
+  reviewRequested(): Promise<HostPullRequestRow[]>;
 }

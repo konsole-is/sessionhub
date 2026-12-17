@@ -5,12 +5,13 @@ import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab } from './settingsTestSetup.tsx';
 
 const setup = async (shortcuts: Config['shortcuts'] = {}) => {
   const bridge = installBridge({ 'config.get': () => ({ ...defaultConfig(), shortcuts }) });
   renderWithQueries(<SettingsView onClose={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Shortcuts' }));
+  await user.click(await findTab('Shortcuts'));
   return { ...bridge, user };
 };
 

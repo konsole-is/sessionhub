@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import type { SaveOutcome } from './fields.tsx';
+import { SettingRow, useDescription, type SaveOutcome } from './fields.tsx';
 import styles from './Settings.module.css';
 
 /**
@@ -21,6 +21,8 @@ export function FolderList({
   hint?: string;
   error?: string;
 }) {
+  const labelId = useId();
+  const description = useDescription(hint, error);
   const [draft, setDraft] = useState('');
   const add = () => {
     const folder = draft.trim();
@@ -34,9 +36,15 @@ export function FolderList({
     });
   };
   return (
-    <fieldset className={styles.fieldset}>
-      <legend className={styles.label}>{label}</legend>
-      {hint && <span className={styles.hint}>{hint}</span>}
+    <SettingRow
+      label={label}
+      labelId={labelId}
+      hint={hint}
+      error={error}
+      group
+      wide
+      {...description}
+    >
       <ul className={styles.folders}>
         {folders.length === 0 && <li className={styles.none}>None</li>}
         {folders.map((folder) => (
@@ -70,11 +78,6 @@ export function FolderList({
           Add
         </Button>
       </form>
-      {error && (
-        <span className={styles.error} role="alert">
-          {error}
-        </span>
-      )}
-    </fieldset>
+    </SettingRow>
   );
 }
