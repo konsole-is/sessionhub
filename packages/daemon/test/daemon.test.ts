@@ -901,8 +901,21 @@ describe('daemon over its socket', () => {
   });
 
   it('starts programs without the variables of a parent Claude Code session', async () => {
-    await setConfig({ externalTerminal: 'sh -c "env > {dir}/external.env"' });
-    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix it.' });
+    await setConfig({
+      externalTerminal: 'sh -c "env > {dir}/external.env"',
+      agents: {
+        fake: {
+          command: `${process.execPath} ${fakeAgent}`,
+          resume: null,
+          model: '--model {model}',
+        },
+      },
+    });
+    const session = await client.request('sessions.create', {
+      cwd: repo,
+      prompt: 'Fix it.',
+      model: 'sonnet',
+    });
     await client.request('terminals.openExternal', { sessionId: session.id });
     const shell = await client.request('terminals.openShell', { sessionId: session.id });
     await client.request('terminals.write', {
@@ -921,6 +934,7 @@ describe('daemon over its socket', () => {
       expect(read(file)).toMatch(/^CLAUDE_CODE_USE_BEDROCK=1$/m);
     }
     expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
+    expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_MODEL');
   });
 
   it('opens the folder of a session in the editor, at line 1', async () => {
