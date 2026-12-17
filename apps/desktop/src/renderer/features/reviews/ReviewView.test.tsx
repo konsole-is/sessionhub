@@ -707,6 +707,54 @@ describe('ReviewView comments on code that changed', () => {
 });
 
 describe('ReviewView tests of a file', () => {
+  const filtered = (testChanged: boolean) => {
+    const base = reviewView();
+    const plain = base.workspace.changes[0]!.files[0]!;
+    const link = {
+      testPath: 'retry_test.go',
+      notes: [],
+      check: 'confirmed' as const,
+      checkedAt: null,
+    };
+    const files = [
+      { ...plain, path: 'retry.go', tests: [link] },
+      { ...plain, path: 'clock.go' },
+      ...(testChanged ? [{ ...plain, path: 'retry_test.go', role: 'test' as const }] : []),
+    ];
+    return reviewView({
+      reviewedHead: 'aaaa',
+      changedSinceReview: testChanged ? ['retry.go'] : ['clock.go'],
+      workspace: {
+        ...base.workspace,
+        diff: files.map((file) => diffFile({ path: file.path })),
+        changes: [{ ...base.workspace.changes[0]!, files }],
+      },
+    });
+  };
+
+  it('closes an open unchanged test when its code file leaves the view', async () => {
+    bridge(filtered(false));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    expect(await screen.findByText('retry_test.go', { selector: 'code' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
+    expect(screen.queryByText('retry_test.go', { selector: 'code' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
+  });
+
+  it('turns the filter off to open a changed test that the filter hides', async () => {
+    bridge(filtered(true));
+    show();
+    const user = userEvent.setup();
+    const filter = await screen.findByRole('button', { name: 'Changed since your review (1)' });
+    await user.click(filter);
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    expect(await screen.findByText('retry_test.go', { selector: 'code' })).toBeInTheDocument();
+    expect(filter).toHaveAttribute('aria-pressed', 'false');
+  });
+
   const withTest = () => {
     const base = reviewView();
     const code = {

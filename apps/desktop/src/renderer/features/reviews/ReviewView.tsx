@@ -373,6 +373,9 @@ export function ReviewView({
   const path =
     selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
   const located = allFiles.find((entry) => entry.file.path === path) ?? null;
+  // The filter, a new grouping or a new head can move the open file away from the open test.
+  const testLink = located?.file.tests.find((test) => test.testPath === testPath) ?? null;
+  if (testPath !== null && !testLink) setTestPath(null);
   const threadsOf = (filePath: string) => {
     const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));
     return list.length > 0 ? list : noThreads;
@@ -455,15 +458,13 @@ export function ReviewView({
                       ))}
                     </div>
                   )}
-                  {located && testPath ? (
+                  {located && testLink ? (
                     <TestFileView
-                      key={`${testPath}@${view.head}`}
+                      key={`${testLink.testPath}@${view.head}`}
                       workspace={view.workspace}
-                      testPath={testPath}
-                      notes={
-                        located.file.tests.find((test) => test.testPath === testPath)?.notes ?? []
-                      }
-                      threads={threadsOf(testPath)}
+                      testPath={testLink.testPath}
+                      notes={testLink.notes}
+                      threads={threadsOf(testLink.testPath)}
                       backLabel={basename(located.file.path)}
                       onBack={() => setTestPath(null)}
                       focusedThread={null}
@@ -481,8 +482,11 @@ export function ReviewView({
                       onModeChange={setMode}
                       focusedThread={null}
                       onOpenTest={(path) => {
-                        if (allFiles.some((entry) => entry.file.path === path)) setSelected(path);
-                        else setTestPath(path);
+                        if (!allFiles.some((entry) => entry.file.path === path)) setTestPath(path);
+                        else {
+                          setSelected(path);
+                          if (!shownPaths.includes(path)) setChangedOnly(false);
+                        }
                       }}
                       visible={visible}
                       renderLineExtras={renderLineExtras}
