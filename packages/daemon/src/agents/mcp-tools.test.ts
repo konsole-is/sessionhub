@@ -1660,6 +1660,47 @@ describe('project tools', () => {
     expect(read.steps[0]).toMatchObject({ session: 'Plan (Ana)', mine: true, links: [doc] });
   });
 
+  it('keeps the step links of a project made from a session through read_status and report_status', async () => {
+    const { tools, store, projects } = setup();
+    store.insertSession(sessionRecord({ id: 'f', title: 'Export (Sam)' }));
+    store.setStatus(
+      'f',
+      'Export',
+      [
+        {
+          title: 'Parser',
+          state: 'done',
+          links: [{ kind: 'pr', url: 'https://github.com/acme/app/pull/5', number: 5 }],
+        },
+        { title: 'Command', state: 'doing', items: [{ title: 'Flags', state: 'doing' }] },
+      ],
+      null,
+    );
+    const { id: projectId } = projects.create({ name: 'Export', fromSessionId: 'f' });
+    // The change note of the new project would end the JSON of read_status.
+    projects.markRead('f');
+    const steps = () =>
+      projects.get(projectId).steps.map(({ title, state, sessionId }) => [title, state, sessionId]);
+    const before = steps();
+    const { summary, phases } = JSON.parse(await tools.call(as('f'), 'read_status', {}));
+    expect(phases.map((phase: { step_id?: string }) => phase.step_id)).toEqual(
+      projects.get(projectId).steps.map((step) => step.id),
+    );
+
+    expect(await tools.call(as('f'), 'report_status', { summary, phases })).toBe(
+      'Status recorded.',
+    );
+
+    expect(steps()).toEqual(before);
+    expect(steps()).toEqual([
+      ['Parser', 'done', 'f'],
+      ['Command', 'doing', 'f'],
+    ]);
+    expect(store.getStatus('f')!.phases.map((phase) => phase.stepId)).toEqual(
+      projects.get(projectId).steps.map((step) => step.id),
+    );
+  });
+
   it('lands a plan change that touches no other session', async () => {
     const { tools, projects, projectId } = projectSetup();
     expect(
