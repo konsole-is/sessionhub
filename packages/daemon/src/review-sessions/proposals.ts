@@ -1,7 +1,7 @@
 import { RpcError } from '@sessionhub/protocol';
 import { mergeBase, tryGit } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { ReviewCommentRecord, SessionRecord, Store } from '../store/store.ts';
 import { diffLinesRefusal, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
 
 /** A comment that the review session proposes, as propose_review_comments takes it. */
@@ -12,17 +12,21 @@ export interface ProposedComment {
   body: string;
 }
 
+/** A proposal as `proposeComments` hands it to be stored. */
+export type ProposalRow = Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt'>;
+
 /**
- * Stores each comment of `comments` whose lines are in one hunk of the diff at the commit of
- * the worktree of the review session `session`, as a proposal of the agent. Answers with the
- * count and with one line for each comment that it refused. Rejects with `invalid` for a
- * session without a review, and for a worktree whose HEAD is no pinned head of the review.
+ * Stores with `record`, as proposals of the agent, the comments of `comments` that it does not
+ * refuse. Without `record`, it stores them at once. Answers with the count and with one line
+ * for each comment that it refused. Rejects with `invalid` for a session without a review, and
+ * for a worktree whose HEAD is no pinned head of the review.
  */
 export async function proposeComments(
   store: Store,
   notifier: Notifier,
   session: SessionRecord,
   comments: ProposedComment[],
+  record?: (sessionId: string, rows: ProposalRow[]) => Promise<void>,
 ): Promise<string> {
   const review = store.review(session.id);
   if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
@@ -37,7 +41,7 @@ export async function proposeComments(
   const base = (await mergeBase(review.mainCheckout, review.base, commit)) ?? review.base;
   const files = await pinnedDiff(review.mainCheckout, base, commit);
   const refused: string[] = [];
-  let recorded = 0;
+  const rows: ProposalRow[] = [];
   comments.forEach((comment, index) => {
     const fromLine = comment.from_line ?? null;
     const refusal =
@@ -48,7 +52,7 @@ export async function proposeComments(
       refused.push(`Comment ${index + 1} refused: ${refusal}.`);
       return;
     }
-    store.insertReviewComment(session.id, {
+    rows.push({
       sessionId: session.id,
       path: comment.path,
       fromLine,
@@ -60,8 +64,13 @@ export async function proposeComments(
       outdated: false,
       writtenAt: commit,
     });
-    recorded += 1;
   });
-  if (recorded > 0) notifier.changed('reviews', session.id);
-  return [`Recorded ${recorded} proposals.`, ...refused].join('\n');
+  if (rows.length > 0) {
+    if (record) await record(session.id, rows);
+    else {
+      for (const row of rows) store.insertReviewComment(session.id, row);
+      notifier.changed('reviews', session.id);
+    }
+  }
+  return [`Recorded ${rows.length} proposals.`, ...refused].join('\n');
 }

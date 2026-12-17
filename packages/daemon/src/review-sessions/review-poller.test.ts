@@ -346,6 +346,38 @@ describe('the review poller', { timeout: 30_000 }, () => {
       expect(threads.get(stays.id)!.outdated).toBe(true);
     });
 
+    it('stores a proposal of an earlier head only after the change of the review that runs, at the pinned head', async () => {
+      const head = push({ 'added.txt': 'top\nnew\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      let open!: () => void;
+      env.host.submitGate = new Promise((resolve) => (open = resolve));
+      const submitting = env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'comment',
+        body: '',
+        head,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The worktree of the review session is still at the old head.
+      const proposing = env.daemon.mcp.call(
+        { sessionEnv: session.id, parentPid: 0 },
+        'propose_review_comments',
+        { comments: [{ path: 'added.txt', line: 1, body: 'An old view.' }] },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(comments().filter((each) => each.body === 'An old view.')).toEqual([]);
+      open();
+      await submitting;
+      expect(await proposing).toContain('Recorded 1 proposals.');
+      const [stored] = comments().filter((each) => each.body === 'An old view.');
+      expect(stored).toMatchObject({ toLine: 2, outdated: false, writtenAt: head });
+      expect((await get()).comments.find((each) => each.body === 'An old view.')).toMatchObject({
+        toLine: 2,
+        outdated: false,
+      });
+    });
+
     it('takes a proposal written at an earlier pinned head, and moves it to the new head', async () => {
       const head = push({ 'added.txt': 'top\nnew\n' });
       answer(head);

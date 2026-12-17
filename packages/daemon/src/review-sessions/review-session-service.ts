@@ -37,6 +37,7 @@ import { publicSession, type SessionService } from '../sessions/session-service.
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
 import { reviewCandidates } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
+import type { ProposalRow } from './proposals.ts';
 import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -646,6 +647,20 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       if (this.behindHead(review)) await this.moveNow(review);
+    });
+  }
+
+  /**
+   * Stores the proposals `rows` of the agent of the review session `sessionId` in a turn of the
+   * review. A proposal written at an earlier pinned head moves to the pinned head in the same
+   * turn, or turns outdated, as `moveToHead` says.
+   */
+  storeProposals(sessionId: string, rows: ProposalRow[]): Promise<void> {
+    return this.inTurn(sessionId, async () => {
+      for (const row of rows) this.store.insertReviewComment(sessionId, row);
+      const review = this.reviewOf(sessionId);
+      if (this.behindHead(review)) await this.moveNow(review);
+      this.notifier.changed('reviews', sessionId);
     });
   }
 

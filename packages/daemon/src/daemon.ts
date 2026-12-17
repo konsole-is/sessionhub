@@ -203,6 +203,7 @@ export class Daemon {
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
     this.mcp = new McpTools({
+      storeProposals: (sessionId, rows) => this.reviewSessions.storeProposals(sessionId, rows),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
