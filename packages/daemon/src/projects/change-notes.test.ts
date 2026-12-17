@@ -20,7 +20,15 @@ describe('change notes', () => {
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
 
+  let delayTyping: boolean;
+  let pendingTyping: Array<() => void>;
+  const type = (id: string, text: string, ready?: () => boolean) => {
+    if (!ready || ready()) typed.push([id, text]);
+  };
+
   beforeEach(() => {
+    delayTyping = false;
+    pendingTyping = [];
     // Only the clock and the timer of a kept note are fake: the change events use setImmediate.
     vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     store = memoryStore();
@@ -31,7 +39,12 @@ describe('change notes', () => {
       tracksTurns: (id: string) => tracking.has(id),
       agentRunning: () => true,
       refreshAgents: async () => {},
-      sendToAgent: (id: string, text: string) => (typed.push([id, text]), true),
+      sendToAgent: (id: string, text: string, options: { ready?: () => boolean } = {}) => {
+        // The typing waits for the text queued before it, then checks `ready`.
+        if (delayTyping) pendingTyping.push(() => type(id, text, options.ready));
+        else type(id, text, options.ready);
+        return true;
+      },
     } as unknown as SessionService;
     projects = new ProjectService({
       store,
@@ -179,6 +192,18 @@ describe('change notes', () => {
       changeByA();
       await flush();
       expect(typed).toEqual([]);
+    });
+
+    it('keeps a note whose queued typing comes after a new turn started', async () => {
+      notes.start();
+      delayTyping = true;
+      setState('b', { state: 'idle' });
+      changeByA();
+      await flush();
+      setState('b', { state: 'working' });
+      for (const typing of pendingTyping) typing();
+      expect(typed).toEqual([]);
+      expect(projects.changedSince('b')).toBe(true);
     });
 
     it('types nothing into a held session until its release', async () => {

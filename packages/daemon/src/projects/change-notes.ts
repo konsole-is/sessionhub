@@ -1,3 +1,4 @@
+import { PROJECT_CHANGED_NOTE } from '@sessionhub/protocol';
 import type { Notifier } from '../notifier.ts';
 import { ciDelivery } from '../review/ci-sender.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -94,33 +95,35 @@ export class ChangeNotes {
   }
 
   private async sendDue(): Promise<void> {
-    const { store, projects, sessions } = this.options;
-    const due = projects.changedSessions().filter((sessionId) => {
-      const session = store.getSession(sessionId);
-      return (
-        !!session &&
-        !session.outside &&
-        !this.held.has(sessionId) &&
-        sessions.tracksTurns(sessionId) &&
-        noteDelivery(session) === 'send'
-      );
-    });
+    const { projects, sessions } = this.options;
+    const due = projects
+      .changedSessions()
+      .filter((sessionId) => this.mayType(sessionId) && sessions.tracksTurns(sessionId));
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const sessionId of due) {
       // The session can change while the agents are read.
-      const session = store.getSession(sessionId);
-      if (!session || this.held.has(sessionId) || noteDelivery(session) !== 'send') continue;
-      if (!sessions.agentRunning(sessionId)) continue;
+      if (!this.mayType(sessionId) || !sessions.agentRunning(sessionId)) continue;
       const now = Date.now();
       const dueAt = projects.noteDueAt(sessionId);
       if (now < dueAt) {
         this.wake(sessionId, dueAt - now);
         continue;
       }
-      const note = projects.takeNote(sessionId, now);
-      if (note !== null) sessions.sendToAgent(sessionId, note);
+      // The note can wait behind other typed text, during which a turn can start. So it is
+      // taken only at the write, and a note that is not typed stays due.
+      sessions.sendToAgent(sessionId, PROJECT_CHANGED_NOTE, {
+        ready: () => this.mayType(sessionId) && projects.takeNote(sessionId, Date.now()) !== null,
+      });
     }
+  }
+
+  /** Whether typed input can go to the session now. */
+  private mayType(sessionId: string): boolean {
+    const session = this.options.store.getSession(sessionId);
+    return (
+      !!session && !session.outside && !this.held.has(sessionId) && noteDelivery(session) === 'send'
+    );
   }
 
   /** Looks again for the session after `delayMs`, so that a kept note goes out with no event. */

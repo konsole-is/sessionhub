@@ -1640,6 +1640,26 @@ describe('project tools', () => {
     expect(JSON.parse(await tools.call(as('a'), 'read_project', {})).steps[0].mine).toBe(false);
   });
 
+  it('keeps the artifact link of a step in read_project after the step goes to another session', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const doc = 'https://docs.example.com/export';
+    await tools.call(as('b'), 'add_artifact', { kind: 'other', title: 'Export doc', url: doc });
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Export',
+      phases: [{ title: 'Command', state: 'doing', step_id: stepId, links: [doc] }],
+    });
+    expect(projects.get(projectId).steps[0]!.links).toEqual([
+      { kind: 'artifact', artifactId: expect.any(Number) },
+    ]);
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'assign', stepId, sessionId: 'a' }],
+      sessionId: 'b',
+    });
+    const read = JSON.parse(await tools.call(as('a'), 'read_project', {}));
+    expect(read.steps[0]).toMatchObject({ session: 'Plan (Ana)', mine: true, links: [doc] });
+  });
+
   it('lands a plan change that touches no other session', async () => {
     const { tools, projects, projectId } = projectSetup();
     expect(

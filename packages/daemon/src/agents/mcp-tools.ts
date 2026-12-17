@@ -531,24 +531,25 @@ export class McpTools {
 
   /** The project of the session as JSON. Counts as a read for the change note. */
   private readProject(session: SessionRecord): string {
-    const view = this.projects.get(this.projectIdOf(session));
+    const projectId = this.projectIdOf(session);
+    const view = this.projects.get(projectId);
     this.projects.markRead(session.id);
+    // A step keeps the artifact links of a session that held it before.
+    const writers = this.store.projectEvents(projectId).flatMap((event) => event.sessionId ?? []);
+    const artifacts = this.store.artifactsOf([...new Set([...view.sessionIds, ...writers])]);
     const titleOf = (sessionId: string | null) =>
       sessionId === null ? null : (this.store.getSession(sessionId)?.title ?? sessionId);
     return JSON.stringify(
       {
         project: { name: view.project.name, summary: view.project.summary },
-        steps: view.steps.map((step) => {
-          const artifacts = step.sessionId ? this.store.artifactsOf([step.sessionId]) : [];
-          return {
-            id: step.id,
-            title: step.title,
-            state: step.state,
-            session: titleOf(step.sessionId),
-            mine: step.sessionId === session.id,
-            links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
-          };
-        }),
+        steps: view.steps.map((step) => ({
+          id: step.id,
+          title: step.title,
+          state: step.state,
+          session: titleOf(step.sessionId),
+          mine: step.sessionId === session.id,
+          links: step.links.flatMap((link) => phaseLinkText(link, artifacts) ?? []),
+        })),
         sessions: view.sessionIds.flatMap((id) => {
           const member = this.store.getSession(id);
           return member
