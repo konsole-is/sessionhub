@@ -249,6 +249,69 @@ describe('App session actions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus());
   });
 
+  it('stops an open done session from its row in the Done group', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const { request } = setup(
+      [session({ state: 'idle' }), session({ id: 's2', title: 'Finished fix', done })],
+      { 'sessions.stop': () => null },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Done/ }));
+    await user.click(screen.getByRole('button', { name: 'Stop Finished fix' }));
+    expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 's2' });
+  });
+
+  it('offers no Stop on a done row for an open session that started outside sessionhub', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    setup([
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Terminal fix', outside: true, done }),
+    ]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Done/ }));
+    expect(screen.getByRole('button', { name: /Terminal fix/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop Terminal fix' })).toBeNull();
+  });
+
+  it('gives the focus to the folded Done group when the focused row becomes done', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Fix', state: 'working' }),
+    ];
+    const { client } = setup([], { 'sessions.list': () => [...sessions] });
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-session-id="s2"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    act(() => row.focus());
+    sessions[1] = { ...sessions[1]!, state: 'idle', done };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Done/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps the focus on a child row when its parent becomes done', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Parent', state: 'working', createdAt: 1 }),
+      session({ id: 's3', title: 'Child', state: 'working', parentId: 's2', createdAt: 2 }),
+    ];
+    const { client } = setup([], { 'sessions.list': () => [...sessions] });
+    const child = () => document.querySelector<HTMLElement>('[data-session-id="s3"]');
+    const row = await waitFor(() => {
+      expect(child()).not.toBeNull();
+      return child()!;
+    });
+    act(() => row.focus());
+    sessions[1] = { ...sessions[1]!, state: 'idle', done };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(child()).not.toBe(row));
+    await waitFor(() => expect(child()).toHaveFocus());
+  });
+
   it('reopens a stopped session from its row in the Ended group', async () => {
     const { request } = setup(
       [session({ state: 'idle' }), session({ id: 's2', title: 'Stopped fix', state: 'ended' })],

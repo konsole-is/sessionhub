@@ -282,14 +282,14 @@ button.section {
 }
 
 /*
- * A row of the Ended group. Hidden, its Reopen button stays focusable, because the arrow
- * keys of the sessions zone step through its buttons.
+ * A row of the Done or the Ended group. Hidden, its Stop or Reopen button stays focusable,
+ * because the arrow keys of the sessions zone step through its buttons.
  */
-.stopped {
+.withAction {
   position: relative;
 }
 
-.reopen {
+.rowAction {
   position: absolute;
   top: 6px;
   right: var(--space-2);
@@ -304,12 +304,12 @@ button.section {
   pointer-events: none;
 }
 
-.stopped:hover .reopen,
-.stopped:focus-within .reopen {
+.withAction:hover .rowAction,
+.withAction:focus-within .rowAction {
   opacity: 1;
   pointer-events: auto;
 }
 
-.reopen:hover {
+.rowAction:hover {
   color: var(--text);
 }

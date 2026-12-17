@@ -527,6 +527,10 @@ export class SessionService {
       });
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
+    // A stop moves a done session from the Done group to Ended, and keeps its report.
+    const { done } = this.get(sessionId);
+    if (done && done.clearedAt === null && session.state !== 'archived')
+      this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
     await Promise.all(
       terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
@@ -767,19 +771,36 @@ export class SessionService {
   }
 
   /**
-   * Marks the done report of each ended session as cleared, so that the sidebar lists the
-   * session under Ended and no longer under Done. The report stays. Returns how many it
-   * marked.
+   * Moves each done session from the Done group to Ended. It stops a done session that is
+   * still open, unless it started outside sessionhub, and marks the done report of an ended
+   * one as cleared. The report stays. Returns how many it moved.
    */
-  clearDone(sessionIds: string[]): number {
+  async clearDone(sessionIds: string[]): Promise<number> {
     const now = Date.now();
     let cleared = 0;
+    const stops: Promise<boolean>[] = [];
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
-      if (session?.state !== 'ended' || !session.done || session.done.clearedAt !== null) continue;
+      if (!session?.done || session.done.clearedAt !== null) continue;
+      if (session.state === 'idle') {
+        // The check runs again in the turn, because work queued before it can make the
+        // session work again. sessionhub cannot stop a session that started outside it.
+        stops.push(
+          this.inTurn(id, async () => {
+            const current = this.store.getSession(id);
+            if (current?.state !== 'idle' || current.outside) return false;
+            if (!current.done || current.done.clearedAt !== null) return false;
+            await this.stopNow(id);
+            return true;
+          }),
+        );
+        continue;
+      }
+      if (session.state !== 'ended') continue;
       this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
       cleared++;
     }
+    for (const stopped of await Promise.all(stops)) if (stopped) cleared++;
     if (cleared > 0) this.notifier.changed('sessions');
     return cleared;
   }
