@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
-import { session } from './test/fixtures.ts';
+import { projectStep, projectView, session } from './test/fixtures.ts';
 import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
@@ -2187,6 +2187,7 @@ describe('App projects', () => {
           updatedAt: 1,
         },
       ],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
       'overview.get': () => {
         throw new Error('no overview');
       },
@@ -2199,6 +2200,30 @@ describe('App projects', () => {
       'true',
     );
     await user.click(screen.getByRole('button', { name: /Export API/ }));
+    expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+  });
+
+  it('opens the session that holds a step from the plan of the project view', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's2');
+    setup(
+      [
+        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+      ],
+      {
+        'projects.list': () => [projectView().project],
+        'projects.get': () =>
+          projectView({
+            sessionIds: ['s1'],
+            steps: [projectStep({ id: 'st1', title: 'Export command', sessionId: 's1' })],
+          }),
+      },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    const plan = await screen.findByRole('region', { name: 'Plan' });
+    await user.click(within(plan).getByRole('button', { name: 'Export API' }));
+    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
   });
 
@@ -2215,6 +2240,7 @@ describe('App projects', () => {
           updatedAt: 1,
         },
       ],
+      'projects.get': () => projectView(),
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /^Session export/ }));

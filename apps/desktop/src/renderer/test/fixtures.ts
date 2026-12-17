@@ -1,4 +1,10 @@
-import type { Session } from '@sessionhub/protocol';
+import type {
+  PendingPlanChange,
+  PlanChangeTouch,
+  ProjectStep,
+  ProjectView,
+  Session,
+} from '@sessionhub/protocol';
 
 export const session = (patch: Partial<Session> = {}): Session => ({
   id: 's1',
@@ -18,5 +24,51 @@ export const session = (patch: Partial<Session> = {}): Session => ({
   createdAt: 0,
   updatedAt: 0,
   endedAt: null,
+  ...patch,
+});
+
+export const projectStep = (patch: Partial<ProjectStep> & Pick<ProjectStep, 'id'>): ProjectStep => ({
+  title: `Step ${patch.id}`,
+  state: 'next',
+  sessionId: null,
+  links: [],
+  ...patch,
+});
+
+export const touch = (patch: Partial<PlanChangeTouch> = {}): PlanChangeTouch => ({
+  stepId: 'st1',
+  stepTitle: 'Export command',
+  sessionId: 's2',
+  sessionTitle: 'Export (Sam)',
+  state: 'doing',
+  phasesDone: 2,
+  phasesTotal: 3,
+  ...patch,
+});
+
+export const pendingChange = (patch: Partial<PendingPlanChange> = {}): PendingPlanChange => ({
+  id: 'c1',
+  projectId: 'p1',
+  changes: [{ kind: 'remove', stepId: 'st1' }],
+  reason: null,
+  touches: [touch()],
+  requestedBy: null,
+  at: 0,
+  ...patch,
+});
+
+export const projectView = (patch: Partial<ProjectView> = {}): ProjectView => ({
+  project: {
+    id: 'p1',
+    name: 'Session export',
+    summary: '',
+    ownerId: 'owner',
+    createdAt: 0,
+    updatedAt: 0,
+  },
+  steps: [],
+  sessionIds: [],
+  repositories: [],
+  pending: [],
   ...patch,
 });
