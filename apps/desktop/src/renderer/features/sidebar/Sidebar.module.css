@@ -115,6 +115,42 @@ button.section {
   color: var(--text);
 }
 
+.reviewsHeader {
+  display: flex;
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+.reviewsHeader .section {
+  flex: 1;
+  margin-top: 0;
+}
+
+.add {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.add:hover,
+.add:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.reviews {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .count {
   color: var(--text-dim);
 }

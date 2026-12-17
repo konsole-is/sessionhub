@@ -208,3 +208,12 @@ export function connectQueries(client: QueryClient): () => void {
     offConnection();
   };
 }
+
+/** The pull requests that the owner can review, for the StartReview picker. */
+export const useReviewCandidates = () =>
+  useQuery({
+    queryKey: ['reviewCandidates'],
+    queryFn: () => request('reviews.candidates', {}),
+    // A new pull request on GitHub sends no event, so each open of the picker reads again.
+    staleTime: 0,
+  });
