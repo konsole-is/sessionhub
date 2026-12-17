@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -24,6 +24,8 @@ export interface McpToolsOptions {
   threads: ThreadService;
   changes: ChangesService;
   notifier: Notifier;
+  /** Drops the "done" choice that the turn of the session recorded. */
+  dropDone?: (sessionId: string) => void;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -114,6 +116,7 @@ export class McpTools {
   private readonly threads: ThreadService;
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
+  private readonly dropDone: (sessionId: string) => void;
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
 
@@ -123,6 +126,7 @@ export class McpTools {
     this.threads = options.threads;
     this.changes = options.changes;
     this.notifier = options.notifier;
+    this.dropDone = options.dropDone ?? (() => {});
   }
 
   /**
@@ -184,11 +188,35 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.end_turn>,
     call: number,
   ): Promise<string> {
-    const leftOut = args.left_out ?? [];
     const deadline = Date.now() + DONE_CHECK_MS;
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const before = folders(session);
+    try {
+      return await this.checkDone(session, args, call, deadline, before, folders);
+    } catch (error) {
+      // A failed check of the current call leaves no earlier "done" of the turn standing. A
+      // call that a later one replaced leaves the state of the later one alone.
+      if (this.endTurns.get(session.id) === call) {
+        this.dropDone(session.id);
+        if (this.store.getSession(session.id)?.done) {
+          this.store.updateSession(session.id, { done: null });
+          this.notifier.changed('sessions');
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async checkDone(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+    call: number,
+    deadline: number,
+    before: string | null,
+    folders: (record: SessionRecord | null) => string | null,
+  ): Promise<string> {
+    const leftOut = args.left_out ?? [];
     const check = (async () => {
       // A folder in or below a .git entry that git did not take as a repository is in a
       // repository whose metadata git cannot read: the check reports that repository.
@@ -197,7 +225,8 @@ export class McpTools {
         const above = gitEntryAbove(ref.root);
         return above ? [above] : [];
       });
-      return findDoneBlockers(this.store, session, roots);
+      const missing = [session.cwd, ...session.workspaces].filter((dir) => !existsSync(dir));
+      return findDoneBlockers(this.store, session, roots, missing);
     })();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
@@ -222,12 +251,7 @@ export class McpTools {
         'invalid',
       );
     const open = unexcused(blockers, leftOut.flatMap(refersTo));
-    if (open.length > 0) {
-      // An earlier done report of the turn no longer holds.
-      if (now.done) {
-        this.store.updateSession(session.id, { done: null });
-        this.notifier.changed('sessions');
-      }
+    if (open.length > 0)
       throw new RpcError(
         [
           'The work is not done:',
@@ -238,7 +262,6 @@ export class McpTools {
         ].join('\n'),
         'invalid',
       );
-    }
     const artifacts = this.store.artifactsOf([session.id]);
     this.store.updateSession(session.id, {
       done: {

@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tryGit, uncommittedFilesOrFail } from '../git/git.ts';
+import { existsSync, realpathSync } from 'node:fs';
+import { join, relative, isAbsolute } from 'node:path';
+import { gitEntries, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 
 /**
@@ -22,30 +22,36 @@ export interface DoneBlocker {
 
 /**
  * The open work of a session: each phase and step of its last status report that is not
- * done; each git folder of its own, and each initialized submodule that git reads from the
- * .gitmodules file of such a folder, with uncommitted files or with a git status that
- * sessionhub could not read; and each of its pull requests that is open, a draft, or of a
- * state that sessionhub did not read yet. `gitRoots` gives the git folders of the session,
- * without those of its children.
+ * done; each git folder of its own, and each initialized submodule that the index of such a
+ * folder tracks, with uncommitted files or with a git status that sessionhub could not read;
+ * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
+ * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
+ * session, without those of its children, and the list `missing` gives the folders of the
+ * session that do not exist.
  */
 export async function findDoneBlockers(
   store: Store,
   session: SessionRecord,
   gitRoots: string[],
+  missing: string[] = [],
 ): Promise<DoneBlocker[]> {
-  const folders = [
-    ...gitRoots,
-    ...(await Promise.all(gitRoots.map((root) => submodules(root)))).flat(),
-  ];
+  const found = await Promise.all(gitRoots.map((root) => submodules(root)));
+  // A submodule can also be a folder of the session: each folder is checked once.
+  const folders = [...new Set([...gitRoots, ...found.flatMap((paths) => paths ?? [])])];
+  const unreadable = new Set(gitRoots.filter((_, index) => found[index] === null));
   const results = await Promise.all(
     folders.map((root) =>
       uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
     ),
   );
-  const items: (DoneBlocker & { open: boolean })[] = [];
+  const items: (DoneBlocker & { open: boolean })[] = missing.map((dir) => ({
+    key: dir,
+    why: `The folder ${dir} of the session does not exist anymore.`,
+    open: true,
+  }));
   folders.forEach((root, index) => {
     const files = results[index];
-    if (files === null || files === undefined)
+    if (files === null || files === undefined || unreadable.has(root))
       items.push({
         key: root,
         why: `sessionhub could not read the git status of ${root}.`,
@@ -92,21 +98,24 @@ export async function findDoneBlockers(
     .map(({ key, why }) => ({ key, why }));
 }
 
-/** The initialized submodules of the repository at `root`, as folders. */
-async function submodules(root: string): Promise<string[]> {
+/**
+ * The initialized submodules that the index of the repository at `root` tracks, as folders
+ * inside it, or null when git cannot read the index.
+ */
+async function submodules(root: string): Promise<string[] | null> {
   if (!existsSync(join(root, '.gitmodules'))) return [];
-  const output = await tryGit(root, [
-    'config',
-    '--file',
-    '.gitmodules',
-    '--get-regexp',
-    String.raw`^submodule\..*\.path$`,
-  ]);
-  return (output ?? '')
-    .split('\n')
-    .map((line) => line.slice(line.indexOf(' ') + 1).trim())
-    .filter((path) => path && existsSync(join(root, path, '.git')))
-    .map((path) => join(root, path));
+  const entries = await gitEntries(root, ['ls-files', '--stage', '-z']);
+  if (entries === null) return null;
+  const inside = (path: string) => {
+    const rel = relative(realpathSync(root), path);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  };
+  return entries
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => join(root, entry.slice(entry.indexOf('\t') + 1)))
+    .filter((path) => existsSync(join(path, '.git')))
+    .map((path) => realpathSync(path))
+    .filter(inside);
 }
 
 /**

@@ -790,6 +790,14 @@ describe('ClaudeAdapter at the end of a turn', () => {
     expect(store.getSession('hosted')!.done).toBeNull();
   });
 
+  it('clears the report for a live prompt even when the clock moved back', () => {
+    const { store, adapter } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 5000, clearedAt: null };
+    store.updateSession('hosted', { done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Next' }, { ...env, at: 4000 }));
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
   it('clears an older report for a replayed prompt after a later Stop came over the socket', () => {
     const { store, adapter } = turnSetup();
     const done = { delivered: [], leftOut: [], summary: 'All done.', at: 2000, clearedAt: null };

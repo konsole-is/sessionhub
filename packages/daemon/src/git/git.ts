@@ -238,7 +238,7 @@ export async function tryGit(
 }
 
 /** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
-async function gitEntries(
+export async function gitEntries(
   cwd: string,
   args: string[],
   env?: NodeJS.ProcessEnv,

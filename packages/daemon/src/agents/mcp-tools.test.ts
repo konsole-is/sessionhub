@@ -1093,6 +1093,51 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('names a submodule that is also a folder of the session once', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    writeFileSync(join(outer, 'sub', 'a.txt'), 'changed\n');
+    const sub = join(outer, 'sub');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer, workspaces: [sub] }));
+    const left = { ...report, left_out: [{ item: 'Sub', reason: 'Later', refers_to: sub }] };
+    await tools.call(caller, 'end_turn', left);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done while a folder of the session is gone', async () => {
+    const { store, tools } = setup();
+    const gone = join(folder(), 'moved');
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder(), workspaces: [gone] }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${gone}"`);
+  });
+
+  it('keeps the report of a later done call when an earlier one is replaced', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const first = tools.call(caller, 'end_turn', report).catch((error: Error) => error.message);
+    await tools.call(caller, 'end_turn', report);
+    expect(await first).toBe('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('clears an earlier done report when the current check finds a folder change', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    await tools.call(caller, 'end_turn', report);
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { workspaces: [repo()] });
+    await expect(call).rejects.toThrow('the folders of the session changed');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();
