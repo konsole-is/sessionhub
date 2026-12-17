@@ -464,7 +464,10 @@ export class Daemon {
       'sessions.list': () => this.sessions.list(),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
-      'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.archive': async ({ sessionId, running }) => (
+        await this.sessions.archive(sessionId, running),
+        null
+      ),
       'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),

@@ -448,27 +448,55 @@ export class SessionService {
     );
   }
 
-  async archive(sessionId: string): Promise<void> {
-    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
+  /**
+   * Stops and archives the session and sessions below it. With 'archive' for running, those
+   * are all the sessions below it. With 'keep', they are the ended ones only: a session below
+   * that still runs is not changed, and its activity names the parent that was archived.
+   */
+  async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    const below = this.store.descendantsOf(sessionId);
+    const ids = [
+      sessionId,
+      ...below
+        .filter((session) => running === 'archive' || session.state === 'ended')
+        .map((session) => session.id),
+    ];
     for (const id of ids) this.archiving.add(id);
+    const archived: string[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            // A reopen that was sent before the archive can make an ended session live again.
+            if (running === 'keep' && id !== sessionId && this.get(id).state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
+            archived.push(id);
           }),
         ),
       );
     } finally {
       for (const id of ids) this.archiving.delete(id);
     }
+    if (running === 'keep') this.tellKeptSessions(archived);
     this.notifier.changed('sessions');
-    for (const id of ids) this.removeCiLogs(id);
+    for (const id of archived) this.removeCiLogs(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of ids) await this.removeCreatedWorktree(id, ids);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+  }
+
+  /** Writes, in the activity of each live session that one of `archived` started, that its parent was archived. */
+  private tellKeptSessions(archived: string[]): void {
+    for (const id of archived) {
+      const parent = this.get(id);
+      for (const child of this.store.childrenOf(id)) {
+        if (child.state === 'ended' || child.state === 'archived') continue;
+        this.store.addActivity(child.id, `The parent session "${parent.title}" was archived`);
+        overviewChanged(this.notifier, this.store, child.id);
+      }
+    }
   }
 
   /**

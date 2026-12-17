@@ -95,7 +95,14 @@ export interface Methods {
   'sessions.list': { params: Record<string, never>; result: Session[] };
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
-  'sessions.archive': { params: { sessionId: string }; result: null };
+  /**
+   * Archives the session and the ended sessions below it. With 'archive' for running, it also
+   * stops and archives the sessions below that still run. With 'keep', it leaves them.
+   */
+  'sessions.archive': {
+    params: { sessionId: string; running: 'keep' | 'archive' };
+    result: null;
+  };
   /** Archives each of the sessions that still ended, and returns how many it archived. */
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };

@@ -116,7 +116,7 @@ describe('RpcClient', () => {
     const { transport, written, receive } = fakeTransport();
     const client = new RpcClient(transport);
 
-    const pending = client.request('sessions.archive', { sessionId: 'x' });
+    const pending = client.request('sessions.archive', { sessionId: 'x', running: 'archive' });
     const { id } = JSON.parse(written[0]!) as { id: number };
     receive(encodeFrame({ id, error: { message: 'no session x', code: 'not_found' } }));
 
