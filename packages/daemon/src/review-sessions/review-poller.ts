@@ -117,6 +117,9 @@ export class ReviewPoller {
     for (const [hostId, entries] of byHost) {
       const host = this.hosts.get(hostId);
       if (!host || (this.limitedUntil.get(hostId) ?? 0) > Date.now()) continue;
+      const submits = new Map(
+        entries.map(({ review }) => [review.sessionId, this.reviews.submits(review.sessionId)]),
+      );
       let reads;
       try {
         reads = await host.fetchItems(entries.map((entry) => entry.ref));
@@ -130,7 +133,8 @@ export class ReviewPoller {
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
-          if (read && read !== 'missing' && read.kind === 'pr') await this.follow(review, read);
+          if (read && read !== 'missing' && read.kind === 'pr')
+            await this.follow(review, read, submits.get(review.sessionId) ?? 0);
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
@@ -144,8 +148,15 @@ export class ReviewPoller {
     }
   }
 
-  /** Brings the review `review` up to date with the read `read` of its pull request. */
-  private async follow(review: ReviewRecord, read: PullRequestSnapshot): Promise<void> {
+  /**
+   * Brings the review `review` up to date with the read `read` of its pull request, taken when
+   * `submits` Submits of the review had ended.
+   */
+  private async follow(
+    review: ReviewRecord,
+    read: PullRequestSnapshot,
+    submits: number,
+  ): Promise<void> {
     const { detail } = read;
     // Commit ids of the host go into git command lines.
     const commit = (value: string | null | undefined) =>
@@ -170,10 +181,11 @@ export class ReviewPoller {
       const sameHead = head === current.head;
       if (sameHead && JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads))
         patch.hostThreads = detail.threads;
+      // A Submit after the read stored a newer pending review and review commit.
+      const readIsNewer = this.reviews.submits(review.sessionId) === submits;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
-      if (pending !== current.pendingReview) patch.pendingReview = pending;
-      // A Submit during the read can have set a newer one.
-      if (newReview && current.reviewedHead === review.reviewedHead) {
+      if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
+      if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
         patch.reviewedHead = reviewed;
         if (fetched)
           await this.reviews

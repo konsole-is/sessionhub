@@ -393,10 +393,10 @@ export function ReviewView({
       atHead(
         queryClient,
         sessionId,
-        () => request('files.setReviewed', { ...params, head }),
+        () => request('files.setReviewed', { ...params, head, base }),
         markOutdatedMessage,
       ),
-    [head, queryClient, sessionId],
+    [head, base, queryClient, sessionId],
   );
 
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;

@@ -81,6 +81,7 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
+  private readonly finishedSubmits = new Map<string, number>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -317,7 +318,9 @@ export class ReviewSessionService {
     if (!(await hasCommit(mainCheckout, reviewedHead))) return null;
     await this.pinNow(review, reviewRefs(review.sessionId).reviewed, reviewedHead).catch(() => {});
     try {
-      return (await pinnedDiff(mainCheckout, reviewedHead, head)).map((file) => file.path);
+      const files = await pinnedDiff(mainCheckout, reviewedHead, head);
+      // A rename since the review can be a delete and an add in the diff from the base.
+      return [...new Set(files.flatMap((file) => [file.path, file.oldPath ?? []].flat()))];
     } catch {
       return null;
     }
@@ -579,7 +582,13 @@ export class ReviewSessionService {
       throw new RpcError('a Submit of this review runs now', 'invalid');
     this.submitting.add(params.sessionId);
     try {
-      return await this.inTurn(params.sessionId, () => this.submitNow(params));
+      return await this.inTurn(params.sessionId, async () => {
+        try {
+          return await this.submitNow(params);
+        } finally {
+          this.finishedSubmits.set(params.sessionId, this.submits(params.sessionId) + 1);
+        }
+      });
     } finally {
       this.submitting.delete(params.sessionId);
     }
@@ -653,17 +662,28 @@ export class ReviewSessionService {
   }
 
   /**
-   * Stores the Reviewed mark of a file. In a review session it waits for the changes of the
-   * review that came before it, and rejects with `outdated` when `head` is given and is not the
-   * pinned head.
+   * How many Submits of the review session `sessionId` ended since the daemon started. A read
+   * of the host from before this count changed can be older than the pending review and the
+   * review commit that a Submit stored.
    */
-  setReviewed({ sessionId, root, path, reviewed, head }: ParamsOf<'files.setReviewed'>) {
+  submits(sessionId: string): number {
+    return this.finishedSubmits.get(sessionId) ?? 0;
+  }
+
+  /**
+   * Stores the Reviewed mark of a file. In a review session it waits for the changes of the
+   * review that came before it, and rejects with `outdated` when `head` or `base` is given and
+   * is not the pinned one.
+   */
+  setReviewed({ sessionId, root, path, reviewed, head, base }: ParamsOf<'files.setReviewed'>) {
     const store = () => this.store.setReviewed(sessionId, root, path, reviewed);
     if (!this.store.review(sessionId)) return Promise.resolve(store());
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       if (head !== undefined && head !== review.head)
         throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
+      if (base !== undefined && base !== review.base)
+        throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
       store();
     });
   }

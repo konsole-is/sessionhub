@@ -262,6 +262,48 @@ describe('the review poller', { timeout: 30_000 }, () => {
     expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
   });
 
+  it('keeps the pending review that a Submit cleared after the read of the poll', async () => {
+    answer(env.repo.head, ownReview(env.repo.head, 'PENDING'));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const read = env.host.fetchItems.bind(env.host);
+    let held = 0;
+    env.host.fetchItems = async (refs) => {
+      const answered = await read(refs);
+      held += 1;
+      if (held === 1) await gate;
+      return answered;
+    };
+    const polling = env.daemon.reviewPoller.poll();
+    await waitFor(() => held === 1);
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: 'Done.',
+      head: env.repo.head,
+    });
+    open();
+    await polling;
+    expect(env.daemon.store.review(session.id)?.pendingReview).toBe(false);
+    await env.daemon.reviewPoller.poll();
+    expect(env.daemon.store.review(session.id)?.pendingReview).toBe(true);
+  });
+
+  it('lists the old path of a file rewritten before the review and renamed after it', async () => {
+    const reviewed = push({ 'changed.txt': 'a whole new text\n'.repeat(5) });
+    answer(reviewed, ownReview(reviewed));
+    await env.daemon.reviewPoller.poll();
+    const { fork, git } = env.repo;
+    git(fork, 'mv', 'changed.txt', 'moved.txt');
+    const head = push({});
+    answer(head, ownReview(reviewed));
+    await env.daemon.reviewPoller.poll();
+    expect([...((await get()).changedSinceReview ?? [])].sort()).toEqual([
+      'changed.txt',
+      'moved.txt',
+    ]);
+  });
+
   it('keeps the old head when the new head cannot be fetched, and tries again at the next poll', async () => {
     answer('0123456789'.repeat(4));
     await env.daemon.reviewPoller.poll();
@@ -614,8 +656,23 @@ describe('the expected head of a Reviewed mark', { timeout: 30_000 }, () => {
       path: 'changed.txt',
       reviewed: true,
       head,
+      base: env.repo.mergeBase,
     });
   const marks = () => [...env.daemon.store.reviewedOf(session.id, session.cwd)];
+
+  it('refuses a mark at the pinned head with another base with outdated', async () => {
+    await expect(
+      env.client.request('files.setReviewed', {
+        sessionId: session.id,
+        root: session.cwd,
+        path: 'changed.txt',
+        reviewed: true,
+        head: env.repo.head,
+        base: env.repo.baseTip,
+      }),
+    ).rejects.toMatchObject({ code: 'outdated' });
+    expect(marks()).toEqual([]);
+  });
 
   it('stores a mark at the pinned head, and refuses one at another head with outdated', async () => {
     await expect(mark('0123456789'.repeat(4))).rejects.toMatchObject({ code: 'outdated' });

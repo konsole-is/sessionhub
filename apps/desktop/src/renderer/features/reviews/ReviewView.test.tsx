@@ -392,6 +392,7 @@ describe('ReviewView comments', () => {
       path: 'retry.go',
       reviewed: true,
       head: '0123456789abcdef',
+      base: 'fedcba9876543210',
     });
   });
 

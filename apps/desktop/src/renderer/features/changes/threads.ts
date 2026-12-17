@@ -35,10 +35,12 @@ export const CreateThreadContext = createContext<CreateThread>((params) =>
 );
 
 /**
- * Stores the Reviewed mark of a file of the view. A view whose files are at a pinned commit
- * adds that commit, so that the daemon refuses a mark from an older diff.
+ * Stores the Reviewed mark of a file of the view. A view whose files are at pinned commits
+ * adds them, so that the daemon refuses a mark from an older diff.
  */
-export type SetReviewed = (params: Omit<ParamsOf<'files.setReviewed'>, 'head'>) => Promise<null>;
+export type SetReviewed = (
+  params: Omit<ParamsOf<'files.setReviewed'>, 'head' | 'base'>,
+) => Promise<null>;
 
 export const SetReviewedContext = createContext<SetReviewed>((params) =>
   request('files.setReviewed', params),

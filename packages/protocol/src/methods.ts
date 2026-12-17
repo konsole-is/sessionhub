@@ -224,6 +224,8 @@ export interface Methods {
        * sessions it is ignored.
        */
       head?: string;
+      /** The pinned base of that diff, refused and ignored as `head` is. */
+      base?: string;
     };
     result: null;
   };
