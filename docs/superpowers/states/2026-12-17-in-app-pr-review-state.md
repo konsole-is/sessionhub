@@ -29,7 +29,7 @@ status: wave-2
 | #175  | feat/review-comments-submit |                                                                  |              | not-started                     |
 | #176  | feat/review-new-commits     |                                                                  |              | not-started                     |
 | #177  | feat/reviews-sidebar        | /home/aegir/Documents/konsole-is/sessionhub-reviews-sidebar      | #184 → main  | self-merged                     |
-| #178  | feat/review-view            | /home/aegir/Documents/konsole-is/sessionhub-review-view          | #185 → main  | draft                           |
+| #178 | feat/review-view | /home/aegir/Documents/konsole-is/sessionhub-review-view | #185 → main | self-merged |
 
 ## Contracts
 
