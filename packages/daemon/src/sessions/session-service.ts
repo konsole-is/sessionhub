@@ -461,7 +461,10 @@ export class SessionService {
         .filter((session) => running !== 'keep' || session.state === 'ended')
         .map((session) => session.id),
     ];
-    for (const id of ids) this.archiving.add(id);
+    // With 'keep', a reopen that was sent before the archive can make an ended session below
+    // live again. The mark would stop the agent of that reopen, so such a session gets it
+    // only in its turn, when it is still ended.
+    for (const id of running === 'keep' ? [sessionId] : ids) this.archiving.add(id);
     const archived: string[] = [];
     const parents: string[] = [];
     try {
@@ -469,8 +472,8 @@ export class SessionService {
         ids.map((id) =>
           this.inTurn(id, async () => {
             const before = this.get(id).state;
-            // A reopen that was sent before the archive can make an ended session live again.
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
+            this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.forgetMainCheckout?.(id);

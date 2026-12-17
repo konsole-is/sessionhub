@@ -1033,6 +1033,10 @@ describe('daemon over its socket', () => {
       await Promise.all([reopen, archive]);
       expect(daemon.sessions.get(parent.id).state).toBe('archived');
       expect(isLive(ended.id)).toBe(true);
+      const agent = daemon.sessions
+        .terminals(ended.id)
+        .find((terminal) => terminal.kind === 'agent')!;
+      await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
     });
 
     it('refuses to reopen an ended session below while the archive runs', async () => {
