@@ -111,13 +111,18 @@ describe('Artifacts', () => {
 });
 
 describe('Artifacts with the keyboard', () => {
-  it('walks the artifacts with Down and Up, one Tab stop for the list', async () => {
+  it('walks the links and the thread buttons with Down and Up, one Tab stop for the list', async () => {
     render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
     const user = userEvent.setup();
     const links = screen.getAllByRole('link');
+    const threads = screen.getByRole('button', { name: /thread/ });
+    expect(threads).toHaveAttribute('tabindex', '-1');
     links[0]!.focus();
     await user.keyboard('{ArrowDown}');
+    expect(threads).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('link', { name: 'plan.md' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}{ArrowUp}');
     await user.keyboard('{ArrowUp}');
     expect(links[0]).toHaveFocus();
   });

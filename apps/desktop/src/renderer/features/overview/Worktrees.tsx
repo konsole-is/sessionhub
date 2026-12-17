@@ -181,7 +181,7 @@ export function Worktrees({ sessionId, worktrees }: { sessionId: string; worktre
   const [notice, setNotice] = useState<string | null>(null);
   // Down and Up move between the worktrees, and Tab goes into the one with the focus.
   const list = useRef<HTMLUListElement>(null);
-  useArrowList(list, { items: '[data-worktree]' });
+  useArrowList(list, { items: '[data-worktree]', rows: true });
   return (
     <>
       {notice && <p className={styles.muted}>{notice}</p>}

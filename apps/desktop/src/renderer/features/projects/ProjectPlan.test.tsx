@@ -274,5 +274,8 @@ describe('ProjectPlan with the keyboard', () => {
     expect(row('Document the format')).toHaveFocus();
     await user.tab();
     expect(row('Document the format').contains(document.activeElement)).toBe(true);
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(row('Export button').contains(document.activeElement)).toBe(false);
   });
 });

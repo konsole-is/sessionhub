@@ -43,7 +43,7 @@ export function ProjectPlan({
   const [title, setTitle] = useState('');
   // Down and Up move between the steps, and Tab goes into the step with the focus.
   const list = useRef<HTMLOListElement>(null);
-  useArrowList(list, { items: '[data-plan-step]' });
+  useArrowList(list, { items: '[data-plan-step]', rows: true });
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();

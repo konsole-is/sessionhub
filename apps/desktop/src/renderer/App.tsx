@@ -58,12 +58,13 @@ function selectionAt(target: Element): boolean {
 
 /**
  * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
- * first, else the handle between the agent terminal and the side column. Nothing for a zone
- * that is no terminal pane or the phases.
+ * first, else the handle between the agent terminal and the side column. A header counts as
+ * its pane. Nothing for a zone that is no terminal pane, header or the phases.
  */
 function focusPaneHandle(zone: Zone | null) {
-  if (zone?.kind !== 'agent' && zone?.kind !== 'shell' && zone?.kind !== 'phases') return;
-  const handle = zone.kind === 'shell' && zone.row > 0 ? `row-${zone.row}` : 'side';
+  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'phases', 'sideTabs'];
+  if (!zone || !panes.includes(zone.kind)) return;
+  const handle = 'row' in zone && zone.row > 0 ? `row-${zone.row}` : 'side';
   document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
 }
 
@@ -369,7 +370,7 @@ export function App() {
       } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'phases') goToZone(agentZone);
+        if (from === 'shell' || from === 'shellBar' || from === 'phases') goToZone(agentZone);
         setTab('terminal');
         const id = selected.id;
         setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));

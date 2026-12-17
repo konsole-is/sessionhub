@@ -1538,6 +1538,42 @@ describe('App focus zones', () => {
     expect(shell).toHaveFocus();
   });
 
+  it('moves the focus to the agent terminal on Ctrl+Shift+P from a shell header', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(1),
+      'config.get': () => defaultConfig(),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            phases: [{ title: 'Build the column', state: 'doing' }],
+            diagram: null,
+            at: Date.now(),
+          },
+        }),
+      'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    act(() => within(row).getByRole('button', { name: 'Close shell' }).focus());
+    fireEvent.keyDown(document.activeElement!, {
+      key: 'P',
+      code: 'KeyP',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    await screen.findByRole('region', { name: 'Phases' });
+    expect(await agentTextarea()).toHaveFocus();
+  });
+
+  it('focuses the handle above a lower shell on Ctrl+Shift+R from its header', async () => {
+    setup(twoSessions, liveTerminals(2));
+    const rows = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => within(rows[1]!).getByRole('button', { name: 'Close shell' }).focus());
+    await userEvent.setup().keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
+  });
+
   it('steps from the shell tabs to Close with Right, opening each tab on the way', async () => {
     setup(twoSessions, {
       ...liveTerminals(3),

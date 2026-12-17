@@ -69,7 +69,7 @@ export function Artifacts({
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
   const list = useRef<HTMLUListElement>(null);
-  // Down and Up move between the links of the artifacts.
+  // Down and Up move between the links of the artifacts and their thread buttons.
   useArrowList(list, { items: '[data-artifact-link]' });
   useEffect(() => {
     if (!focus) return;
@@ -119,6 +119,7 @@ export function Artifacts({
                             key={badge.text}
                             type="button"
                             className={styles.badgeButton}
+                            data-artifact-link
                             onClick={() => onOpenThreads(artifact.url!)}
                           >
                             <Badge tone={badge.tone}>{badge.text}</Badge>
