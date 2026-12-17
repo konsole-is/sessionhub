@@ -89,7 +89,7 @@ describe('RepositoriesSection', () => {
 
   it('the global switch and the global patterns save to the worktrees settings', async () => {
     const { user, saved } = await setup();
-    await user.click(screen.getByRole('checkbox', { name: 'Start new sessions in a worktree' }));
+    await user.click(screen.getByRole('switch', { name: 'Start new sessions in a worktree' }));
     expect(saved().startSessionsInWorktree).toBe(false);
     const patterns = screen.getByRole('textbox', { name: 'Files to copy into a new worktree' });
     expect(patterns).toHaveValue('.env\n.env.*');

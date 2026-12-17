@@ -27,10 +27,10 @@ describe('The Review alerts section of Settings', () => {
   it('saves what waits for the owner, auto-fix, and when it sends', async () => {
     const { user, saved } = await setup();
     const waits = screen.getByRole('group', { name: 'What waits for you' });
-    await user.click(within(waits).getByRole('checkbox', { name: 'Merge conflicts' }));
+    await user.click(within(waits).getByRole('switch', { name: 'Merge conflicts' }));
     expect(saved().waits).toEqual({ threads: true, comments: true, conflicts: false });
     await user.click(
-      screen.getByRole('checkbox', { name: 'Send new review feedback to the session to fix' }),
+      screen.getByRole('switch', { name: 'Send new review feedback to the session to fix' }),
     );
     expect(saved().autoFix).toBe(true);
     await user.click(screen.getByRole('radio', { name: 'At once' }));
@@ -108,7 +108,7 @@ describe('The auto-fix rule for sessions', () => {
 describe('The CI results settings', () => {
   it('turns CI results off and on', async () => {
     const { user, saved } = await setup();
-    const toggle = screen.getByRole('checkbox', { name: 'Tell the session about CI results' });
+    const toggle = screen.getByRole('switch', { name: 'Tell the session about CI results' });
     expect(toggle).toBeChecked();
     await user.click(toggle);
     expect(saved().ciResults).toBe(false);
@@ -140,17 +140,17 @@ describe('The desktop notifications of Review alerts', () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
     const { user, saved } = await setup();
     const group = screen.getByRole('group', { name: 'Desktop notifications' });
-    await user.click(within(group).getByRole('checkbox', { name: 'Play a sound' }));
+    await user.click(within(group).getByRole('switch', { name: 'Play a sound' }));
     expect(saved().notifications.sound).toBe(false);
     await user.click(
-      within(group).getByRole('checkbox', { name: 'Not while I look at this session' }),
+      within(group).getByRole('switch', { name: 'Not while I look at this session' }),
     );
     expect(saved().notifications.notWhileLooking).toBe(false);
     await user.selectOptions(within(group).getByRole('combobox', { name: 'Sound' }), 'bell');
     expect(saved().notifications.soundName).toBe('bell');
     await user.click(within(group).getByRole('button', { name: 'Play' }));
     expect(play).toHaveBeenCalledTimes(1);
-    await user.click(within(group).getByRole('checkbox', { name: 'Show desktop notifications' }));
+    await user.click(within(group).getByRole('switch', { name: 'Show desktop notifications' }));
     expect(saved().notifications.enabled).toBe(false);
   });
 

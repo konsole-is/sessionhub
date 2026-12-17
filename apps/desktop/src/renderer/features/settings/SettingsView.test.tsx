@@ -159,17 +159,17 @@ describe('SettingsView', () => {
   it('saves the switches of the Windows and GitHub sections', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Windows');
-    await user.click(screen.getByRole('checkbox', { name: /floating panel when the window/ }));
+    await user.click(screen.getByRole('switch', { name: /floating panel when the window/ }));
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
     await openSection(user, 'GitHub');
-    await user.click(screen.getByRole('checkbox', { name: /Check GitHub/ }));
+    await user.click(screen.getByRole('switch', { name: /Check GitHub/ }));
     expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
   });
 
   it('says that XWayland applies when the app starts again', async () => {
     const { user } = setup();
     await openSection(user, 'Windows');
-    expect(screen.getByRole('checkbox', { name: /XWayland/ })).toHaveAccessibleDescription(
+    expect(screen.getByRole('switch', { name: /XWayland/ })).toHaveAccessibleDescription(
       /starts again/,
     );
   });

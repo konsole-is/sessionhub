@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from '../../components/Button.tsx';
 import styles from './Settings.module.css';
 
@@ -9,12 +9,58 @@ import styles from './Settings.module.css';
 export type SaveOutcome = 'saved' | 'cancelled' | 'refused';
 
 /** The ids that link a control to its hint and to its error. */
-function useDescription(hint: ReactNode | undefined, error: string | undefined) {
+export function useDescription(hint: ReactNode | undefined, error: string | undefined) {
   const hintId = useId();
   const errorId = useId();
   const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ');
+  return { hintId, errorId, describedBy: describedBy || undefined };
+}
+
+/**
+ * One setting: its label, hint and error on the left and its control on the right, or under
+ * them when `wide`. The label names the control with `labelFor`, or through `labelId` for a
+ * control that `aria-labelledby` names. With `group`, the row is a fieldset that the label
+ * names. `faded` only dims the row: its control still works.
+ */
+export function SettingRow({
+  label,
+  labelFor,
+  labelId,
+  hint,
+  error,
+  hintId,
+  errorId,
+  group = false,
+  wide = false,
+  faded = false,
+  children,
+}: {
+  label: string;
+  labelFor?: string;
+  labelId?: string;
+  hint?: ReactNode;
+  error?: string;
+  hintId: string;
+  errorId: string;
+  group?: boolean;
+  wide?: boolean;
+  faded?: boolean;
+  children: ReactNode;
+}) {
+  const className = [styles.row, wide && styles.wide, faded && styles.faded]
+    .filter(Boolean)
+    .join(' ');
   const text = (
-    <>
+    <div className={styles.rowText}>
+      {labelFor ? (
+        <label htmlFor={labelFor} id={labelId} className={styles.label}>
+          {label}
+        </label>
+      ) : (
+        <span id={labelId} className={styles.label}>
+          {label}
+        </span>
+      )}
       {hint && (
         <span id={hintId} className={styles.hint}>
           {hint}
@@ -25,9 +71,20 @@ function useDescription(hint: ReactNode | undefined, error: string | undefined) 
           {error}
         </span>
       )}
-    </>
+    </div>
   );
-  return { describedBy: describedBy || undefined, text };
+  const control = <div className={styles.rowControl}>{children}</div>;
+  return group ? (
+    <fieldset className={className} aria-labelledby={labelId}>
+      {text}
+      {control}
+    </fieldset>
+  ) : (
+    <div className={className}>
+      {text}
+      {control}
+    </div>
+  );
 }
 
 /**
@@ -44,6 +101,7 @@ export function TextSetting({
   type = 'text',
   placeholder,
   readOnly,
+  faded,
 }: {
   label: string;
   value: string;
@@ -53,6 +111,7 @@ export function TextSetting({
   type?: 'text' | 'number';
   placeholder?: string;
   readOnly?: boolean;
+  faded?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -74,14 +133,18 @@ export function TextSetting({
     });
   };
   return (
-    <div className={styles.field}>
-      <label htmlFor={id} className={styles.label}>
-        {label}
-      </label>
+    <SettingRow
+      label={label}
+      labelFor={id}
+      hint={hint}
+      error={error}
+      faded={faded}
+      {...description}
+    >
       <input
         readOnly={readOnly}
         id={id}
-        className={styles.input}
+        className={type === 'number' ? `${styles.input} ${styles.number}` : styles.input}
         type={type}
         value={draft}
         placeholder={placeholder}
@@ -98,8 +161,7 @@ export function TextSetting({
           }
         }}
       />
-      {description.text}
-    </div>
+    </SettingRow>
   );
 }
 
@@ -107,7 +169,8 @@ export function TextSetting({
  * A text box of several lines that saves when it loses the focus. Escape takes back an edit that
  * is not saved yet. A save that the owner cancels puts the saved value back. With `defaultValue`,
  * a value other than the default shows a button that saves the default. The button's accessible
- * name holds the label, so that two such buttons in one section differ.
+ * name holds the label, so that two such buttons in one section differ. `children` show under
+ * the text box, such as a preview.
  */
 export function TextAreaSetting({
   label,
@@ -118,6 +181,8 @@ export function TextAreaSetting({
   defaultValue,
   rows = 5,
   readOnly,
+  faded,
+  children,
 }: {
   label: string;
   value: string;
@@ -127,6 +192,8 @@ export function TextAreaSetting({
   defaultValue?: string;
   rows?: number;
   readOnly?: boolean;
+  faded?: boolean;
+  children?: ReactNode;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -143,16 +210,22 @@ export function TextAreaSetting({
     });
   };
   return (
-    <div className={styles.field}>
-      <label htmlFor={id} className={styles.label}>
-        {label}
-      </label>
+    <SettingRow
+      label={label}
+      labelFor={id}
+      hint={hint}
+      error={error}
+      faded={faded}
+      wide
+      {...description}
+    >
       <textarea
         readOnly={readOnly}
         id={id}
-        className={`${styles.input} ${styles.instructions}`}
+        className={styles.textarea}
         rows={rows}
         value={draft}
+        spellCheck={false}
         aria-describedby={description.describedBy}
         aria-invalid={error ? true : undefined}
         onChange={(event) => setDraft(event.target.value)}
@@ -164,7 +237,7 @@ export function TextAreaSetting({
           }
         }}
       />
-      {description.text}
+      {children}
       {defaultValue !== undefined && value !== defaultValue && (
         <div>
           <Button
@@ -176,7 +249,7 @@ export function TextAreaSetting({
           </Button>
         </div>
       )}
-    </div>
+    </SettingRow>
   );
 }
 
@@ -191,6 +264,7 @@ export function NumberSetting({
   onSave: (value: number) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
+  faded?: boolean;
 }) {
   return (
     <TextSetting
@@ -209,31 +283,42 @@ export function CheckSetting({
   onSave,
   hint,
   error,
+  faded,
 }: {
   label: string;
   checked: boolean;
   onSave: (checked: boolean) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
+  faded?: boolean;
 }) {
+  const labelId = useId();
   const description = useDescription(hint, error);
   return (
-    <div className={styles.field}>
-      <label className={styles.check}>
-        <input
-          type="checkbox"
-          checked={checked}
-          aria-describedby={description.describedBy}
-          onChange={(event) => void onSave(event.target.checked)}
-        />
-        {label}
-      </label>
-      {description.text}
-    </div>
+    <SettingRow
+      label={label}
+      labelId={labelId}
+      hint={hint}
+      error={error}
+      faded={faded}
+      {...description}
+    >
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-labelledby={labelId}
+        aria-describedby={description.describedBy}
+        className={styles.switch}
+        onClick={() => void onSave(!checked)}
+      >
+        <span className={styles.knob} aria-hidden="true" />
+      </button>
+    </SettingRow>
   );
 }
 
-/** A choice from a short list, which saves at once. */
+/** A choice from a list, which saves at once. */
 export function SelectSetting<T extends string | number>({
   label,
   value,
@@ -241,6 +326,8 @@ export function SelectSetting<T extends string | number>({
   onSave,
   hint,
   error,
+  faded,
+  children,
 }: {
   label: string;
   value: T;
@@ -248,43 +335,63 @@ export function SelectSetting<T extends string | number>({
   onSave: (value: T) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
+  faded?: boolean;
+  /** Shown beside the list, such as a button that plays the sound. */
+  children?: ReactNode;
 }) {
   const id = useId();
   const description = useDescription(hint, error);
   return (
-    <div className={styles.field}>
-      <label htmlFor={id} className={styles.label}>
-        {label}
-      </label>
-      <select
-        id={id}
-        className={styles.input}
-        value={String(value)}
-        aria-describedby={description.describedBy}
-        onChange={(event) => {
-          const option = options.find((item) => String(item.value) === event.target.value);
-          if (option) void onSave(option.value);
-        }}
-      >
-        {options.map((option) => (
-          <option key={String(option.value)} value={String(option.value)}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {description.text}
-    </div>
+    <SettingRow
+      label={label}
+      labelFor={id}
+      hint={hint}
+      error={error}
+      faded={faded}
+      {...description}
+    >
+      <div className={styles.controlRow}>
+        <select
+          id={id}
+          className={styles.select}
+          value={String(value)}
+          aria-describedby={description.describedBy}
+          onChange={(event) => {
+            const option = options.find((item) => String(item.value) === event.target.value);
+            if (option) void onSave(option.value);
+          }}
+        >
+          {options.map((option) => (
+            <option key={String(option.value)} value={String(option.value)}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        {children}
+      </div>
+    </SettingRow>
   );
 }
 
-/** A group of radio buttons, which saves at once. */
-export function RadioSetting<T extends string>({
+const arrowSteps: Record<string, number> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+};
+
+/**
+ * A choice of two to four short options as segmented buttons, which saves at once. The arrow
+ * keys move to the next or the previous option and save it, as in a group of radio buttons.
+ */
+export function RadioSetting<T extends string | number>({
   label,
   value,
   options,
   onSave,
   hint,
   error,
+  faded,
 }: {
   label: string;
   value: T;
@@ -292,27 +399,55 @@ export function RadioSetting<T extends string>({
   onSave: (value: T) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
+  faded?: boolean;
 }) {
-  const name = useId();
+  const labelId = useId();
   const description = useDescription(hint, error);
+  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+  const selected = options.findIndex((option) => option.value === value);
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = arrowSteps[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = (index + step + options.length) % options.length;
+    buttons.current[next]?.focus();
+    void onSave(options[next]!.value);
+  };
   return (
-    <fieldset className={styles.fieldset} aria-describedby={description.describedBy}>
-      <legend className={styles.label}>{label}</legend>
-      <div className={styles.radios}>
-        {options.map((option) => (
-          <label key={option.value} className={styles.check}>
-            <input
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={option.value === value}
-              onChange={() => void onSave(option.value)}
-            />
+    <SettingRow
+      label={label}
+      labelId={labelId}
+      hint={hint}
+      error={error}
+      faded={faded}
+      {...description}
+    >
+      <div
+        role="radiogroup"
+        aria-labelledby={labelId}
+        aria-describedby={description.describedBy}
+        className={styles.segmented}
+      >
+        {options.map((option, index) => (
+          <button
+            key={String(option.value)}
+            ref={(button) => {
+              buttons.current[index] = button;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={index === selected}
+            tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1}
+            className={styles.segment}
+            onClick={() => {
+              if (index !== selected) void onSave(option.value);
+            }}
+            onKeyDown={(event) => onKeyDown(event, index)}
+          >
             {option.label}
-          </label>
+          </button>
         ))}
       </div>
-      {description.text}
-    </fieldset>
+    </SettingRow>
   );
 }

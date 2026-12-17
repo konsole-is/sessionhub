@@ -21,7 +21,7 @@ const setup = async (models: SpeechModelInfo[] = []) => {
 describe('SpeechSection', () => {
   it('saves the model that the owner picks', async () => {
     const { user, saveConfig } = await setup();
-    const choice = screen.getByRole('group', { name: 'Speech model' });
+    const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(within(choice).getByRole('radio', { name: /Moonshine base/ })).toBeChecked();
     await user.click(within(choice).getByRole('radio', { name: /Parakeet TDT 0.6B/ }));
     expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model: 'parakeet-tdt-0.6b' });
