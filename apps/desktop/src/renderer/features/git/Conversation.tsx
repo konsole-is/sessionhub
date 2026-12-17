@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
-import { AskSession, askedThread, type AskEntry } from './AskSession.tsx';
+import { SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -167,7 +167,6 @@ function Entry({
           )}
         </div>
       ))}
-      {entry.question && <SessionQuestion question={entry.question} />}
       <div className={styles.entryActions}>
         {entry.autoFixed && (
           <>
@@ -203,7 +202,7 @@ function Entry({
             </Button>
           </>
         )}
-        {entry.waitingId && (
+        {entry.waitingId && !entry.question && (
           <Button
             size="sm"
             disabled={action.busy}
@@ -214,23 +213,6 @@ function Entry({
             Mark as read
           </Button>
         )}
-        {thread && (
-          <Button
-            size="sm"
-            disabled={action.busy}
-            onClick={() =>
-              run(() =>
-                request('git.resolve', {
-                  key: item.key,
-                  threadId: thread.id,
-                  resolved: !thread.resolved,
-                }),
-              )
-            }
-          >
-            {thread.resolved ? 'Unresolve' : 'Resolve'}
-          </Button>
-        )}
         {thread && onOpenInChanges && (
           <Button size="sm" onClick={() => onOpenInChanges(item.url, thread.id)}>
             Open in Changes
@@ -238,21 +220,48 @@ function Entry({
         )}
       </div>
       <ErrorText error={action.error} />
-      <AskSession
+      <SessionChat
         item={item}
         sessionId={sessionId}
         entry={ask}
         thread={askedThread(threads, item, ask)}
+        question={entry.question}
+        waitingId={entry.waitingId}
       />
-      <Reply
-        item={item}
-        target={
-          thread
-            ? { kind: 'thread', threadId: thread.id }
-            : { kind: 'comment', commentId: entry.id }
-        }
-        label="Reply"
-      />
+      <section className={styles.onHost} aria-label={`On ${item.hostName}, public`}>
+        <p className={styles.chatHead}>
+          <span className={styles.chatTitle}>On {item.hostName}</span>
+          <span className={styles.muted}>public, everyone on the item sees this</span>
+        </p>
+        <div className={styles.entryActions}>
+          {thread && (
+            <Button
+              size="sm"
+              disabled={action.busy}
+              onClick={() =>
+                run(() =>
+                  request('git.resolve', {
+                    key: item.key,
+                    threadId: thread.id,
+                    resolved: !thread.resolved,
+                  }),
+                )
+              }
+            >
+              {thread.resolved ? `Unresolve on ${item.hostName}` : `Resolve on ${item.hostName}`}
+            </Button>
+          )}
+        </div>
+        <Reply
+          item={item}
+          target={
+            thread
+              ? { kind: 'thread', threadId: thread.id }
+              : { kind: 'comment', commentId: entry.id }
+          }
+          label="Reply"
+        />
+      </section>
     </article>
   );
 }
@@ -278,7 +287,7 @@ function Reply({
   if (text === null)
     return (
       <Button size="sm" variant="ghost" onClick={() => setText('')}>
-        {label === 'Reply' ? 'Reply' : `Comment on ${item.hostName}`}
+        {label === 'Reply' ? `Reply on ${item.hostName}` : `Comment on ${item.hostName}`}
       </Button>
     );
   const field = label === 'Reply' ? `Reply on ${item.hostName}` : `Comment on ${item.hostName}`;
@@ -309,15 +318,5 @@ function Reply({
         </Button>
       </div>
     </form>
-  );
-}
-
-/** The question with which the session handed an entry back to the owner. */
-export function SessionQuestion({ question }: { question: string }) {
-  return (
-    <section className={styles.question} aria-label="The session asks">
-      <p className={styles.muted}>The session asks</p>
-      <Markdown text={question} />
-    </section>
   );
 }

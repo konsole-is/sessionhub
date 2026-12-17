@@ -45,6 +45,13 @@
   color: var(--agent);
 }
 
+.waits {
+  padding: 0 7px;
+  border: 1px solid var(--danger-line);
+  border-radius: 999px;
+  color: var(--danger);
+}
+
 .body {
   margin-top: 2px;
   color: var(--text);

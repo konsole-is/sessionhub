@@ -325,7 +325,7 @@ describe('AutoFix', () => {
     const sends = () =>
       store
         .getThread(store.findHostThread('A', `conflict:${KEY}`)!)!
-        .messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+        .messages.filter((m) => m.authorName === 'Auto-fix');
     for (let round = 1; round <= 2; round += 1) {
       code.answer = clean;
       await reviews.poll(true);
@@ -362,6 +362,43 @@ describe('AutoFix', () => {
     const item = reviews.gitView('A').items[0]!;
     expect(item.autoFixed.map((fix) => fix.id)).not.toContain('IC_ask');
     expect(item.waiting.map((entry) => entry.id)).toContain('IC_ask');
+  });
+
+  describe('a fix request about an entry that the session asked the owner about', () => {
+    const asking = async () => {
+      const context = await setup();
+      context.settings.reviews.autoFix = true;
+      await context.autoFix.run();
+      await context.add({ ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() });
+      await context.autoFix.run();
+      const thread = context.store.findHostThread('A', 'IC_ask')!;
+      context.threads.askOwner('A', thread, 'Rename it in the public API too?');
+      const key = context.reviews.gitView('A').items[0]!.key;
+      const fix = (body: string) =>
+        context.threads.ask({
+          key,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_ask' },
+          body,
+          fix: true,
+        });
+      return { ...context, key, fix };
+    };
+
+    it('tells the session that it answers its question while the question waits', async () => {
+      const { fix, typed } = await asking();
+      await fix('Yes, go ahead as you propose.');
+      await vi.waitFor(() => expect(typed()).toContain('This answers your question. Act on it'));
+    });
+
+    it('is a plain fix request once the owner closed the question without answering', async () => {
+      const { fix, typed, reviews, key, waiting } = await asking();
+      reviews.markRead(key, ['IC_ask']);
+      expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+      await fix('Rename it everywhere.');
+      await vi.waitFor(() => expect(typed()).toContain('Rename it everywhere.'));
+      expect(typed()).not.toContain('This answers your question');
+    });
   });
 
   it('sends a merge conflict that comes back after the pull request was clean', async () => {
@@ -678,8 +715,8 @@ describe('AutoFix', () => {
     await autoFix.run();
     const threadId = store.findHostThread('A', 'IC_ask')!;
     const sends = () =>
-      store.getThread(threadId)!.messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
-    expect(sends()).toHaveLength(1);
+      store.getThread(threadId)!.messages.filter((m) => m.authorName === 'Auto-fix');
+    expect(sends()).toMatchObject([{ author: 'you', body: 'Auto-fix sent this to Claude.' }]);
     await threads.agentReply('A', threadId, 'Renamed.', true);
     await autoFix.run();
     expect(sends()).toHaveLength(2);

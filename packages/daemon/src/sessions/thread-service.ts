@@ -71,6 +71,11 @@ function groupReviewBlocks(
   });
 }
 
+/** The name that the messages of the agent `agent` carry. */
+function agentName(agent: string): string {
+  return agent === 'claude' ? 'Claude' : agent;
+}
+
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
 
@@ -201,13 +206,26 @@ export class ThreadService {
     if (!item) throw new RpcError('This pull request or issue is no longer listed.', 'not_found');
     const body = params.body.trim() || 'Fix this.';
     const hostName = item.hostName;
+    const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
+    // A fix request while the session's question waits answers that question.
+    const answering =
+      params.fix &&
+      item.waiting.some(
+        (entry) =>
+          entry.question !== undefined &&
+          (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
+      );
     const instruction = !params.fix
       ? 'Answer with reply_to_comment. Do not change code unless I ask you to.'
       : params.entry.kind === 'conflict'
-        ? 'Resolve the merge conflicts and push, then answer with reply_to_comment and resolved: true.'
-        : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
+        ? answering
+          ? 'This answers your question. Resolve the merge conflicts as it says and push, then answer with reply_to_comment and resolved: true.'
+          : 'Resolve the merge conflicts and push, then answer with reply_to_comment and resolved: true.'
+        : answering
+          ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
+          : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
     if (params.entry.kind === 'thread') {
-      this.store.clearHostQuestion(item.key, params.entry.id);
+      this.store.clearHostQuestion(item.key, ref);
       const copy = this.store
         .hostThreadCopies(params.entry.id)
         .find((thread) => thread.host?.prUrl === item.url);
@@ -229,10 +247,7 @@ export class ThreadService {
     const kind = params.entry.kind;
     const sessionId = this.entrySession(item, params.sessionId);
     // A new question or fix request answers the session's question about the entry.
-    this.store.clearHostQuestion(
-      item.key,
-      params.entry.kind === 'conflict' ? 'conflict' : params.entry.id,
-    );
+    this.store.clearHostQuestion(item.key, ref);
     return this.store.transaction(() => {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
       if (kind !== 'conflict')
@@ -297,6 +312,7 @@ export class ThreadService {
   ): Map<string, string[]> {
     if (!this.sessions.agentRunning(sessionId))
       throw new RpcError('the session has no running terminal', 'invalid');
+    const agent = agentName(this.sessions.get(sessionId).agent);
     const { texts, sent } = this.store.transaction(() => {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
@@ -320,8 +336,8 @@ export class ThreadService {
           this.store.addMessage({
             threadId,
             author: 'you',
-            authorName: 'You',
-            body: 'Sent to fix by auto-fix.',
+            authorName: 'Auto-fix',
+            body: `Auto-fix sent this to ${agent}.`,
           });
           sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
         }
@@ -373,7 +389,7 @@ export class ThreadService {
       );
     const ref = thread.host.entry === 'conflict' ? 'conflict' : thread.host.threadId;
     const session = this.sessions.get(sessionId);
-    const name = session.agent === 'claude' ? 'Claude' : session.agent;
+    const name = agentName(session.agent);
     this.store.transaction(() => {
       this.store.addMessage({ threadId, author: 'agent', authorName: name, body: question });
       this.store.setHostQuestion(key, ref, question, Date.now());
@@ -490,7 +506,7 @@ export class ThreadService {
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const session = this.sessions.get(sessionId);
-    const name = session.agent === 'claude' ? 'Claude' : session.agent;
+    const name = agentName(session.agent);
     this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
     const host = thread.host;
     const entry = host?.entry;
@@ -507,13 +523,20 @@ export class ThreadService {
       const reply = this.get(threadId)
         .messages.filter((m) => m.author === 'agent')
         .at(-1)!;
+      // A request that the owner sends while the answer posts starts a fix of its own.
+      const newer = () =>
+        this.get(threadId).messages.some((m) => m.author === 'you' && m.id > reply.id);
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);
-        if (resolve && !entry) await this.resolve(threadId, true);
+        if (resolve && !entry && !newer()) {
+          await this.resolve(threadId, true);
+          // A request that came while the thread resolved found it open, so it opens again.
+          if (newer()) await this.resolve(threadId, false);
+        }
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
-      if (resolve && key) {
+      if (resolve && key && !newer()) {
         this.reviews.recordFix(
           key,
           entry === 'conflict' ? 'conflict' : host.threadId,

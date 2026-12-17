@@ -93,13 +93,19 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   });
   const mutations: Array<Record<string, string>> = [];
   const queries: string[] = [];
-  const gitHub = { refuse: false };
+  const gitHub = {
+    refuse: false,
+    hold: null as Promise<void> | null,
+    /** Holds only a query that holds this text, with `hold`. */
+    holdOnly: null as string | null,
+  };
   const github = new ReviewService({
     store,
     notifier,
     config,
     hosts: new HostRegistry([
       new GithubHost(async (query, variables = {}) => {
+        if (gitHub.hold && (!gitHub.holdOnly || query.includes(gitHub.holdOnly))) await gitHub.hold;
         if (gitHub.refuse) throw new Error('GitHub refused');
         queries.push(query);
         mutations.push(variables);
@@ -577,6 +583,77 @@ describe('ThreadService.ask from the Git tab', () => {
     await threads.agentReply('A', thread.id, 'Merged main in.', true);
     expect(operations()).toEqual([]);
     expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'conflict' }]);
+  });
+
+  it('sends a plain fix request without the answer wording when no question waits', async () => {
+    const { threads, reopen, typed } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Rename it.',
+      fix: true,
+    });
+    expect(typed()).toContain('Make the change and push it');
+    expect(typed()).not.toContain('This answers your question');
+  });
+
+  it('keeps fix mode for a request that the owner sent while the last answer was posting', async () => {
+    const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Rename it.',
+      fix: true,
+    });
+    let post = () => {};
+    github.hold = new Promise((resolve) => (post = resolve));
+    const answered = threads.agentReply('A', thread.id, 'Renamed.', true);
+    await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Also rename the test.',
+      fix: true,
+    });
+    github.hold = null;
+    post();
+    await answered;
+    expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
+  });
+
+  it('opens the thread again for a request that the owner sent while it resolved', async () => {
+    const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Rename it.',
+      fix: true,
+    });
+    let resolved = () => {};
+    github.holdOnly = '{ resolveReviewThread';
+    github.hold = new Promise((resolve) => (resolved = resolve));
+    const answered = threads.agentReply('A', thread.id, 'Renamed.', true);
+    await vi.waitFor(() =>
+      expect(store.getThread(thread.id)!.messages.at(-1)!.postedToHost).toBe(true),
+    );
+    await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Also rename the test.',
+      fix: true,
+    });
+    github.hold = null;
+    resolved();
+    await answered;
+    expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
+    expect(queries.at(-1)).toContain('unresolveReviewThread');
   });
 
   it('tells the session when the code host refuses the reply, and keeps it to post later', async () => {

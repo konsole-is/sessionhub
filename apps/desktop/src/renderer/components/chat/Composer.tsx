@@ -1,10 +1,13 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../Icon.tsx';
 import styles from './Chat.module.css';
 
 interface ComposerProps {
   placeholder: string;
-  /** Resolves when the message is sent. The text stays when it rejects. */
+  /**
+   * Resolves when the message is sent. The text stays when it rejects. An error without a
+   * message shows nothing here, for a parent that shows the error itself.
+   */
   onSend: (text: string) => Promise<unknown> | void;
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
@@ -14,6 +17,10 @@ interface ComposerProps {
    * text, Escape leaves the field and keeps it.
    */
   onCancel?: () => void;
+  /** The text of the field, for a parent that sends it with a button of its own. */
+  value?: string;
+  /** Called on each change of the text, with `value`. */
+  onChange?: (text: string) => void;
 }
 
 /** A message field that grows with its text. Enter sends, Shift+Enter adds a new line. */
@@ -23,8 +30,17 @@ export function Composer({
   allowEmpty = false,
   autoFocus = false,
   onCancel,
+  value,
+  onChange,
 }: ComposerProps) {
-  const [text, setText] = useState('');
+  const [own, setOwn] = useState('');
+  const text = value ?? own;
+  // The text as typed last, read when a send that started with older text ends.
+  const latest = useRef(text);
+  const setText = (next: string) => {
+    latest.current = next;
+    (onChange ?? setOwn)(next);
+  };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = !sending && (allowEmpty || text.trim().length > 0);
@@ -34,10 +50,11 @@ export function Composer({
     setSending(true);
     setError(null);
     try {
-      await onSend(text.trim());
-      setText('');
+      const sent = text;
+      await onSend(sent.trim());
+      if (latest.current === sent) setText('');
     } catch (failure) {
-      setError((failure as Error).message);
+      setError((failure as Error).message || null);
     } finally {
       setSending(false);
     }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GitView as GitViewData, HostItem, Thread } from '@sessionhub/protocol';
@@ -125,10 +125,10 @@ describe('Conversation', () => {
     );
     await openConversation();
     const replies = entry('src/export.ts lines 10-12');
-    expect(within(replies).getByRole('region', { name: 'The session asks' })).toHaveTextContent(
-      'Rename it in the public API too?',
+    expect(within(replies).getByRole('region', { name: /^With the session/ })).toHaveTextContent(
+      'the session asks you Rename it in the public API too?',
     );
-    expect(within(entry('erin commented')).queryByRole('region')).not.toBeInTheDocument();
+    expect(entry('erin commented')).not.toHaveTextContent('Rename it in the public API too?');
   });
 
   it('shows the question of the session about merge conflicts in the Conflicts tab', async () => {
@@ -149,7 +149,7 @@ describe('Conversation', () => {
       }),
     );
     await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
-    expect(screen.getByRole('region', { name: 'The session asks' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: /^With the session/ })).toHaveTextContent(
       'Keep both changes?',
     );
   });
@@ -210,7 +210,9 @@ describe('Conversation', () => {
     );
     await openConversation();
     await user.click(
-      within(entry('src/export.ts lines 10-12')).getByRole('button', { name: 'Resolve' }),
+      within(entry('src/export.ts lines 10-12')).getByRole('button', {
+        name: 'Resolve on GitHub',
+      }),
     );
     await user.click(within(entry('erin commented')).getByRole('button', { name: 'Mark as read' }));
     await user.click(
@@ -243,7 +245,7 @@ describe('Conversation', () => {
     });
     await openConversation();
     const box = entry('erin commented');
-    await user.click(within(box).getByRole('button', { name: 'Reply' }));
+    await user.click(within(box).getByRole('button', { name: 'Reply on GitHub' }));
     await user.type(within(box).getByRole('textbox', { name: 'Reply on GitHub' }), 'Thanks.');
     await user.click(within(box).getByRole('button', { name: 'Post' }));
     expect(await within(box).findByRole('alert')).toHaveTextContent('GitHub refused the comment.');
@@ -275,7 +277,7 @@ describe('Conversation', () => {
     });
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
-    await user.click(within(box).getByRole('button', { name: 'Reply' }));
+    await user.click(within(box).getByRole('button', { name: 'Reply on GitHub' }));
     await user.type(within(box).getByRole('textbox', { name: 'Reply on GitHub' }), 'The timeout.');
     await user.click(within(box).getByRole('button', { name: 'Post' }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -353,8 +355,8 @@ const asked = (entryId: string, patch: Partial<Thread> = {}, kind?: 'comment' | 
     ...patch,
   });
 
-describe('Ask the session and Send to fix', () => {
-  it('asks the session about a comment, and needs a question', async () => {
+describe('The private chat with the session', () => {
+  it('asks the session about a comment with Enter in the message field', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
     show(item(), {
@@ -365,13 +367,10 @@ describe('Ask the session and Send to fix', () => {
     });
     await openConversation();
     const box = entry('erin commented');
-    await user.click(within(box).getByRole('button', { name: 'Ask the session' }));
-    expect(within(box).getByRole('button', { name: 'Ask' })).toBeDisabled();
     await user.type(
-      within(box).getByRole('textbox', { name: 'Question for the session' }),
-      'Is it?',
+      within(box).getByRole('textbox', { name: 'Message the session' }),
+      'Is it?{Enter}',
     );
-    await user.click(within(box).getByRole('button', { name: 'Ask' }));
     await waitFor(() => expect(asks).toHaveLength(1));
     expect(asks[0]).toEqual({
       key: 'github:acme/widgets#5',
@@ -394,12 +393,92 @@ describe('Ask the session and Send to fix', () => {
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
     await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
-    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
     await waitFor(() => expect(asks).toHaveLength(1));
     expect(asks[0]).toMatchObject({ entry: { kind: 'thread', id: 'T1' }, body: '', fix: true });
   });
 
-  it('shows the private answer with a button that posts it to the code host', async () => {
+  it('sends the text of the message field as the instruction of Send to fix', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return asked('T1', { fix: true });
+      },
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await user.type(within(box).getByRole('textbox', { name: /^Message/ }), 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0]).toMatchObject({ body: 'Rename it.', fix: true });
+  });
+
+  it('sends nothing from the message field while Send to fix still runs, and keeps the draft', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return new Promise(() => {});
+      },
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await user.type(field, '{Enter}');
+    expect(asks).toEqual([expect.objectContaining({ body: 'Rename it.', fix: true })]);
+    expect(field).toHaveValue('Rename it.');
+  });
+
+  it('keeps text typed while Send to fix still runs', async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    show(item(), {
+      'git.ask': () =>
+        new Promise((resolve) => {
+          answer = () => resolve(asked('T1', { fix: true }));
+        }),
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await user.type(field, ' Also X.');
+    await act(async () => answer());
+    expect(within(box).getByRole('textbox', { name: /^Message|^Add to/ })).toHaveValue(
+      'Rename it. Also X.',
+    );
+  });
+
+  it('keeps the draft and shows the error once when a message fails', async () => {
+    const user = userEvent.setup();
+    show(item(), {
+      'git.ask': () => Promise.reject(new Error('The session is gone.')),
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Why?{Enter}');
+    await waitFor(() => expect(within(box).getAllByText('The session is gone.')).toHaveLength(1));
+    expect(field).toHaveValue('Why?');
+  });
+
+  it('offers no post of an answer that the fix still posts after it resolved the entry', async () => {
+    show(item(), {}, vi.fn(), [asked('IC_1', { fix: true, resolved: true }, 'comment')]);
+    await openConversation();
+    const chat = within(entry('erin commented')).getByRole('region', {
+      name: 'With Claude, only you see this',
+    });
+    expect(chat).toHaveTextContent('Yes, it is.');
+    expect(within(chat).queryByRole('button', { name: /Post to|Send to fix/ })).toBeNull();
+    expect(within(chat).getByRole('textbox', { name: 'Add to the fix' })).toBeInTheDocument();
+  });
+
+  it('shows the private answer with a button that posts only it to the code host', async () => {
     const user = userEvent.setup();
     const posts: unknown[] = [];
     show(
@@ -414,40 +493,137 @@ describe('Ask the session and Send to fix', () => {
       [asked('IC_1', {}, 'comment')],
     );
     await openConversation();
-    const answer = within(entry('erin commented')).getByLabelText('With the session');
-    expect(answer).toHaveTextContent('Only you see this.');
-    expect(answer).toHaveTextContent('Yes, it is.');
-    await user.click(within(answer).getByRole('button', { name: 'Post to GitHub' }));
+    const chat = within(entry('erin commented')).getByRole('region', {
+      name: 'With Claude, only you see this',
+    });
+    expect(chat).toHaveTextContent('Is it?');
+    expect(chat).toHaveTextContent('Yes, it is.');
+    expect(chat).not.toHaveTextContent('Looks useful.');
+    await user.click(within(chat).getByRole('button', { name: 'Post to GitHub' }));
     await waitFor(() => expect(posts).toEqual([{ messageId: 3 }]));
   });
 
-  it('shows a thread sent to fix as waiting, with no post button', async () => {
-    show(item(), {}, vi.fn(), [
-      asked('T1', { fix: true, messages: asked('T1').messages.slice(0, 2) }),
-    ]);
-    await openConversation();
-    const answer = within(entry('src/export.ts lines 10-12')).getByLabelText('With the session');
-    expect(answer).toHaveTextContent('Sent to fix. The answer is posted on GitHub.');
-    expect(within(answer).getByRole('status')).toHaveTextContent(
-      'Waiting for the session to answer.',
+  it('shows a thread sent to fix as waiting, adds messages to the fix and offers no post', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(
+      item(),
+      {
+        'git.ask': (params) => {
+          asks.push(params);
+          return asked('T1', { fix: true });
+        },
+      },
+      vi.fn(),
+      [asked('T1', { fix: true, messages: asked('T1').messages.slice(0, 2) })],
     );
-    expect(within(answer).queryByRole('button')).not.toBeInTheDocument();
+    await openConversation();
+    const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
+      name: /^With the session/,
+    });
+    expect(within(chat).getByRole('status')).toHaveTextContent(
+      'Waiting for the session. Its answer is posted on GitHub.',
+    );
+    expect(within(chat).queryByRole('button', { name: /Post to|Send to fix/ })).toBeNull();
+    await user.type(
+      within(chat).getByRole('textbox', { name: 'Add to the fix' }),
+      'Also X.{Enter}',
+    );
+    await waitFor(() => expect(asks).toEqual([expect.objectContaining({ fix: true })]));
   });
 
-  it('sends merge conflicts to fix from the Conflicts tab', async () => {
+  describe('while the session asks the owner a question', () => {
+    const question = 'Rename it in the public API too?';
+    const waits = () =>
+      item({
+        waiting: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: erin, at: 30, question }],
+      });
+    const askedThread = () =>
+      asked('T1', {
+        messages: [
+          ...asked('T1').messages.slice(0, 2),
+          { ...asked('T1').messages[2]!, body: question },
+        ],
+      });
+
+    it('marks the question in the chat as waiting, and offers no Mark as read', async () => {
+      show(waits(), {}, vi.fn(), [askedThread()]);
+      await openConversation();
+      const box = entry('src/export.ts lines 10-12');
+      const chat = within(box).getByRole('region', { name: /^With Claude/ });
+      expect(within(chat).getByText('Waits for you')).toBeInTheDocument();
+      expect(within(chat).getAllByText(question)).toHaveLength(1);
+      expect(within(box).queryByRole('button', { name: 'Mark as read' })).toBeNull();
+    });
+
+    it('answers it as a fix request with Enter, or with Go ahead', async () => {
+      const user = userEvent.setup();
+      const asks: unknown[] = [];
+      show(
+        waits(),
+        {
+          'git.ask': (params) => {
+            asks.push(params);
+            return askedThread();
+          },
+        },
+        vi.fn(),
+        [askedThread()],
+      );
+      await openConversation();
+      const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
+        name: /^With Claude/,
+      });
+      await user.type(within(chat).getByRole('textbox', { name: 'Answer Claude' }), 'No.{Enter}');
+      await user.click(within(chat).getByRole('button', { name: 'Go ahead' }));
+      await waitFor(() => expect(asks).toHaveLength(2));
+      expect(asks).toEqual([
+        expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: true }),
+        expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true }),
+      ]);
+    });
+
+    it('closes it without telling the session by marking the entry as read', async () => {
+      const user = userEvent.setup();
+      const reads: unknown[] = [];
+      show(waits(), {
+        'git.markRead': (params) => {
+          reads.push(params);
+          return null;
+        },
+        'git.ask': () => {
+          throw new Error('nothing goes to the session');
+        },
+      });
+      await openConversation();
+      await user.click(
+        within(entry('src/export.ts lines 10-12')).getByRole('button', {
+          name: 'Close without answering',
+        }),
+      );
+      await waitFor(() => expect(reads).toEqual([{ key: 'github:acme/widgets#5', ids: ['C2'] }]));
+    });
+  });
+
+  it('sends merge conflicts to fix from the Conflicts tab, and a message there is a fix note', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
     show(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) }), {
       'git.ask': (params) => {
         asks.push(params);
-        return asked(`conflict:github:acme/widgets#5`, { fix: true }, 'conflict');
+        return asked(`conflict:github:acme/widgets#5`, {}, 'conflict');
       },
     });
     await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
-    expect(screen.queryByRole('button', { name: 'Ask the session' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send to fix' }));
-    await user.click(screen.getByRole('button', { name: 'Send to fix' }));
-    await waitFor(() => expect(asks).toHaveLength(1));
-    expect(asks[0]).toMatchObject({ entry: { kind: 'conflict', id: 'conflict' }, fix: true });
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message the session about the conflicts' }),
+      'Keep ours.{Enter}',
+    );
+    await waitFor(() => expect(asks).toHaveLength(2));
+    expect(asks).toEqual([
+      expect.objectContaining({ entry: { kind: 'conflict', id: 'conflict' }, body: '', fix: true }),
+      expect.objectContaining({ body: 'Keep ours.', fix: true }),
+    ]);
   });
 });
