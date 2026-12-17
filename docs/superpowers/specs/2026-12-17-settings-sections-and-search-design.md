@@ -26,7 +26,7 @@ The owner wants a page that is easy to scan and to search. It looks like the res
 
 - A search that shows a setting the owner cannot change from the results. Each result is the real control.
 - A layout that drops a hint or an error message. Every hint and every save error that shows today still shows.
-- Controls that a keyboard or a screen reader cannot use. A switch is a `button` with `role="switch"` and `aria-checked`. Segmented buttons are a `radiogroup` of `radio` buttons with arrow keys. The sidebar keeps its tab list with arrow keys, Home and End.
+- Controls that a keyboard or a screen reader cannot use. A switch is a `button` with `role="switch"` and `aria-checked`. Segmented buttons are a `radiogroup` of `radio` buttons with arrow keys. The sidebar is a navigation list of tab buttons, with `aria-current` on the open tab, and it keeps the arrow keys, Home and End. A tab list cannot hold the links to the subsections, so it goes.
 
 ## The tabs
 
