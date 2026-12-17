@@ -51,6 +51,11 @@ interface SessionViewProps {
   /** What the column right of the agent terminal shows, kept while the view closes. */
   side: Side | null;
   onSide: (side: Side | null) => void;
+  /** Whether the prompt bar of the session is open, and how to open or close it. */
+  promptsOpen?: boolean;
+  onPrompts?: (open: boolean, refocus: boolean) => void;
+  /** Opens the Prompts section of Settings. */
+  onOpenPromptSettings?: () => void;
 }
 
 /** One session: its header, and its terminal, overview and changes as tabs. */
@@ -74,6 +79,9 @@ export function SessionView({
   onShellPlacement,
   side,
   onSide,
+  promptsOpen,
+  onPrompts,
+  onOpenPromptSettings,
 }: SessionViewProps) {
   const prefix = useId();
   const shortcuts = useShortcuts();
@@ -161,6 +169,9 @@ export function SessionView({
             onPlacement={onShellPlacement}
             side={side}
             onSide={onSide}
+            {...(promptsOpen !== undefined ? { promptsOpen } : {})}
+            {...(onPrompts ? { onPrompts } : {})}
+            {...(onOpenPromptSettings ? { onOpenPromptSettings } : {})}
             {...(onOpenGitItem ? { onOpenGitItem } : {})}
             {...(onOpenFile ? { onOpenFile } : {})}
           />

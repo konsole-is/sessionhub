@@ -1909,3 +1909,59 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 });
+
+describe('App prompt bar', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const withPrompts = (prompts = [{ name: 'Review loop', text: 'Run the review loop.' }]) =>
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({ ...defaultConfig(), prompts }),
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      'sessions.sendPrompt': () => true,
+    });
+  const openBar = () => press({ code: 'KeyP', key: 'p', altKey: true });
+
+  it('opens on Alt+P from the agent terminal, and Escape gives the focus back to it', async () => {
+    withPrompts();
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    expect(bar).toHaveFocus();
+    fireEvent.keyDown(bar, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(textarea).toHaveFocus();
+  });
+
+  it('opens from the header button and closes after a send', async () => {
+    const { request } = withPrompts();
+    await agentTextarea();
+    await userEvent.click(screen.getByRole('button', { name: 'Saved prompts' }));
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    fireEvent.keyDown(bar, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(callsOf(request, 'sessions.sendPrompt')).toEqual([
+      ['sessions.sendPrompt', { sessionId: 's1', text: 'Run the review loop.', submit: true }],
+    ]);
+  });
+
+  it('opens the Prompts section of Settings from an empty bar', async () => {
+    withPrompts([]);
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    await userEvent.click(await screen.findByRole('button', { name: 'Add them in Settings' }));
+    expect(await screen.findByRole('tab', { name: 'Prompts' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+});

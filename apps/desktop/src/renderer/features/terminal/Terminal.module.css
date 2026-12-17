@@ -173,6 +173,15 @@
   margin-left: auto;
 }
 
+/* The prompt button and the speech controls, at the right end of the agent terminal header. */
+.tools {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .cwd {
   overflow: hidden;
   font-family: var(--font-mono);
