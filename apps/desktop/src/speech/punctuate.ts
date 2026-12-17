@@ -17,6 +17,8 @@ interface Word {
   open: string;
   core: string;
   mark: string;
+  /** The mark goes inside the closing quotes, as in `"hello."`, not after them. */
+  inside: boolean;
   close: string;
 }
 
@@ -58,11 +60,13 @@ export function repunctuate(text: string, addPunct: AddPunct): string {
 
   const end = out.at(-1)!;
   if (typeof end !== 'string' && !sentenceEnd.test(end.mark)) end.mark = '.';
-  return out
-    .map((item) =>
-      typeof item === 'string' ? item : item.open + item.core + item.mark + item.close,
-    )
-    .join(' ');
+  return out.map((item) => (typeof item === 'string' ? item : render(item))).join(' ');
+}
+
+/** A word with its mark on the side of the closing quotes where it was spoken. */
+function render(word: Word): string {
+  const { open, core, mark, close } = word;
+  return word.inside ? open + core + mark + close : open + core + close + mark;
 }
 
 /** The parts of a token, or null for a token of marks only, such as `..`. */
@@ -71,6 +75,6 @@ function split(token: string): Word | null {
   if (core === '') return null;
   // A single quote with no opening one before it is the apostrophe of a possessive: students'.
   if (inside === '' && /^['’]$/.test(close) && !/['‘]/.test(open))
-    return { open, core: core + close, mark: outside, close: '' };
-  return { open, core, mark: inside + outside, close };
+    return { open, core: core + close, mark: outside, inside: false, close: '' };
+  return { open, core, mark: inside + outside, inside: inside !== '', close };
 }

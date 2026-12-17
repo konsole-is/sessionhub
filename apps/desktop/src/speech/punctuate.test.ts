@@ -73,11 +73,12 @@ describe('repunctuate', () => {
     expect(repunctuate('Then. I want it.', model({ 3: '.' }))).toBe('Then I want it.');
   });
 
-  it('puts the mark inside closing quotes', () => {
+  it('keeps a mark on its side of closing quotes', () => {
     expect(repunctuate('Say "hello."', model({}))).toBe('Say "hello."');
     expect(repunctuate('Say "hello". Then go', model({ 1: ',', 3: '.' }))).toBe(
-      'Say "hello," then go.',
+      'Say "hello", then go.',
     );
+    expect(repunctuate('Open "src/app.ts".', model({ 1: '.' }))).toBe('Open "src/app.ts".');
   });
 
   it('keeps a mark outside brackets and parentheses', () => {
@@ -91,7 +92,7 @@ describe('repunctuate', () => {
 
   it('keeps the apostrophe of a possessive before the mark', () => {
     expect(repunctuate("Read the students'.", model({ 2: '.' }))).toBe("Read the students'.");
-    expect(repunctuate("Say 'hi'. Then go", model({ 1: ',', 3: '.' }))).toBe("Say 'hi,' then go.");
+    expect(repunctuate("Say 'hi'. Then go", model({ 1: ',', 3: '.' }))).toBe("Say 'hi', then go.");
   });
 
   it('ends the text with a period when the model gives no end mark', () => {
