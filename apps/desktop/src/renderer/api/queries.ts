@@ -1,6 +1,6 @@
 import { createContext, use } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import type { LauncherEntry, Topic } from '@sessionhub/protocol';
+import { RpcError, type LauncherEntry, type Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
 import { changesFromOlderDaemon, configFromOlderDaemon } from './older-daemon.ts';
 
@@ -124,14 +124,36 @@ export const useReview = (sessionId: string, active = true) =>
     enabled: active,
   });
 
-/** Reads the files of a review session at the pinned commits `head` and `base`. */
-export const reviewFileSource = ({ head, base }: { head: string; base: string }): FileSource => ({
-  name: 'reviews',
-  readsBase: true,
-  read: (sessionId, _root, path, side) =>
-    request('reviews.readFile', { sessionId, path, side }).then((result) => result.content),
-  pin: (side) => (side === 'head' ? head : base),
-});
+/**
+ * Reads the files of a review session at the pinned commits `head` and `base`. When the daemon
+ * pinned another commit, the read fails and `onOutdated` runs, so the view can read the review
+ * again.
+ */
+export const reviewFileSource = ({
+  head,
+  base,
+  onOutdated,
+}: {
+  head: string;
+  base: string;
+  onOutdated: () => void;
+}): FileSource => {
+  const pin = (side: FileSide) => (side === 'head' ? head : base);
+  return {
+    name: 'reviews',
+    readsBase: true,
+    pin,
+    read: async (sessionId, _root, path, side) => {
+      try {
+        const result = await request('reviews.readFile', { sessionId, path, side, at: pin(side) });
+        return result.content;
+      } catch (failure) {
+        if (failure instanceof RpcError && failure.code === 'outdated') onOutdated();
+        throw failure;
+      }
+    },
+  };
+};
 
 export const useRestartStatus = () =>
   useQuery({

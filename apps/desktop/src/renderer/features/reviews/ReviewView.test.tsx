@@ -140,6 +140,7 @@ describe('ReviewView files', () => {
       sessionId: 's1',
       path: 'retry.go',
       side: 'head',
+      at: '0123456789abcdef',
     });
     expect(request).not.toHaveBeenCalledWith('files.read', expect.anything());
   });
@@ -440,6 +441,21 @@ describe('ReviewView after a new head', () => {
     await waitFor(() => expect(reads).toEqual(['0123456789abcdef', 'bbbb']));
   });
 
+  it('reads the review again when the daemon pinned another commit than the view read', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => {
+        throw new RpcError('The review has a new head.', 'outdated');
+      },
+    });
+    show();
+    await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2));
+  });
+
   it('drops the selected lines and the form text when a new head arrives', async () => {
     let view = reviewView();
     bridge(view, { 'reviews.get': () => view });
@@ -648,6 +664,7 @@ describe('ReviewView tests of a file', () => {
       sessionId: 's1',
       path: 'retry_test.go',
       side: 'head',
+      at: '0123456789abcdef',
     });
     await user.click(screen.getByRole('button', { name: 'Back to retry.go' }));
     expect(await screen.findByRole('button', { name: 'Open the test code' })).toBeInTheDocument();

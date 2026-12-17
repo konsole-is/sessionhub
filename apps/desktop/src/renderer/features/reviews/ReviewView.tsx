@@ -282,7 +282,16 @@ export function ReviewView({
 
   const head = view?.head ?? '';
   const base = view?.base ?? '';
-  const fileSource = useMemo(() => reviewFileSource({ head, base }), [head, base]);
+  const queryClient = useQueryClient();
+  const fileSource = useMemo(
+    () =>
+      reviewFileSource({
+        head,
+        base,
+        onOutdated: () => void queryClient.invalidateQueries({ queryKey: keys.review(sessionId) }),
+      }),
+    [head, base, queryClient, sessionId],
+  );
 
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
