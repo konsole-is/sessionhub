@@ -54,15 +54,22 @@ export function useSessionSwitcher({
       if (!order.current) {
         if (!now.enabled()) return;
         const found = switchOrder(now.active, now.current);
-        if (found.length < 2) return;
+        // With no open session in the order, a single session is a target.
+        if (found.length < (now.current && found[0] === now.current ? 2 : 1)) return;
         order.current = found;
       }
       event.preventDefault();
       event.stopPropagation();
       const list = order.current;
-      const at = markedRef.current ? list.indexOf(markedRef.current) : 0;
       const step = event.shiftKey ? -1 : 1;
-      mark(list[(Math.max(at, 0) + step + list.length) % list.length]!);
+      const at = markedRef.current
+        ? Math.max(list.indexOf(markedRef.current), 0)
+        : list[0] === now.current
+          ? 0
+          : null;
+      // The first Tab without an open session at the start marks the first or the last row.
+      if (at === null) mark(step === 1 ? list[0]! : list[list.length - 1]!);
+      else mark(list[(at + step + list.length) % list.length]!);
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key !== 'Control' || !order.current) return;

@@ -46,6 +46,14 @@ const paths = {
   send: <path d="M4 3l9 5-9 5z" fill="currentColor" />,
   plus: <path d="M8 3v10M3 8h10" />,
   list: <path d="M3 4.5h10M3 8h10M3 11.5h6" />,
+  project: (
+    <>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </>
+  ),
   gear: (
     <>
       <circle cx="8" cy="8" r="2.2" />

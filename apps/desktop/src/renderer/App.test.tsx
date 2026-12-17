@@ -2171,3 +2171,108 @@ describe('App prompt bar', () => {
     expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
   });
 });
+
+describe('App projects', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('opens a project from the sidebar, and a session row opens the session again', async () => {
+    setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [
+        {
+          id: 'p1',
+          name: 'Session export',
+          summary: '',
+          ownerId: 'owner',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      'overview.get': () => {
+        throw new Error('no overview');
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    expect(await screen.findByRole('region', { name: 'Session export' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: /Export API/ }));
+    expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+  });
+
+  it('opens the session that was open before with Ctrl+Tab from the project view', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's2');
+    setup([session({ id: 's2', title: 'Plain work', projectId: null })], {
+      'projects.list': () => [
+        {
+          id: 'p1',
+          name: 'Session export',
+          summary: '',
+          ownerId: 'owner',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    await screen.findByRole('region', { name: 'Session export' });
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Plain work' })).toBeInTheDocument();
+  });
+
+  it('keeps showing the first session when a fold hides it and no session was saved', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));
+    setup(
+      [
+        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+      ],
+      {
+        'projects.list': () => [
+          {
+            id: 'p1',
+            name: 'Session export',
+            summary: '',
+            ownerId: 'owner',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    );
+    await screen.findByRole('button', { name: 'Unfold Session export' });
+    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
+  });
+
+  it('switches with Ctrl+Tab to the one row in view when the open session is in a folded project', async () => {
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));
+    setup(
+      [
+        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+      ],
+      {
+        'projects.list': () => [
+          {
+            id: 'p1',
+            name: 'Session export',
+            summary: '',
+            ownerId: 'owner',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    );
+    await screen.findByRole('heading', { name: 'Export API' });
+    await screen.findByRole('button', { name: 'Unfold Session export' });
+    await userEvent.setup().keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Plain work' })).toBeInTheDocument();
+  });
+});

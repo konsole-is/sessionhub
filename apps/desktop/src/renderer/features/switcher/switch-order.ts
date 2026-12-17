@@ -4,7 +4,9 @@
  * row above, wrapping at the ends.
  */
 export function switchOrder(active: readonly string[], current: string | null): string[] {
-  const at = current ? active.indexOf(current) : -1;
-  if (at < 0) return [...active];
+  if (!current) return [...active];
+  const at = active.indexOf(current);
+  // An open session that the sidebar does not list, such as one in a folded project.
+  if (at < 0) return [current, ...active];
   return [...active.slice(at), ...active.slice(0, at)];
 }

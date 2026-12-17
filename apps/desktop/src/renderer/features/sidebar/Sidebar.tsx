@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import type { Project, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
@@ -11,7 +11,9 @@ import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { Start } from '../launcher/starts.ts';
-import type { GroupedSessions } from './grouping.ts';
+import type { GroupedSessions, ProjectGroup } from './grouping.ts';
+import { useProjectFolds } from './folds.ts';
+import { NewProjectDialog } from '../projects/ProjectDialogs.tsx';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
@@ -29,6 +31,11 @@ interface SidebarProps {
   /** The session that Ctrl+Tab marked, which opens when Ctrl is released. */
   switchTargetId?: string | null;
   onSelect: (sessionId: string) => void;
+  /** The open project, whose row shows as the current one. */
+  selectedProjectId?: string | null;
+  onOpenProject: (projectId: string) => void;
+  /** False for a daemon without projects, which hides the Projects section. */
+  projectsSupported?: boolean;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
@@ -39,9 +46,11 @@ function title(session: Session): string {
   return session.review ? `#${session.review.number} ${session.review.title}` : session.title;
 }
 
-function meta(session: Session): string {
+function meta(session: Session, inProject: boolean): string {
   if (session.review) return `${session.review.slug} · ${statusText(session)}`;
-  const parts = [statusText(session), sessionPlace(session)];
+  // A project spans repositories, so the line of its session names the repository alone.
+  const place = inProject && session.repository ? session.repository.name : sessionPlace(session);
+  const parts = [statusText(session), place];
   if (session.outside) parts.push('outside');
   if (session.needsReopen) parts.push('reopen');
   return parts.join(' · ');
@@ -52,6 +61,7 @@ function SessionLink({
   selected,
   onSelect,
   child = false,
+  inProject = false,
   tabStop,
   onFocus,
   switchTarget = false,
@@ -62,6 +72,8 @@ function SessionLink({
   switchTarget?: boolean;
   onSelect: () => void;
   child?: boolean;
+  /** Whether the row is in a project group, which indents it and names only its repository. */
+  inProject?: boolean;
   /** Whether Tab reaches this row. One row of the list is reachable at a time. */
   tabStop: boolean;
   /** Called with the row when it gets the focus. */
@@ -75,7 +87,9 @@ function SessionLink({
     <button
       ref={ref}
       type="button"
-      className={`${styles.session} ${child ? styles.child : ''}`}
+      className={[styles.session, inProject && styles.inProject, child && styles.child]
+        .filter(Boolean)
+        .join(' ')}
       aria-current={selected ? 'true' : undefined}
       data-switch-target={switchTarget ? 'true' : undefined}
       data-session-id={session.id}
@@ -86,9 +100,72 @@ function SessionLink({
       <StateDot state={session.state} done={isDone(session)} />
       <span className={styles.text}>
         <span className={styles.title}>{title(session)}</span>
-        <span className={styles.meta}>{meta(session)}</span>
+        <span className={styles.meta}>{meta(session, inProject)}</span>
       </span>
     </button>
+  );
+}
+
+/** The line under a project name: how many sessions it runs, and how many need the owner. */
+function projectMeta(group: ProjectGroup): { text: string; waiting: boolean } {
+  const live = group.active.flatMap(({ session, children }) => [session, ...children]);
+  const waiting = live.filter((session) => session.state === 'needs_you').length;
+  const parts = [
+    live.length === 0 ? 'No sessions' : live.length === 1 ? '1 session' : `${live.length} sessions`,
+  ];
+  if (waiting > 0) parts.push(waiting === 1 ? '1 needs you' : `${waiting} need you`);
+  return { text: parts.join(' · '), waiting: waiting > 0 };
+}
+
+/** The row of a project: its name opens the project, and the chevron folds its sessions. */
+function ProjectRow({
+  group,
+  folded,
+  selected,
+  onOpen,
+  onToggle,
+}: {
+  group: ProjectGroup;
+  folded: boolean;
+  selected: boolean;
+  onOpen: (project: Project) => void;
+  onToggle: () => void;
+}) {
+  const { project } = group;
+  const meta = projectMeta(group);
+  return (
+    <div className={styles.projectRow}>
+      <button
+        type="button"
+        className={styles.project}
+        aria-current={selected ? 'true' : undefined}
+        tabIndex={-1}
+        onClick={() => onOpen(project)}
+      >
+        <span className={styles.projectMark}>
+          <Icon name="project" size={12} />
+        </span>
+        <span className={styles.text}>
+          <span className={styles.title}>{project.name}</span>
+          <span className={styles.meta} data-waits={meta.waiting ? 'true' : undefined}>
+            {meta.text}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className={styles.fold}
+        data-group="project"
+        data-project-id={project.id}
+        tabIndex={-1}
+        aria-expanded={!folded}
+        aria-label={`${folded ? 'Unfold' : 'Fold'} ${project.name}`}
+        title={folded ? 'Show the sessions of this project' : 'Hide the sessions of this project'}
+        onClick={onToggle}
+      >
+        <Icon name={folded ? 'chevron' : 'down'} size={12} />
+      </button>
+    </div>
   );
 }
 
@@ -176,11 +253,16 @@ export function Sidebar({
   selectedId,
   switchTargetId = null,
   onSelect,
+  selectedProjectId = null,
+  onOpenProject,
+  projectsSupported = true,
   onOpenLauncher,
   onOpenRestart,
   onOpenSettings,
   width,
 }: SidebarProps) {
+  const folds = useProjectFolds();
+  const [creatingProject, setCreatingProject] = useState(false);
   const [showEnded, setShowEnded] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const clearDone = useAction();
@@ -205,8 +287,8 @@ export function Sidebar({
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // The last row that had the focus. When the list draws its session again, in another
-  // group or under another parent, the focus follows it, or goes to the Done heading while
-  // the session is in the folded Done group, so the arrow keys still work.
+  // group or under another parent, the focus follows it, or goes to the heading or the fold
+  // button of the folded group that holds the session, so the arrow keys still work.
   const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
   useEffect(() => {
     const last = lastFocused.current;
@@ -219,10 +301,32 @@ export function Sidebar({
     if (moved) moved.focus();
     else if (grouped.done.some((session) => session.id === last.id))
       zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
+    else {
+      const group = grouped.projects.find(({ active, stopped }) =>
+        [...active.flatMap(({ session, children }) => [session, ...children]), ...stopped].some(
+          (session) => session.id === last.id,
+        ),
+      );
+      if (group) {
+        const id = CSS.escape(group.project.id);
+        const heading = folds.projectFolded(group.project.id) ? 'project' : 'stopped';
+        zone.current
+          ?.querySelector<HTMLElement>(`[data-group="${heading}"][data-project-id="${id}"]`)
+          ?.focus();
+      }
+    }
   });
   const shown = [
     ...starts.map((start) => start.key),
     ...[
+      ...grouped.projects.flatMap(({ project, active, stopped }) =>
+        folds.projectFolded(project.id)
+          ? []
+          : [
+              ...active.flatMap(({ session, children }) => [session, ...children]),
+              ...(folds.stoppedFolded(project.id) ? [] : stopped),
+            ],
+      ),
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
       ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
@@ -273,6 +377,78 @@ export function Sidebar({
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
           }}
         >
+          {projectsSupported && (
+            <div className={styles.sectionHeader}>
+              <div className={styles.section}>Projects</div>
+              <button
+                type="button"
+                className={styles.add}
+                aria-label="New project"
+                title="New project"
+                onClick={() => setCreatingProject(true)}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+            </div>
+          )}
+          {grouped.projects.map((group) => {
+            const { project, active, stopped } = group;
+            const folded = folds.projectFolded(project.id);
+            const stoppedFolded = folds.stoppedFolded(project.id);
+            return (
+              <div key={project.id} role="group" aria-label={project.name}>
+                <ProjectRow
+                  group={group}
+                  folded={folded}
+                  selected={project.id === selectedProjectId}
+                  onOpen={(opened) => onOpenProject(opened.id)}
+                  onToggle={() => folds.toggleProject(project.id)}
+                />
+                {!folded && (
+                  <div className={styles.projectSessions}>
+                    {active.map(({ session, children }) => (
+                      <div key={session.id}>
+                        <SessionLink inProject {...row(session)} />
+                        {children.map((child) => (
+                          <SessionLink key={child.id} inProject child {...row(child)} />
+                        ))}
+                      </div>
+                    ))}
+                    {stopped.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.stopped}
+                          data-group="stopped"
+                          data-project-id={project.id}
+                          aria-expanded={!stoppedFolded}
+                          onClick={() => folds.toggleStopped(project.id)}
+                        >
+                          <Icon name={stoppedFolded ? 'chevron' : 'down'} size={11} />
+                          Stopped <span className={styles.count}>{stopped.length}</span>
+                        </button>
+                        {!stoppedFolded &&
+                          stopped.map((session) => (
+                            <ActionLink
+                              key={session.id}
+                              inProject
+                              {...row(session)}
+                              action="reopen"
+                              onAct={(from) => {
+                                refocus.current = {
+                                  from,
+                                  selector: `[data-session-id="${CSS.escape(session.id)}"]`,
+                                };
+                              }}
+                            />
+                          ))}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           <div className={styles.section}>Active</div>
           {starts.map((start) => (
             <StartLink
@@ -386,7 +562,7 @@ export function Sidebar({
                 ))}
             </>
           )}
-          <div className={styles.reviewsHeader}>
+          <div className={styles.sectionHeader}>
             <div className={styles.section}>Reviews</div>
             <button
               type="button"
@@ -432,6 +608,7 @@ export function Sidebar({
           </button>
         </div>
       </div>
+      {creatingProject && <NewProjectDialog onClose={() => setCreatingProject(false)} />}
       {clearing && <ClearEndedDialog sessionIds={clearing} onClose={() => setClearing(null)} />}
       {startingReview && (
         <StartReview
