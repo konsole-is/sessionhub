@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
-import { bridge } from '../../api/bridge.ts';
+import { bridge, request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { restartLabel } from '../restart/label.ts';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
-import { statusText } from '../../components/sessionState.ts';
+import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { Start } from '../launcher/starts.ts';
@@ -73,12 +75,40 @@ function SessionLink({
       onClick={onSelect}
       onFocus={onFocus}
     >
-      <StateDot state={session.state} />
+      <StateDot state={session.state} done={isDone(session)} />
       <span className={styles.text}>
         <span className={styles.title}>{session.title}</span>
         <span className={styles.meta}>{meta(session)}</span>
       </span>
     </button>
+  );
+}
+
+/**
+ * A row of the Ended group, with a Reopen button that shows on hover. The button is no tab
+ * stop, like the rows: Alt+S reopens the selected session from the keyboard.
+ */
+function StoppedLink(props: Parameters<typeof SessionLink>[0]) {
+  const reopen = useAction();
+  return (
+    <div className={styles.stopped}>
+      <SessionLink {...props} />
+      <button
+        type="button"
+        className={styles.reopen}
+        tabIndex={-1}
+        aria-label={`Reopen ${props.session.title}`}
+        title="Reopen this session"
+        aria-disabled={reopen.busy}
+        onClick={() =>
+          !reopen.busy &&
+          void reopen.run(() => request('sessions.reopen', { sessionId: props.session.id }))
+        }
+      >
+        Reopen
+      </button>
+      <ErrorText error={reopen.error} />
+    </div>
   );
 }
 
@@ -128,6 +158,8 @@ export function Sidebar({
   width,
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  const clearDone = useAction();
   // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
   const [clearing, setClearing] = useState<string[] | null>(null);
   const restart = useRestartStatus().data;
@@ -141,6 +173,7 @@ export function Sidebar({
     ...starts.map((start) => start.key),
     ...[
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
+      ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
     ].map((session) => session.id),
   ];
@@ -207,6 +240,40 @@ export function Sidebar({
               ))}
             </div>
           ))}
+          {grouped.done.length > 0 && (
+            <>
+              <div className={styles.sectionRow}>
+                <button
+                  type="button"
+                  className={styles.section}
+                  aria-expanded={showDone}
+                  onClick={() => setShowDone(!showDone)}
+                >
+                  Done <span className={styles.count}>{grouped.done.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.clear}
+                  aria-label="Clear the done sessions"
+                  title="Move every done session to Ended"
+                  aria-disabled={clearDone.busy}
+                  onClick={() =>
+                    !clearDone.busy &&
+                    void clearDone.run(() =>
+                      request('sessions.clearDone', {
+                        sessionIds: grouped.done.map((session) => session.id),
+                      }),
+                    )
+                  }
+                >
+                  Clear
+                </button>
+              </div>
+              <ErrorText error={clearDone.error} />
+              {showDone &&
+                grouped.done.map((session) => <SessionLink key={session.id} {...row(session)} />)}
+            </>
+          )}
           {grouped.ended.length > 0 && (
             <>
               <div className={styles.sectionRow}>
@@ -229,7 +296,7 @@ export function Sidebar({
                 </button>
               </div>
               {showEnded &&
-                grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
+                grouped.ended.map((session) => <StoppedLink key={session.id} {...row(session)} />)}
             </>
           )}
         </div>

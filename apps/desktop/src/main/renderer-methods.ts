@@ -12,6 +12,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'sessions.rename',
   'sessions.archive',
   'sessions.archiveEnded',
+  'sessions.clearDone',
   'sessions.stop',
   'sessions.reopen',
   'sessions.reopenAll',

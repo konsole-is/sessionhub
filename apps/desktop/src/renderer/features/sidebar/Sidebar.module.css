@@ -235,3 +235,31 @@ button.section {
   background: var(--surface-hover);
   color: var(--text);
 }
+
+/* A row of the Ended group, whose Reopen button shows while the pointer is on the row. */
+.stopped {
+  position: relative;
+}
+
+.reopen {
+  position: absolute;
+  top: 6px;
+  right: var(--space-2);
+  display: none;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.stopped:hover .reopen,
+.stopped:focus-within .reopen {
+  display: block;
+}
+
+.reopen:hover {
+  color: var(--text);
+}

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -897,12 +897,12 @@ describe('end_turn done', () => {
     status: {
       state,
       reviewDecision: null,
-      checks: { passed: 0, failed: 0, pending: 0 },
+      checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
       unresolvedThreads: 0,
       fetchedAt: 1,
       baseRefName: 'main',
       headRefName: 'feat/a',
-    } as const,
+    } satisfies PullRequestStatus,
   });
 
   it('refuses the report fields with another value, and done without them', async () => {
