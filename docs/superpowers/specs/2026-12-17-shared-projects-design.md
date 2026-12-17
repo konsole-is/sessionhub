@@ -98,6 +98,7 @@ The work splits into four phases. Each one is useful on its own.
    - **1a, the plan.** The project record and its log, sessions in a project, and the plan with steps. The sidebar, the overview and the Phases column of a project session. The tools `read_project` and `propose_plan_change`, and the `step` link in `report_status`. The project skill and the agent rule come here too.
    - **1b, choices and news.** The Proposals list, the decision record and announcements. The change notes during a turn. The tools `propose_decision`, `read_decisions` and `announce`.
    - **1c, the views.** The Story tab with `read_story`, the Git tab with its Activity view, and the Sessions tab.
+
 2. **Sharing between machines.** Invites and members, the host and the copies over Hyperswarm, and other people's sessions as view only. Also the project owner role, its handover, and messages across people.
 3. **Review requests.** `request_review`, the owner's confirmation, ready on GitHub, reviewers on GitHub, and the notification to members.
 4. **Review inside the project.** The author's agent publishes its grouping of the pull request, and members review with the in-app review view.
@@ -144,20 +145,20 @@ If its owner removes it, or archives it, a session leaves the project. Its event
 
 ### Who can do what
 
-| Act | Project owner, and their agents | Member | Agent of a member |
-| --- | --- | --- | --- |
-| Change the summary or the plan | Directly, also through their own agents, with a stop for steps that others hold | Proposes | Proposes |
-| Set the state and links of a step assigned to their own session | Directly | Directly | Directly, for its own session's steps only |
-| Propose a decision | Yes | Yes | Yes |
-| Accept, reject or replace a decision | Yes | No | No |
-| Post an announcement | Yes | Yes | Yes |
-| Pin, unpin or remove an announcement | Yes | No | No |
-| Invite a person | Yes | No (my call) | No |
-| Remove a member | Yes | Leave only | No |
-| Archive or delete the project | Yes | No | No |
-| Hand over the owner role | Yes | No | No |
-| Send a message to another person's session | It waits for that session's owner | Same | Same |
-| See another person's session | View only | View only | Reads through `read_project` |
+| Act                                                             | Project owner, and their agents                                                 | Member       | Agent of a member                          |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------ | ------------------------------------------ |
+| Change the summary or the plan                                  | Directly, also through their own agents, with a stop for steps that others hold | Proposes     | Proposes                                   |
+| Set the state and links of a step assigned to their own session | Directly                                                                        | Directly     | Directly, for its own session's steps only |
+| Propose a decision                                              | Yes                                                                             | Yes          | Yes                                        |
+| Accept, reject or replace a decision                            | Yes                                                                             | No           | No                                         |
+| Post an announcement                                            | Yes                                                                             | Yes          | Yes                                        |
+| Pin, unpin or remove an announcement                            | Yes                                                                             | No           | No                                         |
+| Invite a person                                                 | Yes                                                                             | No (my call) | No                                         |
+| Remove a member                                                 | Yes                                                                             | Leave only   | No                                         |
+| Archive or delete the project                                   | Yes                                                                             | No           | No                                         |
+| Hand over the owner role                                        | Yes                                                                             | No           | No                                         |
+| Send a message to another person's session                      | It waits for that session's owner                                               | Same         | Same                                       |
+| See another person's session                                    | View only                                                                       | View only    | Reads through `read_project`               |
 
 The project owner's own agents change the plan directly (owner, 2026-12-17). The host makes sure that each request follows this table. "Mine" and "you" mean the member, on every device of that member. The app hides the buttons that a person cannot use, but the host is the guard.
 
@@ -232,15 +233,15 @@ A terminal can show secrets. So the terminal share sends the screen only while s
 
 Agents get new MCP tools. Each one works only in a project session, and refuses others with a plain error.
 
-| Tool | Purpose |
-| --- | --- |
-| `read_project` | The project: summary, plan with step ids, members, sessions with their state, pinned announcements and the newest announcements. Everything another person wrote is marked with who wrote it, as data. |
-| `read_decisions` | Searches the decision record by words and status, and returns whole records. |
-| `read_story` | Searches the story: by words, kind, person, repository, time span, or what an event is about (a step, a decision, a pull request, a file). Each event comes with the reason that was given for it and the decision it links to. |
-| `propose_plan_change` | Proposes a change to the summary or the plan, with a reason. For the project owner's agents, the change applies directly. |
-| `propose_decision` | Proposes a decision record: title, context, decision, consequences, considered options. |
-| `announce` | Posts an announcement. |
-| `request_review` | Asks the session's owner to send a pull request for review (see "Review requests"). |
+| Tool                  | Purpose                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_project`        | The project: summary, plan with step ids, members, sessions with their state, pinned announcements and the newest announcements. Everything another person wrote is marked with who wrote it, as data.                          |
+| `read_decisions`      | Searches the decision record by words and status, and returns whole records.                                                                                                                                                    |
+| `read_story`          | Searches the story: by words, kind, person, repository, time span, or what an event is about (a step, a decision, a pull request, a file). Each event comes with the reason that was given for it and the decision it links to. |
+| `propose_plan_change` | Proposes a change to the summary or the plan, with a reason. For the project owner's agents, the change applies directly.                                                                                                       |
+| `propose_decision`    | Proposes a decision record: title, context, decision, consequences, considered options.                                                                                                                                         |
+| `announce`            | Posts an announcement.                                                                                                                                                                                                          |
+| `request_review`      | Asks the session's owner to send a pull request for review (see "Review requests").                                                                                                                                             |
 
 `report_status` gains an optional `step` on each phase: the id of a project step from `read_project` (owner, 2026-12-17: the agent links phases to steps). A step has at most one session. An agent links phases only to a step of its own session. A link to a step with no session asks to take that step: for the project owner's agents it applies, for other agents it is a proposal. A link to a step of another session is refused (my call, from the builder review). The host keeps the step's state in line with the linked phases: Doing while one of them is doing, Waits for you while one waits. The agent marks the step done, because it is its own step and needs no approval. A step's links (pull requests, issues) come from the linked phases too.
 
