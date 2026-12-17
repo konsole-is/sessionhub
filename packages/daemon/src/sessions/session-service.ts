@@ -327,7 +327,6 @@ export class SessionService {
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
         try {
-          // In the turn of the session, so that an archive runs wholly before or after it.
           await this.inTurn(record.id, async () => {
             if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
             await beforeLaunch(this.get(record.id));
