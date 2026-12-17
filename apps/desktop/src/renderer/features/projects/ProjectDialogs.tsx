@@ -1,0 +1,109 @@
+import { useId, useState, type FormEvent } from 'react';
+import type { Project, Session } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
+import { Dialog } from '../../components/Dialog.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import styles from './ProjectDialogs.module.css';
+
+/** Puts a session that is in no project into the project that the owner picks. */
+export function AddToProjectDialog({
+  session,
+  projects,
+  onClose,
+}: {
+  session: Session;
+  projects: Project[];
+  onClose: () => void;
+}) {
+  const add = useAction();
+  const effectId = useId();
+  const [projectId, setProjectId] = useState(projects[0]?.id ?? '');
+  const title = `Add ${session.title} to a project`;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (add.busy || !projectId) return;
+    void add
+      .run(() => request('projects.addSession', { projectId, sessionId: session.id }))
+      .then((ok) => ok && onClose());
+  };
+  return (
+    <Dialog label={title} describedBy={effectId} onClose={onClose} busy={add.busy} width={440}>
+      <form className={styles.body} onSubmit={submit}>
+        <h2 className={styles.title}>{title}</h2>
+        <p id={effectId}>
+          The session can then take steps of the project plan. Its phases and its history stay as
+          they are.
+        </p>
+        <label className={styles.field}>
+          <span>Project</span>
+          <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className={styles.actions}>
+          <Button variant="ghost" aria-disabled={add.busy} onClick={() => !add.busy && onClose()}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" aria-disabled={add.busy || !projectId}>
+            Add
+          </Button>
+        </div>
+        <ErrorText error={add.error} />
+      </form>
+    </Dialog>
+  );
+}
+
+/** Makes a project from a session: the session joins, and each of its phases becomes a step that it holds. */
+export function NewProjectDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+  const create = useAction();
+  const effectId = useId();
+  const [name, setName] = useState(session.title);
+  const title = `New project from ${session.title}`;
+  const blocked = create.busy || !name.trim();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (blocked) return;
+    void create
+      .run(() => request('projects.create', { name: name.trim(), fromSessionId: session.id }))
+      .then((ok) => ok && onClose());
+  };
+  return (
+    <Dialog label={title} describedBy={effectId} onClose={onClose} busy={create.busy} width={440}>
+      <form className={styles.body} onSubmit={submit}>
+        <h2 className={styles.title}>{title}</h2>
+        <p id={effectId}>
+          Each phase of this session becomes a step of the project plan, held by this session.
+        </p>
+        <label className={styles.field}>
+          <span>Project name</span>
+          <input
+            value={name}
+            maxLength={200}
+            autoFocus
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <div className={styles.actions}>
+          <Button
+            variant="ghost"
+            aria-disabled={create.busy}
+            onClick={() => !create.busy && onClose()}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" aria-disabled={blocked}>
+            Create
+          </Button>
+        </div>
+        <ErrorText error={create.error} />
+      </form>
+    </Dialog>
+  );
+}

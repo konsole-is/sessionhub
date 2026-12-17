@@ -1,8 +1,12 @@
 import { createContext, use } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { RpcError, type LauncherEntry, type Topic } from '@sessionhub/protocol';
+import { RpcError, type LauncherEntry, type Project, type Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
-import { changesFromOlderDaemon, configFromOlderDaemon } from './older-daemon.ts';
+import {
+  changesFromOlderDaemon,
+  configFromOlderDaemon,
+  projectsFromOlderDaemon,
+} from './older-daemon.ts';
 
 export const keys = {
   sessions: ['sessions'] as const,
@@ -27,10 +31,29 @@ export const keys = {
   repositories: ['repositories'] as const,
   speechModels: ['speechModels'] as const,
   review: (sessionId: string) => ['reviews', sessionId] as const,
+  // Under `projects`, so that the notice of that topic marks the list and each project stale.
+  projects: ['projects'] as const,
+  project: (projectId: string) => ['projects', projectId] as const,
 };
 
 export const useSessions = () =>
   useQuery({ queryKey: keys.sessions, queryFn: () => request('sessions.list', {}) });
+
+const noProjects: Project[] = [];
+
+/** The projects, oldest first. Empty while they load, on an error, and from a daemon without projects. */
+export const useProjects = (): Project[] =>
+  useQuery({
+    queryKey: keys.projects,
+    queryFn: () => projectsFromOlderDaemon(request('projects.list', {})),
+  }).data ?? noProjects;
+
+/** The plan, sessions, repositories and pending changes of one project. */
+export const useProject = (projectId: string) =>
+  useQuery({
+    queryKey: keys.project(projectId),
+    queryFn: () => request('projects.get', { projectId }),
+  });
 
 export const useOverview = (sessionId: string) =>
   useQuery({

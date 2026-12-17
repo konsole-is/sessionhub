@@ -1,7 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { Feature, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
-import { useReview } from '../../api/queries.ts';
+import { useProjects, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useConnection } from '../../api/useConnection.ts';
 import { Button } from '../../components/Button.tsx';
@@ -12,6 +12,7 @@ import { when, plural } from '../../components/format.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import type { LetterId } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
+import { AddToProjectDialog, NewProjectDialog } from '../projects/ProjectDialogs.tsx';
 import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 import styles from './Session.module.css';
 
@@ -149,6 +150,33 @@ function ArchiveDialog({
   );
 }
 
+/**
+ * The project items of the More menu: "Remove from project" for a project session, else
+ * "Add to project" when a project exists and "New project from this session". None for a
+ * session from a daemon without projects, which leaves `projectId` out.
+ */
+function projectItems(
+  session: Session,
+  projectsExist: boolean,
+  actions: { add: () => void; create: () => void; remove: () => void; busy: boolean },
+): MenuItem[] {
+  if (session.projectId === undefined) return [];
+  const item = (id: string, label: string, onSelect: () => void, dividerBefore = false) => ({
+    id,
+    label,
+    keys: '',
+    onSelect,
+    disabled: actions.busy,
+    dividerBefore,
+  });
+  if (session.projectId !== null)
+    return [item('removeFromProject', 'Remove from project', actions.remove, true)];
+  return [
+    ...(projectsExist ? [item('addToProject', 'Add to project', actions.add, true)] : []),
+    item('newProject', 'New project from this session', actions.create, !projectsExist),
+  ];
+}
+
 /** The shell request of the selected session, shared by the Shell button and its shortcut. */
 export interface ShellControl {
   busy: boolean;
@@ -191,6 +219,8 @@ export function SessionHeader({
   const shortcuts = useShortcuts();
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [projectDialog, setProjectDialog] = useState<'add' | 'new' | null>(null);
+  const projects = useProjects();
   const [menuOpen, setMenuOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const headingZone = useRef<HTMLDivElement>(null);
@@ -277,6 +307,15 @@ export function SessionHeader({
       onSelect: sessionActions.askArchive,
       disabled: action.busy,
     },
+    ...projectItems(session, projects.length > 0, {
+      add: () => setProjectDialog('add'),
+      create: () => setProjectDialog('new'),
+      remove: () =>
+        run('Remove from project', () =>
+          request('projects.removeSession', { sessionId: session.id }),
+        ),
+      busy: action.busy,
+    }),
     {
       id: 'settings',
       label: 'Settings',
@@ -377,6 +416,16 @@ export function SessionHeader({
           runningBelow={runningBelow}
           onClose={() => setConfirmArchive(false)}
         />
+      )}
+      {projectDialog === 'add' && (
+        <AddToProjectDialog
+          session={session}
+          projects={projects}
+          onClose={() => setProjectDialog(null)}
+        />
+      )}
+      {projectDialog === 'new' && (
+        <NewProjectDialog session={session} onClose={() => setProjectDialog(null)} />
       )}
     </header>
   );

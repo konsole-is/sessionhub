@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { useConfig, useLauncher } from '../../api/queries.ts';
+import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
@@ -12,12 +12,15 @@ interface LauncherProps {
 
 const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 
-/** Finds a folder by name or path and starts an agent for it. */
+/** Finds a folder by name or path and starts an agent for it, in a project if the owner picks one. */
 export function Launcher({ onClose, onStart }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [agentIndex, setAgentIndex] = useState(0);
+  const projects = useProjects();
+  // Empty for no project.
+  const [projectId, setProjectId] = useState('');
   const entries = useLauncher(query).data ?? [];
   const config = useConfig().data;
   const agents = config
@@ -39,6 +42,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
       name: entry.name,
       ...(agent ? { agent } : {}),
       ...(inMainCheckout ? { inMainCheckout: true } : {}),
+      ...(projectId ? { projectId } : {}),
     });
   };
 
@@ -95,6 +99,19 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         ))}
       </ul>
       {entries.length === 0 && <p className={styles.none}>No folder matches.</p>}
+      {projects.length > 0 && (
+        <label className={styles.project}>
+          <span>Project</span>
+          <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">No project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <footer className={styles.footer}>
         <span>
           Enter starts <strong>{agent ?? 'the agent'}</strong>
