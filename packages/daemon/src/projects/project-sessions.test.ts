@@ -68,7 +68,8 @@ describe('sessions in a project', () => {
   afterEach(async () => {
     client.close();
     await daemon.stop();
-    rmSync(home, { recursive: true, force: true });
+    // On macOS a process of the stopped daemon can still write into the folder while it goes.
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   const listed = async (id: string): Promise<Session> =>
