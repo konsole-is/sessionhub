@@ -24,7 +24,8 @@ export type ActionId =
   | 'moveDown'
   | 'nextShellTab'
   | 'prevShellTab'
-  | 'pushToTalk';
+  | 'pushToTalk'
+  | 'prompts';
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
@@ -91,6 +92,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     prevShellTab: 'Mod+PageUp',
     // Held while the owner speaks. GNOME takes Alt+Space for its window menu.
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
+    prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     letterTerminal: 'T',
     letterRename: 'R',
     letterStop: 'S',

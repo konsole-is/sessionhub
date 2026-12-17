@@ -41,6 +41,7 @@ const actionLabels: Record<ActionId, string> = {
   moveUp: 'Move the focus up',
   moveDown: 'Move the focus down',
   pushToTalk: 'Push to talk (hold)',
+  prompts: 'Open the saved prompts',
 };
 
 const letterLabels: Record<LetterId, string> = {
