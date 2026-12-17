@@ -900,6 +900,24 @@ describe('ReviewView focus', () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
   });
 
+  it('waits for a slow file before it looks for the line of a link', async () => {
+    installBridge({
+      'reviews.get': () => twoFiles(),
+      'reviews.readFile': () =>
+        new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 2500)),
+    });
+    const onFocusHandled = vi.fn();
+    renderWithQueries(
+      <ReviewView
+        sessionId="s1"
+        focus={{ path: 'retry.go', line: 12, nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+      />,
+    );
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled(), { timeout: 4000 });
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('data-line', '12');
+  }, 8000);
+
   it('opens the file of a private thread and scrolls to it', async () => {
     const view = twoFiles();
     bridge({ ...view, threads: [thread({ id: 7, path: 'clock.go', fromLine: 5, toLine: 5 })] });

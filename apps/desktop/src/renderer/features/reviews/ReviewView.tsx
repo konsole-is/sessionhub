@@ -211,6 +211,7 @@ export function ReviewView({
   onFocusHandled?: () => void;
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
+  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   // A linked test that the pull request does not change, open in full over its code file.
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -233,6 +234,11 @@ export function ReviewView({
     let frame = 0;
     let tries = 0;
     const attempt = () => {
+      // Until the file loads, the target is missing or sits in a place that it leaves.
+      if (queryClient.isFetching({ queryKey: keys.allFiles }) > 0) {
+        frame = requestAnimationFrame(attempt);
+        return;
+      }
       const element =
         'threadId' in scrollTarget
           ? document.getElementById(`thread-${scrollTarget.threadId}`)
@@ -243,13 +249,12 @@ export function ReviewView({
         setMode('file');
         return;
       }
-      // The file loads after the request, so the target can come a few frames later.
       if (element || ++tries >= 120) setScrollTarget(null);
       else frame = requestAnimationFrame(attempt);
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, mode]);
+  }, [scrollTarget, mode, queryClient]);
 
   // A new grouping must not move the questions about the whole pull request, so they hang on
   // the first path of the pinned diff, not on the first file of a group.
@@ -321,7 +326,6 @@ export function ReviewView({
 
   const head = view?.head ?? '';
   const base = view?.base ?? '';
-  const queryClient = useQueryClient();
   const fileSource = useMemo(
     () =>
       reviewFileSource({
