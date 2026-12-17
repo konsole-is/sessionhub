@@ -785,7 +785,7 @@ export async function filesOnRef(
     }
     if (stat.isFile()) {
       regular.push(file.path);
-      modeHere.set(file.path, stat.mode & 0o111 ? '100755' : '100644');
+      modeHere.set(file.path, stat.mode & 0o100 ? '100755' : '100644');
     } else if (stat.isSymbolicLink()) {
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));

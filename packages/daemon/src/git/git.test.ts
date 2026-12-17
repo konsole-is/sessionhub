@@ -286,6 +286,21 @@ describe('filesOnRef', () => {
     ]).toEqual([]);
   });
 
+  it('reads the mode as git does, from the execute bit of the owner', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    chmodSync(join(dir, 'a.txt'), 0o654);
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual(['a.txt']);
+  });
+
   it('compares a changed symlink by its target, not by the file that it points to', async () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, 'two.txt'), 'one.txt');
