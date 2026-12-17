@@ -117,6 +117,22 @@ describe('StartReview', () => {
     expect(client.getQueryData<Session[]>(keys.sessions)).toEqual([other, started]);
   });
 
+  it('reads the sessions again after a start when it holds no list of them', async () => {
+    installBridge({
+      'reviews.candidates': () => candidates(),
+      'reviews.start': () => started,
+    });
+    const { onStarted, client } = show();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('#14 Fix the cache'));
+    await user.click(screen.getByRole('button', { name: 'Start review' }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(started));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.sessions });
+    // A list of the new session alone would hide every other session until the next read.
+    expect(client.getQueryData(keys.sessions)).toBeUndefined();
+  });
+
   it('starts one review when Start review is clicked twice', async () => {
     let finish: (session: Session) => void = () => {};
     const { request } = installBridge({

@@ -66,10 +66,13 @@ export function StartReview({
     void start
       .run(async () => {
         const session = await request('reviews.start', { repo, number: picked.number });
-        // The daemon's change notice comes later: the sidebar lists the session at once.
-        queryClient.setQueryData<Session[]>(keys.sessions, (list) =>
-          list && !list.some((item) => item.id === session.id) ? [...list, session] : list,
-        );
+        // The daemon's change notice comes later, so the sidebar gets the session now.
+        if (queryClient.getQueryData(keys.sessions) === undefined)
+          void queryClient.invalidateQueries({ queryKey: keys.sessions });
+        else
+          queryClient.setQueryData<Session[]>(keys.sessions, (list = []) =>
+            list.some((item) => item.id === session.id) ? list : [...list, session],
+          );
         onStarted(session);
       })
       .then((ok) => ok && onClose());
