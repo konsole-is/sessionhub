@@ -300,7 +300,10 @@ export function ReviewView({
   const allFiles = view.workspace.changes.flatMap((change) =>
     change.files.map((file) => ({ change, file })),
   );
-  const path = selected ?? shown.changes[0]?.files[0]?.path ?? null;
+  const shownPaths = shown.changes.flatMap((change) => change.files.map((file) => file.path));
+  // The filter or a new head can take the open file away.
+  const path =
+    selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
   const located = allFiles.find((entry) => entry.file.path === path) ?? null;
   const threadsOf = (filePath: string) => {
     const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));

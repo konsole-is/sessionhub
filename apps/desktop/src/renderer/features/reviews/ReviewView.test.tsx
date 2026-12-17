@@ -186,6 +186,34 @@ describe('ReviewView files', () => {
   });
 });
 
+describe('ReviewView open file', () => {
+  it('opens the first shown file when the filter hides the open one', async () => {
+    const base = reviewView();
+    const files = ['retry.go', 'clock.go'].map((path) => ({
+      ...base.workspace.changes[0]!.files[0]!,
+      path,
+    }));
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        changedSinceReview: ['clock.go'],
+        workspace: {
+          ...base.workspace,
+          diff: [diffFile(), diffFile({ path: 'clock.go' })],
+          changes: [{ ...base.workspace.changes[0]!, files }],
+        },
+      }),
+    );
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTitle('retry.go'));
+    expect(await screen.findByText('retry.go', { selector: 'code' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
+    expect(screen.queryByText('retry.go', { selector: 'code' })).not.toBeInTheDocument();
+  });
+});
+
 describe('ReviewView comments', () => {
   it('accepts a proposal as a draft', async () => {
     const { request } = bridge(
