@@ -1,6 +1,6 @@
 import type { DiffFile } from '@sessionhub/protocol';
 import { parseDiff } from '../git/diff-parser.ts';
-import { diffCommitsText, showFile } from '../git/git.ts';
+import { diffCommitsText, showFile, tryGit } from '../git/git.ts';
 
 /**
  * The files that changed from the commit `base` to the commit `head`, as the Changes tab
@@ -24,10 +24,26 @@ export function fileAt(mainCheckout: string, commit: string, path: string): Prom
   return showFile(mainCheckout, commit, path);
 }
 
-/** The refs in the main checkout that pin the commits of the review of the session `sessionId`. */
-export function reviewRefs(sessionId: string): { prefix: string; head: string; base: string } {
+/**
+ * The refs in the main checkout that pin the commits of the review of the session `sessionId`:
+ * the pinned head and merge base, each earlier pinned head under `seen` with its commit id as
+ * the name, and the commit of the owner's newest review as `reviewed`.
+ */
+export function reviewRefs(sessionId: string): {
+  prefix: string;
+  head: string;
+  base: string;
+  seen: string;
+  reviewed: string;
+} {
   const prefix = `refs/sessionhub/reviews/${sessionId}/`;
-  return { prefix, head: `${prefix}head`, base: `${prefix}base` };
+  return {
+    prefix,
+    head: `${prefix}head`,
+    base: `${prefix}base`,
+    seen: `${prefix}seen/`,
+    reviewed: `${prefix}reviewed`,
+  };
 }
 
 /**
@@ -58,8 +74,19 @@ export function diffLinesRefusal(
 
 /**
  * The heads of the review whose diff can still place a comment of the review session: the
- * pinned head.
+ * pinned head first, then each earlier pinned head. A comment at an earlier head moves to the
+ * pinned head with the other comments of the review.
  */
-export function pinnedHeads(review: { head: string }): string[] {
-  return [review.head];
+export async function pinnedHeads(review: {
+  sessionId: string;
+  mainCheckout: string;
+  head: string;
+}): Promise<string[]> {
+  const seen = await tryGit(review.mainCheckout, [
+    'for-each-ref',
+    '--format=%(objectname)',
+    reviewRefs(review.sessionId).seen,
+  ]);
+  const earlier = (seen ?? '').split('\n').filter((commit) => commit && commit !== review.head);
+  return [review.head, ...earlier];
 }

@@ -1,0 +1,223 @@
+import { reviewNewHeadMessage } from '@sessionhub/protocol';
+import type { Config } from '@sessionhub/protocol';
+import { fetchCommits, isCommitId, mergeBase, pinCommit, tryGit } from '../git/git.ts';
+import {
+  itemKey,
+  RateLimitError,
+  type ItemRef,
+  type PullRequestSnapshot,
+} from '../hosts/code-host.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import type { Notifier } from '../notifier.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import type { ReviewRecord, Store } from '../store/store.ts';
+import { pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import {
+  pullRequestOf,
+  REVIEW_FETCH_TIMEOUT_MS,
+  type ReviewSessionService,
+} from './review-session-service.ts';
+
+const MINUTE = 60_000;
+
+export interface ReviewPollerDeps {
+  store: Store;
+  sessions: SessionService;
+  notifier: Notifier;
+  hosts: HostRegistry;
+  reviews: ReviewSessionService;
+  config: () => Config;
+  fetchTimeoutMs?: number;
+  /** Where a failure of the poll goes. */
+  log?: (line: string) => void;
+}
+
+/**
+ * Follows the pull request of each review session that is not archived: its state, title,
+ * host threads, the owner's pending review and newest review, and new commits.
+ */
+export class ReviewPoller {
+  private readonly store: Store;
+  private readonly sessions: SessionService;
+  private readonly notifier: Notifier;
+  private readonly hosts: HostRegistry;
+  private readonly reviews: ReviewSessionService;
+  private readonly config: () => Config;
+  private readonly fetchTimeoutMs: number;
+  private readonly log: (line: string) => void;
+  private timer: NodeJS.Timeout | null = null;
+  private running: Promise<void> | null = null;
+  private lastPoll = 0;
+  /** When each host takes requests again after its rate limit, by host id. */
+  private readonly limitedUntil = new Map<string, number>();
+
+  constructor(options: ReviewPollerDeps) {
+    this.store = options.store;
+    this.sessions = options.sessions;
+    this.notifier = options.notifier;
+    this.hosts = options.hosts;
+    this.reviews = options.reviews;
+    this.config = options.config;
+    this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
+    this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
+  }
+
+  /** Polls at the live interval of GitHub, while GitHub is turned on. */
+  start(): void {
+    this.timer = setInterval(() => {
+      const github = this.config().hosts.github;
+      if (github.enabled && Date.now() - this.lastPoll >= github.liveIntervalMinutes * MINUTE)
+        void this.poll();
+    }, MINUTE);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /**
+   * Reads the pull request of each review session that is not archived, and brings its review
+   * up to date. On a new head, it pins the new head and its merge base, keeps the old head
+   * pinned, clears the reviewed marks of the files that changed between the two heads, moves
+   * the comments, and tells the review session once. A failed fetch keeps the old pins until
+   * the next poll. A failure of one host or one pull request does not stop the others, and
+   * the poll never rejects. A poll that starts while one runs gives that one.
+   */
+  poll(): Promise<void> {
+    this.running ??= this.pollNow().finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async pollNow(): Promise<void> {
+    this.lastPoll = Date.now();
+    const live = this.store
+      .reviews()
+      .filter(
+        (review) =>
+          review.state !== 'merged' &&
+          this.store.getSession(review.sessionId)?.state !== 'archived',
+      );
+    const byHost = new Map<string, Array<{ review: ReviewRecord; ref: ItemRef }>>();
+    for (const review of live) {
+      const parsed = this.hosts.parseUrl(review.url);
+      if (!parsed) continue;
+      const entries = byHost.get(parsed.host) ?? [];
+      entries.push({ review, ref: { ...parsed, kind: 'pr' } });
+      byHost.set(parsed.host, entries);
+    }
+    for (const [hostId, entries] of byHost) {
+      const host = this.hosts.get(hostId);
+      if (!host || (this.limitedUntil.get(hostId) ?? 0) > Date.now()) continue;
+      let reads;
+      try {
+        reads = await host.fetchItems(entries.map((entry) => entry.ref));
+      } catch (error) {
+        if (error instanceof RateLimitError) this.limitedUntil.set(hostId, error.until);
+        this.log(`review poll of ${host.displayName} failed: ${(error as Error).message}`);
+        continue;
+      }
+      for (const { review, ref } of entries) {
+        const read = reads.get(itemKey(ref));
+        try {
+          if (read instanceof Error) throw read;
+          if (read && read !== 'missing' && read.kind === 'pr') await this.follow(review, read);
+          await this.reviews.moveToHead(review.sessionId);
+        } catch (error) {
+          this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+
+  /** Brings the review `review` up to date with the read `read` of its pull request. */
+  private async follow(review: ReviewRecord, read: PullRequestSnapshot): Promise<void> {
+    const { detail } = read;
+    // Commit ids of the host go into git command lines.
+    const commit = (value: string | null | undefined) =>
+      value && isCommitId(value) ? value : null;
+    const reviewed = commit(detail.viewerReviewCommit);
+    const newReview =
+      reviewed !== null &&
+      reviewed !== review.reviewedHead &&
+      !(
+        review.reviewedHead &&
+        (await isAncestor(review.mainCheckout, reviewed, review.reviewedHead))
+      );
+    if (newReview)
+      await this.reviews.keepCommit(review, reviewed, reviewRefs(review.sessionId).reviewed);
+    await this.reviews.inTurn(review.sessionId, async () => {
+      const current = this.store.review(review.sessionId);
+      if (!current) return;
+      const patch: Partial<ReviewRecord> = {};
+      if (read.title !== current.title) patch.title = read.title;
+      if (detail.state !== current.state) patch.state = detail.state;
+      if (JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads))
+        patch.hostThreads = detail.threads;
+      const pending = detail.viewerHasPendingReview ?? current.pendingReview;
+      if (pending !== current.pendingReview) patch.pendingReview = pending;
+      // A Submit during the read can have set a newer one.
+      if (newReview && current.reviewedHead === review.reviewedHead) patch.reviewedHead = reviewed;
+      if (Object.keys(patch).length === 0) return;
+      this.store.updateReview(review.sessionId, patch);
+      this.notifier.changed('reviews', review.sessionId);
+      if (patch.title !== undefined) this.notifier.changed('sessions');
+    });
+    const head = commit(detail.headRefOid);
+    const open = detail.state === 'open' || detail.state === 'draft';
+    if (open && head && head !== review.head)
+      await this.repin(review, head, commit(detail.baseRefOid));
+  }
+
+  /**
+   * Pins `head` as the new head of the review `review`, with its merge base with `baseTip`, or
+   * with the pinned merge base when the host gave no base tip.
+   */
+  private async repin(review: ReviewRecord, head: string, baseTip: string | null): Promise<void> {
+    const { sessionId, mainCheckout } = review;
+    const wanted = baseTip ? [head, baseTip] : [head];
+    if (!(await fetchCommits(mainCheckout, wanted, this.fetchTimeoutMs))) {
+      this.log(`could not fetch the new head ${head} of ${review.url}; the next poll tries again`);
+      return;
+    }
+    const base = await mergeBase(mainCheckout, head, baseTip ?? review.base);
+    if (!base) {
+      this.log(`the new head ${head} of ${review.url} has no commit in common with its base`);
+      return;
+    }
+    const changed = await pinnedDiff(mainCheckout, review.head, head);
+    const moved = await this.reviews.inTurn(sessionId, async () => {
+      const current = this.store.review(sessionId);
+      // Another poll moved the pins first.
+      if (!current || current.head !== review.head) return false;
+      const refs = reviewRefs(sessionId);
+      await pinCommit(mainCheckout, `${refs.seen}${current.head}`, current.head);
+      await pinCommit(mainCheckout, refs.base, base);
+      await pinCommit(mainCheckout, refs.head, head);
+      this.store.updateReview(sessionId, { head, base });
+      const root = this.store.getSession(sessionId)?.cwd;
+      if (root)
+        for (const file of changed)
+          for (const path of [file.path, file.oldPath])
+            if (path) this.store.setReviewed(sessionId, root, path, false);
+      return true;
+    });
+    if (!moved) return;
+    await this.reviews.moveToHead(sessionId);
+    this.notifier.changed('reviews', sessionId);
+    const current = this.store.review(sessionId)!;
+    await this.sessions.refreshAgents();
+    this.sessions.sendToAgent(
+      sessionId,
+      reviewNewHeadMessage(pullRequestOf(current), review.head, head),
+    );
+  }
+}
+
+/** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
+async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {
+  return (await tryGit(root, ['merge-base', '--is-ancestor', ancestor, of])) !== null;
+}

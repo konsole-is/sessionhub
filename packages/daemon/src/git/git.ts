@@ -1258,6 +1258,47 @@ export async function fetchPullRequest(
   });
 }
 
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** True for a full commit id, in SHA-1 or SHA-256, which git reads as nothing else. */
+export function isCommitId(value: string): boolean {
+  return COMMIT_ID.test(value);
+}
+
+/** True when the repository of `root` has the commit `commit`. */
+export async function hasCommit(root: string, commit: string): Promise<boolean> {
+  if (!isCommitId(commit)) return false;
+  return (await tryGit(root, ['cat-file', '-e', `${commit}^{commit}`])) !== null;
+}
+
+/**
+ * Makes sure that the repository of `root` has each commit of `commits`, full commit ids, and
+ * fetches by id from the remote `origin` the ones it lacks, with the safety rules of
+ * fetchFromOrigin. Sets no ref: pin a commit before git can prune it. False when a value is
+ * no full commit id, or when the fetch fails or takes longer than `timeoutMs`.
+ */
+export async function fetchCommits(
+  root: string,
+  commits: string[],
+  timeoutMs: number,
+): Promise<boolean> {
+  if (!commits.every(isCommitId)) return false;
+  const missing: string[] = [];
+  for (const commit of commits) if (!(await hasCommit(root, commit))) missing.push(commit);
+  if (missing.length === 0) return true;
+  const refs = missing.map((_, index) => `refs/fetched/${index}`);
+  const fetched = await inOriginTurn(root, timeoutMs, (left) =>
+    fetchIntoScratch(
+      root,
+      missing.map((commit, index) => `${commit}:${refs[index]}`),
+      refs,
+      [],
+      left,
+    ),
+  );
+  return fetched !== null && fetched.every((commit, index) => commit === missing[index]);
+}
+
 /**
  * Sets `ref` of `root` to `tip`, only when it still holds `published` (null: no such ref).
  * Another git that moved the ref in between keeps its value.

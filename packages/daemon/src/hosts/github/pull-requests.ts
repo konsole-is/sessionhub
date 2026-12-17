@@ -64,7 +64,7 @@ const threadFields = `id isResolved isOutdated path line startLine
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const fields = `
-  id title state isDraft reviewDecision baseRefName headRefName headRefOid
+  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
@@ -78,7 +78,7 @@ const fields = `
     oid messageHeadline committedDate author { name user { login } }
   } } }
   ${conversationFields}
-  reviews(last: 100) { nodes { id state body submittedAt createdAt ${userFields} } }
+  reviews(last: 100) { nodes { id state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields} } }
   closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
@@ -163,6 +163,8 @@ export interface PullRequestNode {
       submittedAt: string | null;
       createdAt: string;
       author: UserNode | null;
+      commit?: { oid: string } | null;
+      viewerDidAuthor?: boolean;
     }>;
   };
   closingIssuesReferences?: { nodes: LinkNode[] };
@@ -171,6 +173,7 @@ export interface PullRequestNode {
   baseRefName: string;
   headRefName: string;
   headRefOid?: string;
+  baseRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
     nodes: Array<{
@@ -345,6 +348,11 @@ export function toSnapshot(
   const reviewDecision = node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null;
   const history = node.history?.nodes ?? [];
   const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
+  const allReviews = node.reviews?.nodes ?? [];
+  const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
+  const ownSubmitted = ownReviews
+    .filter((review) => review.state !== 'PENDING' && review.submittedAt)
+    .sort((a, b) => Date.parse(a.submittedAt!) - Date.parse(b.submittedAt!));
   return {
     kind: 'pr',
     title: node.title,
@@ -364,6 +372,7 @@ export function toSnapshot(
       baseRefName: node.baseRefName,
       headRefName: node.headRefName,
       headRefOid: node.headRefOid ?? null,
+      baseRefOid: node.baseRefOid ?? null,
       updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
       body: node.body ?? '',
       reviewDecision,
@@ -391,7 +400,7 @@ export function toSnapshot(
       checksTruncated: checksCommit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
       checks: contexts.map(toCheck),
       ...toConversation(node.comments),
-      reviews: (node.reviews?.nodes ?? [])
+      reviews: allReviews
         .filter((review) => review.body.trim() !== '')
         .map((review) => ({
           id: review.id,
@@ -399,7 +408,10 @@ export function toSnapshot(
           state: reviewStates[review.state] ?? 'commented',
           body: review.body,
           submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
+          commitOid: review.commit?.oid ?? null,
         })),
+      viewerReviewCommit: ownSubmitted.at(-1)?.commit?.oid ?? null,
+      viewerHasPendingReview: ownReviews.some((review) => review.state === 'PENDING'),
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },

@@ -16,6 +16,7 @@ import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
+import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -86,6 +87,7 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly reviewPoller: ReviewPoller;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -257,6 +259,14 @@ export class Daemon {
       hosts,
       repositories: () => this.launcher.repositories(),
     });
+    this.reviewPoller = new ReviewPoller({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      hosts,
+      reviews: this.reviewSessions,
+      config,
+    });
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
@@ -291,6 +301,7 @@ export class Daemon {
     this.waitTimer.unref();
     if (this.pollHosts) {
       this.reviews.start();
+      this.reviewPoller.start();
       this.autoFix.start();
       this.ciSender.start();
       this.alerts.start();
@@ -317,6 +328,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.reviews.stop();
+        this.reviewPoller.stop();
         this.sessions.beginStop();
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.

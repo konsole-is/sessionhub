@@ -263,8 +263,64 @@ describe('toSnapshot detail', () => {
         state: 'changes_requested',
         body: 'The header row is wrong.',
         submittedAt: Date.parse('2026-12-13T14:00:00Z'),
+        commitOid: null,
       },
     ]);
+  });
+
+  it('asks GitHub for the commit and the author of each review, and the base tip', () => {
+    const query = buildQuery([{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' }]);
+    expect(query).toContain('baseRefOid');
+    expect(query).toMatch(/reviews\(last: 100\) \{ nodes \{[^}]*commit \{ oid \} viewerDidAuthor/);
+  });
+
+  describe('the reviews of the owner', () => {
+    const review = (
+      id: string,
+      state: string,
+      oid: string,
+      at: string,
+      viewerDidAuthor: boolean,
+      body = '',
+    ) => ({
+      id,
+      state,
+      body,
+      submittedAt: state === 'PENDING' ? null : at,
+      createdAt: at,
+      commit: { oid },
+      viewerDidAuthor,
+      author: { login: viewerDidAuthor ? 'owner' : 'bob', __typename: 'User' },
+    });
+    const read = (nodes: ReturnType<typeof review>[]) =>
+      toSnapshot({ ...prNode(), reviews: { nodes } } as PullRequestNode, 1).detail;
+
+    it('gives the commit of the newest submitted review of the owner, also one without a text', () => {
+      const detail = read([
+        review('R_1', 'COMMENTED', 'c1', '2026-12-13T10:00:00Z', true, 'First pass.'),
+        review('R_2', 'APPROVED', 'c2', '2026-12-13T11:00:00Z', true),
+        review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false),
+        review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true),
+      ]);
+      expect(detail.viewerReviewCommit).toBe('c2');
+      expect(detail.reviews.map((each) => [each.id, each.commitOid])).toEqual([['R_1', 'c1']]);
+    });
+
+    it('says when the owner has a review that is not submitted', () => {
+      expect(
+        read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true)]).viewerHasPendingReview,
+      ).toBe(true);
+      expect(
+        read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', false)])
+          .viewerHasPendingReview,
+      ).toBe(false);
+    });
+
+    it('gives no commit before the first review of the owner', () => {
+      const detail = read([review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)]);
+      expect(detail.viewerReviewCommit).toBeNull();
+      expect(detail.viewerHasPendingReview).toBe(false);
+    });
   });
 
   it('lists the issue that it closes first, then those that its description mentions', () => {

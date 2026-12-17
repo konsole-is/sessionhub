@@ -8,6 +8,7 @@ import type {
   ReviewComment,
   ReviewPullRequest,
   Session,
+  Thread,
   Workspace,
 } from '@sessionhub/protocol';
 import { RpcError, reviewProposeMessage, reviewStartPrompt } from '@sessionhub/protocol';
@@ -15,7 +16,9 @@ import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
   currentBranch,
+  fetchCommits,
   fetchPullRequest,
+  hasCommit,
   isSeparateMainCheckout,
   filesAt,
   generatedByAttributes,
@@ -33,6 +36,7 @@ import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
 import { reviewCandidates } from './candidates.ts';
+import { mapPlace } from './line-map.ts';
 import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -40,6 +44,9 @@ export const REVIEW_FETCH_TIMEOUT_MS = 60_000;
 
 /** The longest comment body that GitHub takes, in characters. */
 export const MAX_BODY = 65_536;
+
+/** How long a commit that a fetch did not find counts as gone before the next fetch of it. */
+const MISSING_COMMIT_MS = 5 * 60_000;
 
 /** The start of a file that the classification of the file reads, as the Changes tab reads it. */
 const HEAD_BYTES = 2000;
@@ -71,6 +78,8 @@ export class ReviewSessionService {
   private readonly turns = new Map<string, Promise<unknown>>();
   /** The starts that run now, by "slug#number". */
   private readonly starting = new Map<string, Promise<Session>>();
+  /** When a fetch of a commit of a review last failed, by "session id commit". */
+  private readonly missing = new Map<string, number>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -247,7 +256,11 @@ export class ReviewSessionService {
    * Rejects with `invalid` for a session that is no review session.
    */
   async get(sessionId: string): Promise<ResultOf<'reviews.get'>> {
-    const review = this.reviewOf(sessionId);
+    let review = this.reviewOf(sessionId);
+    if (this.behindHead(review)) {
+      await this.moveToHead(sessionId);
+      review = this.reviewOf(sessionId);
+    }
     const root = this.sessions.get(sessionId).cwd;
     const files = await pinnedDiff(review.mainCheckout, review.base, review.head);
     return {
@@ -256,7 +269,7 @@ export class ReviewSessionService {
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
-      changedSinceReview: null,
+      changedSinceReview: await this.changedSinceReview(review),
       workspace: await this.workspace(sessionId, root, review, files),
       threads: this.store
         .threadsOf(sessionId)
@@ -269,6 +282,42 @@ export class ReviewSessionService {
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
     };
+  }
+
+  /**
+   * The files that differ between the commit of the owner's newest review and the pinned head.
+   * Null before the first review, and when the commit is gone, such as after a force push.
+   */
+  private async changedSinceReview(review: ReviewRecord): Promise<string[] | null> {
+    const { reviewedHead, head, mainCheckout } = review;
+    if (reviewedHead === null) return null;
+    if (reviewedHead === head) return [];
+    if (!(await this.keepCommit(review, reviewedHead, reviewRefs(review.sessionId).reviewed)))
+      return null;
+    try {
+      return (await pinnedDiff(mainCheckout, reviewedHead, head)).map((file) => file.path);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Makes sure that the main checkout of the review has the commit `commit`, fetched by its id
+   * when it lacks it, and pins it at `ref`. False when the fetch fails. After a failed fetch,
+   * the commit counts as gone for a few minutes, so that each read does not wait for a fetch.
+   */
+  async keepCommit(review: ReviewRecord, commit: string, ref: string): Promise<boolean> {
+    const key = `${review.sessionId} ${commit}`;
+    if (!(await hasCommit(review.mainCheckout, commit))) {
+      if (Date.now() - (this.missing.get(key) ?? -Infinity) < MISSING_COMMIT_MS) return false;
+      if (!(await fetchCommits(review.mainCheckout, [commit], this.fetchTimeoutMs))) {
+        this.missing.set(key, Date.now());
+        return false;
+      }
+    }
+    this.missing.delete(key);
+    await pinCommit(review.mainCheckout, ref, commit).catch(() => {});
+    return true;
   }
 
   /** The workspace of the review worktree `root`, with the files of the pinned diff. */
@@ -500,6 +549,8 @@ export class ReviewSessionService {
     head,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
+    // A draft written at an earlier head goes out only at the lines of the same code now.
+    if (this.behindHead(review)) await this.moveNow(review);
     if (head !== review.head)
       throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
     if (review.isOwn && event !== 'comment')
@@ -542,6 +593,86 @@ export class ReviewSessionService {
     return { submitted: drafts.length };
   }
 
+  /**
+   * Moves each draft, proposal and private thread of the review session that was written at
+   * an earlier head to the same code at the pinned head. A comment whose code changed, or
+   * whose new lines are not in one hunk of the pinned diff, turns outdated. A private thread
+   * whose code changed keeps its old lines. Runs after the changes of the comments that came
+   * before it, as `inTurn` says.
+   */
+  moveToHead(sessionId: string): Promise<void> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      if (this.behindHead(review)) await this.moveNow(review);
+    });
+  }
+
+  /** True when a comment or a private thread of the review waits to move to the pinned head. */
+  private behindHead(review: ReviewRecord): boolean {
+    return (
+      this.commentsToMove(review).length > 0 ||
+      [...this.store.threadsWrittenAt(review.sessionId).values()].some(
+        (commit) => commit !== review.head,
+      )
+    );
+  }
+
+  private commentsToMove(review: ReviewRecord): ReviewCommentRecord[] {
+    return this.store
+      .reviewComments(review.sessionId)
+      .filter(
+        (comment) =>
+          (comment.state === 'draft' || comment.state === 'proposed') &&
+          !comment.outdated &&
+          comment.replyTo === null &&
+          comment.toLine !== null &&
+          comment.writtenAt !== review.head,
+      );
+  }
+
+  private async moveNow(review: ReviewRecord): Promise<void> {
+    const { sessionId, mainCheckout, head } = review;
+    const earlier = new Set([
+      ...this.commentsToMove(review).map((comment) => comment.writtenAt),
+      ...this.store.threadsWrittenAt(sessionId).values(),
+    ]);
+    earlier.delete(head);
+    // Null for a commit whose diff git cannot give: what was written at it turns outdated.
+    const diffs = new Map<string, DiffFile[] | null>();
+    for (const commit of earlier)
+      diffs.set(commit, await pinnedDiff(mainCheckout, commit, head).catch(() => null));
+    const pinned = await pinnedDiff(mainCheckout, review.base, head);
+    // The rows are read again after the diffs, so that each change of a row is current.
+    for (const comment of this.commentsToMove(review)) {
+      const files = diffs.get(comment.writtenAt);
+      if (files === undefined) continue;
+      const place =
+        files &&
+        mapPlace(files, {
+          path: comment.path,
+          fromLine: comment.fromLine,
+          toLine: comment.toLine!,
+        });
+      const fits =
+        place && diffLinesRefusal(pinned, place.path, place.fromLine, place.toLine) === null;
+      this.store.updateReviewComment(
+        comment.id,
+        fits ? { ...place, writtenAt: head } : { outdated: true },
+      );
+    }
+    const threads = this.store.threadsWrittenAt(sessionId);
+    for (const thread of this.store.threadsOf(sessionId)) {
+      const files = diffs.get(threads.get(thread.id) ?? head);
+      if (files === undefined) continue;
+      const place = files && movedThread(files, thread);
+      this.store.updateThread(
+        thread.id,
+        place ? { ...place, writtenAt: head } : { writtenAt: null },
+      );
+    }
+    this.notifier.changed('reviews', sessionId);
+  }
+
   /** Refuses lines picked at another `head` than the pinned one, or lines that take no comment. */
   private async checkLines(
     review: ReviewRecord,
@@ -559,9 +690,10 @@ export class ReviewSessionService {
 
   /**
    * Runs `change` once each change of the comments of the review session that came before it
-   * ended, so that no draft changes while a Submit sends it.
+   * ended, so that no draft changes while a Submit sends it. A change that moves the pins of
+   * the review runs here too.
    */
-  private inTurn<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
+  inTurn<T>(sessionId: string, change: () => Promise<T>): Promise<T> {
     const before = this.turns.get(sessionId) ?? Promise.resolve();
     const turn = before.then(change, change);
     const settled = turn.then(
@@ -582,7 +714,8 @@ export class ReviewSessionService {
   }
 }
 
-function pullRequestOf(review: ReviewRecord): ReviewPullRequest {
+/** The pull request of the review `review`, as the review view and the messages show it. */
+export function pullRequestOf(review: ReviewRecord): ReviewPullRequest {
   return {
     slug: review.slug,
     number: review.number,
@@ -594,6 +727,22 @@ function pullRequestOf(review: ReviewRecord): ReviewPullRequest {
     state: review.state,
     isOwn: review.isOwn,
   };
+}
+
+/**
+ * The path and lines of the private thread `thread` moved through the diff `files`, or null
+ * when its code changed. A thread on a whole file moves with a rename, and its file must stay.
+ */
+function movedThread(
+  files: DiffFile[],
+  thread: Thread,
+): { path: string; fromLine: number | null; toLine: number | null } | null {
+  if (thread.toLine === null) {
+    const diff = files.find((file) => (file.oldPath ?? file.path) === thread.path);
+    if (diff?.status === 'deleted') return null;
+    return { path: diff?.path ?? thread.path, fromLine: thread.fromLine, toLine: null };
+  }
+  return mapPlace(files, { path: thread.path, fromLine: thread.fromLine, toLine: thread.toLine });
 }
 
 function publicComment(record: ReviewCommentRecord): ReviewComment {

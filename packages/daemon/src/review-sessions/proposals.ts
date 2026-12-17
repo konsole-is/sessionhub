@@ -1,5 +1,5 @@
 import { RpcError } from '@sessionhub/protocol';
-import { tryGit } from '../git/git.ts';
+import { mergeBase, tryGit } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { diffLinesRefusal, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
@@ -28,12 +28,14 @@ export async function proposeComments(
   if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
   // The agent can move HEAD; its lines then belong to a commit whose diff the review lacks.
   const commit = await tryGit(session.cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  if (!commit || !pinnedHeads(review).includes(commit))
+  if (!commit || !(await pinnedHeads(review)).includes(commit))
     throw new RpcError(
       `Your worktree is at ${commit ?? 'no commit'}, not at the head of the pull request. Run git checkout --detach ${review.head}, then call propose_review_comments again.`,
       'invalid',
     );
-  const files = await pinnedDiff(review.mainCheckout, review.base, commit);
+  // The merge base of an earlier head can be older than the pinned one.
+  const base = (await mergeBase(review.mainCheckout, review.base, commit)) ?? review.base;
+  const files = await pinnedDiff(review.mainCheckout, base, commit);
   const refused: string[] = [];
   let recorded = 0;
   comments.forEach((comment, index) => {

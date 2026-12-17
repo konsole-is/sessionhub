@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import {
+  fetchCommits,
   fetchPullRequest,
   mergeBase,
   pinCommit,
@@ -44,6 +45,29 @@ describe('fetchPullRequest', { timeout: 30_000 }, () => {
     expect(await fetchPullRequest(repo.dir, 0, 'main', 10_000)).toBeNull();
     expect(await fetchPullRequest(repo.dir, 1.5, 'main', 10_000)).toBeNull();
     expect(await fetchPullRequest(repo.dir, 1, 'main:refs/heads/x', 10_000)).toBeNull();
+  });
+});
+
+describe('fetchCommits', { timeout: 30_000 }, () => {
+  it('fetches commits by id that the clone does not have', async () => {
+    const repo = testRepoWithPullRequest();
+    const pushed = repo.pushHead();
+    expect(await fetchCommits(repo.dir, [pushed, repo.baseTip], 10_000)).toBe(true);
+    expect(repo.git(repo.dir, 'cat-file', '-t', pushed)).toBe('commit');
+    expect(repo.git(repo.dir, 'cat-file', '-t', repo.baseTip)).toBe('commit');
+  });
+
+  it('is false for a commit that origin does not have', async () => {
+    const repo = testRepoWithPullRequest();
+    expect(await fetchCommits(repo.dir, ['0123456789'.repeat(4)], 10_000)).toBe(false);
+  });
+
+  it('refuses a value that is no commit id, without a fetch', async () => {
+    const repo = testRepoWithPullRequest();
+    repo.git(repo.dir, 'remote', 'set-url', 'origin', '/nowhere');
+    expect(await fetchCommits(repo.dir, ['main'], 10_000)).toBe(false);
+    expect(await fetchCommits(repo.dir, [`--upload-pack=x`], 10_000)).toBe(false);
+    expect(await fetchCommits(repo.dir, [repo.mergeBase], 10_000)).toBe(true);
   });
 });
 

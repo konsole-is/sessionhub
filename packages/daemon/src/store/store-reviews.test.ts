@@ -148,3 +148,30 @@ describe('the reviews of the store', () => {
     expect(store.getSession('plain')!.review).toBeNull();
   });
 });
+
+describe('the heads of private threads', () => {
+  it('keeps the head that a thread was written at, and moves it', () => {
+    const store = storeWithReview();
+    const id = store.createThread({
+      sessionId: 'review-1',
+      root: '/w',
+      path: 'src/a.ts',
+      fromLine: 1,
+      toLine: 2,
+      writtenAt: head,
+    });
+    const plain = store.createThread({
+      sessionId: 'review-1',
+      root: '/w',
+      path: 'src/a.ts',
+      fromLine: 1,
+      toLine: 2,
+    });
+    expect(store.threadsWrittenAt('review-1')).toEqual(new Map([[id, head]]));
+    store.updateThread(id, { writtenAt: 'c'.repeat(40), fromLine: 4, toLine: 5 });
+    expect(store.threadsWrittenAt('review-1')).toEqual(new Map([[id, 'c'.repeat(40)]]));
+    store.updateThread(id, { writtenAt: null });
+    expect(store.threadsWrittenAt('review-1').size).toBe(0);
+    expect(store.getThread(plain)).not.toBeNull();
+  });
+});

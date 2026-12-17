@@ -78,6 +78,12 @@ export interface CreateThreadParams {
   fromLine: number | null;
   toLine: number | null;
   body: string;
+  /**
+   * In a review session, the pinned head that the lines were picked at. The daemon refuses a
+   * head that is not the pinned head with the code `outdated`. Outside review sessions it is
+   * ignored.
+   */
+  head?: string;
 }
 
 export interface ReadFileParams {
