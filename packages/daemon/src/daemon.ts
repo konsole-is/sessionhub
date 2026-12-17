@@ -398,7 +398,8 @@ export class Daemon {
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
       // The owner can stop or archive the session while the answer is computed.
-      if (this.sessions.agentRunning(session.id)) {
+      const now = this.store.getSession(session.id)?.state;
+      if (now !== undefined && now !== 'ended' && now !== 'archived') {
         this.store.updateSession(session.id, { state: 'working', attention: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
