@@ -125,9 +125,8 @@ export const useReview = (sessionId: string, active = true) =>
   });
 
 /**
- * Reads the files of a review session at the pinned commits `head` and `base`. When the daemon
- * pinned another commit, the read fails and `onOutdated` runs, so the view can read the review
- * again.
+ * Reads the files of a review session at the pinned commits `head` and `base`. When the read
+ * fails with the code `outdated`, `onOutdated` runs, so the view can read the review again.
  */
 export const reviewFileSource = ({
   head,

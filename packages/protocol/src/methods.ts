@@ -225,9 +225,7 @@ export interface Methods {
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
   /**
    * The file at `path` at the pinned head, or with `side: 'base'` at the pinned merge base, such
-   * as the old content of a deleted file. Null when that commit has no such file. `at` is the
-   * pinned commit of that side that the view expects. The daemon refuses the read with the code
-   * `outdated` when `at` is not the current pin of that side.
+   * as the old content of a deleted file. Null when that commit has no such file.
    */
   'reviews.readFile': {
     params: { sessionId: string; path: string; side?: 'head' | 'base'; at?: string };
