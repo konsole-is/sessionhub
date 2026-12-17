@@ -1,11 +1,13 @@
-import { createContext, use, useState } from 'react';
+import { createContext, use, useMemo, useState } from 'react';
 import type { HostReviewThread, ReviewComment, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { splitLines } from '../changes/rows.ts';
 import { rangeLabel } from '../changes/ThreadBlock.tsx';
 import styles from './ReviewView.module.css';
 
@@ -251,5 +253,59 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The drafts and proposals that no line shows: their file left the diff or was deleted, their
+ * line is past the end of the open file, or their thread on GitHub is gone. Renders nothing
+ * when there are none. Needs the FileSourceContext of the review, to count the lines of the
+ * file at `openPath`.
+ */
+export function ChangedCodeComments({
+  openPath,
+  visible = true,
+}: {
+  openPath: string | null;
+  visible?: boolean;
+}) {
+  const { view, hidden } = useReviewState();
+  const diffs = useMemo(
+    () => new Map(view.workspace.diff.map((diff) => [diff.path, diff])),
+    [view.workspace.diff],
+  );
+  const openDeleted = openPath !== null && diffs.get(openPath)?.status === 'deleted';
+  const { data: content = null } = useFile(
+    view.sessionId,
+    view.workspace.root,
+    openDeleted ? null : openPath,
+    visible,
+  );
+  const lineCount = useMemo(
+    () => (content === null ? null : splitLines(content).length),
+    [content],
+  );
+  const hostIds = new Set(view.hostThreads.map((thread) => thread.id));
+  const lost = view.comments.filter((comment) => {
+    if (comment.state !== 'draft' && comment.state !== 'proposed') return false;
+    if (hidden.has(comment.id)) return false;
+    if (comment.replyTo !== null) return !hostIds.has(comment.replyTo);
+    const diff = diffs.get(comment.path);
+    if (!diff || diff.status === 'deleted' || comment.toLine === null) return true;
+    return comment.path === openPath && lineCount !== null && comment.toLine > lineCount;
+  });
+  if (lost.length === 0) return null;
+  return (
+    <section className={styles.lost} aria-label="Comments on code that changed">
+      <p className={styles.muted}>
+        Comments on code that changed. Their file or line is gone, so no line shows them.
+      </p>
+      {lost.map((comment) => (
+        <div key={comment.id}>
+          <code className={styles.muted}>{comment.path}</code>
+          <CommentBlock comment={comment} />
+        </div>
+      ))}
+    </section>
   );
 }

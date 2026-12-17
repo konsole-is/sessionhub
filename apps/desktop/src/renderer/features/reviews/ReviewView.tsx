@@ -27,6 +27,7 @@ import {
 } from '../changes/threads.ts';
 import changesStyles from '../changes/Changes.module.css';
 import {
+  ChangedCodeComments,
   CommentBlock,
   HostThreadBlock,
   lineComments,
@@ -380,6 +381,7 @@ export function ReviewView({
                   ) : (
                     <p className={changesStyles.empty}>The pull request has no changes to show.</p>
                   )}
+                  <ChangedCodeComments openPath={located?.file.path ?? null} visible={visible} />
                   {firstPath !== null && (
                     <section
                       className={styles.aboutAll}

@@ -185,6 +185,7 @@
 }
 
 .lineless,
+.lost,
 .aboutAll {
   display: flex;
   flex-direction: column;
@@ -192,6 +193,7 @@
   padding: var(--space-3) var(--space-5);
 }
 
+.lost,
 .aboutAll {
   border-top: 1px solid var(--border);
 }

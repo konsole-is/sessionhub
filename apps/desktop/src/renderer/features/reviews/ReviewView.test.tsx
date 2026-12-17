@@ -523,3 +523,53 @@ describe('ReviewView questions about the whole pull request', () => {
     expect(screen.getByText('What does this file do?')).toBeInTheDocument();
   });
 });
+
+describe('ReviewView comments on code that changed', () => {
+  const region = () => screen.findByRole('region', { name: 'Comments on code that changed' });
+
+  it('lists a draft whose file left the diff, with its actions', async () => {
+    const { request } = bridge(
+      reviewView({ comments: [reviewComment({ id: 5, path: 'gone.go', body: 'Keep this?' })] }),
+      { 'reviews.updateComment': () => null },
+    );
+    show();
+    const list = await region();
+    expect(within(list).getByText('Keep this?')).toBeInTheDocument();
+    expect(within(list).getByText('gone.go')).toBeInTheDocument();
+    await userEvent.setup().click(within(list).getByRole('button', { name: 'Delete' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 5,
+      action: 'delete',
+    });
+  });
+
+  it('lists a proposal on a line past the end of the open file', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 6, toLine: 99, state: 'proposed', origin: 'agent', body: 'Far' }),
+        ],
+      }),
+    );
+    show();
+    const list = await region();
+    expect(within(list).getByText('Far')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+  });
+
+  it('lists a draft reply whose thread on GitHub is gone', async () => {
+    bridge(reviewView({ comments: [reviewComment({ replyTo: 'PRRT_gone', body: 'Agreed.' })] }));
+    show();
+    expect(within(await region()).getByText('Agreed.')).toBeInTheDocument();
+  });
+
+  it('has no such list when every comment has its line', async () => {
+    bridge(reviewView({ comments: [reviewComment()] }));
+    show();
+    await screen.findByText('Name the constant.');
+    expect(
+      screen.queryByRole('region', { name: 'Comments on code that changed' }),
+    ).not.toBeInTheDocument();
+  });
+});
