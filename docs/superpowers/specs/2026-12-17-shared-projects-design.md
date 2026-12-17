@@ -144,9 +144,9 @@ If its owner removes it, or archives it, a session leaves the project. Its event
 
 ### Who can do what
 
-| Act | Project owner | Member | Agent of a member |
+| Act | Project owner, and their agents | Member | Agent of a member |
 | --- | --- | --- | --- |
-| Change the summary or the plan | Directly, with a stop for steps that others hold | Proposes | Proposes |
+| Change the summary or the plan | Directly, also through their own agents, with a stop for steps that others hold | Proposes | Proposes |
 | Set the state and links of a step assigned to their own session | Directly | Directly | Directly, for its own session's steps only |
 | Propose a decision | Yes | Yes | Yes |
 | Accept, reject or replace a decision | Yes | No | No |
@@ -194,11 +194,14 @@ Each member then decides what the change means for their own sessions (owner, 20
 **Handing over the owner role, and the host.** The host follows the project owner (owner, 2026-12-17). Every member already keeps a full copy of the log, so a handover moves no data. It moves the role:
 
 1. The project owner presses "Hand over ownership" and picks a member. That member accepts on one of their devices. That device becomes the new host.
-2. The old host stops taking requests, and sends the sequence number of its last event to the new host.
-3. The new host makes sure that its copy holds every event up to that number, and starts to listen on Hyperswarm.
-4. The old host appends a last event, "host moved", with the new host's public key, and sends it to every member.
-5. Each member's daemon connects to the new host. A member who was offline learns of the move later, from the old host or from any member who is online (my call).
-6. Requests in a member's outbox go to the new host. The new host tests them like any request.
+2. The old host stops taking requests. It stores that state, so a restart does not make it take requests again.
+3. The old host appends its last event, "host moved". The event holds the new host's public key, and the old host signs it with its own device key.
+4. The old host sends the log up to that event to the new host. The new host makes sure that its copy holds every event, the last one included, and tells the old host.
+5. Only then the new host starts to listen on Hyperswarm and to take requests. Its first event gets the number after "host moved", so the two hosts never give out the same number.
+6. The old host sends "host moved" to every member who is online. Each of those daemons connects to the new host.
+7. Requests in a member's outbox go to the new host. The new host tests them like any request.
+
+A member who was offline during the handover finds the new host in two ways (my call, from the review). The old host stays reachable for this one answer while its machine runs: it gives the signed "host moved" event to a member who connects. If the old host is gone, the member asks the devices of the other members. For that purpose alone, each member's daemon accepts a connection from a device key of the project, and passes on the signed event. The member trusts no such answer by itself. It accepts a new host only with a valid signature of the host key that it already trusts. After several handovers, it follows the chain of signed events from that key to the newest host. Until then, its outbox stays where it is.
 
 An owner who leaves the project first hands over the role. So "Leave project" for the project owner asks for the next owner. Both hosts must be online for a handover. If the host's machine is gone for good, the project cannot move. A recovery for that case comes with the relay or the cloud version (my call).
 
@@ -395,7 +398,7 @@ No test starts a real agent. A small script plays the agent: it makes the same t
 - 1a: a session joins a project, links a phase to a step, and the step shows Doing. An owner's change touches a step that another session holds: it stops for the confirmation, and after the yes it lands.
 - 1b: a proposal waits, and Accept applies its plan diff. A decision is proposed, accepted and found again with `read_decisions`. An announcement reaches a second session as a change note.
 - 1c: the events of a flow show in the Story in order, and `read_story` returns the reason of a change.
-- Phase 2: two daemons on one machine connect over Hyperswarm. An invite adds a member. A member's proposal reaches the host, the owner accepts, and both copies hold the same log. Requests wait in the outbox while the host is down, and go out after it starts again. A handover moves the host, and the member follows. A second device joins the same member.
+- Phase 2: two daemons on one machine connect over Hyperswarm. An invite adds a member. A member's proposal reaches the host, the owner accepts, and both copies hold the same log. Requests wait in the outbox while the host is down, and go out after it starts again. A handover moves the host, and the member follows. With the old host down, a member who was offline finds the new host through another member. It refuses a "host moved" event without a valid signature. A second device joins the same member.
 - Phase 3: `request_review` waits for its owner, and the confirmation makes the GitHub calls. The test replaces `gh` with a script that records the calls.
 
 **App level, a few smoke tests.** Playwright drives the Electron app against a test daemon. This is new for the repository, so phase 1a adds the setup as a pull request of its own, and later phases reuse it. Two or three flows per phase are enough, such as: create a project from a session and see its plan, or accept a proposal and see the plan change.
@@ -413,7 +416,7 @@ I went through the boards and the rules and looked for what they leave open, and
 5. **Another person's diffs** (my call). The share toggle "diffs" needs a source. Proposal: the owner's daemon publishes explanations and serves a diff on request, through the host. For pushed branches, the viewer's daemon can also read the diff from GitHub.
 6. **Terminal sharing and secrets** (my call). A shared terminal can show a token. Proposal: the screen streams only while someone watches, and the session shows who watches. The share toggle is off by default (my call).
 7. **How agents learn about changes** (owner, decided). During the turn, through the hook after a tool call, as CI failures do.
-8. **Prompt injection through project data** (my call). `read_project` returns text from other people. Proposal: every such field carries who wrote it, the tool description says to treat it as data, and the agent instructions repeat it. Messages and announcements never run as orders without the owner.
+8. **Prompt injection through project data** (my call). `read_project` returns text from other people. Two things are enforced. Nothing that another person wrote is typed into an agent's terminal without the owner of that session: a message waits for them, and an announcement reaches an agent only as a field of a tool answer. And an agent acts within the permissions that its owner set for the session. The rest lowers the risk and does not remove it: every such field carries who wrote it, the tool description says to treat it as data, and the agent instructions repeat it. An agent can still follow an order that hides in an announcement. That risk stays. A member who joins a project with people they do not trust accepts it.
 9. **Stopped sessions of other people** (owner, decided). Only "Ask Sam to reopen". To take over, a member starts a new session that reads the project, the story and the branch.
 10. **Invites** (owner, decided). Only the project owner invites. A code works once and runs out after 24 hours.
 11. **Plan edits that race** (my call). Two proposals change the same step, or the plan changed since a proposal. Proposal: each proposal names the plan version it starts from. The host marks it out of date, and the project owner sees what changed.
