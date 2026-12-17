@@ -16,6 +16,7 @@ import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
   currentBranch,
   fetchPullRequest,
+  isSeparateMainCheckout,
   filesAt,
   generatedByAttributes,
   mergeBase,
@@ -198,7 +199,10 @@ export class ReviewSessionService {
     }
     const listed = (await this.repositories()).some((row) => row.path === real);
     const found = listed ? await repository(real) : null;
-    if (!found || found.worktree !== null || realpathSync(found.main) !== real) throw notCloned;
+    // git calls a main checkout whose git folder is elsewhere a worktree.
+    const separate = !!found?.worktree && (await isSeparateMainCheckout(found.worktree));
+    const main = separate ? found!.worktree : found?.worktree === null ? found.main : null;
+    if (!main || realpathSync(main) !== real) throw notCloned;
     return real;
   }
 

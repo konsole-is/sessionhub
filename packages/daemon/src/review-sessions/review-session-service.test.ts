@@ -313,6 +313,16 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(added).toMatchObject({ role: 'core' });
   });
 
+  it('starts in a main checkout whose git folder is elsewhere', async () => {
+    client.close();
+    await daemon.stop();
+    repo.git(repo.dir, 'init', '-q', '--separate-git-dir', join(repo.home, 'separate.git'));
+    await startDaemon();
+    const session = await start();
+    expect(session.review).toMatchObject({ slug: 'acme/widgets', number: 1 });
+    expect(worktreeGit(session.cwd, 'rev-parse', 'HEAD')).toBe(repo.head);
+  });
+
   it('refuses get and readFile for a session that is no review session', async () => {
     const plain = await client.request('sessions.create', { cwd: repo.dir });
     await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({
