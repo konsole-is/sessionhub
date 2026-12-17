@@ -31,12 +31,14 @@
 ### Task 1: `reviewId` on review threads
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts` (`HostReviewThread`)
 - Modify: `packages/daemon/src/hosts/github/pull-requests.ts` (`threadFields`, `ThreadNode`, the thread mapping)
 - Modify: `packages/daemon/test/fake-code-host.ts` and other fixtures that build `HostReviewThread` (type check finds them)
 - Test: `packages/daemon/src/hosts/github/pull-requests.test.ts`
 
 **Interfaces:**
+
 - Produces: `HostReviewThread.reviewId: string | null`, the GraphQL id of the review of the first comment of the thread.
 
 - [ ] **Step 1: Write the failing test** `reads the review that started each thread`: a node whose thread has `reviewOf: { nodes: [{ pullRequestReview: { id: 'R1' } }] }` maps to `reviewId: 'R1'`. A thread with `pullRequestReview: null` or no nodes maps to `reviewId: null`.
@@ -48,12 +50,14 @@
 ### Task 2: Bot reviews wait, listed bots' comments wait
 
 **Files:**
+
 - Modify: `packages/protocol/src/config.ts` (`reviewsSchema`: `waitingBots: z.array(z.string()).default([])`, and the default object)
 - Modify: `packages/daemon/src/review/waiting.ts` (`WaitingOptions.waitingBots?: readonly string[]`, `waitingEntries`)
 - Modify: `packages/daemon/src/review/review-service.ts` (`candidates` and `waitingOptions` pass `config().reviews.waitingBots`)
 - Test: `packages/daemon/src/review/waiting.test.ts`
 
 **Interfaces:**
+
 - Produces: `Config['reviews']['waitingBots']: string[]`.
 
 - [ ] **Step 1: Write the failing tests** in `waiting.test.ts`:
@@ -68,13 +72,16 @@
 ### Task 3: Auto-fix sends a review with its threads
 
 **Files:**
+
 - Modify: `packages/daemon/src/sessions/thread-service.ts` (`sendAutoFix`)
 - Test: `packages/daemon/src/review/auto-fix.test.ts`
 
 **Interfaces:**
+
 - Consumes: `HostReviewThread.reviewId` (Task 1), bot reviews waiting (Task 2).
 
 Grouping, inside one item:
+
 1. A waiting review gets the blocks of the waiting threads whose `reviewId` is its id. Its block is the review block, then `\n\nIts threads:\n\n`, then the thread blocks joined by `\n\n`.
 2. Waiting threads that share a `reviewId` of a review that is not on the item (a review without text) form one block: the line `Review by <first comment author> with <n> thread(s):`, then the thread blocks.
 3. Every other entry is its own block, as today. Blocks keep the order of the oldest entry in each.
@@ -102,6 +109,7 @@ An answer to the review text goes on the pull request as a new comment. If a par
 ### Task 4: Bot badge and the list in Settings
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/git/Conversation.tsx` and its CSS module. If `comment.author.bot`, a badge follows `comment.author.login`.
 - Modify: `apps/desktop/src/renderer/features/settings/ReviewAlertsSection.tsx`. Add a `TextAreaSetting` "Bots whose comments wait" to the "What waits for you" fieldset. It takes one login per line. It saves a trimmed list without empty lines.
 - Modify: `apps/desktop/src/renderer/api/older-daemon.ts`. Read `waitingBots ?? []`. If the view of an older daemon reaches the renderer, read `reviewId ?? null` on threads.

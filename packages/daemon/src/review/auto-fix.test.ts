@@ -122,7 +122,13 @@ async function setup({ read = true } = {}) {
         path: thread.path,
         fromLine: thread.line,
         toLine: thread.line,
-        host: { host: 'github', hostName: 'GitHub', prUrl: PR, threadId: thread.id, outdated: false },
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR,
+          threadId: thread.id,
+          outdated: false,
+        },
       });
     }
     const read = prRead();

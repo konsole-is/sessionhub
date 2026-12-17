@@ -73,6 +73,22 @@ export function ReviewAlertsSection({
           error={errors['reviews.waits.conflicts']}
           onSave={(value) => setWait('conflicts', value)}
         />
+        <TextAreaSetting
+          rows={3}
+          label="Bots whose comments wait"
+          hint="A review by a bot always waits. A plain comment by a bot waits only when its author is here. Write one login on each line."
+          value={reviews.waitingBots.join('\n')}
+          error={errors['reviews.waitingBots']}
+          onSave={(text) =>
+            onSave('reviews.waitingBots', (current) => ({
+              ...current,
+              waitingBots: text
+                .split('\n')
+                .map((login) => login.trim())
+                .filter(Boolean),
+            }))
+          }
+        />
       </fieldset>
       <CheckSetting
         label="Send new review feedback to the session to fix"

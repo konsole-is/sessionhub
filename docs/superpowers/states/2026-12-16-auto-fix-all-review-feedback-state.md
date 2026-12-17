@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (→ base) | Status |
-| --- | --- | --- | --- | --- |
-| #156 | feat/auto-fix-all-review-feedback | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | → main | not-started |
+| Issue | Branch                            | Worktree path                                        | PR (→ base) | Status      |
+| ----- | --------------------------------- | ---------------------------------------------------- | ----------- | ----------- |
+| #156  | feat/auto-fix-all-review-feedback | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | → main      | not-started |
 
 ## Bubble-up log
 
