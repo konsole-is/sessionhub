@@ -163,6 +163,25 @@ describe('sessions in a project', () => {
     expect(first.cwd).toBe(repo);
   });
 
+  it('adds the checkout, not its git folder, for a checkout whose git folder is elsewhere', async () => {
+    const checkout = join(realpathSync(home), 'gadgets');
+    mkdirSync(checkout);
+    execFileSync(
+      'git',
+      ['init', '-q', '-b', 'main', '--separate-git-dir', join(home, 'gadgets.git')],
+      {
+        cwd: checkout,
+        stdio: 'ignore',
+      },
+    );
+    const project = await client.request('projects.create', { name: 'Export' });
+    await client.request('sessions.create', { cwd: checkout, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    expect((await client.request('projects.get', { projectId: project.id })).repositories).toEqual([
+      { name: 'gadgets', path: checkout },
+    ]);
+  });
+
   it('adds the repository of a session that joins after the daemon knew it', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     // The list looks the repository up.

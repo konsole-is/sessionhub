@@ -253,10 +253,13 @@ export class SessionService {
     this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.repositories = new RepositoryNames((cwd) => {
-      this.notifier.changed('sessions');
-      this.sawRepository(cwd);
-    });
+    this.repositories = new RepositoryNames(
+      (cwd) => {
+        this.notifier.changed('sessions');
+        this.sawRepository(cwd);
+      },
+      (folder) => this.repositoryOf(folder),
+    );
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
 
