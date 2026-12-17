@@ -1134,3 +1134,14 @@ export async function showFile(root: string, ref: string, path: string): Promise
     return null;
   }
 }
+
+/**
+ * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
+ * when none does.
+ */
+export function gitEntryAbove(folder: string): string | null {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (dirname(current) === current) return null;
+  }
+}

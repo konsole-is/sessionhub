@@ -1038,6 +1038,61 @@ describe('end_turn done', () => {
     );
   });
 
+  it('keeps the key of an open phase when a phase of the same title finishes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Tests', state: 'done' },
+        { title: 'Tests', state: 'next' },
+      ],
+      null,
+    );
+    const left = { ...report, left_out: [{ item: 'Tests', reason: 'Later', refers_to: 'Tests' }] };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow('refers_to "Tests (2)"');
+  });
+
+  it('refuses done while an initialized submodule has uncommitted files', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    writeFileSync(join(outer, 'sub', 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `refers_to "${join(outer, 'sub')}"`,
+    );
+  });
+
+  it('refuses done in a folder below a repository that git cannot read', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    mkdirSync(join(dir, 'pkg'));
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: join(dir, 'pkg') }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
+  it('clears an earlier done report when a later done call is refused', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    store.setStatus('a', 'More.', [{ title: 'Docs', state: 'next' }], null);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('refers_to "Docs"');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();

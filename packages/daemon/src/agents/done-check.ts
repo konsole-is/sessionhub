@@ -1,4 +1,6 @@
-import { uncommittedFilesOrFail } from '../git/git.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tryGit, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 
 /**
@@ -20,62 +22,98 @@ export interface DoneBlocker {
 
 /**
  * The open work of a session: each phase and step of its last status report that is not
- * done, each git folder of its own with uncommitted files or whose status git cannot read,
- * and each of its pull requests that is open, a draft, or of a state that sessionhub did not
- * read yet. `gitRoots` gives the git folders of the session, without those of its children.
+ * done; each git folder of its own, and each initialized submodule that git reads from the
+ * .gitmodules file of such a folder, with uncommitted files or with a git status that
+ * sessionhub could not read; and each of its pull requests that is open, a draft, or of a
+ * state that sessionhub did not read yet. `gitRoots` gives the git folders of the session,
+ * without those of its children.
  */
 export async function findDoneBlockers(
   store: Store,
   session: SessionRecord,
   gitRoots: string[],
 ): Promise<DoneBlocker[]> {
-  const blockers: DoneBlocker[] = [];
+  const folders = [
+    ...gitRoots,
+    ...(await Promise.all(gitRoots.map((root) => submodules(root)))).flat(),
+  ];
   const results = await Promise.all(
-    gitRoots.map((root) =>
+    folders.map((root) =>
       uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
     ),
   );
-  gitRoots.forEach((root, index) => {
+  const items: (DoneBlocker & { open: boolean })[] = [];
+  folders.forEach((root, index) => {
     const files = results[index];
     if (files === null || files === undefined)
-      blockers.push({ key: root, why: `sessionhub could not read the git status of ${root}.` });
+      items.push({
+        key: root,
+        why: `sessionhub could not read the git status of ${root}.`,
+        open: true,
+      });
     else if (files.length > 0)
-      blockers.push({
+      items.push({
         key: root,
         why: `${root} has ${files.length === 1 ? '1 uncommitted file' : `${files.length} uncommitted files`}.`,
+        open: true,
       });
   });
   // Read after git, with no await between here and the caller's decision, so that a status
   // report that came while git ran counts.
   for (const phase of store.getStatus(session.id)?.phases ?? []) {
     const phaseKey = phase.title.trim() || UNTITLED;
-    if (phase.state !== 'done')
-      blockers.push({ key: phaseKey, why: `The phase "${phase.title}" is ${phase.state}.` });
+    items.push({
+      key: phaseKey,
+      why: `The phase "${phase.title}" is ${phase.state}.`,
+      open: phase.state !== 'done',
+    });
     for (const step of phase.items ?? [])
-      if (step.state !== 'done')
-        blockers.push({
-          key: `${phaseKey} / ${step.title.trim() || UNTITLED}`,
-          why: `The step "${step.title}" of the phase "${phase.title}" is ${step.state}.`,
-        });
+      items.push({
+        key: `${phaseKey} / ${step.title.trim() || UNTITLED}`,
+        why: `The step "${step.title}" of the phase "${phase.title}" is ${step.state}.`,
+        open: step.state !== 'done',
+      });
   }
   for (const pr of store.trackedPullRequests()) {
     if (pr.sessionId !== session.id) continue;
     if (!pr.pr)
-      blockers.push({
+      items.push({
         key: pr.url,
         why: `sessionhub did not read the state of the pull request ${pr.url} yet.`,
+        open: true,
       });
     else if (pr.pr.state === 'open' || pr.pr.state === 'draft')
-      blockers.push({ key: pr.url, why: `The pull request ${pr.url} is ${pr.pr.state}.` });
+      items.push({ key: pr.url, why: `The pull request ${pr.url} is ${pr.pr.state}.`, open: true });
   }
-  return numbered(blockers);
+  // Numbered with the finished items, so that a key does not pass to another item when one
+  // of two items with one title finishes.
+  return numbered(items)
+    .filter((item) => item.open)
+    .map(({ key, why }) => ({ key, why }));
+}
+
+/** The initialized submodules of the repository at `root`, as folders. */
+async function submodules(root: string): Promise<string[]> {
+  if (!existsSync(join(root, '.gitmodules'))) return [];
+  const output = await tryGit(root, [
+    'config',
+    '--file',
+    '.gitmodules',
+    '--get-regexp',
+    String.raw`^submodule\..*\.path$`,
+  ]);
+  return (output ?? '')
+    .split('\n')
+    .map((line) => line.slice(line.indexOf(' ') + 1).trim())
+    .filter((path) => path && existsSync(join(root, path, '.git')))
+    .map((path) => join(root, path));
 }
 
 /**
  * Gives the second and later blockers of one key the first free suffix " (2)", " (3)" and
  * so on, so that each key names one blocker. Keys compare without case and outer spaces.
  */
-function numbered(blockers: DoneBlocker[]): DoneBlocker[] {
+function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
   const plain = (text: string) => text.trim().toLowerCase();
   const taken = new Set(blockers.map((blocker) => plain(blocker.key)));
   const seen = new Set<string>();

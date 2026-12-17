@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -8,7 +8,7 @@ import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
-import { repoFiles } from '../git/git.ts';
+import { gitEntryAbove, repoFiles } from '../git/git.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
@@ -190,11 +190,13 @@ export class McpTools {
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const before = folders(session);
     const check = (async () => {
-      // A folder with a .git entry that git did not take as a repository is a repository
-      // whose metadata git cannot read: the check reports it.
-      const roots = (await this.changes.ownRoots(session))
-        .filter((ref) => ref.isGit || existsSync(join(ref.root, '.git')))
-        .map((ref) => ref.root);
+      // A folder in or below a .git entry that git did not take as a repository is in a
+      // repository whose metadata git cannot read: the check reports that repository.
+      const roots = (await this.changes.ownRoots(session)).flatMap((ref) => {
+        if (ref.isGit) return [ref.root];
+        const above = gitEntryAbove(ref.root);
+        return above ? [above] : [];
+      });
       return findDoneBlockers(this.store, session, roots);
     })();
     let timer: NodeJS.Timeout | undefined;
@@ -220,7 +222,12 @@ export class McpTools {
         'invalid',
       );
     const open = unexcused(blockers, leftOut.flatMap(refersTo));
-    if (open.length > 0)
+    if (open.length > 0) {
+      // An earlier done report of the turn no longer holds.
+      if (now.done) {
+        this.store.updateSession(session.id, { done: null });
+        this.notifier.changed('sessions');
+      }
       throw new RpcError(
         [
           'The work is not done:',
@@ -231,6 +238,7 @@ export class McpTools {
         ].join('\n'),
         'invalid',
       );
+    }
     const artifacts = this.store.artifactsOf([session.id]);
     this.store.updateSession(session.id, {
       done: {

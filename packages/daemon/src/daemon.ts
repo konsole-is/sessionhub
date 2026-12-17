@@ -552,7 +552,11 @@ export class Daemon {
         } catch {
           // The call itself reports an unknown caller.
         }
-        const text = await this.mcp.call(caller, tool, args);
+        const text = await this.mcp.call(caller, tool, args).catch((error: unknown) => {
+          // A refused end_turn leaves no earlier "done" of the turn standing.
+          if (session && tool === 'end_turn') this.turns.dropDone(session.id);
+          throw error;
+        });
         if (!session) return { text };
         this.turns.noteCall(session.id, tool, args);
         const warning = await this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS);
