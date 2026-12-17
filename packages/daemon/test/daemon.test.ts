@@ -16,8 +16,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROJECT_CHANGED_NOTE, type Config, type RpcClient } from '@sessionhub/protocol';
+import {
+  PROJECT_CHANGED_NOTE,
+  PROJECT_RULE,
+  type Config,
+  type RpcClient,
+} from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
@@ -2906,6 +2912,36 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'fake' });
       expect(await argsOf(session.id)).toEqual([]);
       expect(existsSync(instructionsFile(session.id))).toBe(false);
+    });
+
+    it('ends the instructions of a project session with the project rule, and only there', async () => {
+      const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+      const inProject = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'claude',
+        projectId,
+      });
+      const outside = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(inProject.id);
+      await argsOf(outside.id);
+      const text = readFileSync(instructionsFile(inProject.id), 'utf8');
+      expect(text.startsWith('Report to the hub.\n\n')).toBe(true);
+      expect(text.endsWith(`\n\n${PROJECT_LAUNCH_RULE}\n`)).toBe(true);
+      expect(PROJECT_LAUNCH_RULE.endsWith(PROJECT_RULE)).toBe(true);
+      expect(readFileSync(instructionsFile(outside.id), 'utf8')).not.toContain(PROJECT_RULE);
+    });
+
+    it('gives a project session the project rule when its other instructions are empty', async () => {
+      await setConfig({ agentInstructions: '  ' });
+      await setReviews({ autoFix: false, ciResults: false });
+      const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'claude',
+        projectId,
+      });
+      await argsOf(session.id);
+      expect(readFileSync(instructionsFile(session.id), 'utf8')).toBe(`${PROJECT_LAUNCH_RULE}\n`);
     });
 
     it('deletes the file when the session is archived', async () => {

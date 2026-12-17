@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PROJECT_SKILL_MARKDOWN } from '../agents/project-skill.ts';
 import {
   HOOK_EVENTS,
   hookCommandLine,
@@ -123,6 +124,9 @@ describe('install', () => {
     );
     expect(status.hooks).toBe(true);
     expect(readFileSync(skillFile(dir), 'utf8')).toMatch(/^---\nname: sessionhub\n/);
+    expect(readFileSync(join(dir, 'skills', 'sessionhub-project', 'SKILL.md'), 'utf8')).toBe(
+      PROJECT_SKILL_MARKDOWN,
+    );
     expect(readFileSync(calls, 'utf8')).toContain(
       `${dir} mcp add --scope user sessionhub -- /opt/sessionhub/bin/sessionhub mcp`,
     );
@@ -241,6 +245,7 @@ describe('uninstall', () => {
     expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))).toEqual({});
     expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
     expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
+    expect(existsSync(join(dir, 'skills', 'sessionhub-project'))).toBe(false);
     expect(readFileSync(calls, 'utf8')).toBe('mcp remove --scope user sessionhub\n');
   });
 

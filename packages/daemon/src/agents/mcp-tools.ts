@@ -439,10 +439,13 @@ export class McpTools {
     }
   }
 
-  /** The current report as JSON, in the shape that report_status takes. */
+  /**
+   * The current report as JSON, in the shape that report_status takes, with the project of a
+   * project session and the sessions that send_to_session reaches.
+   */
   private readStatus(session: SessionRecord): string {
     const status = this.store.getStatus(session.id);
-    const family = familyFields(this.store, session);
+    const family = { ...this.projectField(session), ...familyFields(this.store, session) };
     if (!status) {
       const none = 'No status yet. report_status writes the first one.';
       return Object.keys(family).length > 0 ? `${none}\n${JSON.stringify(family, null, 2)}` : none;
@@ -580,6 +583,13 @@ export class McpTools {
     });
     if (!result.applied) return stopText(result.pending);
     return ['The plan changed.', ...result.skipped].join('\n');
+  }
+
+  /** The `project` field of read_status, with the id and name, left out outside a project. */
+  private projectField(session: SessionRecord): { project?: { id: string; name: string } } {
+    const projectId = this.projects.projectOf(session.id);
+    const project = projectId === null ? null : this.store.project(projectId);
+    return project ? { project: { id: project.id, name: project.name } } : {};
   }
 
   /** The project of the session. Fails for a session outside a project. */

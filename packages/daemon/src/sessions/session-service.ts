@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
@@ -1558,19 +1559,22 @@ export class SessionService {
   }
 
   /**
-   * Writes the instructions of the settings for the session that `command` starts, and gives
-   * the shell-quoted words, with a space before them, that hand them to its agent. Empty when
-   * the agent takes no instructions, when they are empty, or when the file cannot be written:
-   * the agent then starts without them.
+   * Writes the instructions of the settings for the session that `command` starts, with the
+   * project launch rule last for a project session, and gives the shell-quoted words, with a space
+   * before them, that hand them to its agent. Empty when the agent takes no instructions, when
+   * they are empty, or when the file cannot be written: the agent then starts without them.
    */
   private instructionArgs(sessionId: string, command: string): string {
     const instructions = instructionsFor(command);
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
-      const text = agentInstructionsText(this.config(), {
-        tracksTurns: instructions.tracksTurns,
-      });
+      const text = [
+        agentInstructionsText(this.config(), { tracksTurns: instructions.tracksTurns }),
+        this.projects?.projectOf(sessionId) ? PROJECT_LAUNCH_RULE : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       if (!text) {
         rmSync(file, { force: true });
         return '';
