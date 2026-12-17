@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Composer } from './Composer.tsx';
 
-function setup(onSend = vi.fn(), props: { allowEmpty?: boolean } = {}) {
+function setup(onSend = vi.fn(), props: { allowEmpty?: boolean; onCancel?: () => void } = {}) {
   render(<Composer placeholder="Reply to the session" onSend={onSend} {...props} />);
   return {
     onSend,
@@ -62,5 +62,18 @@ describe('Composer', () => {
     expect(send).toHaveAttribute('aria-disabled', 'true');
     expect(send).not.toBeDisabled();
     expect(send).toHaveFocus();
+  });
+
+  it('closes the field from the Close button, also with text in it', async () => {
+    const onCancel = vi.fn();
+    const { field, user } = setup(vi.fn(), { onCancel });
+    await user.type(field, 'Half a thought');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no Close button when the field cannot close', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
   });
 });

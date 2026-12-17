@@ -109,6 +109,22 @@
   cursor: default;
 }
 
+.close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.close:hover {
+  color: var(--text);
+}
+
 .hint {
   margin-top: 3px;
   color: var(--text-faint);
