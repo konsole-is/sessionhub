@@ -6,3 +6,5 @@ out/
 .vite/
 .DS_Store
 .claude/worktrees/
+# Downloaded by scripts/fetch-punctuation-model.sh.
+apps/desktop/resources/punctuation/

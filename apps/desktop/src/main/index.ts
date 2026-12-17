@@ -53,6 +53,12 @@ function restartUnderX11(): void {
   child.on('exit', (code, signal) => app.exit(code ?? (signal ? 1 : 0)));
 }
 
+/** The folder of the punctuation model: in the resources of a packaged app, else in the checkout. */
+function punctuationDir(): string {
+  if (app.isPackaged) return join(process.resourcesPath, 'punctuation');
+  return join(import.meta.dirname, '..', '..', 'resources', 'punctuation');
+}
+
 /** A packaged app runs the CLI through its own launcher, which uses the Node.js inside Electron. */
 function cli(): CliCommand {
   if (!app.isPackaged) return workspaceCli();
@@ -363,6 +369,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
   const connection = new DaemonConnection({ cli: cli(), beforeStart: pathReady });
   const speech = new SpeechService({
     userData: app.getPath('userData'),
+    punctuation: punctuationDir(),
     fork: () =>
       utilityProcess.fork(join(import.meta.dirname, 'speech.js'), [], {
         serviceName: 'sessionhub speech',
