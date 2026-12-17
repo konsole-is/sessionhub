@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -128,6 +128,41 @@ describe('PromptBar', () => {
     );
     await userEvent.setup().keyboard('{Enter}');
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+  });
+
+  describe('a prompt longer than the preview box', () => {
+    // jsdom has no layout, so the text of "Ship it" is made taller than its box here.
+    afterEach(() => vi.restoreAllMocks());
+    const cutShipIt = () =>
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.textContent?.includes('then merge.') ? 200 : 0;
+      });
+
+    it('opens and closes with Show full prompt, and the bar stays open', async () => {
+      cutShipIt();
+      const { onClose, sendPrompt, user } = setup();
+      await user.click(screen.getByRole('button', { name: 'Show full prompt' }));
+      expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(screen.getByText(/then merge\./)).toHaveAttribute('data-full', 'true');
+      await user.click(screen.getByRole('button', { name: 'Show less' }));
+      expect(screen.getByRole('button', { name: 'Show full prompt' })).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sendPrompt).not.toHaveBeenCalled();
+    });
+
+    it('hides the button for a prompt that fits, and closes the full view on a new pick', async () => {
+      cutShipIt();
+      const { user } = setup();
+      await user.click(screen.getByRole('button', { name: 'Show full prompt' }));
+      await user.keyboard('{ArrowRight}');
+      expect(screen.getByText('Run the review loop.')).not.toHaveAttribute('data-full');
+      expect(screen.queryByRole('button', { name: /Show (full prompt|less)/ })).toBeNull();
+    });
   });
 
   it('closes with Escape and sends nothing', async () => {
