@@ -151,15 +151,20 @@ describe('ReviewService items', () => {
     ]);
   });
 
-  it('tells the Git tab nothing when a read finds no change', async () => {
+  it('tells the Git tab of a read that finds no change, so it shows the new read time', async () => {
     const { store, reviews, changed } = setup();
     store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });
     await reviews.poll(false);
-    await new Promise((resolve) => setImmediate(resolve));
+    const first = reviews.gitView('child').items[0]!.fetchedAt!;
+    await new Promise((resolve) => setTimeout(resolve, 5));
     changed.length = 0;
     await reviews.poll(true);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(changed.filter((event) => event.topic === 'git')).toEqual([]);
+    expect(changed.filter((event) => event.topic === 'git')).toEqual([
+      { topic: 'git', sessionId: 'child' },
+      { topic: 'git', sessionId: 'parent' },
+    ]);
+    expect(reviews.gitView('child').items[0]!.fetchedAt).toBeGreaterThan(first);
   });
 
   it('tells the Git tab when the host can no longer be reached', async () => {
