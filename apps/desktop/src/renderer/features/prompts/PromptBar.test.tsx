@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
@@ -96,6 +96,23 @@ describe('PromptBar', () => {
     const { user } = setup(new Error('The daemon is not connected.'));
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('The daemon is not connected.');
+  });
+
+  it('ignores the answer of a send that comes after the bar closed', async () => {
+    let answer!: (sent: boolean) => void;
+    const sendPrompt = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    installBridge({ 'sessions.sendPrompt': sendPrompt });
+    const onClose = vi.fn();
+    const { unmount } = renderWithQueries(
+      <PromptBar sessionId="s1" prompts={prompts} onClose={onClose} onOpenSettings={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => answer(true));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('closes with Escape and sends nothing', async () => {

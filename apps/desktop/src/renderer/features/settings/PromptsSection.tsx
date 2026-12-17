@@ -17,15 +17,19 @@ export function PromptsSection({
   error,
 }: {
   prompts: readonly SavedPrompt[];
-  onSave: (prompts: SavedPrompt[]) => Promise<SaveOutcome>;
+  /** Saves the list that `edit` makes from the saved list, at the time the save runs. */
+  onSave: (edit: (prompts: SavedPrompt[]) => SavedPrompt[]) => Promise<SaveOutcome>;
   error?: string;
 }) {
   const shortcut = useShortcuts().label('prompts');
-  const change = (edit: (list: SavedPrompt[]) => void) => {
-    const list = prompts.map((prompt) => ({ ...prompt }));
-    edit(list);
-    return onSave(list);
-  };
+  // The edit applies to the list of the last save, so a save on blur that is still queued
+  // keeps its change.
+  const change = (edit: (list: SavedPrompt[]) => void) =>
+    onSave((saved) => {
+      const list = saved.map((prompt) => ({ ...prompt }));
+      edit(list);
+      return list;
+    });
   const move = (from: number, to: number) =>
     void change((list) => list.splice(to, 0, ...list.splice(from, 1)));
 

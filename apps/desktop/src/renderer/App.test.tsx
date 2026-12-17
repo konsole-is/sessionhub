@@ -1961,6 +1961,28 @@ describe('App prompt bar', () => {
     expect(textarea).toHaveFocus();
   });
 
+  it('is closed when the owner comes back from another session', async () => {
+    setup([session({ state: 'idle' }), session({ id: 's2', title: 'Fix login', state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({
+        ...defaultConfig(),
+        prompts: [{ name: 'Review loop', text: 'Run the review loop.' }],
+      }),
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    await screen.findByRole('group', { name: 'Saved prompts' });
+    press({ code: 'ArrowDown', key: 'ArrowDown', altKey: true });
+    await screen.findByRole('heading', { name: 'Fix login' });
+    press({ code: 'ArrowUp', key: 'ArrowUp', altKey: true });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await agentTextarea();
+    expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull();
+  });
+
   it('opens from the header button and closes after a send', async () => {
     const { request } = withPrompts();
     await agentTextarea();

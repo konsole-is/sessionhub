@@ -231,7 +231,9 @@ export function SettingsView({
             <PromptsSection
               prompts={props.config.prompts}
               error={errors.prompts}
-              onSave={(prompts) => save('prompts', (current) => ({ ...current, prompts }))}
+              onSave={(edit) =>
+                save('prompts', (current) => ({ ...current, prompts: edit(current.prompts) }))
+              }
             />
           )}
         </div>

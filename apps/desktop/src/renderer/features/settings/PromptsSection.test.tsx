@@ -52,6 +52,19 @@ describe('PromptsSection', () => {
     );
   });
 
+  it('keeps an edit that saves on blur when Add comes right after it', async () => {
+    const { saveConfig, user } = await setup();
+    await user.type(screen.getByRole('textbox', { name: 'Name of prompt 2' }), ' now');
+    await user.click(screen.getByRole('button', { name: 'Add prompt' }));
+    await waitFor(() =>
+      expect(lastSaved(saveConfig)).toEqual([
+        saved[0],
+        { ...saved[1], name: 'Review loop now' },
+        { name: '', text: '' },
+      ]),
+    );
+  });
+
   it('adds an empty prompt at the end', async () => {
     const { saveConfig, user } = await setup();
     await user.click(screen.getByRole('button', { name: 'Add prompt' }));

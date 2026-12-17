@@ -94,8 +94,6 @@ export function App() {
       setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
-  // The session whose prompt bar is open. Another session shows its bar closed.
-  const [promptsFor, setPromptsFor] = useState<string | null>(null);
   // The section that Settings opens at.
   const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
@@ -131,10 +129,18 @@ export function App() {
       ),
     [starts.list, sessions],
   );
+  // The session whose prompt bar is open. Another session shows its bar closed.
+  const [promptsFor, setPromptsFor] = useState<string | null>(null);
   const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
   const selected = selectedStart
     ? null
     : (sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null);
+  // A bar that a switch to another session unmounted stays closed when the session shows again.
+  const [shownSession, setShownSession] = useState(selected?.id ?? null);
+  if ((selected?.id ?? null) !== shownSession) {
+    setShownSession(selected?.id ?? null);
+    setPromptsFor(null);
+  }
   const childCount = selected
     ? sessions.filter((session) => session.parentId === selected.id && session.state !== 'archived')
         .length

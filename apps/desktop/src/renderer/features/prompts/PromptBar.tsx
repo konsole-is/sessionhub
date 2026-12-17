@@ -36,7 +36,19 @@ export function PromptBar({
   const bar = useRef<HTMLDivElement>(null);
   const index = Math.min(picked, Math.max(shown.length - 1, 0));
 
-  useEffect(() => bar.current?.focus(), []);
+  // Set when the bar closes, so that a send that answers later does not close a newer bar.
+  const closed = useRef(false);
+  useEffect(() => {
+    bar.current?.focus();
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+  const close = (refocus: boolean) => {
+    if (closed.current) return;
+    closed.current = true;
+    onClose(refocus);
+  };
 
   const send = async (at: number, submit: boolean) => {
     const prompt = shown[at];
@@ -46,7 +58,7 @@ export function PromptBar({
     try {
       const sent = await request('sessions.sendPrompt', { sessionId, text: prompt.text, submit });
       // The bar stays locked after a send, until it closes.
-      if (sent) return onClose(true);
+      if (sent) return close(true);
       setError('The agent does not run.');
     } catch (failure) {
       setError(messageOf(failure));
@@ -59,14 +71,14 @@ export function PromptBar({
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
-    if (action.kind === 'close') onClose(true);
+    if (action.kind === 'close') close(true);
     else if (action.kind === 'pick') setPicked(action.index);
     else void send(index, action.submit);
   };
 
   // A click in the terminal or elsewhere moves the focus out, and the bar closes.
   const onBlur = (event: FocusEvent) => {
-    if (!bar.current?.contains(event.relatedTarget as Node | null)) onClose(false);
+    if (!bar.current?.contains(event.relatedTarget as Node | null)) close(false);
   };
 
   return (

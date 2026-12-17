@@ -60,18 +60,16 @@
   font-size: var(--text-xs);
 }
 
-/* The full text of the picked prompt: at most three lines. */
+/* The full text of the picked prompt. A long one scrolls. */
 .preview {
-  display: -webkit-box;
-  overflow: hidden;
+  max-height: calc(1.6em * 4);
+  overflow-y: auto;
   margin: 0;
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.6;
   white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
 }
 
 .empty {
