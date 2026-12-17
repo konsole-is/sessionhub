@@ -85,8 +85,8 @@ function SessionLink({
 }
 
 /**
- * A row of the Ended group, with a Reopen button that shows on hover. The button is no tab
- * stop, like the rows: Alt+S reopens the selected session from the keyboard.
+ * A row of the Ended group, with a Reopen button that shows on hover or focus. Like the rows,
+ * it is no tab stop: the arrow keys reach it, and Alt+S reopens the selected session.
  */
 function StoppedLink(props: Parameters<typeof SessionLink>[0]) {
   const reopen = useAction();
