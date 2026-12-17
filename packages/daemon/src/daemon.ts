@@ -146,6 +146,7 @@ export class Daemon {
       config,
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
+      getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
     });
     this.threads = new ThreadService({
       store: this.store,
@@ -254,7 +255,15 @@ export class Daemon {
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
-    this.waitTimer = setInterval(() => this.sessions.expireWaits(Date.now()), WAIT_CHECK_MS);
+    // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
+    this.waitTimer = setInterval(
+      () =>
+        this.sessions.expireWaits(
+          Date.now(),
+          (id) => this.config.reviews.ciResults && this.reviews.ciRunning(id),
+        ),
+      WAIT_CHECK_MS,
+    );
     this.waitTimer.unref();
     if (this.pollHosts) {
       this.reviews.start();

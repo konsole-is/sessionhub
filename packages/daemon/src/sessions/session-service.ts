@@ -867,6 +867,13 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  /** True when the agent of the session reports the start and end of each turn. */
+  tracksTurns(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    const command = session && this.agentConfig(session.agent)?.command;
+    return !!command && (instructionsFor(command)?.tracksTurns ?? false);
+  }
+
   /** Logs once that typed text was refused because the process groups cannot be read. */
   private noteUnreadableGroups(sessionId: string): void {
     const terminal = this.agentTerminal(sessionId);
@@ -1046,13 +1053,14 @@ export class SessionService {
 
   /**
    * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
-   * needing the owner, because its agent did not set the wait again. Returns how many.
+   * needing the owner, because its agent did not set the wait again. A session for which
+   * `keep` returns true keeps waiting. Returns how many.
    */
-  expireWaits(now: number): number {
+  expireWaits(now: number, keep?: (sessionId: string) => boolean): number {
     let expired = 0;
     for (const session of this.store.listSessions()) {
       if (session.state !== 'waiting' || session.waitingSince == null) continue;
-      if (now - session.waitingSince < WAIT_MS) continue;
+      if (now - session.waitingSince < WAIT_MS || keep?.(session.id)) continue;
       const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
       this.store.updateSession(session.id, {
         state: 'needs_you',
