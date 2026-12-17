@@ -60,8 +60,30 @@ describe('GitView', () => {
       'aria-current',
       'true',
     );
-    expect(screen.getByLabelText('1 wait for you')).toBeInTheDocument();
+    expect(within(list()).getByLabelText('1 wait for you')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Add widget export #5');
+  });
+
+  it('shows the count of the list row as the same badge in the Summary', async () => {
+    show(
+      view([
+        prItem(5, {
+          waiting: [waitingComment()],
+          autoFixed: [
+            { id: 'C1', threadId: 'T1', at: 50 },
+            { id: 'C2', threadId: 'T2', at: 60 },
+          ],
+        }),
+      ]),
+    );
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    const summary = screen.getByRole('tabpanel');
+    for (const label of ['1 wait for you', '2 Auto-fixed']) {
+      expect(within(row).getByLabelText(label)).toHaveTextContent(/^\d$/);
+      expect(within(summary).getByLabelText(label).outerHTML).toBe(
+        within(row).getByLabelText(label).outerHTML,
+      );
+    }
   });
 
   it('moves through the list with Up and Down, and through the filters with Left and Right', async () => {
@@ -86,7 +108,7 @@ describe('GitView', () => {
       'true',
     );
     expect(screen.queryByRole('button', { name: /#9/ })).not.toBeInTheDocument();
-    await user.keyboard('{ArrowRight}{ArrowRight}');
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'Issues' })).toHaveAttribute('aria-checked', 'true');
     expect(rowOf(/#7/)).toBeInTheDocument();
   });

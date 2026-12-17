@@ -24,11 +24,16 @@ const closedIssue = (stateReason: IssueDetail['stateReason']) =>
   issueItem(7, { issue: issueDetail({ state: 'closed', stateReason }) });
 
 describe('filterItems', () => {
-  const items = [prItem(5, { waiting: [waitingComment()] }), issueItem(7), prItem(9)];
+  const items = [
+    prItem(5, { waiting: [waitingComment()] }),
+    issueItem(7),
+    prItem(9, { autoFixed: [{ id: 'C1', threadId: 'T1', at: 1 }] }),
+  ];
 
-  it('shows what waits, the pull requests or the issues', () => {
+  it('shows what waits, what was Auto-fixed, the pull requests or the issues', () => {
     expect(filterItems(items, 'all').map((item) => item.number)).toEqual([5, 7, 9]);
     expect(filterItems(items, 'waiting').map((item) => item.number)).toEqual([5]);
+    expect(filterItems(items, 'autoFixed').map((item) => item.number)).toEqual([9]);
     expect(filterItems(items, 'pr').map((item) => item.number)).toEqual([5, 9]);
     expect(filterItems(items, 'issue').map((item) => item.number)).toEqual([7]);
   });

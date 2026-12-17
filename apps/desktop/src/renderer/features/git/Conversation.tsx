@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
-import { SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
+import { AutoFixNote, SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -23,8 +23,8 @@ const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 
 /**
  * The review threads, comments and review texts of an item, oldest first, with the filters
- * All, Waits for me and Auto-fixed. Entries that wait have a red mark, Auto-fixed ones a
- * blue one.
+ * All, Waits for me and Auto-fixed. Entries that wait have a red label in their header,
+ * Auto-fixed ones a blue one.
  */
 export function Conversation({
   item,
@@ -108,7 +108,6 @@ function Entry({
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const action = useAction();
-  const mark = entry.autoFixed ? 'fixed' : entry.waitingId ? 'waiting' : undefined;
   const comments: HostComment[] =
     entry.kind === 'thread'
       ? entry.thread.comments
@@ -125,25 +124,28 @@ function Entry({
           ];
   const thread = entry.kind === 'thread' ? entry.thread : null;
   const ask: AskEntry = { kind: entry.kind, id: entry.id };
+  const chat = askedThread(threads, item, ask);
+  const agent = chat?.messages.findLast((message) => message.author === 'agent')?.authorName;
+  const label = entry.question
+    ? `${agent ?? 'The session'} asks you`
+    : entry.waitingId
+      ? 'Waits for you'
+      : entry.autoFixed
+        ? 'Auto-fixed'
+        : null;
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
 
   return (
     <article
       className={styles.entry}
-      data-mark={mark}
       data-entry={entry.id}
       tabIndex={-1}
       aria-label={entryHeading(entry)}
     >
       <header className={styles.entryHead}>
-        {mark && (
-          <span
-            className={styles.entryDot}
-            role="img"
-            aria-label={mark === 'fixed' ? 'Auto-fixed' : 'Waits for you'}
-          />
-        )}
+        {label && <Badge tone={label === 'Auto-fixed' ? 'accent' : 'danger'}>{label}</Badge>}
         <span className={styles.entryTitle}>{entryHeading(entry)}</span>
+        <AutoFixNote thread={chat} />
         {thread?.resolved && <span className={styles.muted}>Resolved</span>}
         {thread?.outdated && <span className={styles.muted}>Outdated</span>}
       </header>
@@ -172,6 +174,7 @@ function Entry({
           <>
             <Button
               size="sm"
+              variant="primary"
               disabled={action.busy}
               onClick={() =>
                 run(() =>
@@ -224,7 +227,7 @@ function Entry({
         item={item}
         sessionId={sessionId}
         entry={ask}
-        thread={askedThread(threads, item, ask)}
+        thread={chat}
         question={entry.question}
         waitingId={entry.waitingId}
       />

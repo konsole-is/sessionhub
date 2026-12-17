@@ -1,4 +1,5 @@
 import {
+  AUTO_FIX_AUTHOR,
   autoFixMessages,
   type AutoFixItem,
   type CreateThreadParams,
@@ -336,7 +337,7 @@ export class ThreadService {
           this.store.addMessage({
             threadId,
             author: 'you',
-            authorName: 'Auto-fix',
+            authorName: AUTO_FIX_AUTHOR,
             body: `Auto-fix sent this to ${agent}.`,
           });
           sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
