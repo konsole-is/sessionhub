@@ -1,7 +1,9 @@
+import { useRef } from 'react';
 import type { ChangeFile, TestLink, Workspace } from '@sessionhub/protocol';
 import { Badge, type Tone } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { when, plural } from '../../components/format.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import styles from './Changes.module.css';
 
 const checkBadge: Record<TestLink['check'], { tone: Tone; text: string; title: string }> = {
@@ -41,11 +43,14 @@ export function TestsDrawer({
   file: ChangeFile;
   onOpenTest: (testPath: string) => void;
 }) {
+  // Down and Up move between the buttons that open the test files.
+  const drawer = useRef<HTMLElement>(null);
+  useArrowList(drawer, { items: '[data-test-row]' });
   if (file.role === 'test' || file.role === 'generated') return null;
   const uncovered = file.uncovered;
   const lineCount = (uncovered ?? []).reduce((sum, [from, to]) => sum + to - from + 1, 0);
   return (
-    <section className={styles.tests} aria-label="Tests">
+    <section ref={drawer} className={styles.tests} aria-label="Tests" data-part>
       <h3 className={styles.testsTitle}>Tests</h3>
       {file.tests.length === 0 && (
         <p className={styles.muted}>No test file is linked to this file.</p>
@@ -59,7 +64,7 @@ export function TestsDrawer({
               <Badge tone={badge.tone} title={badge.title}>
                 {badge.text}
               </Badge>
-              <Button size="sm" onClick={() => onOpenTest(test.testPath)}>
+              <Button size="sm" data-test-row onClick={() => onOpenTest(test.testPath)}>
                 Open the test code
               </Button>
             </div>

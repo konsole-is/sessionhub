@@ -20,6 +20,7 @@ import { FileNav, type FileRef } from '../changes/FileNav.tsx';
 import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
 import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
 import { basename } from '../../components/format.ts';
+import { useParts } from '../../keys/useParts.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
 import {
   CreateThreadContext,
@@ -266,6 +267,9 @@ export function ReviewView({
     null,
   );
   const mainScroller = useRef<HTMLDivElement>(null);
+  // Shift and an arrow move between the file list and the parts of the open file.
+  const body = useRef<HTMLDivElement>(null);
+  useParts(body);
 
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
@@ -480,12 +484,13 @@ export function ReviewView({
               <SetReviewedContext value={setReviewed}>
                 <div className={styles.review}>
                   <ReviewHeader view={view} />
-                  <div className={styles.body}>
-                    <div className={styles.side}>
+                  <div ref={body} className={styles.body}>
+                    <div className={styles.side} data-part-column>
                       {changed !== null && (
                         <Button
                           size="sm"
                           variant="ghost"
+                          data-part
                           aria-pressed={changedOnly}
                           onClick={() => setChangedOnly(!changedOnly)}
                         >
@@ -518,6 +523,9 @@ export function ReviewView({
                       className={changesStyles.main}
                       tabIndex={-1}
                       data-main-scroller
+                      data-part-column
+                      data-part
+                      data-part-self
                     >
                       {lineless.length > 0 && (
                         <div className={styles.lineless}>

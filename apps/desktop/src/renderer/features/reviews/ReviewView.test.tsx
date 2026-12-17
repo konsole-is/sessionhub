@@ -1,7 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
+import type { Move } from '../../keys/focus-map.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -1203,5 +1205,34 @@ describe('ReviewView focus', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('id', 'thread-7');
     expect(onFocusHandled).toHaveBeenCalled();
+  });
+});
+
+describe('ReviewView with the keyboard', () => {
+  const move = (step: Move) => {
+    let claimed = false;
+    act(() => {
+      claimed = claimMove(document.activeElement!, step);
+    });
+    return claimed;
+  };
+
+  it('walks the drafts and the proposals with Shift Down and Shift Up', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 1, toLine: 20 }),
+          reviewComment({ id: 2, toLine: 20, state: 'proposed', origin: 'agent' }),
+        ],
+      }),
+    );
+    show();
+    const draft = await screen.findByRole('group', { name: /^Draft comment/ });
+    const proposal = screen.getByRole('group', { name: /^Proposed comment/ });
+    act(() => draft.focus());
+    expect(move('down')).toBe(true);
+    expect(proposal).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(draft).toHaveFocus();
   });
 });

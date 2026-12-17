@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Move } from './focus-map.ts';
-import { claimMove } from './FocusZones.tsx';
+import { claimMove, useOwnMoves } from './FocusZones.tsx';
 import { useParts } from './useParts.ts';
 
 function View() {
@@ -197,5 +197,73 @@ describe('useParts', () => {
     );
     focus(button('Outside'));
     expect(move('down')).toBe(false);
+  });
+
+  it('keeps a part that holds parts when it has a control of its own, and focuses that control', () => {
+    function Code() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <header data-part>
+            <button type="button">Header</button>
+          </header>
+          <table data-part>
+            <tbody>
+              <tr>
+                <td>
+                  <button type="button" tabIndex={-1}>
+                    Line 1
+                  </button>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <div data-part data-part-self tabIndex={-1} aria-label="Thread">
+                    <button type="button">In the thread</button>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <button type="button">Line 2</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+    render(<Code />);
+    focus(button('Header'));
+    expect(move('down')).toBe(true);
+    expect(button('Line 2')).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(screen.getByLabelText('Thread')).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(button('Line 2')).toHaveFocus();
+  });
+
+  it('takes no move that a handler inside it already took', () => {
+    function Nested() {
+      const ref = useRef<HTMLDivElement>(null);
+      const inner = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      useOwnMoves(inner, () => true);
+      return (
+        <div ref={ref}>
+          <div ref={inner} data-part>
+            <button type="button">Inner</button>
+          </div>
+          <div data-part>
+            <button type="button">Below</button>
+          </div>
+        </div>
+      );
+    }
+    render(<Nested />);
+    focus(button('Inner'));
+    expect(move('down')).toBe(true);
+    expect(button('Inner')).toHaveFocus();
   });
 });

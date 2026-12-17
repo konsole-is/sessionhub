@@ -28,6 +28,8 @@ interface FileNavProps {
   onSelect: (file: FileRef) => void;
   /** More marks on the row of a file, after its thread count. */
   fileBadge?: (file: FileRef) => ReactNode;
+  /** True when the list is a column of its own among the parts of the view. */
+  column?: boolean;
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
@@ -399,7 +401,14 @@ function MergedGroup(props: GroupProps) {
 }
 
 /** The changes of each folder of the session, each a group with its files. */
-export function FileNav({ workspaces, threads, selected, onSelect, fileBadge }: FileNavProps) {
+export function FileNav({
+  workspaces,
+  threads,
+  selected,
+  onSelect,
+  fileBadge,
+  column = false,
+}: FileNavProps) {
   const openThreads = useMemo(() => {
     const counts = new Map<string, number>();
     for (const thread of threads) {
@@ -475,6 +484,9 @@ export function FileNav({ workspaces, threads, selected, onSelect, fileBadge }: 
       aria-label="Changed files"
       tabIndex={-1}
       onKeyDown={onKeyDown}
+      data-part
+      data-part-start
+      data-part-column={column || undefined}
     >
       {workspaces.map((workspace) => {
         const group: GroupProps = {

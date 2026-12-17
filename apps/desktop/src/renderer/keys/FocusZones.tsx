@@ -231,7 +231,8 @@ export function claimMove(target: Element, move: Move): boolean {
 
 /**
  * Lets the element of ref take the moves of the focus that start inside it. The handler returns
- * true when it took the move; a move it leaves goes to the next zone.
+ * true when it took the move; a move it leaves goes to the next zone. A move that an element
+ * inside it already took does not reach the handler.
  */
 export function useOwnMoves(
   ref: RefObject<HTMLElement | null>,
@@ -246,6 +247,7 @@ export function useOwnMoves(
     if (!element) return;
     const onMove = (event: Event) => {
       const { detail } = event as CustomEvent<Move>;
+      if (event.defaultPrevented) return;
       if (event.target instanceof HTMLElement && handlerRef.current(detail, event.target))
         event.preventDefault();
     };

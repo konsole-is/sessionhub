@@ -63,10 +63,14 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
   );
 
   return (
+    // In a view with parts, a thread is a part that takes the focus itself; Tab then goes into it.
     <div
       id={`thread-${thread.id}`}
       className={`${styles.thread} ${focused ? styles.focused : ''}`}
       data-resolved={thread.resolved}
+      data-part
+      data-part-self
+      tabIndex={-1}
     >
       <div className={`${styles.threadHeader} ${collapsed ? styles.collapsedHeader : ''}`}>
         {thread.resolved ? (
