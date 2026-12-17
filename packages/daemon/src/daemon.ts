@@ -354,13 +354,31 @@ export class Daemon {
     const event = params as HookEventParams;
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
+    // Taken before the first wait: the end of the turn also wakes the sender, which would
+    // type the same result.
+    const ci =
+      event.event === 'PostToolUse'
+        ? this.ciSender.take(session.id, 'tool', false)
+        : event.event === 'Stop'
+          ? this.ciSender.take(
+              session.id,
+              'stop',
+              this.store.getSession(session.id)?.state === 'waiting',
+            )
+          : null;
     if (event.event !== 'Stop') {
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
         new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
-      return null;
+      if (!ci) return null;
+      // The form that Claude Code reads from the output of a PostToolUse hook.
+      return {
+        stdout: JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ci },
+        }),
+      };
     }
     const again = event.payload.stop_hook_active === true;
     const [warning, reminder] = await Promise.all([
@@ -370,12 +388,12 @@ export class Daemon {
         new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
       ]).catch(() => null),
     ]);
-    if (!reminder && !warning) {
+    if (!reminder && !warning && !ci) {
       this.checkoutWatch.turnEnded(session.id);
       return null;
     }
     if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
-    const reason = [warning, reminder].filter(Boolean).join('\n\n');
+    const reason = [warning, reminder, ci].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.
     return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }

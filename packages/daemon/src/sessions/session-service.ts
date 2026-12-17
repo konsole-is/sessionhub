@@ -896,6 +896,13 @@ export class SessionService {
     return !!command && (instructionsFor(command)?.tracksTurns ?? false);
   }
 
+  /** True when the hooks of the session's agent can hand it a note while it works. */
+  hookNotes(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    const command = session && this.agentConfig(session.agent)?.command;
+    return !!command && (instructionsFor(command)?.hookNotes ?? false);
+  }
+
   /** Logs once that typed text was refused because the process groups cannot be read. */
   private noteUnreadableGroups(sessionId: string): void {
     const terminal = this.agentTerminal(sessionId);

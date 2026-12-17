@@ -35,6 +35,20 @@ export function ciDelivery(
 
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
 
+/** A due result whose block, with its saved logs, waits for a hook of the working agent. */
+interface ReadyResult {
+  sessionId: string;
+  commit: string;
+  outcome: 'passed' | 'failed';
+  block: string;
+}
+
+/** Whether the turn of `session` runs, so that its agent's hooks still fire. */
+const turnRuns = (session: SessionRecord) =>
+  session.state === 'working' ||
+  session.state === 'starting' ||
+  (session.state === 'needs_you' && session.attentionKind === 'permission');
+
 export interface CiSenderOptions {
   store: Store;
   reviews: ReviewService;
@@ -47,7 +61,8 @@ export interface CiSenderOptions {
 
 /**
  * Types the due CI results into the sessions that own their pull requests, while CI results
- * are on. It looks again whenever the Git data or a session changes, so that a new read, the
+ * are on. While the agent of a session works and its hooks can hand it a note, it keeps the
+ * results ready for `take` instead. It looks again whenever the Git data or a session changes, so that a new read, the
  * end of an agent's turn and a change of the setting all count. A result found before the
  * setting was turned on is never sent. A session whose agent does not run keeps its results
  * until it runs.
@@ -57,6 +72,7 @@ export class CiSender {
   private scheduled = false;
   private running = false;
   private again = false;
+  private readonly ready = new Map<string, ReadyResult>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -111,11 +127,22 @@ export class CiSender {
       return;
     }
     const due = reviews.ciDue();
+    for (const [key, ready] of this.ready)
+      if (!due.some((entry) => entry.key === key && this.matches(ready, entry)))
+        this.ready.delete(key);
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const [sessionId, results] of Map.groupBy(due, (entry) => entry.sessionId)) {
       const session = store.getSession(sessionId);
       const send: DueCiResult[] = [];
+      const prepare: DueCiResult[] = [];
+      // While the turn runs, the hooks hand the result over, and nothing is typed.
+      const viaHook =
+        !!session &&
+        turnRuns(session) &&
+        !session.outside &&
+        sessions.hookNotes(sessionId) &&
+        sessions.agentRunning(sessionId);
       for (const entry of results) {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
@@ -124,11 +151,85 @@ export class CiSender {
           : 'drop';
         if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
           store.setCiResultStatus(entry.key, 'dropped', entry.record);
+        else if (viaHook) prepare.push(entry);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
       }
+      for (const entry of prepare) {
+        const block = await this.blockOf(session!, entry);
+        this.ready.set(entry.key, {
+          sessionId,
+          commit: entry.record.commit,
+          outcome: entry.record.outcome,
+          block,
+        });
+      }
+      const now = prepare.length > 0 ? store.getSession(sessionId) : session;
+      if (!now || now.state === 'archived')
+        for (const { key, ref } of prepare) {
+          this.ready.delete(key);
+          this.removeLogs(sessionId, ref, null);
+        }
       if (send.length > 0) await this.send(session!, send, settings);
     }
+  }
+
+  /**
+   * Takes the results that are ready for a hook of the working agent of `sessionId`, marks
+   * them sent, and gives their message, or null when none is ready. A failure goes at any hook.
+   * A pass goes only at the end of a turn that waits on outside work (`endedWithWait`),
+   * because the agent can still push again in the same turn.
+   */
+  take(sessionId: string, at: 'tool' | 'stop', endedWithWait: boolean): string | null {
+    const { store, reviews, notifier, config } = this.options;
+    const settings = config().reviews;
+    if (!settings.ciResults) return null;
+    const taken = reviews.ciDue().filter((entry) => {
+      const ready = this.ready.get(entry.key);
+      return (
+        entry.sessionId === sessionId &&
+        !!ready &&
+        this.matches(ready, entry) &&
+        (entry.result.outcome === 'failed' || (at === 'stop' && endedWithWait))
+      );
+    });
+    if (taken.length === 0) return null;
+    const items: AutoFixItem[] = taken.map(({ key, ref }) => ({
+      label: labelOf(ref),
+      blocks: [this.ready.get(key)!.block],
+    }));
+    for (const { key, record } of taken) {
+      store.setCiResultStatus(key, 'sent', record);
+      this.ready.delete(key);
+    }
+    this.noteSent(sessionId, taken);
+    overviewChanged(notifier, store, sessionId);
+    return ciMessages(items, settings.ciInstructions).join('\n\n');
+  }
+
+  private matches(ready: ReadyResult, entry: DueCiResult): boolean {
+    return (
+      ready.sessionId === entry.sessionId &&
+      ready.commit === entry.record.commit &&
+      ready.outcome === entry.record.outcome
+    );
+  }
+
+  /** The message block of `entry`, with the logs of its failed checks saved in the session folder. */
+  private async blockOf(session: SessionRecord, entry: DueCiResult): Promise<string> {
+    const ready = this.ready.get(entry.key);
+    if (ready && this.matches(ready, entry)) return ready.block;
+    const { ref, result } = entry;
+    const host = this.options.hosts.get(ref.host);
+    const logs = await saveCiLogs(
+      session.cwd,
+      slugOf(ref),
+      ref.number,
+      result.commit,
+      result.failed,
+      (id) => (host ? host.checkLog(slugOf(ref), id) : Promise.reject(new Error('no code host'))),
+    );
+    return ciBlock(labelOf(ref), result.commit, { ...result, logs });
   }
 
   /**
@@ -142,18 +243,7 @@ export class CiSender {
   ): Promise<void> {
     const { store, sessions, notifier } = this.options;
     const blocks = new Map<string, string>();
-    for (const { key, ref, result } of results) {
-      const host = this.options.hosts.get(ref.host);
-      const logs = await saveCiLogs(
-        session.cwd,
-        slugOf(ref),
-        ref.number,
-        result.commit,
-        result.failed,
-        (id) => (host ? host.checkLog(slugOf(ref), id) : Promise.reject(new Error('no code host'))),
-      );
-      blocks.set(key, ciBlock(labelOf(ref), result.commit, { ...result, logs }));
-    }
+    for (const entry of results) blocks.set(entry.key, await this.blockOf(session, entry));
     // During a slow download, the session, the due results and the setting can all change.
     await sessions.refreshAgents();
     const now = store.getSession(session.id);
@@ -179,18 +269,24 @@ export class CiSender {
     }));
     // Recorded before the typing, so that a crash in between sends nothing twice.
     for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
+    for (const { key } of sent) this.ready.delete(key);
     for (const text of ciMessages(items, settings.ciInstructions))
       sessions.sendToAgent(session.id, text);
+    this.noteSent(session.id, sent);
+    overviewChanged(notifier, store, session.id);
+  }
+
+  /** Writes one line for each result told to the agent to the activity log of the session. */
+  private noteSent(sessionId: string, sent: DueCiResult[]): void {
     for (const { ref, result } of sent) {
       const count = result.failed.length;
-      store.addActivity(
-        session.id,
+      this.options.store.addActivity(
+        sessionId,
         result.outcome === 'failed'
           ? `Told the agent: ${count} ${count === 1 ? 'check' : 'checks'} failed on #${ref.number}`
           : `Told the agent: checks passed on #${ref.number}`,
       );
     }
-    overviewChanged(notifier, store, session.id);
   }
 
   /** Removes the saved logs of the pull request `ref` in the folder of the session, but those of `keep`. */
