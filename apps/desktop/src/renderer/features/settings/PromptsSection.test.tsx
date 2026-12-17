@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
@@ -62,6 +62,24 @@ describe('PromptsSection', () => {
         { ...saved[1], name: 'Review loop now' },
         { name: '', text: '' },
       ]),
+    );
+  });
+
+  it('locks Add, Move and Delete until a change to the list is saved', async () => {
+    const { saveConfig, user } = await setup();
+    let finish!: () => void;
+    saveConfig.mockImplementationOnce(
+      (config) => new Promise((resolve) => (finish = () => resolve({ saved: true, config }))),
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete prompt 1' }));
+    await user.click(screen.getByRole('button', { name: 'Delete prompt 2' }));
+    await user.click(screen.getByRole('button', { name: 'Add prompt' }));
+    expect(screen.getByRole('textbox', { name: 'Name of prompt 2' })).toHaveAttribute('readonly');
+    await act(async () => finish());
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Add prompt' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
     );
   });
 

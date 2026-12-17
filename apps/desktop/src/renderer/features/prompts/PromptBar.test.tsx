@@ -1,4 +1,5 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
@@ -113,6 +114,20 @@ describe('PromptBar', () => {
     unmount();
     await act(async () => answer(true));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('still closes after StrictMode runs its mount effect twice', async () => {
+    installBridge({ 'sessions.sendPrompt': () => true });
+    const onClose = vi.fn();
+    // StrictMode runs the mount effect twice only at the root of the tree, as main.tsx has it.
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PromptBar sessionId="s1" prompts={prompts} onClose={onClose} onOpenSettings={vi.fn()} />
+      </QueryClientProvider>,
+      { reactStrictMode: true },
+    );
+    await userEvent.setup().keyboard('{Enter}');
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
   });
 
   it('closes with Escape and sends nothing', async () => {

@@ -37,8 +37,10 @@ export function PromptBar({
   const index = Math.min(picked, Math.max(shown.length - 1, 0));
 
   // Set when the bar closes, so that a send that answers later does not close a newer bar.
+  // StrictMode runs the cleanup and then the setup once more, so the setup must clear it.
   const closed = useRef(false);
   useEffect(() => {
+    closed.current = false;
     bar.current?.focus();
     return () => {
       closed.current = true;

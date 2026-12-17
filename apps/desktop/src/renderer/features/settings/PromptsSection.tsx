@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Kbd } from '../../components/Kbd.tsx';
@@ -30,8 +31,16 @@ export function PromptsSection({
       edit(list);
       return list;
     });
+  // A row index names a place in the rendered list. While a change that adds, moves or deletes a
+  // prompt saves, that list is out of date, so the section takes no edit until the save is done.
+  const [reshaping, setReshaping] = useState(false);
+  const reshape = (edit: (list: SavedPrompt[]) => void) => {
+    if (reshaping) return;
+    setReshaping(true);
+    void change(edit).finally(() => setReshaping(false));
+  };
   const move = (from: number, to: number) =>
-    void change((list) => list.splice(to, 0, ...list.splice(from, 1)));
+    reshape((list) => list.splice(to, 0, ...list.splice(from, 1)));
 
   return (
     <>
@@ -50,6 +59,7 @@ export function PromptsSection({
           <TextSetting
             label={`Name of prompt ${index + 1}`}
             value={prompt.name}
+            readOnly={reshaping}
             onSave={(name) =>
               change((list) => {
                 list[index]!.name = name;
@@ -60,6 +70,7 @@ export function PromptsSection({
             label={`Text of prompt ${index + 1}`}
             value={prompt.text}
             rows={3}
+            readOnly={reshaping}
             onSave={(text) =>
               change((list) => {
                 list[index]!.text = text;
@@ -70,6 +81,7 @@ export function PromptsSection({
             <IconButton
               label={`Move prompt ${index + 1} up`}
               disabled={index === 0}
+              aria-disabled={reshaping}
               onClick={() => move(index, index - 1)}
             >
               <Icon name="up" size={14} />
@@ -77,13 +89,15 @@ export function PromptsSection({
             <IconButton
               label={`Move prompt ${index + 1} down`}
               disabled={index === prompts.length - 1}
+              aria-disabled={reshaping}
               onClick={() => move(index, index + 1)}
             >
               <Icon name="down" size={14} />
             </IconButton>
             <IconButton
               label={`Delete prompt ${index + 1}`}
-              onClick={() => void change((list) => list.splice(index, 1))}
+              aria-disabled={reshaping}
+              onClick={() => reshape((list) => list.splice(index, 1))}
             >
               <Icon name="close" size={14} />
             </IconButton>
@@ -96,7 +110,10 @@ export function PromptsSection({
         </p>
       )}
       <div>
-        <Button onClick={() => void change((list) => list.push({ name: '', text: '' }))}>
+        <Button
+          aria-disabled={reshaping}
+          onClick={() => reshape((list) => list.push({ name: '', text: '' }))}
+        >
           Add prompt
         </Button>
       </div>
