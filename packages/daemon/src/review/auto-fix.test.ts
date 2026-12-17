@@ -504,18 +504,27 @@ describe('AutoFix', () => {
   });
 
   it('clears the question when the session resolves the entry with an answer', async () => {
-    const { autoFix, settings, add, threads, store, waiting } = await setup();
+    const { autoFix, settings, threads, store, reviews, code, waiting } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
-    await add({
+    // A pull request without a conflict, so that the question is all that waits.
+    const clean = prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    const ask = {
       ...comment('IC_new', 'erin', 'Rename it everywhere?'),
       createdAt: Date.now() - 10_000,
+    };
+    code.answer = () => ({
+      ...clean,
+      detail: { ...clean.detail, comments: [...clean.detail.comments, ask] },
     });
+    await reviews.poll(true);
     await autoFix.run();
     const threadId = store.findHostThread('A', 'IC_new')!;
     threads.askOwner('A', threadId, 'This touches the public API. Go ahead?');
+    expect(store.getSession('A')).toMatchObject({ attentionKind: 'review' });
     await threads.agentReply('A', threadId, 'The owner said yes in the terminal. Renamed.', true);
-    expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
+    expect(waiting()).toEqual([]);
+    expect(store.getSession('A')!.attentionKind).not.toBe('review');
   });
 
   it('sends an edit only after the agent answered the text that it got before', async () => {

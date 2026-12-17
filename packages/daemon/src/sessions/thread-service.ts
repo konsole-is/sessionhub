@@ -478,9 +478,10 @@ export class ThreadService {
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
     if (resolve && key && (entry === 'comment' || entry === 'review')) {
+      // markRead settles the session, so the question goes first.
+      this.store.clearHostQuestion(key, host!.threadId);
       // An edit after the text that the agent got still waits.
       this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
-      this.store.clearHostQuestion(key, host!.threadId);
     }
     if (thread.fix && host) {
       const reply = this.get(threadId)
