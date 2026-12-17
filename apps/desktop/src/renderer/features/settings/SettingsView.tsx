@@ -13,6 +13,7 @@ import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
+import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import {
@@ -122,6 +123,7 @@ export function SettingsView({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (
+        !dialogOpen() &&
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey &&

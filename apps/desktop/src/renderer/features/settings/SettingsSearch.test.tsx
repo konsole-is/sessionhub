@@ -129,6 +129,20 @@ describe('The search of Settings', () => {
     expect(searchBox()).toHaveFocus();
   });
 
+  it('leaves Ctrl F to a modal dialog that is open over Settings', async () => {
+    const { user } = await openSettings('general');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    try {
+      await user.keyboard('{Control>}f{/Control}');
+      expect(searchBox()).not.toHaveFocus();
+    } finally {
+      dialog.remove();
+    }
+  });
+
   it('saves a text that was typed before the search started', async () => {
     const { user, saved } = await openSettings('general');
     const editor = screen.getByRole('textbox', { name: 'Editor command' });

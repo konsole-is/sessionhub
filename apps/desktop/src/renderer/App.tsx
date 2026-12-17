@@ -37,6 +37,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
+import { dialogOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -51,8 +52,6 @@ function selectionAt(target: Element): boolean {
   if (!selection || selection.isCollapsed || !selection.anchorNode) return false;
   return target === document.body || target.contains(selection.anchorNode);
 }
-
-const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
 /** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
 function closeFocusedShell() {
