@@ -33,6 +33,31 @@ const sessions: Session[] = [
     createdAt: 7,
     done: report(),
   }),
+  session({
+    id: 'r1',
+    title: 'Review the lease fix',
+    state: 'needs_you',
+    attention: 'Two proposed comments',
+    createdAt: 6,
+    review: {
+      slug: 'acme/widgets-api',
+      number: 412,
+      title: 'fix: renew the lease before it expires',
+      author: 'sam',
+    },
+  }),
+  session({
+    id: 'r2',
+    title: 'Review the dark theme',
+    state: 'idle',
+    createdAt: 7,
+    review: {
+      slug: 'acme/widgets-web',
+      number: 88,
+      title: 'feat: dark theme tokens',
+      author: 'kim',
+    },
+  }),
 ];
 
 function report() {

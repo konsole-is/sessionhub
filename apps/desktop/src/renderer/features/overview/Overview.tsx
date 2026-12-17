@@ -12,8 +12,8 @@ import { useNow } from '../../components/useNow.ts';
 import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
+import { ClampedMarkdown } from './ClampedMarkdown.tsx';
 import { DoneCard } from './DoneCard.tsx';
-import { Markdown } from './Markdown.tsx';
 import { phaseLinkContext, Phases } from './Phases.tsx';
 import { Worktrees } from './Worktrees.tsx';
 import styles from './Overview.module.css';
@@ -269,6 +269,7 @@ export function Overview({
   const now = useNow();
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const showArtifact = useCallback((id: number) => setArtifactFocus({ id, nonce: Date.now() }), []);
+  const phasesRef = useRef<HTMLElement>(null);
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
@@ -296,10 +297,20 @@ export function Overview({
               {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
             </h2>
             {status ? (
-              <Markdown className={styles.summary} text={status.summary} />
+              <ClampedMarkdown
+                key={status.summary}
+                className={styles.summary}
+                text={status.summary}
+                reserve={phasesRef}
+              />
             ) : lastMessage ? (
               <>
-                <Markdown className={styles.summary} text={lastMessage} />
+                <ClampedMarkdown
+                  key={lastMessage}
+                  className={styles.summary}
+                  text={lastMessage}
+                  reserve={phasesRef}
+                />
                 <p className={styles.muted}>
                   The last message of the session. It has not reported a summary yet.
                 </p>
@@ -309,7 +320,7 @@ export function Overview({
             )}
           </section>
           {status && status.phases.length > 0 && (
-            <section className={styles.card} aria-label="Phases">
+            <section ref={phasesRef} className={styles.card} aria-label="Phases">
               <h2 className={styles.heading}>Phases</h2>
               <Phases phases={status.phases} links={links} />
             </section>

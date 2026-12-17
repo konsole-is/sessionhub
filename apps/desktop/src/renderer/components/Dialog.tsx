@@ -19,6 +19,9 @@ interface DialogProps {
 const focusable =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** True while a modal dialog is open, which owns the keys that a page uses as shortcuts. */
+export const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
+
 /**
  * A modal dialog with a Close button. The Close button and a click outside call onClose.
  * Tab and Shift+Tab stay inside it while it is open.

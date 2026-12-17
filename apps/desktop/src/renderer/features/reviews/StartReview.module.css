@@ -1,0 +1,137 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  height: min(640px, 76vh);
+  color: var(--text-soft);
+}
+
+.header {
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.title {
+  margin: 0 0 var(--space-1);
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 500;
+}
+
+.description {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.columns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 2fr 3fr;
+  min-height: 0;
+}
+
+.sources,
+.pullRequests ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sources {
+  overflow: auto;
+  padding: var(--space-3) var(--space-2);
+  border-right: 1px solid var(--border);
+}
+
+.pullRequests {
+  overflow: auto;
+  min-width: 0;
+  padding: var(--space-3);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover:not(:disabled),
+.row[aria-pressed='true'] {
+  background: var(--surface-hover);
+}
+
+.row[aria-pressed='true'] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.row:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  width: 100%;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.empty {
+  margin: var(--space-2);
+  color: var(--text-dim);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border);
+}
+
+.status {
+  flex: 1;
+  min-width: 0;
+}
+
+.summary {
+  color: var(--text-muted);
+}

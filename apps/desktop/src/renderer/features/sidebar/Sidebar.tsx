@@ -16,6 +16,7 @@ import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
+import { StartReview } from '../reviews/StartReview.tsx';
 import logoUrl from '../../assets/logo.svg';
 import styles from './Sidebar.module.css';
 
@@ -34,7 +35,12 @@ interface SidebarProps {
   width: number;
 }
 
+function title(session: Session): string {
+  return session.review ? `#${session.review.number} ${session.review.title}` : session.title;
+}
+
 function meta(session: Session): string {
+  if (session.review) return `${session.review.slug} · ${statusText(session)}`;
   const parts = [statusText(session), sessionPlace(session)];
   if (session.outside) parts.push('outside');
   if (session.needsReopen) parts.push('reopen');
@@ -78,7 +84,7 @@ function SessionLink({
     >
       <StateDot state={session.state} done={isDone(session)} />
       <span className={styles.text}>
-        <span className={styles.title}>{session.title}</span>
+        <span className={styles.title}>{title(session)}</span>
         <span className={styles.meta}>{meta(session)}</span>
       </span>
     </button>
@@ -170,6 +176,7 @@ export function Sidebar({
   const clearDone = useAction();
   // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
   const [clearing, setClearing] = useState<string[] | null>(null);
+  const [startingReview, setStartingReview] = useState(false);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
   // The zone holds the rows and the buttons below them, so the gear button ends the list.
@@ -193,6 +200,7 @@ export function Sidebar({
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
       ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
+      ...grouped.reviews,
     ].map((session) => session.id),
   ];
   const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
@@ -333,6 +341,25 @@ export function Sidebar({
                 ))}
             </>
           )}
+          <div className={styles.reviewsHeader}>
+            <div className={styles.section}>Reviews</div>
+            <button
+              type="button"
+              className={styles.add}
+              aria-label="Start a review"
+              title="Start a review"
+              onClick={() => setStartingReview(true)}
+            >
+              <Icon name="plus" size={12} />
+            </button>
+          </div>
+          <ul className={styles.reviews} aria-label="Reviews">
+            {grouped.reviews.map((session) => (
+              <li key={session.id}>
+                <SessionLink {...row(session)} />
+              </li>
+            ))}
+          </ul>
         </div>
         <div className={styles.footer}>
           {restart && (
@@ -361,6 +388,12 @@ export function Sidebar({
         </div>
       </div>
       {clearing && <ClearEndedDialog sessionIds={clearing} onClose={() => setClearing(null)} />}
+      {startingReview && (
+        <StartReview
+          onClose={() => setStartingReview(false)}
+          onStarted={(session) => onSelect(session.id)}
+        />
+      )}
     </nav>
   );
 }

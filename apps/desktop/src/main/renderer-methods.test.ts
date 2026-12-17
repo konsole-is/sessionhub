@@ -25,11 +25,25 @@ function methodsTheRendererCalls(): string[] {
   return [...methods];
 }
 
+/** The methods of the review view, which the allowlist holds before the renderer calls them. */
+const REVIEW_METHODS = [
+  'reviews.candidates',
+  'reviews.start',
+  'reviews.get',
+  'reviews.readFile',
+  'reviews.addDraft',
+  'reviews.updateComment',
+  'reviews.propose',
+  'reviews.submit',
+];
+
 describe('checkRendererMethod', () => {
-  it('allows exactly the methods that the renderer calls', () => {
+  it('allows exactly the methods that the renderer calls, and those of the review view', () => {
     const methods = methodsTheRendererCalls();
     expect(methods).toContain('terminals.write');
-    expect([...RENDERER_METHODS].sort()).toEqual(methods.sort());
+    expect([...RENDERER_METHODS].sort()).toEqual(
+      [...new Set([...methods, ...REVIEW_METHODS])].sort(),
+    );
     for (const method of methods) expect(() => checkRendererMethod(method)).not.toThrow();
   });
 

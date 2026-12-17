@@ -230,6 +230,118 @@ describe('daemon over its socket', () => {
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
     expect(output.decision).toBe('block');
     expect(output.reason).toContain('backup.sh');
+    // The reminder keeps the turn going.
+    expect(daemon.sessions.get(session.id).state).toBe('working');
+  });
+
+  describe('CI results in hook answers', () => {
+    /** Makes the CI sender give `text` to each hook, and records what each hook asked for. */
+    const ciNotes = (text: string | null) => {
+      const asked: Array<[string, boolean]> = [];
+      const inner = daemon as unknown as {
+        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
+        turns: { noteCall: (id: string, tool: string, args: unknown) => void };
+      };
+      inner.ciSender.take = (_id, at, waits) => (asked.push([at, waits]), text);
+      return { asked, noteCall: inner.turns.noteCall.bind(inner.turns) };
+    };
+
+    it('adds a ready CI result to the answer after a tool', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const { asked } = ciNotes(
+        '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
+      );
+      const answer = await client.request(
+        'hooks.event',
+        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, env),
+      );
+      expect(JSON.parse(answer!.stdout)).toEqual({
+        hookSpecificOutput: {
+          hookEventName: 'PostToolUse',
+          additionalContext: '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
+        },
+      });
+      expect(asked).toEqual([['tool', false]]);
+    });
+
+    it('answers nothing after a tool when no CI result is ready', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      ciNotes(null);
+      expect(
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'PostToolUse',
+            { tool_name: 'Bash', tool_input: {} },
+            { sessionEnv: session.id },
+          ),
+        ),
+      ).toBeNull();
+    });
+
+    it('blocks the Stop with the reminder and the CI result together', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const { asked } = ciNotes('CI failed.');
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+      await new Promise((done) => setTimeout(done, 300));
+      writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+      const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+      const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+      expect(output.decision).toBe('block');
+      expect(output.reason).toContain('backup.sh');
+      expect(output.reason).toMatch(/\n\nCI failed\.$/);
+      expect(asked).toEqual([['stop', false]]);
+    });
+
+    it('announces the working state of a blocked Stop to the list of sessions', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      ciNotes('CI failed.');
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+      const seen: string[] = [];
+      const changed = daemon.notifier.changed.bind(daemon.notifier);
+      daemon.notifier.changed = (topic, id) => (seen.push(topic), changed(topic, id));
+      const update = daemon.store.updateSession.bind(daemon.store);
+      daemon.store.updateSession = (id, patch) => (
+        patch.state && seen.push(`state:${patch.state}`),
+        update(id, patch)
+      );
+      await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(seen.slice(seen.lastIndexOf('state:working'))).toContain('sessions');
+    });
+
+    it('does not set a session that stopped during the Stop answer back to working', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const inner = daemon as unknown as {
+        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
+      };
+      inner.ciSender.take = (id) => (
+        daemon.store.updateSession(id, { state: 'ended' }),
+        'CI failed.'
+      );
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+      await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+    });
+
+    it('tells the CI sender that the turn ends with a wait on outside work', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const { asked, noteCall } = ciNotes('CI passed.');
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
+      noteCall(session.id, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #5' });
+      const answer = await client.request(
+        'hooks.event',
+        hookEvent('Stop', { stop_hook_active: true }, env),
+      );
+      expect(JSON.parse(answer!.stdout)).toEqual({ decision: 'block', reason: 'CI passed.' });
+      expect(asked).toEqual([['stop', true]]);
+      // The turn goes on, so no other result may be typed into it.
+      expect(daemon.sessions.get(session.id).state).toBe('working');
+    });
   });
 
   it('clears a done report when it blocks the Stop, and asks for end_turn again', async () => {

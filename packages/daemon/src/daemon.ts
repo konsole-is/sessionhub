@@ -15,11 +15,12 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
+import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
-import { changesChanged, Notifier } from './notifier.ts';
+import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
@@ -83,6 +84,7 @@ export class Daemon {
   private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
+  readonly reviewSessions: ReviewSessionService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -149,6 +151,10 @@ export class Daemon {
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+    });
+    this.reviewSessions = new ReviewSessionService({
+      hosts,
+      repositories: () => this.launcher.repositories(),
     });
     this.threads = new ThreadService({
       store: this.store,
@@ -355,38 +361,70 @@ export class Daemon {
     const event = params as HookEventParams;
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
+    // Taken before the first wait: the end of the turn also wakes the sender, which would
+    // type the same result.
+    const ci =
+      event.event === 'PostToolUse'
+        ? this.ciSender.take(session.id, 'tool', false)
+        : event.event === 'Stop'
+          ? this.ciSender.take(
+              session.id,
+              'stop',
+              this.store.getSession(session.id)?.state === 'waiting',
+            )
+          : null;
     if (event.event !== 'Stop') {
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
         new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
-      return null;
+      if (!ci) return null;
+      // The form that Claude Code reads from the output of a PostToolUse hook.
+      return {
+        stdout: JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ci },
+        }),
+      };
     }
-    const again = event.payload.stop_hook_active === true;
-    const [warning, reminder] = await Promise.all([
-      this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
-      Promise.race([
-        this.turns.end(session.id, again || !this.config.remindToReport),
-        new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
-      ]).catch(() => null),
-    ]);
-    if (!reminder && !warning) {
-      this.checkoutWatch.turnEnded(session.id);
-      return null;
+    // The state that the Stop set shows only once the answer is known: a blocked stop goes on
+    // with the turn, and the sender must not type into it meanwhile.
+    this.ciSender.hold(session.id);
+    try {
+      const again = event.payload.stop_hook_active === true;
+      const [warning, reminder] = await Promise.all([
+        this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
+        Promise.race([
+          this.turns.end(session.id, again || !this.config.remindToReport),
+          new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+        ]).catch(() => null),
+      ]);
+      if (!reminder && !warning && !ci) {
+        this.checkoutWatch.turnEnded(session.id);
+        return null;
+      }
+      if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+      // The owner can stop or archive the session while the answer is computed.
+      const now = this.store.getSession(session.id)?.state;
+      if (now !== undefined && now !== 'ended' && now !== 'archived') {
+        this.store.updateSession(session.id, { state: 'working', attention: null });
+        this.notifier.changed('sessions');
+        overviewChanged(this.notifier, this.store, session.id);
+      }
+      // The agent goes on with its work, so a done report of this turn no longer holds.
+      const redo = this.turns.dropDone(session.id)
+        ? `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`
+        : null;
+      if (this.store.getSession(session.id)?.done) {
+        this.store.updateSession(session.id, { done: null });
+        this.notifier.changed('sessions');
+      }
+      const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
+      // The form that Claude Code reads from the output of a Stop hook.
+      return { stdout: JSON.stringify({ decision: 'block', reason }) };
+    } finally {
+      this.ciSender.release(session.id);
     }
-    if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
-    // The agent goes on with its work, so a done report of this turn no longer holds.
-    const redo = this.turns.dropDone(session.id)
-      ? `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`
-      : null;
-    if (this.store.getSession(session.id)?.done) {
-      this.store.updateSession(session.id, { done: null });
-      this.notifier.changed('sessions');
-    }
-    const reason = [warning, reminder, redo].filter(Boolean).join('\n\n');
-    // The form that Claude Code reads from the output of a Stop hook.
-    return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
@@ -527,6 +565,15 @@ export class Daemon {
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
+      'reviews.candidates': () => this.reviewSessions.candidates(),
+      'reviews.start': (params) => this.reviewSessions.start(params),
+      'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
+      'reviews.readFile': ({ sessionId, path, side }) =>
+        this.reviewSessions.readFile(sessionId, path, side),
+      'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
+      'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
+      'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
+      'reviews.submit': (params) => this.reviewSessions.submit(params),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),

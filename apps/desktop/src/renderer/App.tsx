@@ -37,6 +37,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
+import { dialogOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -52,8 +53,6 @@ function selectionAt(target: Element): boolean {
   return target === document.body || target.contains(selection.anchorNode);
 }
 
-const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
-
 /** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
 function closeFocusedShell() {
   document.activeElement
@@ -66,6 +65,7 @@ export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions } = useSessions();
   const grouped = useMemo(() => groupSessions(sessions), [sessions]);
+  const order = useMemo(() => navigationOrder(grouped), [grouped]);
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     localStorage.getItem(LAST_SESSION),
   );
@@ -134,7 +134,9 @@ export function App() {
   const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
   const selected = selectedStart
     ? null
-    : (sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null);
+    : (sessions.find((session) => session.id === selectedId) ??
+      sessions.find((session) => session.id === order[0]) ??
+      null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
   if ((selected?.id ?? null) !== shownSession) {
@@ -162,7 +164,7 @@ export function App() {
   // session and comes back sees the tab as they left it.
   if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
-    active: navigationOrder(grouped),
+    active: order,
     current: openId,
     enabled: () => !dialogOpen(),
     onOpen: select,
