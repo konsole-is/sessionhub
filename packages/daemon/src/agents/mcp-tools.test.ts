@@ -1715,6 +1715,27 @@ describe('project tools', () => {
     ]);
   });
 
+  it('puts three adds without after at the end of a plan of two steps, in the order given', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'add', title: 'Import command' }],
+      reason: 'Import',
+    });
+    expect(
+      await tools.call(as('a'), 'propose_plan_change', {
+        changes: ['A', 'B', 'C'].map((title) => ({ kind: 'add', title })),
+        reason: 'Docs',
+      }),
+    ).toBe('The plan changed.');
+    expect(projects.get(projectId).steps.map((step) => step.title)).toEqual([
+      'Export command',
+      'Import command',
+      'A',
+      'B',
+      'C',
+    ]);
+  });
+
   it("answers a change that touches another session's step with the stop text", async () => {
     const { tools, projects, projectId, stepId } = projectSetup();
     const answer = await tools.call(as('a'), 'propose_plan_change', {

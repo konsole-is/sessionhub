@@ -7,8 +7,6 @@ import type {
   PendingPlanChange,
   PhaseItem,
   PhaseState,
-  PlanChange,
-  ProjectView,
 } from '@sessionhub/protocol';
 import { firstPullRequest, phaseLinks, RpcError, stopText } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
@@ -24,6 +22,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
+import { inCallOrder, type AgentPlanChange } from './plan-change-order.ts';
 import { keepPhaseHistory } from './phase-history.ts';
 import {
   type DoneBlocker,
@@ -572,7 +571,10 @@ export class McpTools {
     const view = this.projects.get(projectId);
     const result = this.projects.changePlan({
       projectId,
-      changes: args.changes.map((change) => planChangeOf(change, view)),
+      changes: inCallOrder(
+        args.changes.map(agentPlanChange),
+        view.steps.map((step) => step.id),
+      ),
       reason: args.reason,
       sessionId: session.id,
     });
@@ -806,8 +808,8 @@ type ToolStep = {
 
 type ToolPlanChange = z.infer<typeof toolSchemas.propose_plan_change>['changes'][number];
 
-/** A change of propose_plan_change as the project takes it. An `add` without `after` goes last. */
-function planChangeOf(change: ToolPlanChange, view: ProjectView): PlanChange {
+/** A change of propose_plan_change with the keys of the project. */
+function agentPlanChange(change: ToolPlanChange): AgentPlanChange {
   switch (change.kind) {
     case 'summary':
       return change;
@@ -815,7 +817,7 @@ function planChangeOf(change: ToolPlanChange, view: ProjectView): PlanChange {
       return {
         kind: 'add',
         title: change.title,
-        after: change.after === undefined ? (view.steps.at(-1)?.id ?? null) : change.after,
+        ...(change.after === undefined ? {} : { after: change.after }),
         sessionId: change.session_id ?? null,
       };
     case 'rename':
