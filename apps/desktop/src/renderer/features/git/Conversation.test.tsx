@@ -691,6 +691,30 @@ describe('The private chat with the session', () => {
     expect(field()).toHaveValue('Second');
   });
 
+  it('shows the error of a Send to fix that fails after the owner closed the chat', async () => {
+    const user = userEvent.setup();
+    let fail = () => {};
+    installBridge({
+      'git.ask': () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('The session is gone.'));
+        }),
+    });
+    renderWithQueries(
+      <SessionChat
+        item={item()}
+        sessionId="s1"
+        entry={{ kind: 'thread', id: 'T1' }}
+        thread={asked('T1')}
+        waitingId="C2"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Send to fix' }));
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    await act(async () => fail());
+    expect(screen.getByText('The session is gone.')).toBeVisible();
+  });
+
   it('says the session works on a fix while the fix runs after an answer', async () => {
     show(item(), {}, vi.fn(), [asked('T1', { fix: true })]);
     await openConversation();

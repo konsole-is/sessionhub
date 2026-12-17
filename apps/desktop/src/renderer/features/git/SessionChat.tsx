@@ -134,23 +134,23 @@ export function SessionChat({
           <span className={styles.muted}>{last.authorName}:</span> {last.body}
         </p>
       )}
-      {open && <p className={styles.muted}>A private chat, only you see this.</p>}
-      {open && question && !asked && (
-        <p className={styles.chatQuestion}>
-          <span className={styles.muted}>{name} asks you</span> {question}
-        </p>
-      )}
-      {open && chat.length > 0 && (
-        <MessageList
-          messages={chat}
-          hostName={item.hostName}
-          canPost={canPost}
-          onPostToHost={(message) => request('threads.postToHost', { messageId: message.id })}
-          {...(asked ? { waitingId: asked.id } : {})}
-        />
-      )}
-      {/* Hidden, not unmounted, while closed: a send that still runs clears its own draft. */}
+      {/* Hidden, not unmounted, while closed: a request that still runs keeps its state. */}
       <div className={styles.chatBody} hidden={!open}>
+        <p className={styles.muted}>A private chat, only you see this.</p>
+        {question && !asked && (
+          <p className={styles.chatQuestion}>
+            <span className={styles.muted}>{name} asks you</span> {question}
+          </p>
+        )}
+        {chat.length > 0 && (
+          <MessageList
+            messages={chat}
+            hostName={item.hostName}
+            canPost={canPost}
+            onPostToHost={(message) => request('threads.postToHost', { messageId: message.id })}
+            {...(asked ? { waitingId: asked.id } : {})}
+          />
+        )}
         {waiting && (
           <p className={styles.muted} role="status">
             {fixing
@@ -198,7 +198,6 @@ export function SessionChat({
             )
           )}
         </div>
-        <ErrorText error={action.error} />
         <Composer
           placeholder={
             question
@@ -219,6 +218,7 @@ export function SessionChat({
           }}
         />
       </div>
+      <ErrorText error={action.error} />
     </section>
   );
 }
