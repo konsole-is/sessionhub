@@ -508,6 +508,7 @@ export class ThreadService {
           key,
           entry === 'conflict' ? 'conflict' : host.threadId,
           entry ? null : host.threadId,
+          entry === 'comment' ? lastHostText(thread.messages)?.at : undefined,
         );
         this.store.updateThread(threadId, { fix: false });
       }

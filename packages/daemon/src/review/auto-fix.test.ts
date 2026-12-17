@@ -298,6 +298,20 @@ describe('AutoFix', () => {
     expect(autoFixed()).not.toContain('IC_ask');
   });
 
+  it('keeps an edit unmarked when the agent answers the text before it', async () => {
+    const { autoFix, settings, add, store, threads, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await threads.agentReply('A', store.findHostThread('A', 'IC_ask')!, 'Renamed.', true);
+    const item = reviews.gitView('A').items[0]!;
+    expect(item.autoFixed.map((fix) => fix.id)).not.toContain('IC_ask');
+    expect(item.waiting.map((entry) => entry.id)).toContain('IC_ask');
+  });
+
   it('sends a merge conflict that comes back after the pull request was clean', async () => {
     const { autoFix, settings, code, reviews, typed } = await setup();
     settings.reviews.autoFix = true;

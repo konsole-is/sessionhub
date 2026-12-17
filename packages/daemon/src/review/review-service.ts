@@ -814,10 +814,19 @@ export class ReviewService {
 
   /**
    * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
-   * it shows as Auto-fixed until the owner reviews it.
+   * it shows as Auto-fixed until the owner reviews it. When the session fixed the comment
+   * text of the time `answeredAt`, and the comment changed after that, it records nothing.
    */
-  recordFix(key: string, entryId: string, threadId: string | null): void {
-    this.store.recordHostFix(key, entryId, threadId, Date.now());
+  recordFix(key: string, entryId: string, threadId: string | null, answeredAt?: number): void {
+    const comment = this.store
+      .hostItems()
+      .get(key)
+      ?.detail?.comments.find((c) => c.id === entryId);
+    const changed =
+      answeredAt !== undefined &&
+      comment !== undefined &&
+      (comment.editedAt ?? comment.createdAt) > answeredAt;
+    if (!changed) this.store.recordHostFix(key, entryId, threadId, Date.now());
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }
