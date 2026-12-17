@@ -1,6 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
-import { defaultConfig, type Config, type HostComment } from '@sessionhub/protocol';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  defaultConfig,
+  type Config,
+  type HostComment,
+  type HostReview,
+  type HostReviewThread,
+  type PullRequestDetail,
+} from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -31,6 +38,30 @@ class FakeTerminals extends EventEmitter {
     this.written.push(data);
   }
 }
+
+const review = (id: string, login: string, body: string): HostReview => ({
+  id,
+  author: { login, bot: true },
+  state: 'commented',
+  body,
+  submittedAt: Date.now() + 2000,
+});
+
+const reviewThread = (
+  id: string,
+  reviewId: string | null,
+  login: string,
+  body: string,
+): HostReviewThread => ({
+  id,
+  path: 'src/export.ts',
+  startLine: null,
+  line: 3,
+  resolved: false,
+  outdated: false,
+  reviewId,
+  comments: [{ ...comment(`${id}_C`, login, body), author: { login, bot: true } }],
+});
 
 const comment = (id: string, login: string, body: string): HostComment => ({
   id,
@@ -74,9 +105,58 @@ async function setup({ read = true } = {}) {
     });
     await reviews.poll(true);
   };
+  /**
+   * Lets the host answer with the read of PR plus `reviews` and `threads`, and reads it again.
+   * The session has no folder of the repository, so the threads are stored here, as a read
+   * stores them in a session that has one.
+   */
+  const addReviews = async ({
+    reviews: added = [],
+    threads = [],
+  }: Partial<Pick<PullRequestDetail, 'reviews' | 'threads'>>) => {
+    for (const thread of threads) {
+      if (store.findHostThread('A', thread.id) !== null) continue;
+      store.createThread({
+        sessionId: 'A',
+        root: '/r',
+        path: thread.path,
+        fromLine: thread.line,
+        toLine: thread.line,
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: PR,
+          threadId: thread.id,
+          outdated: false,
+        },
+      });
+    }
+    const read = prRead();
+    code.answer = () => ({
+      ...read,
+      detail: {
+        ...read.detail,
+        reviews: [...read.detail.reviews, ...added],
+        threads: [...read.detail.threads, ...threads],
+      },
+    });
+    await reviews.poll(true);
+  };
   const typed = () => terminals.written.join('');
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
-  return { store, terminals, code, settings, reviews, threads, autoFix, add, typed, waiting };
+  return {
+    store,
+    terminals,
+    code,
+    settings,
+    reviews,
+    threads,
+    autoFix,
+    add,
+    addReviews,
+    typed,
+    waiting,
+  };
 }
 
 describe('AutoFix', () => {
@@ -185,6 +265,53 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('sends a merge conflict that comes back while the agent has not answered the last one', async () => {
+    const { autoFix, settings, code, reviews, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const clean = () => prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    const sends = () =>
+      store
+        .getThread(store.findHostThread('A', `conflict:${KEY}`)!)!
+        .messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+    for (let round = 1; round <= 2; round += 1) {
+      code.answer = clean;
+      await reviews.poll(true);
+      code.answer = () => prRead();
+      await reviews.poll(true);
+      await autoFix.run();
+      expect(sends()).toHaveLength(round);
+    }
+  });
+
+  it('drops the Auto-fixed mark of a comment that its author edits after the fix', async () => {
+    const { autoFix, settings, add, store, threads, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await threads.agentReply('A', store.findHostThread('A', 'IC_ask')!, 'Renamed.', true);
+    const autoFixed = () => reviews.gitView('A').items[0]!.autoFixed.map((fix) => fix.id);
+    expect(autoFixed()).toContain('IC_ask');
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    expect(autoFixed()).not.toContain('IC_ask');
+  });
+
+  it('keeps an edit unmarked when the agent answers the text before it', async () => {
+    const { autoFix, settings, add, store, threads, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await threads.agentReply('A', store.findHostThread('A', 'IC_ask')!, 'Renamed.', true);
+    const item = reviews.gitView('A').items[0]!;
+    expect(item.autoFixed.map((fix) => fix.id)).not.toContain('IC_ask');
+    expect(item.waiting.map((entry) => entry.id)).toContain('IC_ask');
+  });
+
   it('sends a merge conflict that comes back after the pull request was clean', async () => {
     const { autoFix, settings, code, reviews, typed } = await setup();
     settings.reviews.autoFix = true;
@@ -195,6 +322,208 @@ describe('AutoFix', () => {
     await reviews.poll(true);
     await autoFix.run();
     expect(typed()).toContain('merge conflicts');
+  });
+
+  it('sends a bot review with its threads as one block, each with its own reference', async () => {
+    const { autoFix, settings, addReviews, typed, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'Two findings, one suppressed.')],
+      threads: [
+        reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.'),
+        reviewThread('T_b', 'R_bot', 'copilot', 'Name the constant.'),
+      ],
+    });
+    await autoFix.run();
+    const text = typed();
+    const order = [
+      'reply_to_comment',
+      'Two findings, one suppressed.',
+      'Its threads:',
+      'Check for null.',
+      'Name the constant.',
+    ].map((part) => text.indexOf(part));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(text).toContain('ask_owner');
+    expect(text.match(/\[sessionhub comment/g)).toHaveLength(3);
+    expect(waiting().map((entry) => entry.kind)).toEqual(['conflict']);
+  });
+
+  it('never sends a bot review from before this release, which waited for no one then', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      reviews: [
+        { ...review('R_old', 'copilot', 'An old finding.'), submittedAt: Date.now() - 60_000 },
+      ],
+    });
+    await autoFix.run();
+    expect(typed()).toBe('');
+  });
+
+  it('sends a comment again when its author edits it after auto-fix sent it', async () => {
+    const { autoFix, settings, add, typed, threads, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.waitingBots = ['coverage-bot'];
+    await autoFix.run();
+    const report = {
+      ...comment('IC_cov', 'coverage-bot', 'Coverage 80%.'),
+      author: { login: 'coverage-bot', bot: true },
+    };
+    await add(report);
+    await autoFix.run();
+    expect(typed()).toContain('Coverage 80%.');
+    await threads.agentReply('A', store.findHostThread('A', 'IC_cov')!, 'Noted.', true);
+    await add({ ...report, body: 'Coverage 70%.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    // A second message waits until the first one is typed.
+    await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
+  });
+
+  it('sends a comment again when its author edited it after the read that auto-fix sent', async () => {
+    const { autoFix, settings, add, typed, threads, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.waitingBots = ['coverage-bot'];
+    await autoFix.run();
+    const report = {
+      ...comment('IC_cov', 'coverage-bot', 'Coverage 80%.'),
+      author: { login: 'coverage-bot', bot: true },
+      createdAt: Date.now() - 10_000,
+    };
+    await add(report);
+    const editedAt = Date.now();
+    await autoFix.run();
+    await threads.agentReply('A', store.findHostThread('A', 'IC_cov')!, 'Noted.', true);
+    await add({ ...report, body: 'Coverage 70%.', editedAt });
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
+  });
+
+  it('answers an edited comment with a quote of the text that the agent got', async () => {
+    const { autoFix, settings, add, store, threads, code } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = comment('IC_ask', 'erin', 'Rename it.');
+    await add(ask);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    await threads.agentReply('A', threadId, 'Which name?', true);
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it to fetchWidgets.');
+  });
+
+  it('keeps an edit waiting that came before the agent answered the earlier text', async () => {
+    const { autoFix, settings, add, store, threads, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    expect(waiting().map((entry) => entry.id)).toContain('IC_ask');
+  });
+
+  it('quotes the text that an answer replied to when the owner posts it again later', async () => {
+    const { autoFix, settings, add, store, threads, code } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = comment('IC_ask', 'erin', 'Rename it.');
+    await add(ask);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    const addComment = code.addComment.bind(code);
+    code.addComment = async () => {
+      throw new Error('offline');
+    };
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    code.addComment = addComment;
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    const answer = store.getThread(threadId)!.messages.find((m) => m.body === 'Renamed.')!;
+    await threads.postToHost(answer.id);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it.\n');
+  });
+
+  it('sends a comment that waited at the turn-on once its author edits it', async () => {
+    const { autoFix, settings, add, typed } = await setup();
+    const old = comment('IC_old', 'erin', 'Rename it.');
+    await add(old);
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    expect(typed()).toBe('');
+    await add({ ...old, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    expect(typed()).toContain('Rename it to fetchWidgets.');
+  });
+
+  it('splits a long review between its threads, so that no message grows past the limit', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const long = (n: number) => `Finding ${n}. ${'x'.repeat(3000)}`;
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'Four findings.')],
+      threads: [1, 2, 3, 4].map((n) => reviewThread(`T_${n}`, 'R_bot', 'copilot', long(n))),
+    });
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Finding 4.'));
+    const messages = typed().split('Auto-fix: ').slice(1);
+    expect(messages.length).toBeGreaterThan(1);
+    for (const message of messages) expect(message.length).toBeLessThan(8000 + 1000);
+  });
+
+  it('groups the threads of a review without text under the author of its first comment', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      threads: [
+        reviewThread('T_a', 'R_empty', 'octocat', 'Check for null.'),
+        reviewThread('T_b', 'R_empty', 'octocat', 'Name the constant.'),
+      ],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('Review by octocat with 2 threads:');
+    expect(typed().match(/\[sessionhub comment/g)).toHaveLength(2);
+  });
+
+  it('sends a thread alone when the owner already read its review', async () => {
+    const { autoFix, settings, reviews, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ reviews: [review('R_bot', 'copilot', 'One finding.')] });
+    reviews.markRead(KEY, ['R_bot']);
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'One finding.')],
+      threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('Check for null.');
+    expect(typed()).not.toContain('One finding.');
+    expect(typed()).not.toContain('Its threads:');
+  });
+
+  it('sends a review alone when the owner already read its threads', async () => {
+    const { autoFix, settings, reviews, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')] });
+    reviews.markRead(KEY, ['T_a_C']);
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'One finding.')],
+      threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')],
+    });
+    await autoFix.run();
+    expect(typed()).toContain('One finding.');
+    expect(typed()).not.toContain('Check for null.');
+    expect(typed()).not.toContain('Its threads:');
   });
 
   it('lets the session hand an entry back with a question, which waits until the owner reads it', async () => {
@@ -219,6 +548,90 @@ describe('AutoFix', () => {
     expect(store.getSession('A')).toMatchObject({ state: 'needs_you', attentionKind: 'review' });
     reviews.markRead(KEY, ['IC_new']);
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
+  });
+
+  it('clears the question when the session resolves the entry with an answer', async () => {
+    const { autoFix, settings, threads, store, reviews, code, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    // A pull request without a conflict, so that the question is all that waits.
+    const clean = prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    const ask = {
+      ...comment('IC_new', 'erin', 'Rename it everywhere?'),
+      createdAt: Date.now() - 10_000,
+    };
+    code.answer = () => ({
+      ...clean,
+      detail: { ...clean.detail, comments: [...clean.detail.comments, ask] },
+    });
+    await reviews.poll(true);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_new')!;
+    threads.askOwner('A', threadId, 'This touches the public API. Go ahead?');
+    expect(store.getSession('A')).toMatchObject({ attentionKind: 'review' });
+    await threads.agentReply('A', threadId, 'The owner said yes in the terminal. Renamed.', true);
+    expect(waiting()).toEqual([]);
+    expect(store.getSession('A')!.attentionKind).not.toBe('review');
+  });
+
+  it('gives an edited comment that the owner sends to fix again to the agent, and clears it with the answer', async () => {
+    const { add, threads, typed, waiting } = await setup();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    const send = () =>
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_ask' },
+        body: '',
+        fix: true,
+      });
+    const thread = await send();
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await send();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
+    await threads.agentReply('A', thread.id, 'Renamed to fetchWidgets.', true);
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+  });
+
+  it('clears a comment that its author edited back to the text that the agent answered', async () => {
+    const { add, threads, waiting } = await setup();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    const send = () =>
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_ask' },
+        body: 'Look again.',
+        fix: true,
+      });
+    const thread = await send();
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    await add({ ...ask, editedAt: Date.now() - 5_000 });
+    await send();
+    await threads.agentReply('A', thread.id, 'Still renamed.', true);
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+  });
+
+  it('sends an edit only after the agent answered the text that it got before', async () => {
+    const { autoFix, settings, add, store, threads, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    const sends = () =>
+      store.getThread(threadId)!.messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+    expect(sends()).toHaveLength(1);
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    await autoFix.run();
+    expect(sends()).toHaveLength(2);
+    await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
   });
 
   it('refuses a question about a comment that is no review feedback', async () => {

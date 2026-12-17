@@ -33,6 +33,49 @@ describe('waitingEntries', () => {
     expect(ids(entries)).not.toContain('comment:IC_1');
   });
 
+  it('lets a review by a bot wait like a review by a person', () => {
+    const detail = pr();
+    const review = { ...detail.reviews[0]!, id: 'R_BOT', author: { login: 'reviewer', bot: true } };
+    const entries = waitingEntries({ ...detail, reviews: [review] }, 'alice', new Map(), off);
+    expect(ids(entries)).toContain('review:R_BOT');
+  });
+
+  it('does not let a review by a bot from before botReviewsFrom wait', () => {
+    const detail = pr();
+    const review = {
+      ...detail.reviews[0]!,
+      id: 'R_BOT',
+      author: { login: 'reviewer', bot: true },
+      submittedAt: 100,
+    };
+    const reviews = { ...detail, reviews: [review] };
+    expect(ids(waitingEntries(reviews, 'alice', new Map(), { botReviewsFrom: 101 }))).not.toContain(
+      'review:R_BOT',
+    );
+    expect(ids(waitingEntries(reviews, 'alice', new Map(), { botReviewsFrom: 100 }))).toContain(
+      'review:R_BOT',
+    );
+  });
+
+  it('lets a plain comment of a bot wait only when its author is listed, whatever the case', () => {
+    const listed = waitingEntries(pr(), 'alice', new Map(), { waitingBots: ['Coverage-Bot'] });
+    expect(ids(listed)).toContain('comment:IC_1');
+    const other = waitingEntries(pr(), 'alice', new Map(), { waitingBots: ['deploy-bot'] });
+    expect(ids(other)).not.toContain('comment:IC_1');
+  });
+
+  it('lets a comment of a listed bot wait again when the bot edits it after the read', () => {
+    const detail = pr();
+    const edited = {
+      ...detail,
+      comments: detail.comments.map((c) => (c.id === 'IC_1' ? { ...c, editedAt: 500 } : c)),
+    };
+    const marks: ReadMarks = new Map([['IC_1', 400]]);
+    const options = { waitingBots: ['coverage-bot'] };
+    expect(ids(waitingEntries(detail, 'alice', marks, options))).not.toContain('comment:IC_1');
+    expect(ids(waitingEntries(edited, 'alice', marks, options))).toContain('comment:IC_1');
+  });
+
   it("does not let the owner's own comments wait, whatever the case of the login", () => {
     expect(ids(waitingEntries(pr(), 'BOB', new Map(), off))).not.toContain('comment:IC_2');
   });

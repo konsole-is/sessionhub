@@ -24,6 +24,7 @@ const thread = {
   line: 12,
   resolved: false,
   outdated: false,
+  reviewId: null,
   comments: [
     comment('C1', 'Name the constant.', 20),
     { ...comment('C2', 'Which one?', 30), author: { login: 'alice', bot: false } },
@@ -94,6 +95,17 @@ describe('Conversation', () => {
     expect(replies).toHaveTextContent('Name the constant.');
     expect(replies).toHaveTextContent('Which one?');
     expect(within(replies).queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  it('marks the comments that a bot wrote, and no others', async () => {
+    const bot = {
+      ...comment('IC_bot', 'Coverage went down.', 50),
+      author: { login: 'ci', bot: true },
+    };
+    show(item({ pullRequest: pullRequestDetail({ comments: [bot, comment('IC_1', 'Hi.', 10)] }) }));
+    await openConversation();
+    expect(within(entry('ci commented')).getByText('bot')).toBeInTheDocument();
+    expect(within(entry('erin commented')).queryByText('bot')).not.toBeInTheDocument();
   });
 
   it('shows the question with which the session handed an entry back', async () => {

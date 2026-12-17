@@ -37,6 +37,15 @@ describe('The Review alerts section of Settings', () => {
     expect(saved().sendWhen).toBe('now');
   });
 
+  it('saves the bots whose comments wait, one login on each line', async () => {
+    const { user, saved } = await setup();
+    const waits = screen.getByRole('group', { name: 'What waits for you' });
+    const field = within(waits).getByRole('textbox', { name: 'Bots whose comments wait' });
+    await user.type(field, 'coverage-bot{Enter}{Enter}  deploy-bot ');
+    await user.tab();
+    expect(saved().waitingBots).toEqual(['coverage-bot', 'deploy-bot']);
+  });
+
   it('saves the instructions when the field loses the focus, and shows them in the preview', async () => {
     const { user, saved } = await setup();
     const field = screen.getByRole('textbox', { name: 'Your instructions' });
