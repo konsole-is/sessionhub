@@ -335,15 +335,42 @@ describe('projects requests through the daemon', () => {
     expect(project.ownerId).toBe(daemon.store.value('member_id'));
   });
 
+  it('changes the plan, and confirms and drops a pending change', async () => {
+    const project = await client.request('projects.create', { name: 'Export' });
+    for (const sessionId of ['s1', 's2'])
+      daemon.projects.request(project.id, { kind: 'joinSession', sessionId }, app);
+    expect(
+      await client.request('projects.changePlan', {
+        projectId: project.id,
+        changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: 's2' }],
+        reason: 'The docs need a step',
+        sessionId: 's2',
+      }),
+    ).toEqual({ applied: true, skipped: [] });
+    const [step] = (await client.request('projects.get', { projectId: project.id })).steps;
+    const remove = {
+      projectId: project.id,
+      changes: [{ kind: 'remove' as const, stepId: step!.id }],
+    };
+    const first = await client.request('projects.changePlan', remove);
+    const second = await client.request('projects.changePlan', remove);
+    if (first.applied || second.applied) throw new Error('expected two stops');
+    expect(await client.request('projects.dropChange', { changeId: second.pending.id })).toBeNull();
+    expect(
+      await client.request('projects.confirmChange', {
+        changeId: first.pending.id,
+        reason: 'Scope cut',
+      }),
+    ).toEqual({ applied: true, skipped: [] });
+    expect(await client.request('projects.get', { projectId: project.id })).toMatchObject({
+      steps: [],
+      pending: [],
+    });
+  });
+
+  const app = { sessionId: null, confirmed: [] };
+
   const unbuilt: { [M in MethodName]?: ParamsOf<M> } = {
-    'projects.changePlan': {
-      projectId: 'p1',
-      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
-      reason: 'The docs need a step',
-      sessionId: 's1',
-    },
-    'projects.confirmChange': { changeId: 'c1', reason: 'Fine' },
-    'projects.dropChange': { changeId: 'c1' },
     'projects.addSession': { projectId: 'p1', sessionId: 's1' },
     'projects.removeSession': { sessionId: 's1' },
   };
