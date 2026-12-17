@@ -12,6 +12,7 @@ import {
   type ItemRef,
   type PullRequestCandidate,
   type PullRequestForReview,
+  type SubmitReviewInput,
   DescriptionChangedError,
   slugOf,
 } from '../code-host.ts';
@@ -19,6 +20,7 @@ import { findPullRequests } from './find-pull-requests.ts';
 import { toIssueSnapshot, type IssueNode } from './issues.ts';
 import { openPullRequests, reviewRequested } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
+import { submitReview } from './submit-review.ts';
 import {
   buildQuery,
   fetchRemainingPages,
@@ -351,5 +353,9 @@ export class GithubHost implements CodeHost {
 
   reviewRequested(): Promise<HostPullRequestRow[]> {
     return reviewRequested(this.graphql);
+  }
+
+  submitReview(input: SubmitReviewInput): Promise<void> {
+    return submitReview(this.graphql, input);
   }
 }

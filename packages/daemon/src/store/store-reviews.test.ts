@@ -105,7 +105,8 @@ describe('the reviews of the store', () => {
       writtenAt: head,
     });
     const updated = store.updateReviewComment(comment.id, { state: 'draft', body: 'Why so?' });
-    expect(updated).toMatchObject({ ...comment, state: 'draft', body: 'Why so?' });
+    const { updatedAt: _, ...unchanged } = comment;
+    expect(updated).toMatchObject({ ...unchanged, state: 'draft', body: 'Why so?' });
     expect(updated!.updatedAt).toBeGreaterThanOrEqual(comment.updatedAt);
     expect(store.reviewComments('review-1')).toEqual([updated]);
     expect(store.updateReviewComment(999, { state: 'draft' })).toBeNull();

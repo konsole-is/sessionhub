@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  reviewStartPrompt,
-  type MethodName,
-  type ParamsOf,
-  type RpcClient,
-} from '@sessionhub/protocol';
+import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
 import { testDaemonPaths } from '../../test/helpers.ts';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
@@ -97,7 +92,9 @@ describe('review sessions', { timeout: 30_000 }, () => {
     client.close();
     await daemon.stop();
     vi.unstubAllEnvs();
-    rmSync(repo.home, { recursive: true, force: true });
+    // An agent or git process of the session can still write in the folder for a moment after
+    // the daemon stops, and macOS then fails the delete with ENOTEMPTY.
+    rmSync(repo.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
@@ -493,28 +490,6 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(pins()).toBe('');
     expect(readFileSync(join(repo.dir, 'changed.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
   });
-
-  const notBuilt: { [M in MethodName]?: ParamsOf<M> } = {
-    'reviews.addDraft': {
-      sessionId: 's',
-      path: 'a.ts',
-      fromLine: null,
-      toLine: 1,
-      head: 'c'.repeat(40),
-      body: 'b',
-      origin: 'you',
-    },
-    'reviews.updateComment': { sessionId: 's', id: 1, action: 'delete' },
-    'reviews.propose': { sessionId: 's' },
-    'reviews.submit': { sessionId: 's', event: 'comment', body: '', head: 'c'.repeat(40) },
-  };
-
-  for (const [method, params] of Object.entries(notBuilt))
-    it(`answers ${method}, not built yet, with the code unavailable`, async () => {
-      await expect(client.request(method as MethodName, params as never)).rejects.toMatchObject({
-        code: 'unavailable',
-      });
-    });
 });
 
 describe('reviews.candidates', () => {
@@ -545,7 +520,7 @@ describe('reviews.candidates', () => {
   afterEach(async () => {
     client?.close();
     await daemon?.stop();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 

@@ -3,6 +3,7 @@ import type {
   PullRequestDetail,
   PullRequestStatus,
   ReviewCandidate,
+  ReviewEvent,
 } from '@sessionhub/protocol';
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
@@ -128,6 +129,39 @@ export interface PullRequestForReview {
   viewerIsAuthor: boolean;
 }
 
+/** The text of the error that `submitReview` rejects with while the owner has a pending review. */
+export const PENDING_REVIEW_TEXT =
+  'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+
+/**
+ * The text of the error that `submitReview` rejects with when it cannot tell whether the host
+ * published the review.
+ */
+export const MAY_HAVE_PUBLISHED_TEXT =
+  'GitHub may have published the review. Look at the pull request on GitHub before you submit again.';
+
+/**
+ * The text of the error that `submitReview` rejects with when the host may hold a pending
+ * review that the failed call made.
+ */
+export const PENDING_LEFT_TEXT =
+  'GitHub may hold a pending review from this Submit. Delete it on GitHub before you submit again.';
+
+/** One review of a pull request, as `submitReview` sends it. */
+export interface SubmitReviewInput {
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  /** The head commit that the lines of `threads` belong to. */
+  commit: string;
+  event: ReviewEvent;
+  body: string;
+  /** New threads, on lines of the new side of the file. `startLine` is null for one line. */
+  threads: Array<{ path: string; line: number; startLine: number | null; body: string }>;
+  /** Replies to host threads, by the id of the thread. */
+  replies: Array<{ threadId: string; body: string }>;
+}
+
 /** The part of a code host that reads links and remotes. It needs no login and no network. */
 export interface HostLinks {
   /** A short name, such as `github`. */
@@ -225,4 +259,16 @@ export interface CodeHost extends HostLinks {
   openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>>;
   /** The open pull requests, in any repository, that ask the owner for a review. */
   reviewRequested(): Promise<HostPullRequestRow[]>;
+  /**
+   * Sends one review of the owner, with its threads and replies. Unless it rejects with
+   * `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not publish the review.
+   * Rejects with an `RpcError` of the code `pending_review` and the text `PENDING_REVIEW_TEXT`
+   * while the owner has a review on the pull request that is not submitted. It resolves when
+   * the answer of the host was lost but the host has the review. It rejects with the code
+   * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out. It rejects
+   * with `unavailable` and `PENDING_LEFT_TEXT` when a review with replies fails and it cannot
+   * check for or remove a pending review that this call may have made, unless it rejects with
+   * `MAY_HAVE_PUBLISHED_TEXT`.
+   */
+  submitReview(input: SubmitReviewInput): Promise<void>;
 }
