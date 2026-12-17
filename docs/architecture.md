@@ -165,6 +165,34 @@ A squash merge of an earlier pull request does not move the merge base, because 
 
 It folds (collapses) a file only when it can check a fact about the file: a lockfile name, `linguist-generated` in `.gitattributes`, a "Code generated ... DO NOT EDIT" header, a pure rename, or a change that only edits relative imports, where each import keeps its imported names and still names the same existing file, at its old place or where a rename that git found in the same diff moved it (in JavaScript, TypeScript, Solidity and Python files). Files that the agent did not explain appear first, under "Not explained".
 
+## Review sessions
+
+A review session is a session for one GitHub pull request of another person. The owner reviews the pull request in it, and its agent groups the files, answers questions and proposes comments. The daemon code is in `packages/daemon/src/review-sessions/`. The `packages/daemon/src/review/` folder is a different feature: the review feedback on the owner's own pull requests.
+
+### Fetch and pins
+
+`reviews.start` takes the real path of a main checkout and the number of a pull request. If a live review session for the same pull request exists, the request returns it. Otherwise the daemon fetches `refs/pull/<number>/head` and the base branch from `origin`. It uses the scratch bare repository of `fetchFromOrigin`, with the same safety rules, so no program of the repository's configuration runs. This fetch brings the file contents, because the review view reads them. Then `createSessionWorktree` makes the worktree of the session at the pull request head, on the branch `session/<id>`.
+
+The daemon pins two commits in the main checkout: the pull request head as `refs/sessionhub/reviews/<session id>/head`, and the merge base of the head and the base branch as `refs/sessionhub/reviews/<session id>/base`. The review diff runs between the two pinned commits. `reviews.readFile` reads a file at the pinned head, or with `side: 'base'` at the pinned merge base. Neither reads the worktree, so a commit or a checkout of the agent in its worktree does not change the review. Archiving the session deletes the two refs.
+
+### The tables
+
+The table `reviews` holds one row for each review session: the repository, the pull request, the pinned head and base, and `reviewedHead`. `reviewedHead` is the commit of the owner's last submitted review on GitHub, from sessionhub or from the browser. The table `review_comments` holds the drafts and the proposals. Each row has a path, lines on the new side of the file at the head where it was written, a body, an origin (`you`, `answer` or `agent`) and a state (`proposed`, `draft`, `rejected` or `submitted`). A reply to a review thread on GitHub has `replyTo`. The private questions of the owner are normal threads of the session.
+
+The agent proposes comments with the MCP tool `propose_review_comments`. The tool works only in a review session, and it refuses lines that are not in the diff at the head that the agent read. Some checks of the daemon do not apply to a review session, because the pull request is not the work of the session: auto-fix, CI results, the reminder about files that no explanation covers, and the pull request artifact.
+
+### The poller
+
+The poller reads the pull request of each live review in the batches of the tracked pull requests. When the head changes, the daemon fetches the new head, pins it with its new merge base, and clears the reviewed marks of the files that changed. It types a message into the agent that asks it to move its worktree to the new head and to explain the files again. The daemon maps the lines of each draft and each proposal to the new head. A comment whose lines changed or went away is outdated, and Submit does not send it. The poller also reads the review threads of the pull request on GitHub, the commit of the owner's newest submitted review, and whether the owner has a review on GitHub that is not submitted.
+
+### Submit
+
+`reviews.submit` is the only request of this feature that writes to GitHub. It sends one review with the `addPullRequestReview` mutation at the pinned head, with the verdict, the review text, and one thread for each draft that is not outdated. When there are draft replies, it creates the review as pending, adds each reply with `addPullRequestReviewThreadReply`, and then submits the review. If a step fails, it deletes the pending review. The request fails with the code `outdated` when the app reviewed another head than the pinned head, and with the code `pending_review` while the owner has a review on GitHub that is not submitted. In both cases it sends nothing.
+
+### The review view
+
+The app shows a review session with a Review tab in place of Changes, and without the Git tab. The review view (`apps/desktop/src/renderer/features/reviews/`) reuses the file list and the file view of the Changes tab. A `FileSourceContext` makes the file view read files with `reviews.readFile`. Under each line, the view shows the private threads, the drafts, the proposals with Accept, Edit and Reject, and the threads on GitHub with a Reply that makes a draft. A question about the whole pull request is a thread without lines on the first file of the diff.
+
 ## The desktop app
 
 `apps/desktop` is an Electron app built with electron-vite.
