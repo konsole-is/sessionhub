@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   RpcError,
@@ -17,6 +17,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
 import { FileNav, type FileRef } from '../changes/FileNav.tsx';
+import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
 import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
 import { basename } from '../../components/format.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
@@ -198,10 +199,16 @@ function TurnIntoComment({
 export function ReviewView({
   sessionId,
   visible = true,
+  focus = null,
+  onFocusHandled,
 }: {
   sessionId: string;
   /** False while the tab is hidden: the view then keeps its state and stops refetching. */
   visible?: boolean;
+  /** A file or a private thread to show, as in the Changes tab. */
+  focus?: ThreadFocus | null;
+  /** Called once the view has moved to `focus`, so the owner can drop the request. */
+  onFocusHandled?: () => void;
 }) {
   const { data: view, error } = useReview(sessionId, visible);
   const [selected, setSelected] = useState<string | null>(null);
@@ -211,6 +218,38 @@ export function ReviewView({
   const [editing, setEditing] = useState<number | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [changedOnly, setChangedOnly] = useState(false);
+  const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
+    null,
+  );
+  const mainScroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (handledFocus !== null) onFocusHandled?.();
+  }, [handledFocus, onFocusHandled]);
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      const element =
+        'threadId' in scrollTarget
+          ? document.getElementById(`thread-${scrollTarget.threadId}`)
+          : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
+      if (element) element.scrollIntoView({ block: 'center' });
+      // A line that the diff folds shows in the whole file.
+      if (!element && 'line' in scrollTarget && mode === 'diff') {
+        setMode('file');
+        return;
+      }
+      // The file loads after the request, so the target can come a few frames later.
+      if (element || ++tries >= 120) setScrollTarget(null);
+      else frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
+    return () => cancelAnimationFrame(frame);
+  }, [scrollTarget, mode]);
 
   // A new grouping must not move the questions about the whole pull request, so they hang on
   // the first path of the pinned diff, not on the first file of a group.
@@ -295,6 +334,33 @@ export function ReviewView({
 
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
+  if (focus && handledFocus !== focus.nonce) {
+    setHandledFocus(focus.nonce);
+    const root = view.workspace.root;
+    const thread = focus.path ? null : findFocusedThread(view.threads, focus);
+    const target = focus.path
+      ? focus.path.startsWith(`${root}/`)
+        ? focus.path.slice(root.length + 1)
+        : focus.path.replace(/^\.\//, '')
+      : thread?.path;
+    const inChanges = (path: string) =>
+      view.workspace.changes.some((change) => change.files.some((file) => file.path === path));
+    const owner = view.workspace.changes
+      .flatMap((change) => change.files)
+      .find((file) => file.tests.some((test) => test.testPath === target));
+    if (target && inChanges(target)) {
+      setSelected(target);
+      setTestPath(null);
+    } else if (target && owner) {
+      setSelected(owner.path);
+      setTestPath(target);
+    }
+    setChangedOnly(false);
+    setScrollTarget(
+      thread ? { threadId: thread.id } : focus.line !== undefined ? { line: focus.line } : null,
+    );
+  }
+
   const changed = view.changedSinceReview;
   const shown = changedOnly && changed ? onlyChanged(view.workspace, changed) : view.workspace;
   const allFiles = view.workspace.changes.flatMap((change) =>
@@ -369,7 +435,12 @@ export function ReviewView({
                     }}
                   />
                 </div>
-                <div className={changesStyles.main} tabIndex={-1} data-main-scroller>
+                <div
+                  ref={mainScroller}
+                  className={changesStyles.main}
+                  tabIndex={-1}
+                  data-main-scroller
+                >
                   {lineless.length > 0 && (
                     <div className={styles.lineless}>
                       <p className={changesStyles.muted}>

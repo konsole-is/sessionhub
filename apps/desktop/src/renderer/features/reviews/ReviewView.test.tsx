@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
@@ -756,5 +756,61 @@ describe('ReviewView tests of a file', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Back to retry.go' }));
     expect(await screen.findByRole('button', { name: 'Open the test code' })).toBeInTheDocument();
+  });
+});
+
+describe('ReviewView focus', () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => scrollIntoView.mockReset());
+
+  const twoFiles = () => {
+    const base = reviewView();
+    const files = ['retry.go', 'clock.go'].map((path) => ({
+      ...base.workspace.changes[0]!.files[0]!,
+      path,
+    }));
+    return reviewView({
+      workspace: {
+        ...base.workspace,
+        diff: [diffFile(), diffFile({ path: 'clock.go' })],
+        changes: [{ ...base.workspace.changes[0]!, files }],
+      },
+    });
+  };
+
+  it('opens the file of a link at its line, then says that it handled the request', async () => {
+    bridge(twoFiles());
+    const onFocusHandled = vi.fn();
+    renderWithQueries(
+      <ReviewView
+        sessionId="s1"
+        focus={{ path: '/work/widgets-api/clock.go', line: 20, nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+      />,
+    );
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('data-line', '20');
+    expect(onFocusHandled).toHaveBeenCalled();
+  });
+
+  it('opens the file of a private thread and scrolls to it', async () => {
+    const view = twoFiles();
+    bridge({ ...view, threads: [thread({ id: 7, path: 'clock.go', fromLine: 5, toLine: 5 })] });
+    const onFocusHandled = vi.fn();
+    renderWithQueries(
+      <ReviewView
+        sessionId="s1"
+        focus={{ threadId: 7, nonce: 1 }}
+        onFocusHandled={onFocusHandled}
+      />,
+    );
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('id', 'thread-7');
+    expect(onFocusHandled).toHaveBeenCalled();
   });
 });

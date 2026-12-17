@@ -161,6 +161,32 @@ describe('SessionView', () => {
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
     });
 
+    it('passes a file link on to the review view', async () => {
+      reviewBridge();
+      const onFocusHandled = vi.fn();
+      Element.prototype.scrollIntoView = vi.fn();
+      renderWithQueries(
+        <SessionView
+          session={reviewSession}
+          childCount={0}
+          tab="changes"
+          onTab={vi.fn()}
+          focus={{ path: 'retry.go', line: 5, nonce: 1 }}
+          onFocusHandled={onFocusHandled}
+          shell={{ busy: false, error: null, open: vi.fn() }}
+          onOpenSettings={vi.fn()}
+          onShowSession={vi.fn()}
+          onOpenThreads={vi.fn()}
+          connectionEpoch={1}
+          shellPlacement={[]}
+          onShellPlacement={vi.fn()}
+          side={null}
+          onSide={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
+    });
+
     it('shows the review view for the Changes and Git tabs, as their shortcuts ask', async () => {
       reviewBridge();
       renderWithQueries(view('changes', vi.fn(), reviewSession));

@@ -211,7 +211,14 @@ export function SessionView({
         {isReview ? (
           // The review stays mounted, as Changes does, so drafts in progress survive.
           <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
-            {reviewOpened && <ReviewView sessionId={session.id} visible={tab === 'review'} />}
+            {reviewOpened && (
+              <ReviewView
+                sessionId={session.id}
+                visible={tab === 'review'}
+                focus={focus}
+                onFocusHandled={onFocusHandled}
+              />
+            )}
           </div>
         ) : (
           <>
