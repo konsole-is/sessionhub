@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MethodName, ParamsOf, RpcClient } from '@sessionhub/protocol';
+import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
 import { memoryStore, sessionRecord, testDaemonPaths } from '../../test/helpers.ts';
 import { Daemon } from '../daemon.ts';
@@ -90,13 +90,6 @@ describe('ProjectService', () => {
 
   it.each(['', '   ', 'x'.repeat(201)])('refuses the project name %j', (name) => {
     expect(() => service.create({ name })).toThrow(expect.objectContaining({ code: 'invalid' }));
-    expect(service.list()).toEqual([]);
-  });
-
-  it('answers unavailable for a project from a session, which is not built yet', () => {
-    expect(() => service.create({ name: 'Export', fromSessionId: 'a' })).toThrow(
-      expect.objectContaining({ code: 'unavailable' }),
-    );
     expect(service.list()).toEqual([]);
   });
 
@@ -369,16 +362,4 @@ describe('projects requests through the daemon', () => {
   });
 
   const app = { sessionId: null, confirmed: [] };
-
-  const unbuilt: { [M in MethodName]?: ParamsOf<M> } = {
-    'projects.addSession': { projectId: 'p1', sessionId: 's1' },
-    'projects.removeSession': { sessionId: 's1' },
-  };
-
-  for (const [method, params] of Object.entries(unbuilt))
-    it(`answers ${method}, which is not built yet, with the code unavailable`, async () => {
-      await expect(client.request(method as MethodName, params as never)).rejects.toMatchObject({
-        code: 'unavailable',
-      });
-    });
 });

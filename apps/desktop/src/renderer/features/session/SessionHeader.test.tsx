@@ -603,4 +603,95 @@ describe('SessionHeader', () => {
     await choose(userEvent.setup(), 'Archive');
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/stops this session/);
   });
+
+  describe('projects', () => {
+    const project = {
+      id: 'p1',
+      name: 'Export',
+      summary: '',
+      ownerId: 'm1',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const header = (patch: Parameters<typeof session>[0]) =>
+      renderWithQueries(
+        <SessionHeader
+          session={session(patch)}
+          childCount={0}
+          runningBelow={0}
+          shell={shell()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+    const menuLabels = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('button', { name: 'More' }));
+      return screen.getAllByRole('menuitem').map((item) => item.textContent);
+    };
+
+    it('offers Remove from project only for a project session, and sends it', async () => {
+      const { request } = installBridge({
+        'projects.list': () => [project],
+        'projects.removeSession': () => null,
+      });
+      header({ projectId: 'p1' });
+      const user = userEvent.setup();
+      const labels = await menuLabels(user);
+      expect(labels).toContain('Remove from project');
+      expect(labels).not.toContain('Add to project');
+      expect(labels).not.toContain('New project from this session');
+      await user.click(screen.getByRole('menuitem', { name: 'Remove from project' }));
+      expect(request).toHaveBeenCalledWith('projects.removeSession', { sessionId: 's1' });
+    });
+
+    it('adds a session outside a project to the project that the owner picks', async () => {
+      const { request } = installBridge({
+        'projects.list': () => [project],
+        'projects.addSession': () => null,
+      });
+      header({ projectId: null });
+      const user = userEvent.setup();
+      // The item waits for the list of projects.
+      await screen.findByRole('button', { name: 'More' });
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('projects.list', {}));
+      const labels = await menuLabels(user);
+      expect(labels).not.toContain('Remove from project');
+      await user.click(screen.getByRole('menuitem', { name: 'Add to project' }));
+      const dialog = screen.getByRole('dialog', { name: 'Add Add retries to a project' });
+      await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Project' }), 'Export');
+      await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+      expect(request).toHaveBeenCalledWith('projects.addSession', {
+        projectId: 'p1',
+        sessionId: 's1',
+      });
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('makes a new project from the session, named after it unless the owner types a name', async () => {
+      const { request } = installBridge({
+        'projects.list': () => [],
+        'projects.create': () => project,
+      });
+      header({ projectId: null });
+      const user = userEvent.setup();
+      expect(await menuLabels(user)).not.toContain('Add to project');
+      await user.click(screen.getByRole('menuitem', { name: 'New project from this session' }));
+      const dialog = screen.getByRole('dialog', { name: 'New project from Add retries' });
+      const name = within(dialog).getByRole('textbox', { name: 'Project name' });
+      expect(name).toHaveValue('Add retries');
+      await user.clear(name);
+      await user.type(name, 'Export');
+      await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+      expect(request).toHaveBeenCalledWith('projects.create', {
+        name: 'Export',
+        fromSessionId: 's1',
+      });
+    });
+
+    it('shows no project items for a session from a daemon without projects', async () => {
+      installBridge();
+      header({});
+      const labels = await menuLabels(userEvent.setup());
+      expect(labels.some((label) => label?.includes('project'))).toBe(false);
+    });
+  });
 });

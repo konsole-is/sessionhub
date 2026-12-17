@@ -251,12 +251,13 @@ function toReviewComment(row: Row): ReviewCommentRecord {
 }
 
 /**
- * The columns of a session row with the pull request of its review, if it has one. Name the
- * session columns as `s.<column>`.
+ * The columns of a session row with the pull request of its review and the id of its project,
+ * if it has them. Name the session columns as `s.<column>`.
  */
 const SESSION_ROWS = `SELECT s.*, r.slug AS review_slug, r.number AS review_number,
-  r.title AS review_title, r.author AS review_author
-  FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id`;
+  r.title AS review_title, r.author AS review_author, ps.project_id AS project_id
+  FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id
+  LEFT JOIN project_sessions ps ON ps.session_id = s.id`;
 
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -297,6 +298,7 @@ function toSession(row: Row): SessionRecord {
             author: row.review_author as string,
           } satisfies SessionReview)
         : null,
+    projectId: str(row.project_id),
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
     endedAt: (row.ended_at as number | null) ?? null,
@@ -545,6 +547,13 @@ export class Store {
          diagram = COALESCE(excluded.diagram, status_reports.diagram), at = excluded.at`,
       )
       .run(sessionId, summary, JSON.stringify(phases), diagram, Date.now());
+  }
+
+  /** Replaces the phases of the stored report and keeps its summary, diagram and time. */
+  setStatusPhases(sessionId: string, phases: Phase[]): void {
+    this.db
+      .prepare('UPDATE status_reports SET phases = ? WHERE session_id = ?')
+      .run(JSON.stringify(phases), sessionId);
   }
 
   getStatus(sessionId: string): StatusReport | null {

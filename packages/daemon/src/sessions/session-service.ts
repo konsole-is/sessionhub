@@ -36,6 +36,7 @@ import {
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
+import type { ProjectService } from '../projects/project-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -232,6 +233,8 @@ export class SessionService {
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
+  /** Set by `setProjects`: the daemon builds the projects after the sessions. */
+  private projects: ProjectService | null = null;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
   private readonly stopSignal = new AbortController();
 
@@ -250,8 +253,44 @@ export class SessionService {
     this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
+    this.repositories = new RepositoryNames(
+      (cwd) => {
+        this.notifier.changed('sessions');
+        this.sawRepository(cwd);
+      },
+      (folder) => this.repositoryOf(folder),
+    );
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
+  }
+
+  /** Hands over the projects, which a session joins at its start and leaves at its archive. */
+  setProjects(projects: ProjectService): void {
+    this.projects = projects;
+  }
+
+  /** The path of the main checkout of `cwd`, null outside a repository, or undefined while git has not answered yet. */
+  mainCheckout(cwd: string): string | null | undefined {
+    return this.repositories.mainCheckout(cwd);
+  }
+
+  /** Lets the next lookup of `cwd` ask git again when git found no repository there, such as before a `git init`. */
+  forgetRepositoryMiss(cwd: string): void {
+    this.repositories.forgetMiss(cwd);
+  }
+
+  /** Tells the overview of the session and of each session above it that its status changed. */
+  statusChanged(sessionId: string): void {
+    overviewChanged(this.notifier, this.store, sessionId);
+  }
+
+  /**
+   * Tells the projects of the sessions in `cwd` that git found its repository. Does nothing
+   * once the daemon stops, because git can answer after the store closed.
+   */
+  private sawRepository(cwd: string): void {
+    if (!this.projects || this.stopping) return;
+    for (const session of this.store.listSessions())
+      if (session.cwd === cwd && session.projectId) this.projects.sawRepository(session.id);
   }
 
   list(): Session[] {
@@ -302,6 +341,8 @@ export class SessionService {
     for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     const parentId = params.parentId ?? null;
     if (parentId) this.checkParent(parentId);
+    if (params.projectId !== undefined && !this.store.project(params.projectId))
+      throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
     const id = randomUUID();
     // Holds a place among the parent's children while the start awaits, so that
@@ -347,6 +388,7 @@ export class SessionService {
           parentId,
           placed,
         );
+        if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
@@ -551,6 +593,7 @@ export class SessionService {
     for (const id of marked) this.archiving.add(id);
     const archived: string[] = [];
     const parents: string[] = [];
+    const projectAnswers: Promise<void>[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
@@ -561,6 +604,7 @@ export class SessionService {
             this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
@@ -573,6 +617,7 @@ export class SessionService {
     }
     if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
+    await Promise.all(projectAnswers);
     for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
@@ -815,6 +860,7 @@ export class SessionService {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
+    const projectAnswers: Promise<void>[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
@@ -822,6 +868,7 @@ export class SessionService {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
+            if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
@@ -832,6 +879,7 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    await Promise.all(projectAnswers);
     for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);

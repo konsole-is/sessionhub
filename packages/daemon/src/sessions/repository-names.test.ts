@@ -26,4 +26,19 @@ describe('RepositoryNames', () => {
     await vi.waitFor(() => expect(onFound).toHaveBeenCalled());
     expect(names.get('/home/test/notes')).toBeNull();
   });
+
+  it('gives the path of the main checkout, and names the folder when it is known', async () => {
+    const lookup = vi.fn(async () => ({
+      main: '/home/test/widgets-api',
+      worktree: '/home/test/widgets-api-fix',
+    }));
+    const onFound = vi.fn();
+    const names = new RepositoryNames(onFound, lookup);
+    const cwd = '/home/test/widgets-api-fix';
+    expect(names.mainCheckout(cwd)).toBeUndefined();
+    expect(names.get(cwd)).toBeUndefined();
+    await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(cwd));
+    expect(names.mainCheckout(cwd)).toBe('/home/test/widgets-api');
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
 });

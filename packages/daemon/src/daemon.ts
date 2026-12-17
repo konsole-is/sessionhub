@@ -163,6 +163,7 @@ export class Daemon {
       sessions: this.sessions,
       notifier: this.notifier,
     });
+    this.sessions.setProjects(this.projects);
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
     const hosts = options.hosts ?? new HostRegistry(this.pollHosts ? [new GithubHost()] : []);
@@ -643,7 +644,10 @@ export class Daemon {
         this.projects.addSession(projectId, sessionId),
         null
       ),
-      'projects.removeSession': ({ sessionId }) => (this.projects.removeSession(sessionId), null),
+      'projects.removeSession': async ({ sessionId }) => (
+        await this.projects.removeSession(sessionId),
+        null
+      ),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),
