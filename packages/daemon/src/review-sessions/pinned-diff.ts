@@ -55,3 +55,11 @@ export function diffLinesRefusal(
   );
   return inHunk ? null : `${path} has no hunk of the diff that holds ${lines}`;
 }
+
+/**
+ * The heads of the review whose diff can still place a comment of the review session: the
+ * pinned head.
+ */
+export function pinnedHeads(review: { head: string }): string[] {
+  return [review.head];
+}

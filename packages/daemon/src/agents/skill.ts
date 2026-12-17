@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -94,6 +94,15 @@ comment on those lines.
 Review feedback from a pull request or issue comes the same way. When such feedback
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
 id N and your question. The owner answers in the Git tab.
+
+## propose_review_comments
+
+It works only in a review session, whose worktree is at the head of a pull request of
+someone else. When the owner asks for review comments, call it with one entry per
+comment: the path, the last line, an optional first line, and the body. Each line must be
+in one hunk of the diff of the pull request, on the new side. sessionhub names each
+comment that it refuses, and why. If your worktree is not at the head of the pull
+request, it refuses all of them and tells you which commit to check out.
 
 ## add_artifact, spawn_session, send_to_session and declare_workspace
 

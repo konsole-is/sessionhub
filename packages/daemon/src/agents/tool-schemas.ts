@@ -137,6 +137,34 @@ export const toolSchemas = {
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
+  propose_review_comments: z.object({
+    comments: z
+      .array(
+        z.object({
+          path: z
+            .string()
+            .min(1)
+            .max(1000)
+            .describe('The file, relative to the repository root, as the diff names it.'),
+          from_line: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe('The first line of a range. Leave it out for a comment on one line.'),
+          line: z
+            .number()
+            .int()
+            .positive()
+            .describe(
+              'The last line, on the new side of the file at the head of the pull request.',
+            ),
+          body: z.string().min(1).max(65_536).describe('The comment, in Markdown.'),
+        }),
+      )
+      .min(1)
+      .max(50),
+  }),
   ask_owner: z.object({
     comment_id: z.number().int().positive(),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
@@ -280,6 +308,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
+  propose_review_comments:
+    'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
@@ -301,6 +331,7 @@ export const serverInstructions = [
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
+  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
