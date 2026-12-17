@@ -543,6 +543,16 @@
   color: var(--danger);
 }
 
+.chatBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.chatBody[hidden] {
+  display: none;
+}
+
 .chatToggle {
   margin-left: auto;
 }

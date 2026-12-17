@@ -643,6 +643,54 @@ describe('The private chat with the session', () => {
     expect(screen.getByRole('textbox', { name: 'Answer Claude' })).toBeInTheDocument();
   });
 
+  it('opens the chat of a comment that waits again after the owner closed it and read it', async () => {
+    const user = userEvent.setup();
+    installBridge();
+    const chat = (waitingId: string | null) => (
+      <SessionChat
+        item={item()}
+        sessionId="s1"
+        entry={{ kind: 'comment', id: 'IC_1' }}
+        thread={asked('IC_1', {}, 'comment')}
+        waitingId={waitingId}
+      />
+    );
+    const { rerender } = renderWithQueries(chat('IC_1'));
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    rerender(chat(null));
+    rerender(chat('IC_1'));
+    expect(screen.getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
+  });
+
+  it('keeps a newer draft when a send ends after the owner closed and opened the chat', async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    installBridge({
+      'git.ask': () =>
+        new Promise((resolve) => {
+          answer = () => resolve(asked('T1'));
+        }),
+    });
+    renderWithQueries(
+      <SessionChat
+        item={item()}
+        sessionId="s1"
+        entry={{ kind: 'thread', id: 'T1' }}
+        thread={asked('T1')}
+        question="Rename it?"
+        waitingId="C2"
+      />,
+    );
+    const field = () => screen.getByRole('textbox', { name: 'Answer Claude' });
+    await user.type(field(), 'First{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    await user.click(screen.getByRole('button', { name: /^Open chat/ }));
+    await user.clear(field());
+    await user.type(field(), 'Second');
+    await act(async () => answer());
+    expect(field()).toHaveValue('Second');
+  });
+
   it('says the session works on a fix while the fix runs after an answer', async () => {
     show(item(), {}, vi.fn(), [asked('T1', { fix: true })]);
     await openConversation();

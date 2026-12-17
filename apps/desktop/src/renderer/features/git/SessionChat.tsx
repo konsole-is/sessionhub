@@ -95,9 +95,10 @@ export function SessionChat({
   // The chat opens by itself only when the owner has something to do in it.
   const needsYou = Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
   // What the owner is asked now. A choice to open or close the chat holds only while it
-  // stays the same, so a new question opens the chat again.
+  // stays the same: an edit of a comment that waits again keeps its waiting id.
   const attention = needsYou ? `${waitingId ?? ''}:${question ?? ''}` : null;
   const [chosen, setChosen] = useState<{ open: boolean; attention: string | null } | null>(null);
+  if (chosen && chosen.attention !== attention) setChosen(null);
   const open = chosen && chosen.attention === attention ? chosen.open : needsYou;
   const Name = name.charAt(0).toUpperCase() + name.slice(1);
   const status = question
@@ -148,77 +149,76 @@ export function SessionChat({
           {...(asked ? { waitingId: asked.id } : {})}
         />
       )}
-      {open && (
-        <>
-          {waiting && (
-            <p className={styles.muted} role="status">
-              {fixing
-                ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
-                : `Waiting for ${name} to answer.`}
-            </p>
-          )}
-          <div className={styles.entryActions}>
-            {question ? (
-              <>
-                <Button
-                  size="sm"
-                  disabled={action.busy}
-                  onClick={() => run(() => send(GO_AHEAD, true))}
-                >
-                  Go ahead
-                </Button>
-                {waitingId && (
-                  <Button
-                    size="sm"
-                    disabled={action.busy}
-                    onClick={() =>
-                      run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
-                    }
-                  >
-                    Close without answering
-                  </Button>
-                )}
-              </>
-            ) : (
-              !fixing && (
+      {/* Hidden, not unmounted, while closed: a send that still runs clears its own draft. */}
+      <div className={styles.chatBody} hidden={!open}>
+        {waiting && (
+          <p className={styles.muted} role="status">
+            {fixing
+              ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
+              : `Waiting for ${name} to answer.`}
+          </p>
+        )}
+        <div className={styles.entryActions}>
+          {question ? (
+            <>
+              <Button
+                size="sm"
+                disabled={action.busy}
+                onClick={() => run(() => send(GO_AHEAD, true))}
+              >
+                Go ahead
+              </Button>
+              {waitingId && (
                 <Button
                   size="sm"
                   disabled={action.busy}
                   onClick={() =>
-                    run(async () => {
-                      const sent = draft;
-                      await send(sent.trim(), true);
-                      if (latestDraft.current === sent) changeDraft('');
-                    })
+                    run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
                   }
                 >
-                  Send to fix
+                  Close without answering
                 </Button>
-              )
-            )}
-          </div>
-          <ErrorText error={action.error} />
-          <Composer
-            placeholder={
-              question
-                ? `Answer ${name}`
-                : fixing
-                  ? `Add to the fix`
-                  : entry.kind === 'conflict'
-                    ? `Message ${name} about the conflicts`
-                    : `Message ${name}`
-            }
-            value={draft}
-            onChange={changeDraft}
-            // A conflict can only be sent to fix, so a message about it is a note for the fix.
-            onSend={async (body) => {
-              const fix = Boolean(question) || fixing || entry.kind === 'conflict';
-              // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
-              if (!(await action.run(() => send(body, fix)))) throw new Error();
-            }}
-          />
-        </>
-      )}
+              )}
+            </>
+          ) : (
+            !fixing && (
+              <Button
+                size="sm"
+                disabled={action.busy}
+                onClick={() =>
+                  run(async () => {
+                    const sent = draft;
+                    await send(sent.trim(), true);
+                    if (latestDraft.current === sent) changeDraft('');
+                  })
+                }
+              >
+                Send to fix
+              </Button>
+            )
+          )}
+        </div>
+        <ErrorText error={action.error} />
+        <Composer
+          placeholder={
+            question
+              ? `Answer ${name}`
+              : fixing
+                ? `Add to the fix`
+                : entry.kind === 'conflict'
+                  ? `Message ${name} about the conflicts`
+                  : `Message ${name}`
+          }
+          value={draft}
+          onChange={changeDraft}
+          // A conflict can only be sent to fix, so a message about it is a note for the fix.
+          onSend={async (body) => {
+            const fix = Boolean(question) || fixing || entry.kind === 'conflict';
+            // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
+            if (!(await action.run(() => send(body, fix)))) throw new Error();
+          }}
+        />
+      </div>
     </section>
   );
 }
