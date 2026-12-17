@@ -1,0 +1,112 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  agentScript,
+  gitRepo,
+  saveLogOnFailure,
+  startScriptSession,
+  startTestDaemon,
+  type TestDaemon,
+} from '../../../test/e2e/harness.ts';
+import { launchApp, type TestApp } from './app.ts';
+
+let daemon: TestDaemon;
+let app: TestApp | undefined;
+
+test.beforeEach(async () => {
+  daemon = await startTestDaemon();
+});
+
+// Playwright reads the fixtures of a hook from its first parameter, which must be an object
+// pattern. These specs use no fixture: a page fixture would start a browser.
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  const failed = testInfo.status !== testInfo.expectedStatus;
+  await app?.close(failed ? testInfo.outputPath('trace.zip') : undefined);
+  app = undefined;
+  saveLogOnFailure(daemon, { name: testInfo.title, result: { state: failed ? 'fail' : 'pass' } });
+  await daemon.stop();
+});
+
+/** Opens the project called `name` from its row in the sidebar, and returns its view. */
+async function openProject(window: Page, name: string) {
+  const group = window.getByRole('navigation', { name: 'Sessions' }).getByRole('group', { name });
+  await group.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  return window.getByRole('region', { name });
+}
+
+test('create a project from a session and see its plan', async () => {
+  const repo = gitRepo(daemon, 'widgets');
+  const session = await startScriptSession(daemon, { cwd: repo, title: 'Export' });
+  const agent = await agentScript(daemon, session.id);
+  await agent.call('report_status', {
+    summary: 'Building the export.',
+    phases: [
+      { title: 'Write the parser', state: 'done' },
+      { title: 'Write the command', state: 'doing' },
+    ],
+  });
+  await agent.close();
+  app = await launchApp(daemon);
+  const { window } = app;
+
+  await window.getByRole('button', { name: 'More' }).click();
+  await window.getByRole('menuitem', { name: 'New project from this session' }).click();
+  const dialog = window.getByRole('dialog', { name: 'New project from Export' });
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(dialog).toBeHidden();
+  // The Phases column beside the terminal can show the plan of the new project.
+  await window
+    .getByRole('radiogroup', { name: 'Show' })
+    .getByRole('radio', { name: 'Project' })
+    .check();
+  await expect(
+    window.getByRole('list', { name: 'Project plan' }).locator('[data-step-id]'),
+  ).toHaveCount(2);
+
+  const view = await openProject(window, 'Export');
+  const plan = view.getByRole('region', { name: 'Plan' });
+  await expect(plan.getByRole('button', { name: /^Remove "/ })).toHaveCount(2);
+  await expect(plan.getByRole('button', { name: 'Remove "Write the parser"' })).toBeVisible();
+  await expect(plan.getByRole('button', { name: 'Remove "Write the command"' })).toBeVisible();
+});
+
+test('confirm a stopped change and see the step leave the plan', async () => {
+  const repo = gitRepo(daemon, 'widgets');
+  const project = await daemon.client.request('projects.create', { name: 'Export' });
+  const holder = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Parser (Sam)',
+  });
+  await daemon.client.request('projects.changePlan', {
+    projectId: project.id,
+    changes: [{ kind: 'add', title: 'Parser', after: null, sessionId: null }],
+  });
+  const [step] = (await daemon.client.request('projects.get', { projectId: project.id })).steps;
+  const agent = await agentScript(daemon, holder.id);
+  await agent.call('report_status', {
+    summary: 'Writing the parser.',
+    phases: [{ title: 'Write the parser', state: 'doing', step_id: step!.id }],
+  });
+  await agent.close();
+  app = await launchApp(daemon);
+  const { window } = app;
+
+  const view = await openProject(window, 'Export');
+  const plan = view.getByRole('region', { name: 'Plan' });
+  await plan.getByRole('button', { name: 'Remove "Parser"' }).click();
+  const dialog = window.getByRole('dialog', { name: 'Confirm the plan change' });
+  await expect(dialog).toContainText(
+    'Step "Parser" is held by Parser (Sam). It is doing: 0 of 1 phases done.',
+  );
+  await dialog
+    .getByRole('textbox', { name: 'Reason' })
+    .fill('The parser moves to the next release.');
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(plan).toContainText('The plan has no steps yet.');
+  expect((await daemon.client.request('projects.get', { projectId: project.id })).steps).toEqual(
+    [],
+  );
+});

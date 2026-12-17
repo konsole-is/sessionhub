@@ -14,6 +14,12 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
+## Projects
+
+A project groups the sessions that work toward one goal, also across repositories, and holds one plan of steps. To make one, click + next to Projects in the sidebar, or choose New project from this session in the More menu of a session. Each phase of that session becomes a step that it holds. To add a session, choose Add to project in its More menu.
+
+The agents of a project read the plan and link their phases to its steps, so each step shows who works on it and how far it is. An agent can propose a change to the plan. If the change touches a step that another session holds, it waits until you confirm it with a reason or drop it. Click a project in the sidebar to see its summary, plan, repositories and the changes that wait for you.
+
 ## Supported agents
 
 sessionhub supports Claude Code. Support for more agents comes soon.
@@ -50,7 +56,7 @@ cd sessionhub
 make start
 ```
 
-`make dev` runs the app with hot reload, and `make check` runs the same checks as CI. On Ubuntu 24.04 and later, run `make dev-sandbox` once before the first start. [docs/development.md](docs/development.md) tells more.
+`make dev` runs the app with hot reload, and `make check` runs the same checks as CI. `make e2e` runs the end-to-end flows against a real daemon, and `make e2e-app` builds the app and runs its smoke tests. On Ubuntu 24.04 and later, run `make dev-sandbox` once before the first start. [docs/development.md](docs/development.md) tells more.
 
 ## License
 

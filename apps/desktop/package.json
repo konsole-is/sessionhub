@@ -9,13 +9,15 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
+    "e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
     "node-pty": "1.1.0",
     "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@sessionhub/cli": "workspace:*",
     "@sessionhub/protocol": "workspace:*",
     "@storybook/react-vite": "11.0.6",
