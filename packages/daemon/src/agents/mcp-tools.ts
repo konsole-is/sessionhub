@@ -632,6 +632,8 @@ export class McpTools {
         cwd: args.cwd,
         prompt: args.prompt,
         parentId: session.id,
+        // A child of a project session works on the same project.
+        ...(session.projectId ? { projectId: session.projectId } : {}),
         ...(args.title ? { title: args.title } : {}),
         ...(args.model !== undefined ? { model: args.model } : {}),
       },

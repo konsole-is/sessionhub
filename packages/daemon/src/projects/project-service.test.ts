@@ -93,13 +93,6 @@ describe('ProjectService', () => {
     expect(service.list()).toEqual([]);
   });
 
-  it('answers unavailable for a project from a session, which is not built yet', () => {
-    expect(() => service.create({ name: 'Export', fromSessionId: 'a' })).toThrow(
-      expect.objectContaining({ code: 'unavailable' }),
-    );
-    expect(service.list()).toEqual([]);
-  });
-
   it('answers not_found for a project that does not exist', () => {
     expect(() => service.get('nope')).toThrow(expect.objectContaining({ code: 'not_found' }));
     expect(() => service.request('nope', { kind: 'joinSession', sessionId: 'a' }, app)).toThrow(
@@ -344,8 +337,6 @@ describe('projects requests through the daemon', () => {
     },
     'projects.confirmChange': { changeId: 'c1', reason: 'Fine' },
     'projects.dropChange': { changeId: 'c1' },
-    'projects.addSession': { projectId: 'p1', sessionId: 's1' },
-    'projects.removeSession': { sessionId: 's1' },
   };
 
   for (const [method, params] of Object.entries(unbuilt))

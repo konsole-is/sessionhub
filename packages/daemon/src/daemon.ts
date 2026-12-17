@@ -155,6 +155,7 @@ export class Daemon {
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
     });
+    this.sessions.setProjects(this.projects);
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
     const hosts = options.hosts ?? new HostRegistry(this.pollHosts ? [new GithubHost()] : []);
