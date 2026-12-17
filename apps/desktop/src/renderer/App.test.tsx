@@ -1422,8 +1422,9 @@ describe('App focus zones', () => {
     act(() => terminalTab.focus());
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(reopen).toHaveFocus();
+    // With no session row in view, the sessions zone starts at its first control.
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
-    expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expect(reopen).toHaveFocus();
   });
@@ -2169,5 +2170,36 @@ describe('App prompt bar', () => {
     await agentTextarea();
     press({ code: 'Comma', key: ',', ctrlKey: true });
     expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('App projects', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('opens a project from the sidebar, and a session row opens the session again', async () => {
+    setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [
+        {
+          id: 'p1',
+          name: 'Session export',
+          summary: '',
+          ownerId: 'owner',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      'overview.get': () => {
+        throw new Error('no overview');
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    expect(await screen.findByRole('region', { name: 'Session export' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: /Export API/ }));
+    expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
   });
 });

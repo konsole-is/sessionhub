@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { RestartStatus, Session } from '@sessionhub/protocol';
+import type { Project, RestartStatus, Session } from '@sessionhub/protocol';
 import { session } from '../../stories/fixtures.ts';
 import { groupSessions } from './grouping.ts';
 import { Sidebar } from './Sidebar.tsx';
@@ -79,6 +79,7 @@ const meta = {
     grouped: groupSessions(sessions),
     selectedId: 's1',
     onSelect: () => {},
+    onOpenProject: () => {},
     onOpenLauncher: () => {},
     onOpenRestart: () => {},
     onOpenSettings: () => {},
@@ -141,5 +142,83 @@ export const LongText: Story = {
       }),
     ]),
     selectedId: 'l1',
+  },
+};
+
+const exportProject: Project = {
+  id: 'story-export',
+  name: 'Session export',
+  summary: '',
+  ownerId: 'owner',
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const projectSessions: Session[] = [
+  session({
+    id: 'p-api',
+    title: 'Export API',
+    state: 'working',
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub', worktree: 'sessionhub-3f2a' },
+    createdAt: 1,
+  }),
+  session({
+    id: 'p-ui',
+    title: 'Export button',
+    state: 'needs_you',
+    attention: 'Approve the button text?',
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub', worktree: 'sessionhub-7c1d' },
+    createdAt: 2,
+  }),
+  session({
+    id: 'p-docs',
+    title: 'Export docs',
+    state: 'idle',
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub-site', worktree: null },
+    parentId: 'p-api',
+    createdAt: 3,
+  }),
+  session({
+    id: 'p-test',
+    title: 'Large export test',
+    state: 'ended',
+    endedAt: 4,
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub', worktree: null },
+    createdAt: 4,
+  }),
+  session({
+    id: 'p-format',
+    title: 'Export format check',
+    state: 'ended',
+    endedAt: 5,
+    projectId: exportProject.id,
+    repository: { name: 'sessionhub-site', worktree: null },
+    createdAt: 5,
+  }),
+  session({ id: 'plain', title: 'Update the README', state: 'idle', createdAt: 6 }),
+];
+
+/**
+ * A project with running and stopped sessions, its Stopped group open. Each row of the project
+ * names its repository, and the project name opens the project.
+ */
+export const ProjectWithRunningAndStoppedSessions: Story = {
+  name: 'Project with running and stopped sessions',
+  args: {
+    grouped: groupSessions(projectSessions, [exportProject]),
+    selectedId: 'p-ui',
+  },
+  beforeEach: () => {
+    const key = `sidebar.project.${exportProject.id}.stopped`;
+    const before = localStorage.getItem(key);
+    localStorage.setItem(key, 'open');
+    return () => {
+      if (before === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, before);
+    };
   },
 };

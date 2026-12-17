@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Session } from '@sessionhub/protocol';
+import type { Project, Session } from '@sessionhub/protocol';
 import { groupSessions, navigationOrder } from './grouping.ts';
 
 const session = (id: string, patch: Partial<Session> = {}): Session => ({
@@ -85,8 +85,20 @@ describe('groupSessions', () => {
   });
 
   it('leaves archived sessions out', () => {
-    const grouped = groupSessions([session('gone', { state: 'archived' })]);
-    expect(grouped).toEqual({ active: [], done: [], ended: [], reviews: [] });
+    const grouped = groupSessions(
+      [
+        session('gone', { state: 'archived' }),
+        session('left', { state: 'archived', projectId: 'p1' }),
+      ],
+      [project('p1')],
+    );
+    expect(grouped).toEqual({
+      projects: [{ project: project('p1'), active: [], stopped: [] }],
+      active: [],
+      done: [],
+      ended: [],
+      reviews: [],
+    });
   });
 
   it('lists ended sessions with a done report under done until the owner clears them', () => {
@@ -230,3 +242,113 @@ describe('descendants', () => {
     expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
   });
 });
+
+const project = (id: string, createdAt = 0): Project => ({
+  id,
+  name: `Project ${id}`,
+  summary: '',
+  ownerId: 'owner',
+  createdAt,
+  updatedAt: createdAt,
+});
+
+describe('projects', () => {
+  it('lists a session of a project only under that project', () => {
+    const grouped = groupSessions(
+      [session('plain'), session('member', { projectId: 'p1' })],
+      [project('p1')],
+    );
+    expect(grouped.projects[0]!.active.map((group) => group.session.id)).toEqual(['member']);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['plain']);
+  });
+
+  it('lists the ended sessions of a project under its stopped sessions, the latest first', () => {
+    const grouped = groupSessions(
+      [
+        session('old', { projectId: 'p1', state: 'ended', endedAt: 1 }),
+        session('new', { projectId: 'p1', state: 'ended', endedAt: 2, done: doneReport() }),
+      ],
+      [project('p1')],
+    );
+    expect(grouped.projects[0]!.stopped.map((s) => s.id)).toEqual(['new', 'old']);
+    expect(grouped.projects[0]!.active).toEqual([]);
+    expect(grouped.ended).toEqual([]);
+    expect(grouped.done).toEqual([]);
+  });
+
+  it('keeps an open session of a project that is done among its active sessions', () => {
+    const grouped = groupSessions(
+      [session('finished', { projectId: 'p1', done: doneReport() })],
+      [project('p1')],
+    );
+    expect(grouped.projects[0]!.active.map((group) => group.session.id)).toEqual(['finished']);
+    expect(grouped.done).toEqual([]);
+  });
+
+  it('keeps a session whose project is not known among the other sessions', () => {
+    const grouped = groupSessions([session('lost', { projectId: 'gone' })], [project('p1')]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['lost']);
+    expect(grouped.projects[0]!.active).toEqual([]);
+  });
+
+  it('keeps a review session with a project under reviews', () => {
+    const grouped = groupSessions(
+      [
+        session('r', {
+          projectId: 'p1',
+          review: { slug: 'acme/api', number: 1, title: 'Fix', author: 'sam' },
+        }),
+      ],
+      [project('p1')],
+    );
+    expect(grouped.reviews.map((s) => s.id)).toEqual(['r']);
+    expect(grouped.projects[0]!.active).toEqual([]);
+  });
+
+  it('lists every project in the order it was made, also one without sessions', () => {
+    const grouped = groupSessions([], [project('late', 2), project('early', 1)]);
+    expect(grouped.projects.map((group) => group.project.id)).toEqual(['early', 'late']);
+  });
+
+  it('nests a child under its parent in the same project, and stands a child outside it alone', () => {
+    const grouped = groupSessions(
+      [
+        session('parent', { projectId: 'p1' }),
+        session('inside', { projectId: 'p1', parentId: 'parent' }),
+        session('outside', { parentId: 'parent' }),
+      ],
+      [project('p1')],
+    );
+    expect(grouped.projects[0]!.active).toEqual([
+      {
+        session: expect.objectContaining({ id: 'parent' }),
+        children: [expect.objectContaining({ id: 'inside' })],
+      },
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['outside']);
+  });
+
+  it('treats a session without a project, null or missing, as a plain session', () => {
+    const grouped = groupSessions([session('a', { projectId: null }), session('b')], []);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['a', 'b']);
+    expect(grouped.projects).toEqual([]);
+  });
+
+  it('visits the open projects first, then the other sessions, and skips a folded project', () => {
+    const grouped = groupSessions(
+      [
+        session('plain', { createdAt: 0 }),
+        session('a', { projectId: 'p1', createdAt: 1 }),
+        session('b', { projectId: 'p2', createdAt: 2 }),
+        session('stopped', { projectId: 'p1', state: 'ended', endedAt: 3 }),
+      ],
+      [project('p1', 1), project('p2', 2)],
+    );
+    expect(navigationOrder(grouped)).toEqual(['a', 'b', 'plain']);
+    expect(navigationOrder(grouped, (projectId) => projectId === 'p1')).toEqual(['b', 'plain']);
+  });
+});
+
+function doneReport() {
+  return { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+}

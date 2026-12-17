@@ -115,13 +115,13 @@ button.section {
   color: var(--text);
 }
 
-.reviewsHeader {
+.sectionHeader {
   display: flex;
   align-items: center;
   margin-top: var(--space-3);
 }
 
-.reviewsHeader .section {
+.sectionHeader .section {
   flex: 1;
   margin-top: 0;
 }
@@ -311,5 +311,104 @@ button.section {
 }
 
 .rowAction:hover {
+  color: var(--text);
+}
+
+/* A project row: the name opens the project, and the chevron on the right folds its sessions. */
+.projectRow {
+  display: flex;
+  align-items: center;
+}
+
+.project {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project:hover {
+  background: var(--surface-hover);
+}
+
+.project[aria-current='true'] {
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.project .title {
+  font-weight: 500;
+}
+
+.project .meta[data-waits='true'] {
+  color: var(--attention);
+}
+
+.projectMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--accent);
+}
+
+.fold {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.fold:hover,
+.fold:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* The sessions of a project hang from a line under the project mark. */
+.projectSessions {
+  margin-left: 18px;
+  border-left: 1px solid var(--border);
+}
+
+.inProject {
+  padding-left: var(--space-3);
+}
+
+.inProject.child {
+  padding-left: 30px;
+}
+
+.stopped {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.stopped:hover,
+.stopped:focus-visible {
   color: var(--text);
 }

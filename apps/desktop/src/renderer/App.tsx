@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
-import { useSessions } from './api/queries.ts';
+import { useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
@@ -19,6 +19,7 @@ import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
 import { otherSide, type Side } from './features/terminal/side.ts';
+import { useProjectFolds } from './features/sidebar/folds.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
@@ -64,13 +65,17 @@ function closeFocusedShell() {
 export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions } = useSessions();
-  const grouped = useMemo(() => groupSessions(sessions), [sessions]);
-  const order = useMemo(() => navigationOrder(grouped), [grouped]);
+  const projects = useProjects();
+  const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
+  const { projectFolded } = useProjectFolds();
+  const order = useMemo(() => navigationOrder(grouped, projectFolded), [grouped, projectFolded]);
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     localStorage.getItem(LAST_SESSION),
   );
   const [tab, setTab] = useState<Tab>('terminal');
-  const [view, setView] = useState<'session' | 'settings'>('session');
+  const [view, setView] = useState<'session' | 'settings' | 'project'>('session');
+  // The project that the project view shows.
+  const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
@@ -153,6 +158,11 @@ export function App() {
     setView('session');
     setSelectedId(sessionId);
   };
+  const openProject = (id: string) => {
+    setProjectId(id);
+    setView('project');
+  };
+  const openProjectName = projects.find((project) => project.id === projectId)?.name ?? 'Project';
   useEffect(() => {
     if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
   }, [selectedId]);
@@ -304,7 +314,7 @@ export function App() {
         setView('settings');
       } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
-        const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
+        const next = stepSession(order, selected?.id ?? null, step);
         if (next) select(next);
       }
       // The other actions act on the session view, which Settings hides.
@@ -364,7 +374,7 @@ export function App() {
       window.removeEventListener('keydown', onEscape);
     };
   }, [
-    grouped,
+    order,
     selected,
     openShell,
     shortcutMap,
@@ -427,9 +437,11 @@ export function App() {
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
-              selectedId={selectedStart?.key ?? selected?.id ?? null}
+              selectedId={view === 'project' ? null : (selectedStart?.key ?? selected?.id ?? null)}
               switchTargetId={switchTarget}
               onSelect={select}
+              selectedProjectId={view === 'project' ? projectId : null}
+              onOpenProject={openProject}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}
@@ -442,6 +454,10 @@ export function App() {
                 initialSection={settingsSection}
                 backLabel={selected ? 'Back to the session' : 'Back'}
               />
+            ) : view === 'project' ? (
+              <section className={styles.empty} aria-label={openProjectName}>
+                <p>{openProjectName}</p>
+              </section>
             ) : selectedStart ? (
               <StartingView
                 key={selectedStart.key}

@@ -39,3 +39,7 @@ export const AddToProject: Story = {
 export const NewProjectFromSession: Story = {
   render: () => <NewProjectDialog session={exportSession} onClose={() => {}} />,
 };
+
+export const NewEmptyProject: Story = {
+  render: () => <NewProjectDialog onClose={() => {}} />,
+};

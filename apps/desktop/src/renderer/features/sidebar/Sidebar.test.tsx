@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import type { ReviewCandidates, Session } from '@sessionhub/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Project, ReviewCandidates, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -34,19 +34,27 @@ const candidates: ReviewCandidates = {
   error: null,
 };
 
-const show = (sessions: Session[], onSelect = vi.fn()) => {
-  renderWithQueries(
+const show = (
+  sessions: Session[],
+  onSelect = vi.fn(),
+  {
+    projects = [],
+    onOpenProject = vi.fn(),
+  }: { projects?: Project[]; onOpenProject?: () => void } = {},
+) => {
+  const view = renderWithQueries(
     <Sidebar
-      grouped={groupSessions(sessions)}
+      grouped={groupSessions(sessions, projects)}
       selectedId={null}
       onSelect={onSelect}
+      onOpenProject={onOpenProject}
       onOpenLauncher={vi.fn()}
       onOpenRestart={vi.fn()}
       onOpenSettings={vi.fn()}
       width={280}
     />,
   );
-  return { onSelect };
+  return { onSelect, onOpenProject, unmount: view.unmount };
 };
 
 describe('Sidebar reviews', () => {
@@ -79,5 +87,97 @@ describe('Sidebar reviews', () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith('r2'));
     expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+const exportProject: Project = {
+  id: 'p1',
+  name: 'Session export',
+  summary: '',
+  ownerId: 'owner',
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const projectSessions = [
+  session({
+    id: 'api',
+    title: 'Export API',
+    state: 'working',
+    projectId: 'p1',
+    repository: { name: 'sessionhub', worktree: 'sessionhub-3f2a' },
+  }),
+  session({ id: 'plain', title: 'Plain work' }),
+  session({
+    id: 'old',
+    title: 'Large export test',
+    state: 'ended',
+    endedAt: 5,
+    projectId: 'p1',
+    repository: { name: 'sessionhub-site', worktree: null },
+  }),
+];
+
+describe('Sidebar projects', () => {
+  afterEach(() => localStorage.clear());
+
+  it('lists a project session under its project with its repository, and only there', () => {
+    installBridge();
+    show(projectSessions, vi.fn(), { projects: [exportProject] });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    const row = within(group).getByRole('button', { name: /Export API/ });
+    expect(row).toHaveTextContent('Working · sessionhub');
+    expect(row).not.toHaveTextContent('sessionhub-3f2a');
+    expect(within(group).queryByText('Plain work')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Export API')).toHaveLength(1);
+  });
+
+  it('opens the project on a click on its name', async () => {
+    installBridge();
+    const { onOpenProject } = show(projectSessions, vi.fn(), { projects: [exportProject] });
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Session export/ }));
+    expect(onOpenProject).toHaveBeenCalledWith('p1');
+  });
+
+  it('starts the Stopped group folded and opens it on click, with Reopen on each row', async () => {
+    const { request } = installBridge({ 'sessions.reopen': () => projectSessions[2]! });
+    show(projectSessions, vi.fn(), { projects: [exportProject] });
+    const group = screen.getByRole('group', { name: 'Session export' });
+    const stopped = within(group).getByRole('button', { name: /Stopped/ });
+    expect(stopped).toHaveAttribute('aria-expanded', 'false');
+    expect(within(group).queryByText('Large export test')).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(stopped);
+    expect(stopped).toHaveAttribute('aria-expanded', 'true');
+    expect(within(group).getByText('Large export test')).toBeInTheDocument();
+    await user.click(within(group).getByRole('button', { name: 'Reopen Large export test' }));
+    expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 'old' });
+  });
+
+  it('keeps the fold of a project and of its Stopped group after a restart', async () => {
+    installBridge();
+    const first = show(projectSessions, vi.fn(), { projects: [exportProject] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Stopped/ }));
+    await user.click(screen.getByRole('button', { name: 'Fold Session export' }));
+    expect(screen.queryByText('Export API')).not.toBeInTheDocument();
+    first.unmount();
+    show(projectSessions, vi.fn(), { projects: [exportProject] });
+    expect(screen.queryByText('Export API')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unfold Session export' }));
+    expect(screen.getByText('Export API')).toBeInTheDocument();
+    expect(screen.getByText('Large export test')).toBeInTheDocument();
+  });
+
+  it('makes a project with the name that the owner gives', async () => {
+    const { request } = installBridge({ 'projects.create': () => exportProject });
+    show([]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'New project' }));
+    const dialog = screen.getByRole('dialog', { name: 'New project' });
+    await user.type(within(dialog).getByLabelText('Project name'), '  Session export ');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(request).toHaveBeenCalledWith('projects.create', { name: 'Session export' });
   });
 });

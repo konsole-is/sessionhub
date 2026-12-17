@@ -60,18 +60,26 @@ export function AddToProjectDialog({
   );
 }
 
-/** Makes a project from a session: the session joins, and each of its phases becomes a step that it holds. */
-export function NewProjectDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+/**
+ * Makes a project. From a session, the session joins, and each of its phases becomes a step that
+ * it holds. Without one, the project starts empty.
+ */
+export function NewProjectDialog({ session, onClose }: { session?: Session; onClose: () => void }) {
   const create = useAction();
   const effectId = useId();
-  const [name, setName] = useState(session.title);
-  const title = `New project from ${session.title}`;
+  const [name, setName] = useState(session?.title ?? '');
+  const title = session ? `New project from ${session.title}` : 'New project';
   const blocked = create.busy || !name.trim();
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (blocked) return;
     void create
-      .run(() => request('projects.create', { name: name.trim(), fromSessionId: session.id }))
+      .run(() =>
+        request('projects.create', {
+          name: name.trim(),
+          ...(session ? { fromSessionId: session.id } : {}),
+        }),
+      )
       .then((ok) => ok && onClose());
   };
   return (
@@ -79,7 +87,9 @@ export function NewProjectDialog({ session, onClose }: { session: Session; onClo
       <form className={styles.body} onSubmit={submit}>
         <h2 className={styles.title}>{title}</h2>
         <p id={effectId}>
-          Each phase of this session becomes a step of the project plan, held by this session.
+          {session
+            ? 'Each phase of this session becomes a step of the project plan, held by this session.'
+            : 'The project starts with no sessions and an empty plan. To add a session, use Add to project in the More menu of the session.'}
         </p>
         <label className={styles.field}>
           <span>Project name</span>
