@@ -124,7 +124,14 @@ export async function submitReview(
     );
   } catch (error) {
     // GitHub deletes only a pending review, so a review that it published stays.
-    await deleteReview(graphql, reviewId).catch(() => {});
+    const deleted = await deleteReview(graphql, reviewId).then(
+      () => true,
+      () => false,
+    );
+    // After a lost final answer, the review may be published or still pending: the text for
+    // that case tells the owner to look on GitHub, which covers both.
+    const mayHavePublished = error instanceof RpcError && error.message === MAY_HAVE_PUBLISHED_TEXT;
+    if (!deleted && !mayHavePublished) throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
     throw error;
   }
 }

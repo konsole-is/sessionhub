@@ -6,6 +6,7 @@ import { issueNode, prNode } from '../../../test/github-answers.ts';
 import {
   HostUnavailableError,
   RateLimitError,
+  MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
   type ItemRef,
   type SubmitReviewInput,
@@ -585,6 +586,39 @@ describe('GithubHost.submitReview', () => {
       );
       expect(calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);
       expect(deletes(calls)).toEqual([]);
+    });
+  });
+
+  describe('a failed cleanup of the pending review of replies', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const failing =
+      (...matches: string[]) =>
+      (query: string) =>
+        matches.some((match) => query.includes(match)) ? new Error('gh: connection reset') : null;
+
+    it('says that GitHub may hold a pending review when a reply and the delete fail', async () => {
+      const { host } = recordingHost(
+        failing('addPullRequestReviewThreadReply', 'deletePullRequestReview'),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('keeps the error of the reply when the delete works', async () => {
+      const { host } = recordingHost(failing('addPullRequestReviewThreadReply'));
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow('connection reset');
+    });
+
+    it('says that GitHub may have published the review when the final answer, the check and the delete fail', async () => {
+      const { host } = recordingHost(
+        failing('submitPullRequestReview', 'node(id:', 'deletePullRequestReview'),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: MAY_HAVE_PUBLISHED_TEXT,
+      });
     });
   });
 });

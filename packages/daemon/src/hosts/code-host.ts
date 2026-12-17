@@ -266,8 +266,9 @@ export interface CodeHost extends HostLinks {
    * while the owner has a review on the pull request that is not submitted. It resolves when
    * the answer of the host was lost but the host has the review. It rejects with the code
    * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out. It rejects
-   * with `unavailable` and `PENDING_LEFT_TEXT` when the call that starts a review with replies
-   * fails and it cannot check for or remove a pending review that this call may have made.
+   * with `unavailable` and `PENDING_LEFT_TEXT` when a review with replies fails and it cannot
+   * check for or remove a pending review that this call may have made, unless it rejects with
+   * `MAY_HAVE_PUBLISHED_TEXT`.
    */
   submitReview(input: SubmitReviewInput): Promise<void>;
 }
