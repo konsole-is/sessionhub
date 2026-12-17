@@ -46,8 +46,8 @@ type Reviews = Config['reviews'];
  * The Review alerts of a configuration that a daemon of an earlier release sends, in part or not
  * at all.
  */
-type OlderReviews = Omit<Reviews, 'notifications' | 'autoFixRule'> &
-  Partial<Pick<Reviews, 'notifications' | 'autoFixRule'>>;
+type OlderReviews = Omit<Reviews, 'notifications' | 'autoFixRule' | 'waitingBots'> &
+  Partial<Pick<Reviews, 'notifications' | 'autoFixRule' | 'waitingBots'>>;
 
 /**
  * A configuration with the Review alerts and agent instructions of this release, also from a
@@ -60,7 +60,7 @@ export function configFromOlderDaemon(
     agentInstructions?: string;
   },
 ): Config {
-  const reviews = config.reviews ?? {
+  const reviews: OlderReviews = config.reviews ?? {
     waits: { threads: true, comments: true, conflicts: true },
     autoFix: false,
     sendWhen: 'idle',
@@ -71,6 +71,7 @@ export function configFromOlderDaemon(
     agentInstructions: config.agentInstructions ?? DEFAULT_AGENT_INSTRUCTIONS,
     reviews: {
       ...reviews,
+      waitingBots: reviews.waitingBots ?? [],
       autoFixRule: reviews.autoFixRule ?? DEFAULT_AUTO_FIX_RULE,
       notifications: reviews.notifications ?? {
         enabled: true,

@@ -401,6 +401,7 @@ export class ReviewService {
     return {
       reopened: reopenedOf(this.store.hostFixes().get(key)),
       waits: this.config().reviews.waits,
+      waitingBots: this.config().reviews.waitingBots,
       sent: this.store.hostSends().get(key) ?? new Set(),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
     };
@@ -483,6 +484,7 @@ export class ReviewService {
       const entries = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
+        waitingBots: this.config().reviews.waitingBots,
       });
       if (entries.length > 0) found.push({ member, entries });
     }

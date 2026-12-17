@@ -56,6 +56,8 @@ const reviewsSchema = z
         conflicts: z.boolean().default(true),
       })
       .default(defaultWaits),
+    /** The logins of the bots whose plain comments wait. A review by a bot always waits. */
+    waitingBots: z.array(z.string()).default([]),
     /** Send each new entry to the owning session to fix, with the owner's instructions. */
     autoFix: z.boolean().default(false),
     /** "idle": when the agent waits for input. "now": as soon as a read finds it. */
@@ -68,6 +70,7 @@ const reviewsSchema = z
   // A new object for each parse, so that a change to one configuration reaches no other.
   .default(() => ({
     waits: { ...defaultWaits },
+    waitingBots: [],
     autoFix: false,
     sendWhen: 'idle' as const,
     instructions: DEFAULT_REVIEW_INSTRUCTIONS,

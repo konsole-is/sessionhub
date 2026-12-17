@@ -91,6 +91,11 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...config, reviews })).toEqual(defaultConfig());
   });
 
+  it('gives Review alerts without a list of bots whose comments wait an empty list', () => {
+    const { waitingBots: _bots, ...reviews } = defaultConfig().reviews;
+    expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
+  });
+
   it('keeps the Review alerts that the daemon sends', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;

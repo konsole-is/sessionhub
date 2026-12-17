@@ -41,6 +41,8 @@ export interface WaitingOptions {
   reopened?: ReadonlyMap<string, number>;
   /** The kinds that wait. A comment and a review text are both comments. */
   waits?: { threads: boolean; comments: boolean; conflicts: boolean };
+  /** The logins of the bots whose plain comments wait. Case does not count. */
+  waitingBots?: readonly string[];
   /** The ids of the entries that auto-fix sent to the session: they wait for the session. */
   sent?: ReadonlySet<string>;
   /**
@@ -58,7 +60,8 @@ export interface WaitingOptions {
  * - A review thread that is not resolved waits when its last comment is someone else's
  *   and the owner did not read it, whatever its author, so that a review bot's thread does.
  * - A comment or a review text by someone else waits until the owner reads it, and again
- *   when its author changes it after that. A plain comment by a bot does not wait.
+ *   when its author changes it after that. A review text by a bot waits too, but a plain
+ *   comment by a bot waits only when its author is on `waitingBots`.
  * - A merge conflict of an open pull request waits.
  * - An entry that auto-fix sent waits for the session instead, unless the session asked a
  *   question about it. A question makes its entry wait whatever its kind.
@@ -72,8 +75,12 @@ export function waitingEntries(
   const own = (login: string) => login.toLowerCase() === viewer.toLowerCase();
   const waits = (comment: HostComment) =>
     !own(comment.author.login) && !isRead(marks, comment.id, comment.editedAt);
+  const bots = new Set((options.waitingBots ?? []).map((login) => login.toLowerCase()));
   const entries: WaitingEntry[] = detail.comments
-    .filter((comment) => !comment.author.bot && waits(comment))
+    .filter(
+      (comment) =>
+        (!comment.author.bot || bots.has(comment.author.login.toLowerCase())) && waits(comment),
+    )
     .map((comment) => ({
       kind: 'comment',
       id: comment.id,
@@ -83,7 +90,7 @@ export function waitingEntries(
     }));
   if ('threads' in detail) {
     for (const review of detail.reviews) {
-      if (review.author.bot || own(review.author.login) || isRead(marks, review.id, null)) continue;
+      if (own(review.author.login) || isRead(marks, review.id, null)) continue;
       entries.push({
         kind: 'review',
         id: review.id,
