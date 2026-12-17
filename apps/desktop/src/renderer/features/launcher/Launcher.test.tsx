@@ -155,4 +155,35 @@ describe('Launcher', () => {
     await screen.findByText('widgets-api');
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
   });
+
+  it('moves the focus to the Project field on Alt+J, while Tab still picks the agent', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'projects.list': () => [project],
+      'config.get': () => ({
+        ...defaultConfig(),
+        agents: {
+          claude: defaultConfig().agents.claude!,
+          other: { command: 'other', resume: null },
+        },
+      }),
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    await screen.findByText('Alt J picks a project');
+    const user = userEvent.setup();
+    await user.keyboard('{Tab}');
+    expect(screen.getByRole('combobox', { name: 'Repo name or path' })).toHaveFocus();
+    await user.keyboard('{Alt>}j{/Alt}');
+    expect(field).toHaveFocus();
+    await user.selectOptions(field, 'Export');
+    await user.click(screen.getByRole('option', { name: /widgets-web/ }));
+    expect(onStart).toHaveBeenCalledWith({
+      cwd: '/work/widgets-web',
+      name: 'widgets-web',
+      agent: 'other',
+      projectId: 'p1',
+    });
+  });
 });

@@ -1,6 +1,8 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
+import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
+import { platform } from '../../platform.ts';
 import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
 
@@ -12,6 +14,12 @@ interface LauncherProps {
 
 const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 
+/**
+ * Moves the focus to the Project field. Tab picks the agent, so it cannot reach the field.
+ * Option and a letter types a character on macOS, and Control+Option types none.
+ */
+const projectKey = platform === 'mac' ? 'Ctrl+Alt+J' : 'Alt+J';
+
 /** Finds a folder by name or path and starts an agent for it, in a project if the owner picks one. */
 export function Launcher({ onClose, onStart }: LauncherProps) {
   const listId = useId();
@@ -21,6 +29,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
   const projects = useProjects();
   // Empty for no project.
   const [projectId, setProjectId] = useState('');
+  const projectField = useRef<HTMLSelectElement>(null);
   const entries = useLauncher(query).data ?? [];
   const config = useConfig().data;
   const agents = config
@@ -53,6 +62,9 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setIndex(Math.max(active - 1, 0));
+    } else if (projects.length > 0 && matchesKey(projectKey, event, platform)) {
+      event.preventDefault();
+      projectField.current?.focus();
     } else if (event.key === 'Tab' && agents.length > 1) {
       event.preventDefault();
       setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
@@ -102,7 +114,11 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
       {projects.length > 0 && (
         <label className={styles.project}>
           <span>Project</span>
-          <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+          <select
+            ref={projectField}
+            value={projectId}
+            onChange={(event) => setProjectId(event.target.value)}
+          >
             <option value="">No project</option>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
@@ -118,6 +134,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         </span>
         <span>Shift+Enter starts in the main checkout</span>
         {agents.length > 1 && <span>Tab picks another agent</span>}
+        {projects.length > 0 && <span>{keyLabel(projectKey, platform)} picks a project</span>}
         <span>Esc closes</span>
       </footer>
     </Dialog>
