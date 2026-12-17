@@ -1422,9 +1422,8 @@ describe('App focus zones', () => {
     act(() => terminalTab.focus());
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(reopen).toHaveFocus();
-    // With no session row in view, the sessions zone starts at its first control.
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
-    expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expect(reopen).toHaveFocus();
   });
@@ -2201,6 +2200,27 @@ describe('App projects', () => {
     );
     await user.click(screen.getByRole('button', { name: /Export API/ }));
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+  });
+
+  it('opens the session that was open before with Ctrl+Tab from the project view', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's2');
+    setup([session({ id: 's2', title: 'Plain work', projectId: null })], {
+      'projects.list': () => [
+        {
+          id: 'p1',
+          name: 'Session export',
+          summary: '',
+          ownerId: 'owner',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    await screen.findByRole('region', { name: 'Session export' });
+    await user.keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Plain work' })).toBeInTheDocument();
   });
 
   it('keeps showing the first session when a fold hides it and no session was saved', async () => {

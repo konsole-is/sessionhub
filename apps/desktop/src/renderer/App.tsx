@@ -67,6 +67,11 @@ export function App() {
   const { data: sessions = noSessions } = useSessions();
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
+  // A daemon without projects leaves projectId out of each session.
+  const projectsSupported =
+    projects.length > 0 ||
+    sessions.length === 0 ||
+    sessions.some((session) => session.projectId !== undefined);
   const { projectFolded } = useProjectFolds();
   // Every row, folded or not, so a fold changes Ctrl+Tab but not the session that shows.
   const rows = useMemo(() => navigationOrder(grouped), [grouped]);
@@ -178,7 +183,8 @@ export function App() {
   if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: order,
-    current: openId,
+    // The project view shows no session, so Ctrl+Tab can open the one that was open before.
+    current: view === 'project' ? null : openId,
     enabled: () => !dialogOpen(),
     onOpen: select,
   });
@@ -444,6 +450,7 @@ export function App() {
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
               onOpenProject={openProject}
+              projectsSupported={projectsSupported}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}

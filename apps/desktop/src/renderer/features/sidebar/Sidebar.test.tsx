@@ -223,6 +223,25 @@ describe('Sidebar projects', () => {
     expect(screen.getByRole('button', { name: 'Unfold Session export' })).toHaveFocus();
   });
 
+  it('shows no Projects section for a daemon without projects', () => {
+    installBridge();
+    renderWithQueries(
+      <Sidebar
+        grouped={groupSessions([session({ id: 'old' })])}
+        projectsSupported={false}
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenProject={vi.fn()}
+        onOpenLauncher={vi.fn()}
+        onOpenRestart={vi.fn()}
+        onOpenSettings={vi.fn()}
+        width={280}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Projects')).not.toBeInTheDocument();
+  });
+
   it('makes a project with the name that the owner gives', async () => {
     const { request } = installBridge({ 'projects.create': () => exportProject });
     show([]);

@@ -34,6 +34,8 @@ interface SidebarProps {
   /** The open project, whose row shows as the current one. */
   selectedProjectId?: string | null;
   onOpenProject: (projectId: string) => void;
+  /** False for a daemon without projects, which hides the Projects section. */
+  projectsSupported?: boolean;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
@@ -253,6 +255,7 @@ export function Sidebar({
   onSelect,
   selectedProjectId = null,
   onOpenProject,
+  projectsSupported = true,
   onOpenLauncher,
   onOpenRestart,
   onOpenSettings,
@@ -374,18 +377,20 @@ export function Sidebar({
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
           }}
         >
-          <div className={styles.sectionHeader}>
-            <div className={styles.section}>Projects</div>
-            <button
-              type="button"
-              className={styles.add}
-              aria-label="New project"
-              title="New project"
-              onClick={() => setCreatingProject(true)}
-            >
-              <Icon name="plus" size={12} />
-            </button>
-          </div>
+          {projectsSupported && (
+            <div className={styles.sectionHeader}>
+              <div className={styles.section}>Projects</div>
+              <button
+                type="button"
+                className={styles.add}
+                aria-label="New project"
+                title="New project"
+                onClick={() => setCreatingProject(true)}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+            </div>
+          )}
           {grouped.projects.map((group) => {
             const { project, active, stopped } = group;
             const folded = folds.projectFolded(project.id);
