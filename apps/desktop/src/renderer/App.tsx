@@ -134,7 +134,9 @@ export function App() {
   const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
   const selected = selectedStart
     ? null
-    : (sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null);
+    : (sessions.find((session) => session.id === selectedId) ??
+      sessions.find((session) => session.id === navigationOrder(grouped)[0]) ??
+      null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
   if ((selected?.id ?? null) !== shownSession) {

@@ -423,6 +423,20 @@ describe('App session actions', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
   });
 
+  it('opens a live review session at the start when it is the only live session', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([
+      session({
+        id: 'r1',
+        title: 'Review the lease fix',
+        review: { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' },
+      }),
+    ]);
+    expect(
+      await screen.findByRole('heading', { name: 'Review the lease fix' }),
+    ).toBeInTheDocument();
+  });
+
   it('keeps Settings open when Escape closes a dialog over it', async () => {
     setup([session()]);
     await screen.findByRole('heading', { name: 'Add retries' });
