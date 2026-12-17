@@ -31,10 +31,16 @@ export function GitItem({
   onOpenItem,
   onOpenInChanges,
   sessionId,
+  source = null,
+  onShowSession,
   threads,
   target,
 }: {
   item: HostItem;
+  /** The session that the item comes from, when it is not the session of the tab. */
+  source?: { id: string; title: string } | null;
+  /** Opens the session that the item comes from. */
+  onShowSession?: (sessionId: string) => void;
   /** An entry of this item to open, such as the entry of a clicked notification. */
   target?: GitTarget | null;
   /** The session whose Git tab this is. */
@@ -123,6 +129,22 @@ export function GitItem({
             ` · ${item.pullRequest.headRefName} into ${item.pullRequest.baseRefName}`}
           {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
           {item.linkedOnly && ' · linked from a pull request'}
+          {source && (
+            <>
+              {' · from session '}
+              {onShowSession ? (
+                <button
+                  type="button"
+                  className={styles.sessionLink}
+                  onClick={() => onShowSession(source.id)}
+                >
+                  {source.title}
+                </button>
+              ) : (
+                source.title
+              )}
+            </>
+          )}
         </p>
         {links.length > 0 && (
           <p className={styles.chips}>

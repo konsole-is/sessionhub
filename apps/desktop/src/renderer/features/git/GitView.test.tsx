@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { GitView as GitViewData, HostItem, HostState } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
+import { session } from '../../test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { GitView } from './GitView.tsx';
@@ -21,6 +22,31 @@ function show(data: GitViewData, handlers: Parameters<typeof installBridge>[0] =
   renderWithQueries(<GitView sessionId="s1" />);
   return bridge;
 }
+
+const from = (item: HostItem, id: string): HostItem => ({
+  ...item,
+  ownerSessionId: id,
+  sessionIds: [id],
+});
+
+/** Shows the Git tab of s1, which has the child sessions c1 "Write the notes" and c2 "Fix import". */
+function showTree(items: HostItem[], onShowSession?: (sessionId: string) => void) {
+  installBridge({
+    'git.get': () => view(items),
+    'sessions.list': () => [
+      session({ id: 's1' }),
+      session({ id: 'c1', title: 'Write the notes', parentId: 's1' }),
+      session({ id: 'c2', title: 'Fix import', parentId: 's1' }),
+    ],
+  });
+  renderWithQueries(<GitView sessionId="s1" {...(onShowSession ? { onShowSession } : {})} />);
+}
+
+const list = () => screen.getByRole('navigation', { name: 'Pull requests and issues' });
+const numbers = (root: HTMLElement) =>
+  within(root)
+    .getAllByRole('button', { name: /#\d+/ })
+    .map((row) => row.textContent?.match(/#\d+/)?.[0]);
 
 const rowOf = (name: RegExp) =>
   within(screen.getByRole('navigation', { name: 'Pull requests and issues' })).getByRole('button', {
@@ -71,6 +97,109 @@ describe('GitView', () => {
     await user.click(await screen.findByRole('button', { name: /#5/ }));
     await user.click(screen.getByRole('radio', { name: 'Issues' }));
     expect(rowOf(/#7/)).toHaveAttribute('tabindex', '0');
+  });
+
+  it('shows no session heading, menu or name while every item belongs to the session', async () => {
+    showTree([prItem(5), issueItem(7)]);
+    await screen.findByRole('button', { name: /#5/ });
+    expect(within(list()).queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Session/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('article')).not.toHaveTextContent('from session');
+  });
+
+  it('groups the items by session, with the session of the tab first', async () => {
+    showTree([from(prItem(9), 'c2'), from(prItem(8), 'c1'), prItem(5), from(issueItem(7), 'c2')]);
+    await screen.findByRole('heading', { name: 'Write the notes' });
+    expect(
+      within(list())
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['This session', 'Fix import', 'Write the notes']);
+    expect(numbers(within(list()).getByRole('region', { name: 'Fix import' }))).toEqual([
+      '#9',
+      '#7',
+    ]);
+    expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
+    // The first row on the screen opens, not the newest item.
+    expect(rowOf(/#5/)).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('moves with Up and Down through the rows of every group, in the order on the screen', async () => {
+    const user = userEvent.setup();
+    showTree([from(prItem(9), 'c2'), prItem(5), from(issueItem(7), 'c2')]);
+    (await screen.findByRole('button', { name: /#5/ })).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(rowOf(/#9/)).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(rowOf(/#7/)).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(rowOf(/#5/)).toHaveFocus();
+  });
+
+  it('narrows the list to one session with the Session menu, together with the filter', async () => {
+    const user = userEvent.setup();
+    showTree([from(prItem(9), 'c2'), from(prItem(8), 'c1'), prItem(5), from(issueItem(7), 'c2')]);
+    await user.click(await screen.findByRole('button', { name: /^Session/ }));
+    expect(screen.getAllByRole('menuitemradio').map((entry) => entry.textContent)).toEqual([
+      '✓All sessions4',
+      'This session1',
+      'Fix import2',
+      'Write the notes1',
+    ]);
+    await user.click(screen.getByRole('menuitemradio', { name: /Fix import/ }));
+    expect(screen.getByRole('button', { name: /^Session/ })).toHaveTextContent(
+      'Session: Fix import',
+    );
+    expect(numbers(list())).toEqual(['#9', '#7']);
+
+    await user.click(screen.getByRole('radio', { name: 'Issues' }));
+    expect(numbers(list())).toEqual(['#7']);
+    // The counts of the menu do not follow the filter.
+    await user.click(screen.getByRole('button', { name: /^Session/ }));
+    expect(screen.getByRole('menuitemradio', { name: /Fix import/ })).toHaveTextContent(
+      'Fix import2',
+    );
+    await user.click(screen.getByRole('menuitemradio', { name: /All sessions/ }));
+    expect(numbers(list())).toEqual(['#7']);
+    await user.click(screen.getByRole('radio', { name: 'All' }));
+    expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
+  });
+
+  it('names the session of an item from another session and opens that session on a click', async () => {
+    const user = userEvent.setup();
+    const shown: string[] = [];
+    showTree([prItem(5), from(prItem(8, { title: 'Release notes' }), 'c1')], (id) =>
+      shown.push(id),
+    );
+    await screen.findByRole('heading', { name: 'Write the notes' });
+    expect(screen.getByRole('article')).not.toHaveTextContent('from session');
+    await user.click(rowOf(/#8/));
+    expect(screen.getByRole('article')).toHaveTextContent('from session Write the notes');
+    await user.click(
+      within(screen.getByRole('article')).getByRole('button', { name: 'Write the notes' }),
+    );
+    expect(shown).toEqual(['c1']);
+  });
+
+  it('shows a linked item that the chosen session hides', async () => {
+    const user = userEvent.setup();
+    const linked = {
+      url: 'https://github.com/acme/widgets/issues/7',
+      repo: 'acme/widgets',
+      number: 7,
+      title: 'Export widgets',
+      closes: true,
+    };
+    showTree([
+      from(prItem(9, { pullRequest: pullRequestDetail({ issues: [linked] }) }), 'c2'),
+      from(issueItem(7), 'c1'),
+    ]);
+    await user.click(await screen.findByRole('button', { name: /^Session/ }));
+    await user.click(screen.getByRole('menuitemradio', { name: /Fix import/ }));
+    expect(numbers(list())).toEqual(['#9']);
+    await user.click(screen.getByRole('link', { name: 'Closes #7 Export widgets' }));
+    expect(numbers(list())).toEqual(['#9', '#7']);
+    expect(rowOf(/#7/)).toHaveAttribute('aria-current', 'true');
   });
 
   it('shows a merge conflict in a banner and a Conflicts tab', async () => {
