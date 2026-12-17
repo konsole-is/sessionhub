@@ -518,7 +518,11 @@ export class ThreadService {
         this.get(threadId).messages.some((m) => m.author === 'you' && m.id > reply.id);
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);
-        if (resolve && !entry && !newer()) await this.resolve(threadId, true);
+        if (resolve && !entry && !newer()) {
+          await this.resolve(threadId, true);
+          // A request that came while the thread resolved found it open, so it opens again.
+          if (newer()) await this.resolve(threadId, false);
+        }
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
