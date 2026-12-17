@@ -112,15 +112,24 @@ function CommentableCode({
             <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
           ))}
           {commentOnFile && (
-            <Composer
-              autoFocus
-              placeholder="Comment to the session on the whole file"
-              onCancel={() => setCommentOnFile(false)}
-              onSend={async (body) => {
-                await create(null, null, body);
-                setCommentOnFile(false);
-              }}
-            />
+            // A part of its own, so Shift and an arrow pass it without entering its text box.
+            <div
+              data-part
+              data-part-self
+              tabIndex={-1}
+              role="group"
+              aria-label="Comment on the whole file"
+            >
+              <Composer
+                autoFocus
+                placeholder="Comment to the session on the whole file"
+                onCancel={() => setCommentOnFile(false)}
+                onSend={async (body) => {
+                  await create(null, null, body);
+                  setCommentOnFile(false);
+                }}
+              />
+            </div>
           )}
         </div>
       )}

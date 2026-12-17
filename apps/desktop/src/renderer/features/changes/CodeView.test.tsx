@@ -217,7 +217,17 @@ describe('CodeView', () => {
             selection={selection}
             onSelect={setSelection}
             onExpandGap={vi.fn()}
-            composer={null}
+            composer={
+              selection && (
+                <Composer
+                  key={`${selection.from}-${selection.to}`}
+                  autoFocus
+                  placeholder="Comment on the lines"
+                  onSend={vi.fn()}
+                  onCancel={() => setSelection(null)}
+                />
+              )
+            }
             focusedThread={null}
           />
           <button type="button">After the code</button>
@@ -275,6 +285,9 @@ describe('CodeView', () => {
       expect(line(4)).toHaveAttribute('aria-pressed', 'true');
       expect(line(5)).toHaveAttribute('aria-pressed', 'true');
       expect(line(6)).toHaveAttribute('aria-pressed', 'true');
+      expect(line(6)).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('textbox')).toHaveFocus();
     });
   });
 });

@@ -21,7 +21,8 @@ const own = (part: HTMLElement, selector: string) =>
  * Puts the focus in a part. A part marked `data-part-self` takes it itself, such as a column
  * that scrolls. Any other part focuses its current item, the first element in it with
  * `aria-current`, `aria-selected` or `aria-checked`, else its first focusable control, else
- * the part itself when it has a `tabindex`. Elements inside a part of the part do not count.
+ * the part itself when it is a control or has a `tabindex`. Elements inside a part of the part
+ * do not count.
  * A candidate that does not take the focus is passed over for the next one. False when
  * nothing in the part took the focus.
  */
@@ -30,7 +31,7 @@ export function focusPart(part: HTMLElement): boolean {
     ...(part.hasAttribute('data-part-self') ? [part] : []),
     ...own(part, current),
     ...own(part, focusable),
-    ...(part.hasAttribute('tabindex') ? [part] : []),
+    ...(part.matches(focusable) || part.hasAttribute('tabindex') ? [part] : []),
   ];
   return candidates.some((candidate) => {
     candidate.focus();
@@ -38,12 +39,12 @@ export function focusPart(part: HTMLElement): boolean {
   });
 }
 
-// Whether a part that holds other parts still counts: when it has a current item or a control of
-// its own, such as code with threads between its lines. A part that takes the focus itself
-// stands in for its content only while that content has no parts.
+// Whether a part that holds other parts still counts, such as a thread with a draft reply or
+// code with threads between its lines.
 const keptAround = (part: HTMLElement) =>
-  !part.hasAttribute('data-part-self') &&
-  (own(part, current).length > 0 || own(part, focusable).length > 0);
+  part.hasAttribute('data-part-self')
+    ? !part.hasAttribute('data-part-column')
+    : own(part, current).length > 0 || own(part, focusable).length > 0;
 
 // The parts of a column, in page order: its `data-part` elements, the column included.
 function partsOf(column: HTMLElement): HTMLElement[] {
@@ -76,8 +77,8 @@ export function focusFirstPart(view: HTMLElement): boolean {
  * Lets Shift and an arrow move between the parts of a view, the element of ref. The columns
  * of the view are its `data-part-column` elements, or the view itself when it has none. The
  * parts of a column are its `data-part` elements, the column included, outside `hidden`. A part
- * that holds other parts counts only when it has a current item or a control outside them, and
- * is not marked `data-part-self`.
+ * that holds other parts counts when it is marked `data-part-self` and is no column, or when it
+ * has a current item or a control outside them.
  * Up and Down go to the part above or below in the column. Left and Right go to the column
  * beside, to its `data-part-start` part, else its first part. A move skips a part with
  * nothing to focus (see focusPart). Up or Down from a column outside its parts, such as a

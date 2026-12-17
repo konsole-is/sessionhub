@@ -187,7 +187,19 @@ const CodeLine = memo(function CodeLine({
       {composer && (
         <tr className={styles.threadRow}>
           <td colSpan={3} />
-          <td>{composer}</td>
+          <td>
+            {/* A part of its own that takes the focus itself, so Shift and an arrow reach it
+                without entering its text box, where they stop. */}
+            <div
+              data-part
+              data-part-self
+              tabIndex={-1}
+              role="group"
+              aria-label="Comment on the selected lines"
+            >
+              {composer}
+            </div>
+          </td>
         </tr>
       )}
     </>
@@ -207,7 +219,8 @@ const PAGE_LINES = 20;
  * line it passes. The comment form shows under the last line once the drag ends.
  * From the keyboard, the line numbers and the gaps are one Tab stop: Down, Up, Home and End
  * move between them, Page Down and Page Up by the lines that fit the scroller. Enter selects a
- * line, Shift and Enter extend the selection to it, and Enter on a gap shows its lines.
+ * line, Shift and Enter extend the selection to it, and Enter on a gap shows its lines. After
+ * Enter the focus stays on the line, also when the comment form focuses itself as it mounts.
  */
 export function CodeView({
   rows,
@@ -259,6 +272,20 @@ export function CodeView({
     else if (selection && selection.from === line && selection.to === line) onSelect(null);
     else onSelect({ from: line, to: line });
   }, []);
+  // The line number that Enter selected from, which keeps the focus over the comment form.
+  const keyed = useRef<HTMLElement | null>(null);
+  const selectByKey = useCallback(
+    (line: number, extend: boolean) => {
+      keyed.current = document.activeElement as HTMLElement | null;
+      select(line, extend);
+    },
+    [select],
+  );
+  useEffect(() => {
+    const line = keyed.current;
+    keyed.current = null;
+    if (line?.isConnected) line.focus();
+  }, [selection]);
 
   // The line where a drag started, and whether it reached another line. A drag that stays on
   // its line is a click.
@@ -360,7 +387,7 @@ export function CodeView({
               focusedThread={lineThreads.length > 0 ? focusedThread : null}
               extras={line !== null && lineExtras ? lineExtras(line) : null}
               composer={!dragging && selection && line === selection.to ? composer : null}
-              onSelectLine={select}
+              onSelectLine={selectByKey}
               onPressLine={press}
               onEnterLine={enter}
             />

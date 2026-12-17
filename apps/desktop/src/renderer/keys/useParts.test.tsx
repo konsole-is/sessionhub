@@ -188,6 +188,37 @@ describe('useParts', () => {
     expect(screen.getByRole('textbox', { name: 'New step' })).toHaveFocus();
   });
 
+  it('reaches a part that is a control itself, and a thread that holds a draft reply', () => {
+    function Review() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <button type="button" data-part>
+            Changed since your review
+          </button>
+          <article data-part data-part-self tabIndex={-1} aria-label="Thread">
+            <button type="button">Resolve</button>
+            <section data-part data-part-self tabIndex={-1} aria-label="Draft reply">
+              <textarea aria-label="Reply" />
+            </section>
+          </article>
+        </div>
+      );
+    }
+    render(<Review />);
+    const thread = screen.getByRole('article', { name: 'Thread' });
+    focus(thread);
+    expect(move('up')).toBe(true);
+    expect(button('Changed since your review')).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(thread).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(screen.getByLabelText('Draft reply')).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(thread).toHaveFocus();
+  });
+
   it('takes no move from outside its parts', () => {
     render(
       <>

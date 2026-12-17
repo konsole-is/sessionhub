@@ -448,6 +448,24 @@ describe('ChangesView', () => {
       expect(selectedFile()).toHaveFocus();
     });
 
+    it('reaches the comment form of the selected lines with Shift Down, not its text box', async () => {
+      await show();
+      act(() => screen.getByRole('button', { name: 'Select line 4' }).focus());
+      await userEvent.setup().keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Select line 4' })).toHaveFocus();
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('group', { name: 'Comment on the selected lines' })).toHaveFocus();
+    });
+
+    it('walks to the whole-file comment form with Shift Down, not into its text box', async () => {
+      await show();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Comment on file' }));
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('down')).toBe(true);
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('group', { name: 'Comment on the whole file' })).toHaveFocus();
+    });
+
     it('walks the file header, the file actions, the code and each thread with Shift Down', async () => {
       await show();
       act(() => screen.getByRole('button', { name: 'Diff' }).focus());
