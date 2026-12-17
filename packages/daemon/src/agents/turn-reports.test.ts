@@ -56,6 +56,26 @@ describe('TurnReports', () => {
     expect(reminder.indexOf('report_status')).toBeLessThan(reminder.indexOf('end_turn'));
   });
 
+  it('asks for end_turn again after done when the turn gets a reminder', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    const reminder = (await turns.end('s1', false))!;
+    expect(reminder).toContain('Call end_turn');
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
+  it('keeps done when the turn gets no reminder', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(await turns.end('s1', false)).toBeNull();
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
+  });
+
   it('keeps the choice of a call after the turn ended, until the next turn starts', async () => {
     const { dir } = repo();
     const turns = setup(dir);

@@ -295,6 +295,9 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
+    // The agent goes on after a reminder, and its work can change: "done" must be said again.
+    if (reasons.length > 0 && this.ends.get(sessionId)?.waitingFor === 'done')
+      this.ends.delete(sessionId);
     if (!this.ends.has(sessionId))
       reasons.push(
         'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',

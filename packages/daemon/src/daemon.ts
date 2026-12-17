@@ -375,6 +375,11 @@ export class Daemon {
       return null;
     }
     if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+    // The agent goes on with its work, so a done report of this turn no longer holds.
+    if (reminder && this.store.getSession(session.id)?.done) {
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
     const reason = [warning, reminder].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.
     return { stdout: JSON.stringify({ decision: 'block', reason }) };

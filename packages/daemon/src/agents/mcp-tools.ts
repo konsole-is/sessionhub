@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -178,13 +178,17 @@ export class McpTools {
     call: number,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
+    // A folder with a .git entry that git did not take as a repository is a repository whose
+    // metadata git cannot read: the check reports it.
     const roots = (await this.changes.roots(session))
-      .filter((ref) => ref.isGit && ref.sessionId === session.id)
+      .filter(
+        (ref) => ref.sessionId === session.id && (ref.isGit || existsSync(join(ref.root, '.git'))),
+      )
       .map((ref) => ref.root);
     const refersTo = (item: (typeof leftOut)[number]) =>
       item.refers_to === undefined ? [] : [item.refers_to].flat();
     const blockers = await findDoneBlockers(this.store, session, roots);
-    // A later end_turn of the session, or a new turn, came while git ran: this call is stale.
+    // A later end_turn of the session came while git ran: this call is stale.
     if (this.endTurns.get(session.id) !== call)
       throw new RpcError('a later end_turn call replaced this one', 'invalid');
     const open = unexcused(blockers, leftOut.flatMap(refersTo));

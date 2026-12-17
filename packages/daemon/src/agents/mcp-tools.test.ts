@@ -1008,6 +1008,36 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done!.leftOut[0]!.refersTo).toEqual(['Tests', 'Tests (2)']);
   });
 
+  it('gives a phase with a blank title a key that refers_to takes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus('a', 'Working.', [{ title: '   ', state: 'next' }], null);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('refers_to "(untitled)"');
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Blank', reason: 'Dropped', refers_to: '(untitled)' }],
+    });
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('counts a status report that came while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    store.setStatus('a', 'Working.', [{ title: 'Late', state: 'doing' }], null);
+    await expect(call).rejects.toThrow('refers_to "Late"');
+  });
+
+  it('refuses done for a folder whose git metadata git cannot read at all', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
   it('numbers a repeated key past a title that already holds that number', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
