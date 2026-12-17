@@ -200,23 +200,42 @@ describe('ReviewView comments', () => {
     });
   });
 
-  it('hides a proposal at once when the owner rejects it', async () => {
+  it('hides a proposal once the daemon rejects it', async () => {
     const { request } = bridge(
       reviewView({
         comments: [
           reviewComment({ id: 7, state: 'proposed', origin: 'agent', body: 'Use a constant.' }),
         ],
       }),
-      { 'reviews.updateComment': () => new Promise(() => {}) },
+      { 'reviews.updateComment': () => reviewComment({ id: 7, state: 'rejected' }) },
     );
     show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Reject' }));
-    expect(screen.queryByText('Use a constant.')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Use a constant.')).not.toBeInTheDocument());
     expect(request).toHaveBeenCalledWith('reviews.updateComment', {
       sessionId: 's1',
       id: 7,
       action: 'reject',
     });
+  });
+
+  it('keeps a proposal and shows why when the reject fails', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 7, state: 'proposed', origin: 'agent', body: 'Use a constant.' }),
+        ],
+      }),
+      {
+        'reviews.updateComment': () => {
+          throw new Error('The daemon stopped');
+        },
+      },
+    );
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The daemon stopped');
+    expect(screen.getByText('Use a constant.')).toBeInTheDocument();
   });
 
   it('saves an edited proposal with one edit, which the daemon makes a draft', async () => {

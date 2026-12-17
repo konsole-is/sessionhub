@@ -15,7 +15,7 @@ export interface ReviewState {
   /** The id of the comment whose text field is open, or null. */
   editing: number | null;
   setEditing: (id: number | null) => void;
-  /** Hides a rejected proposal before the daemon reports it. */
+  /** Hides a proposal that the daemon rejected, before the view reads the review again. */
   hide: (id: number) => void;
   hidden: ReadonlySet<number>;
 }
@@ -175,10 +175,11 @@ function ProposalBlock({ comment }: { comment: ReviewComment }) {
               size="sm"
               variant="ghost"
               aria-disabled={act.busy}
-              onClick={() => {
-                hide(comment.id);
-                void act.run(() => update(view.sessionId, comment.id, 'reject'));
-              }}
+              onClick={() =>
+                void act
+                  .run(() => update(view.sessionId, comment.id, 'reject'))
+                  .then((ok) => ok && hide(comment.id))
+              }
             >
               Reject
             </Button>
