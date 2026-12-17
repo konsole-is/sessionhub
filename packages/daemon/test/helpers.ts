@@ -71,6 +71,7 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     headRefName: 'faster-export',
     mainCheckout: '/repos/widgets',
     head: 'a'.repeat(40),
+    notifiedHead: 'a'.repeat(40),
     base: 'b'.repeat(40),
     reviewedHead: null,
     state: 'open',

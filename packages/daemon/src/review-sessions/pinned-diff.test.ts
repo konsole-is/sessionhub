@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { diffCommitsText } from '../git/git.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-import { fileAt, pinnedDiff } from './pinned-diff.ts';
+import { fileAt, pinnedDiff, pinnedDiffChanges } from './pinned-diff.ts';
 
 function fetchedRepo() {
   const repo = testRepoWithPullRequest();
@@ -79,5 +79,74 @@ describe('fileAt', { timeout: 30_000 }, () => {
       'deleted by the pull request\n',
     );
     expect(await fileAt(repo.dir, repo.head, 'gone.txt')).toBeNull();
+  });
+});
+
+describe('pinnedDiffChanges', { timeout: 30_000 }, () => {
+  /** Commits `files` on top of the head of the pull request, and returns the commit. */
+  const commitOnHead = (
+    repo: ReturnType<typeof fetchedRepo>,
+    files: Record<string, string | Buffer>,
+  ) => {
+    repo.git(repo.dir, 'checkout', '-q', '--detach', repo.head);
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(repo.dir, path), text);
+    repo.git(repo.dir, 'commit', '-q', '-am', 'again');
+    return repo.git(repo.dir, 'rev-parse', 'HEAD');
+  };
+
+  it('lists a binary file that changed again, whose parsed diff stays the same', async () => {
+    const repo = fetchedRepo();
+    const again = commitOnHead(repo, { 'image.bin': Buffer.from([9, 0, 8, 0, 7]) });
+    const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);
+    const after = await pinnedDiff(repo.dir, repo.mergeBase, again);
+    expect(after.find((file) => file.path === 'image.bin')).toEqual(
+      before.find((file) => file.path === 'image.bin'),
+    );
+    expect([
+      ...(await pinnedDiffChanges(
+        repo.dir,
+        { base: repo.mergeBase, head: repo.head },
+        { base: repo.mergeBase, head: again },
+      )),
+    ]).toEqual(['image.bin']);
+  });
+
+  it('lists a renamed file with its old path, and nothing for the same pins', async () => {
+    const repo = fetchedRepo();
+    const again = commitOnHead(repo, { 'new-name.txt': 'other text\n'.repeat(9) + 'moved\n' });
+    const pins = { base: repo.mergeBase, head: repo.head };
+    expect(await pinnedDiffChanges(repo.dir, pins, pins)).toEqual(new Set());
+    expect(await pinnedDiffChanges(repo.dir, pins, { base: repo.mergeBase, head: again })).toEqual(
+      new Set(['new-name.txt', 'old-name.txt']),
+    );
+  });
+
+  it('lists a submodule whose commit changed, also when git is set to ignore submodules', async () => {
+    const repo = fetchedRepo();
+    const { dir, git } = repo;
+    git(dir, 'checkout', '-q', '--detach', repo.head);
+    const pinSubmodule = (commit: string) => {
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${commit},lib`);
+      git(dir, 'commit', '-q', '-m', `lib at ${commit}`);
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const first = pinSubmodule(repo.mergeBase);
+    const second = pinSubmodule(repo.head);
+    git(dir, 'config', 'diff.ignoreSubmodules', 'all');
+    expect([
+      ...(await pinnedDiffChanges(
+        dir,
+        { base: repo.mergeBase, head: first },
+        { base: repo.mergeBase, head: second },
+      )),
+    ]).toEqual(['lib']);
+  });
+
+  it('rejects a value that is no full commit id', async () => {
+    const repo = fetchedRepo();
+    const pins = { base: repo.mergeBase, head: repo.head };
+    await expect(
+      pinnedDiffChanges(repo.dir, pins, { base: 'HEAD', head: repo.head }),
+    ).rejects.toThrow();
   });
 });

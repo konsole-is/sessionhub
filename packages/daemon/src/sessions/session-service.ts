@@ -86,6 +86,11 @@ export interface SessionServiceOptions {
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
+  /**
+   * Deletes the refs that pin the commits of the review of an archived review session, in
+   * order with the other changes of the review. Without it, the archive deletes them at once.
+   */
+  unpinReview?: (sessionId: string) => Promise<void>;
 }
 
 /**
@@ -224,6 +229,7 @@ export class SessionService {
   private readonly reserved = new Map<string, number>();
   private readonly processFolders: () => Promise<string[]>;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
+  private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
@@ -241,6 +247,7 @@ export class SessionService {
     this.forgetMainCheckout = options.forgetMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
+    this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
@@ -574,7 +581,8 @@ export class SessionService {
     const review = this.store.review(sessionId);
     if (!review) return;
     try {
-      await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+      if (this.unpinReviewOf) await this.unpinReviewOf(sessionId);
+      else await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
     } catch (error) {
       process.stderr.write(
         `cannot delete the pinned commits of review session ${sessionId}: ${(error as Error).message}\n`,
@@ -1078,9 +1086,23 @@ export class SessionService {
     text: string,
     { submit = true }: { submit?: boolean } = {},
   ): boolean {
+    return this.queueTyping(sessionId, text, submit) !== null;
+  }
+
+  /**
+   * Types a message into the agent's input box and submits it, as `sendToAgent` does, and
+   * resolves when the typing ends: true when the text and the Enter reached the agent, false
+   * when the agent does not run or exited before. Await refreshAgents first.
+   */
+  typeToAgent(sessionId: string, text: string): Promise<boolean> {
+    return this.queueTyping(sessionId, text, true) ?? Promise.resolve(false);
+  }
+
+  /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
+  private queueTyping(sessionId: string, text: string, submit: boolean): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
-      return false;
+      return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
@@ -1109,7 +1131,7 @@ export class SessionService {
       if (this.typing.get(id) === typed) this.typing.delete(id);
     };
     void typed.then(done, done);
-    return true;
+    return typed.catch(() => false);
   }
 
   /**

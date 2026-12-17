@@ -90,6 +90,12 @@ export interface CreateThreadParams {
   fromLine: number | null;
   toLine: number | null;
   body: string;
+  /**
+   * In a review session, the pinned head that the lines were picked at. The daemon refuses a
+   * head that is not the pinned head with the code `outdated`. Outside review sessions it is
+   * ignored.
+   */
+  head?: string;
 }
 
 export interface ReadFileParams {
@@ -213,7 +219,20 @@ export interface Methods {
   };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
-    params: { sessionId: string; root: string; path: string; reviewed: boolean };
+    params: {
+      sessionId: string;
+      root: string;
+      path: string;
+      reviewed: boolean;
+      /**
+       * In a review session, the pinned head of the diff that the owner read. The daemon
+       * refuses a head that is not the pinned head with the code `outdated`. Outside review
+       * sessions it is ignored.
+       */
+      head?: string;
+      /** The pinned base of that diff, refused and ignored as `head` is. */
+      base?: string;
+    };
     result: null;
   };
   'threads.create': { params: CreateThreadParams; result: Thread };

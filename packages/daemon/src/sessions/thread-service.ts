@@ -105,10 +105,19 @@ export class ThreadService {
     this.notifier = options.notifier;
   }
 
+  /**
+   * Starts a thread of the owner and types its first message into the session. Rejects with
+   * `invalid` for an empty body, and in a review session with `outdated` for a `head` that is
+   * not the pinned head.
+   */
   async create(params: CreateThreadParams): Promise<Thread> {
     if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
     this.sessions.get(params.sessionId);
     await this.sessions.refreshAgents();
+    // A new head can move the pins during the await above, so the check comes after it.
+    const review = this.store.review(params.sessionId);
+    if (review && params.head !== undefined && params.head !== review.head)
+      throw new RpcError(`the pinned head is ${review.head}, not ${params.head}`, 'outdated');
     return this.store.transaction(() => {
       const threadId = this.store.createThread({
         sessionId: params.sessionId,
@@ -116,6 +125,7 @@ export class ThreadService {
         path: params.path,
         fromLine: params.fromLine,
         toLine: params.toLine,
+        writtenAt: review?.head ?? null,
       });
       return this.addAndSend(threadId, params.body);
     });

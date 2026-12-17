@@ -10,6 +10,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   db.exec(`
     ALTER TABLE sessions DROP COLUMN model;
+    ALTER TABLE threads DROP COLUMN written_at;
     DROP TABLE review_comments;
     DROP TABLE reviews;
     ALTER TABLE sessions DROP COLUMN done;
