@@ -7,7 +7,7 @@ feature_branch: feat/in-app-pr-review
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: wave-2
+status: review
 ---
 
 # In-app pull request review: orchestration state
@@ -27,7 +27,7 @@ status: wave-2
 | #173  | feat/review-session-start       | /home/aegir/Documents/konsole-is/sessionhub-review-session-start | #203 → main  | self-merged |
 | #174  | feat/review-candidates          | /home/aegir/Documents/konsole-is/sessionhub-review-candidates    | #183 → main  | self-merged |
 | #175  | feat/review-drafts-and-submit   | /home/aegir/Documents/konsole-is/sessionhub-review-drafts        | #208 → main  | self-merged |
-| #176  | feat/review-follows-new-commits | /home/aegir/Documents/konsole-is/sessionhub-review-new-commits   | #211 → main  | draft       |
+| #176  | feat/review-follows-new-commits | /home/aegir/Documents/konsole-is/sessionhub-review-new-commits   | #211 → main  | self-merged |
 | #177  | feat/reviews-sidebar            | /home/aegir/Documents/konsole-is/sessionhub-reviews-sidebar      | #184 → main  | self-merged |
 | #178  | feat/review-view                | /home/aegir/Documents/konsole-is/sessionhub-review-view          | #185 → main  | self-merged |
 
@@ -37,7 +37,7 @@ status: wave-2
 | ----------------- | ----------------- | ----------- | ------- |
 | `review-protocol` | pre-merge stub PR | #180        | locked  |
 | `review-messages` | pre-merge stub PR | #180        | locked  |
-| `review-store`    | sequential        | #173        | pending |
+| `review-store`    | sequential        | #173        | locked  |
 
 ## Bubble-up log
 
