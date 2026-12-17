@@ -18,19 +18,25 @@ describe('plan changes', () => {
   let store: Store;
   let service: ProjectService;
   let sendToAgent: ReturnType<typeof vi.fn>;
+  let calls: string[];
   let topics: string[];
   let projectId: string;
   let clock: number;
 
   beforeEach(() => {
     store = memoryStore();
-    sendToAgent = vi.fn(() => true);
+    calls = [];
+    sendToAgent = vi.fn(() => (calls.push('send'), true));
+    const refreshAgents = vi.fn(async () => {
+      await Promise.resolve();
+      calls.push('refresh');
+    });
     topics = [];
     clock = 100;
     service = new ProjectService({
       store,
       identity,
-      sessions: { sendToAgent } as unknown as SessionService,
+      sessions: { sendToAgent, refreshAgents } as unknown as SessionService,
       notify: (topic) => topics.push(topic),
       now: () => clock++,
     });
@@ -162,13 +168,13 @@ describe('plan changes', () => {
     ).toThrow(expect.objectContaining({ code: 'not_found' }));
   });
 
-  it('lands a confirmed change with the reason of the owner and the touches', () => {
+  it('lands a confirmed change with the reason of the owner and the touches', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
     const before = planEvents().length;
 
-    expect(service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
+    expect(await service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
       applied: true,
       skipped: [],
     });
@@ -185,33 +191,31 @@ describe('plan changes', () => {
     expect(service.get(projectId).pending).toEqual([]);
   });
 
-  it('refuses a confirm without a reason, and keeps the change', () => {
+  it('refuses a confirm without a reason, and keeps the change', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
-    expect(() => service.confirmChange(stopped.pending.id, '  ')).toThrow(
-      expect.objectContaining({ code: 'invalid' }),
-    );
+    await expect(service.confirmChange(stopped.pending.id, '  ')).rejects.toMatchObject({
+      code: 'invalid',
+    });
     expect(service.get(projectId).pending).toHaveLength(1);
   });
 
-  it('answers not_found for a change that is not pending', () => {
-    expect(() => service.confirmChange('nope', 'Fine')).toThrow(
-      expect.objectContaining({ code: 'not_found' }),
-    );
-    expect(() => service.dropChange('nope')).toThrow(
-      expect.objectContaining({ code: 'not_found' }),
-    );
+  it('answers not_found for a change that is not pending', async () => {
+    await expect(service.confirmChange('nope', 'Fine')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(service.dropChange('nope')).rejects.toMatchObject({ code: 'not_found' });
   });
 
-  it('drops a change and leaves the log as it was', () => {
+  it('drops a change and leaves the log as it was', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
     const events = store.projectEvents(projectId);
     topics = [];
 
-    service.dropChange(stopped.pending.id);
+    await service.dropChange(stopped.pending.id);
 
     expect(store.projectEvents(projectId)).toEqual(events);
     expect(service.get(projectId).pending).toEqual([]);
@@ -220,14 +224,14 @@ describe('plan changes', () => {
     expect(sendToAgent).not.toHaveBeenCalled();
   });
 
-  it('skips at the confirm a change whose step another change removed, and names it', () => {
+  it('skips at the confirm a change whose step another change removed, and names it', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
     expect(plan([{ kind: 'remove', stepId }], 'b')).toMatchObject({ applied: true });
     const before = planEvents().length;
 
-    const result = service.confirmChange(stopped.pending.id, 'Scope cut');
+    const result = await service.confirmChange(stopped.pending.id, 'Scope cut');
 
     expect(result).toEqual({
       applied: true,
@@ -237,7 +241,7 @@ describe('plan changes', () => {
     expect(service.get(projectId).pending).toEqual([]);
   });
 
-  it('applies the changes that still apply, and skips the others', () => {
+  it('applies the changes that still apply, and skips the others', async () => {
     const held = addStep('Export command', 'b');
     const free = addStep('Docs', null);
     const stopped = plan([
@@ -247,7 +251,7 @@ describe('plan changes', () => {
     if (stopped.applied) throw new Error('expected a stop');
     plan([{ kind: 'remove', stepId: free }], 'a');
 
-    expect(service.confirmChange(stopped.pending.id, 'Kim takes it')).toEqual({
+    expect(await service.confirmChange(stopped.pending.id, 'Kim takes it')).toEqual({
       applied: true,
       skipped: ['Rename step "Docs": the step is no longer in the plan.'],
     });
@@ -259,33 +263,33 @@ describe('plan changes', () => {
     ]);
   });
 
-  it('skips an assign to a session that left the project', () => {
+  it('skips an assign to a session that left the project', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'assign', stepId, sessionId: 'c' }]);
     if (stopped.applied) throw new Error('expected a stop');
     service.request(projectId, { kind: 'leaveSession', sessionId: 'c' }, app);
 
-    expect(service.confirmChange(stopped.pending.id, 'Kim takes it')).toEqual({
+    expect(await service.confirmChange(stopped.pending.id, 'Kim takes it')).toEqual({
       applied: true,
       skipped: ['Assign step "Export command": Import (Kim) is no longer in the project.'],
     });
     expect(service.get(projectId).steps[0]!.sessionId).toBe('b');
   });
 
-  it('lands a confirmed change to a step that is free again', () => {
+  it('lands a confirmed change to a step that is free again', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
     plan([{ kind: 'assign', stepId, sessionId: null }], 'b');
 
-    expect(service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
+    expect(await service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
       applied: true,
       skipped: [],
     });
     expect(service.get(projectId).steps).toEqual([]);
   });
 
-  it('stops a confirm again when the step got another holder, and lands at the second confirm', () => {
+  it('stops a confirm again when the step got another holder, and lands at the second confirm', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }]);
     if (stopped.applied) throw new Error('expected a stop');
@@ -293,7 +297,7 @@ describe('plan changes', () => {
     const events = store.projectEvents(projectId);
     topics = [];
 
-    const again = service.confirmChange(stopped.pending.id, 'Scope cut');
+    const again = await service.confirmChange(stopped.pending.id, 'Scope cut');
 
     expect(again).toEqual({
       applied: false,
@@ -308,38 +312,46 @@ describe('plan changes', () => {
     expect(service.get(projectId).pending).toEqual([again.applied ? null : again.pending]);
     expect(topics).toEqual(['projects']);
 
-    expect(service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
+    expect(await service.confirmChange(stopped.pending.id, 'Scope cut')).toEqual({
       applied: true,
       skipped: [],
     });
     expect(service.get(projectId).steps).toEqual([]);
   });
 
-  it('tells the asking session that the owner confirmed its change', () => {
+  it('reads which agents run before it tells the asking session', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }], 'a');
     if (stopped.applied) throw new Error('expected a stop');
-    service.confirmChange(stopped.pending.id, 'Scope cut');
+    await service.confirmChange(stopped.pending.id, 'Scope cut');
+    expect(calls).toEqual(['refresh', 'send']);
+  });
+
+  it('tells the asking session that the owner confirmed its change', async () => {
+    const stepId = addStep('Export command', 'b');
+    const stopped = plan([{ kind: 'remove', stepId }], 'a');
+    if (stopped.applied) throw new Error('expected a stop');
+    await service.confirmChange(stopped.pending.id, 'Scope cut');
     expect(sendToAgent).toHaveBeenCalledTimes(1);
     expect(sendToAgent).toHaveBeenCalledWith('a', expect.stringMatching(/^\[sessionhub project\]/));
     expect(sendToAgent.mock.calls[0]![1]).toContain('confirmed');
   });
 
-  it('tells the asking session that the owner dropped its change', () => {
+  it('tells the asking session that the owner dropped its change', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }], 'a');
     if (stopped.applied) throw new Error('expected a stop');
-    service.dropChange(stopped.pending.id);
+    await service.dropChange(stopped.pending.id);
     expect(sendToAgent).toHaveBeenCalledWith('a', expect.stringMatching(/^\[sessionhub project\]/));
     expect(sendToAgent.mock.calls[0]![1]).toContain('dropped');
   });
 
-  it('sends no message when a confirm stops again', () => {
+  it('sends no message when a confirm stops again', async () => {
     const stepId = addStep('Export command', 'b');
     const stopped = plan([{ kind: 'remove', stepId }], 'a');
     if (stopped.applied) throw new Error('expected a stop');
     plan([{ kind: 'assign', stepId, sessionId: 'c' }], 'b');
-    service.confirmChange(stopped.pending.id, 'Scope cut');
+    await service.confirmChange(stopped.pending.id, 'Scope cut');
     expect(sendToAgent).not.toHaveBeenCalled();
   });
 
@@ -354,13 +366,13 @@ describe('plan changes', () => {
     expect(service.changedSince('b')).toBe(false);
   });
 
-  it('marks nothing for a change that stops, and marks the sessions when it is confirmed', () => {
+  it('marks nothing for a change that stops, and marks the sessions when it is confirmed', async () => {
     const stepId = addStep('Export command', 'b');
     for (const sessionId of ['a', 'b', 'c']) service.markRead(sessionId);
     const stopped = plan([{ kind: 'remove', stepId }], 'a');
     if (stopped.applied) throw new Error('expected a stop');
     expect(['a', 'b', 'c'].map((id) => service.changedSince(id))).toEqual([false, false, false]);
-    service.confirmChange(stopped.pending.id, 'Scope cut');
+    await service.confirmChange(stopped.pending.id, 'Scope cut');
     expect(['a', 'b', 'c'].map((id) => service.changedSince(id))).toEqual([false, true, true]);
   });
 

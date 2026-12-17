@@ -619,7 +619,10 @@ export class Daemon {
       'projects.changePlan': (params) => this.projects.changePlan(params),
       'projects.confirmChange': ({ changeId, reason }) =>
         this.projects.confirmChange(changeId, reason),
-      'projects.dropChange': ({ changeId }) => (this.projects.dropChange(changeId), null),
+      'projects.dropChange': async ({ changeId }) => (
+        await this.projects.dropChange(changeId),
+        null
+      ),
       'projects.addSession': ({ projectId, sessionId }) => (
         this.projects.addSession(projectId, sessionId),
         null

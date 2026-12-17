@@ -163,7 +163,7 @@ export class ProjectService {
    * and is returned. Fails with `invalid` for an empty reason, and `not_found` for a change
    * that is not pending.
    */
-  confirmChange(changeId: string, reason: string): PlanChangeResult {
+  async confirmChange(changeId: string, reason: string): Promise<PlanChangeResult> {
     const text = typeof reason === 'string' ? reason.trim() : '';
     if (!text) throw new RpcError('a confirmed plan change needs a reason', 'invalid');
     const pending = this.pendingOrThrow(changeId);
@@ -205,16 +205,16 @@ export class ProjectService {
     });
     // A change that landed notified through request.
     if (!landed) this.notify('projects');
-    if (result.applied) this.answer(pending, 'confirmed', result.skipped);
+    if (result.applied) await this.answer(pending, 'confirmed', result.skipped);
     return result;
   }
 
   /** Forgets a pending change. Fails with `not_found` for a change that is not pending. */
-  dropChange(changeId: string): void {
+  async dropChange(changeId: string): Promise<void> {
     const pending = this.pendingOrThrow(changeId);
     this.store.deletePendingChange(changeId);
     this.notify('projects');
-    this.answer(pending, 'dropped', []);
+    await this.answer(pending, 'dropped', []);
   }
 
   /** True when a plan change landed in the session's project since `markRead`. */
@@ -242,12 +242,14 @@ export class ProjectService {
   }
 
   /** Tells the session that asked for the change what the owner did with it. */
-  private answer(
+  private async answer(
     pending: PendingPlanChange,
     outcome: 'confirmed' | 'dropped',
     skipped: string[],
-  ): void {
+  ): Promise<void> {
     if (pending.requestedBy === null) return;
+    // Without a fresh read, the text can reach a shell whose agent just exited.
+    await this.sessions.refreshAgents();
     this.sessions.sendToAgent(pending.requestedBy, changeAnswerMessage(pending, outcome, skipped));
   }
 
