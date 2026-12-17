@@ -54,6 +54,8 @@ export function PromptBar({
   useLayoutEffect(() => {
     const element = preview.current;
     if (!element || full) return setCut(false);
+    // The open box scrolls, and the closed box keeps that scroll, so it starts at the top again.
+    element.scrollTop = 0;
     const measure = () => setCut(element.scrollHeight > element.clientHeight + 1);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
