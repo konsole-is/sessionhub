@@ -85,6 +85,15 @@ describe('repunctuate', () => {
     expect(repunctuate('Read items[0].', model({}))).toBe('Read items[0].');
   });
 
+  it('adds no period when the text ends with a word of marks only', () => {
+    expect(repunctuate('Run cd ..', model({}))).toBe('Run cd ..');
+  });
+
+  it('keeps the apostrophe of a possessive before the mark', () => {
+    expect(repunctuate("Read the students'.", model({ 2: '.' }))).toBe("Read the students'.");
+    expect(repunctuate("Say 'hi'. Then go", model({ 1: ',', 3: '.' }))).toBe("Say 'hi,' then go.");
+  });
+
   it('ends the text with a period when the model gives no end mark', () => {
     expect(repunctuate('fix the tests', model({}))).toBe('Fix the tests.');
     expect(repunctuate('fix the tests please', model({ 3: ',' }))).toBe('Fix the tests please.');

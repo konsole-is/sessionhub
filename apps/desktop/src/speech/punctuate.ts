@@ -56,9 +56,8 @@ export function repunctuate(text: string, addPunct: AddPunct): string {
     return { ...word, core, mark: endMarks.exec(model)?.[0] ?? '' };
   });
 
-  const last = out.findLastIndex((item) => typeof item !== 'string');
-  const end = out[last] as Word;
-  if (!sentenceEnd.test(end.mark)) end.mark = '.';
+  const end = out.at(-1)!;
+  if (typeof end !== 'string' && !sentenceEnd.test(end.mark)) end.mark = '.';
   return out
     .map((item) =>
       typeof item === 'string' ? item : item.open + item.core + item.mark + item.close,
@@ -70,5 +69,8 @@ export function repunctuate(text: string, addPunct: AddPunct): string {
 function split(token: string): Word | null {
   const [, open = '', core = '', inside = '', close = '', outside = ''] = parts.exec(token) ?? [];
   if (core === '') return null;
+  // A single quote with no opening one before it is the apostrophe of a possessive: students'.
+  if (inside === '' && /^['’]$/.test(close) && !/['‘]/.test(open))
+    return { open, core: core + close, mark: outside, close: '' };
   return { open, core, mark: inside + outside, close };
 }
