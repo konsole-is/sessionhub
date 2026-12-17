@@ -225,6 +225,8 @@ export class ThreadService {
     );
     return this.store.transaction(() => {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
+      if (kind !== 'conflict')
+        this.refreshQuote(threadId, this.entryText(item, { kind, id: params.entry.id }));
       this.store.updateThread(threadId, { fix: params.fix, resolved: false });
       return this.addAndSend(threadId, body, instruction);
     });
@@ -423,15 +425,21 @@ export class ThreadService {
    */
   private addAndSend(threadId: number, body: string, instruction?: string): Thread {
     const thread = this.get(threadId);
-    const firstToAgent = !thread.messages.some((message) => message.author === 'you');
-    const reviewer = thread.host
-      ? thread.messages.find((message) => message.author === 'host')
-      : undefined;
+    const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
+    const reviewer = !thread.host
+      ? undefined
+      : edits
+        ? lastHostText(thread.messages)
+        : thread.messages.find((message) => message.author === 'host');
+    // The agent gets the first text of the host, and each edit of a comment after it.
+    const unsent =
+      reviewer &&
+      !thread.messages.some((message) => message.author === 'you' && message.id > reviewer.id);
     this.checkReply(thread, body);
     const text = formatComment(
       thread,
       body,
-      reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
       instruction,
     );
     this.store.addMessage({

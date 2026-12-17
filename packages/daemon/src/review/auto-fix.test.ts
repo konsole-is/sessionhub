@@ -527,6 +527,27 @@ describe('AutoFix', () => {
     expect(store.getSession('A')!.attentionKind).not.toBe('review');
   });
 
+  it('gives an edited comment that the owner sends to fix again to the agent, and clears it with the answer', async () => {
+    const { add, threads, typed, waiting } = await setup();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    const send = () =>
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_ask' },
+        body: '',
+        fix: true,
+      });
+    const thread = await send();
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await send();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
+    await threads.agentReply('A', thread.id, 'Renamed to fetchWidgets.', true);
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+  });
+
   it('sends an edit only after the agent answered the text that it got before', async () => {
     const { autoFix, settings, add, store, threads, typed } = await setup();
     settings.reviews.autoFix = true;
