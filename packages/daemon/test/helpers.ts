@@ -3,9 +3,30 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
 import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
+
+/** The longest Unix socket path, in bytes, that macOS takes. Linux takes 107. */
+const MAX_SOCKET_PATH = 103;
+
+/**
+ * The paths of a test daemon with the home folder `home`, with its socket in a new folder
+ * directly in the temporary folder, so that the socket path does not grow with `home`.
+ * Throws when the socket path is longer than macOS takes, also on Linux. The caller removes
+ * `runtimeDir`.
+ */
+export function testDaemonPaths(home: string): Paths {
+  const paths = resolvePaths({
+    HOME: home,
+    SESSIONHUB_RUNTIME_DIR: mkdtempSync(join(tmpdir(), 'sessionhub-run-')),
+  });
+  const length = Buffer.byteLength(paths.socket);
+  if (length > MAX_SOCKET_PATH)
+    throw new Error(`the socket path ${paths.socket} is ${length} bytes, over ${MAX_SOCKET_PATH}`);
+  return paths;
+}
 
 export function memoryStore(): Store {
   return new Store(openDatabase(':memory:'));

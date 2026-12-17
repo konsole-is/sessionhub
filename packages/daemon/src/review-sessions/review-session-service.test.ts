@@ -10,7 +10,8 @@ import {
   type ParamsOf,
   type RpcClient,
 } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
+import { testDaemonPaths } from '../../test/helpers.ts';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
 import { Daemon, type DaemonOptions } from '../daemon.ts';
 import { HostUnavailableError } from '../hosts/code-host.ts';
@@ -37,7 +38,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   let daemon: Daemon;
   let client: RpcClient;
   let host: FakeCodeHost;
-  let paths: ReturnType<typeof resolvePaths>;
+  let paths: Paths;
   let home: string;
 
   const startDaemon = async (options: Partial<DaemonOptions> = {}) => {
@@ -65,7 +66,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
     home = join(repo.home, 'home');
     mkdirSync(home);
-    paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    paths = testDaemonPaths(home);
     mkdirSync(paths.configDir, { recursive: true });
     writeFileSync(
       paths.config,
@@ -97,6 +98,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     await daemon.stop();
     vi.unstubAllEnvs();
     rmSync(repo.home, { recursive: true, force: true });
+    rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
   const start = () => client.request('reviews.start', { repo: repo.dir, number: 1 });
@@ -519,9 +521,10 @@ describe('reviews.candidates', () => {
   let home: string;
   let daemon: Daemon | null = null;
   let client: RpcClient | null = null;
+  let paths: Paths | null = null;
 
   async function start(hosts: HostRegistry): Promise<RpcClient> {
-    const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    paths = testDaemonPaths(home);
     mkdirSync(paths.configDir, { recursive: true });
     writeFileSync(paths.config, JSON.stringify({ roots: [join(home, 'code')] }));
     daemon = new Daemon({
@@ -543,6 +546,7 @@ describe('reviews.candidates', () => {
     client?.close();
     await daemon?.stop();
     rmSync(home, { recursive: true, force: true });
+    if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
   it('lists the pull requests of a clone and the ones that ask the owner for a review', async () => {
