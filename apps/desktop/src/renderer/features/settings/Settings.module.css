@@ -143,6 +143,13 @@
   color: var(--text);
 }
 
+/* The groups of the open tab. */
+.tabBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
 /* During a search: the matches of one tab, under its name. */
 .searchTab {
   display: flex;

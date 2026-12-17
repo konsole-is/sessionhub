@@ -141,7 +141,8 @@ export function SettingsView({
   }, [onClose]);
 
   // The counts come from the page as it shows: a setting that matches, or a group with words
-  // that matches as a whole and counts as one.
+  // that matches as a whole and counts as one. A row counts by its own hidden attribute, because
+  // a group without words updates its own one only after this count.
   useLayoutEffect(() => {
     if (!searching || !panel.current) return;
     const next: Partial<Record<SectionId, number>> = {};
@@ -150,11 +151,7 @@ export function SettingsView({
         ...block.querySelectorAll<HTMLElement>(
           '[data-setting]:not([hidden]), [data-words]:not([hidden])',
         ),
-      ].filter(
-        (item) =>
-          !item.closest('[hidden]:not([data-tab])') &&
-          !(item.hasAttribute('data-setting') && item.closest('[data-words]')),
-      );
+      ].filter((item) => !(item.hasAttribute('data-setting') && item.closest('[data-words]')));
       next[block.dataset.tab as SectionId] = shown.length;
     }
     setCounts((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
@@ -230,7 +227,13 @@ export function SettingsView({
                     data-tab-button
                     aria-current={selected ? 'page' : undefined}
                     aria-describedby={
-                      searching && count > 0 ? `settings-count-${item.id}` : undefined
+                      searching
+                        ? count > 0
+                          ? `settings-count-${item.id}`
+                          : undefined
+                        : item.id === 'autofix' && config.data
+                          ? 'settings-autofix-mark'
+                          : undefined
                     }
                     tabIndex={item.id === section ? 0 : -1}
                     className={`${styles.section} ${searching && count === 0 ? styles.sectionDim : ''}`}
@@ -249,7 +252,7 @@ export function SettingsView({
                         )
                       : item.id === 'autofix' &&
                         config.data && (
-                          <span aria-hidden="true">
+                          <span id="settings-autofix-mark" aria-hidden="true">
                             <OnMark on={autoFixOn(config.data.reviews)} />
                           </span>
                         )}
@@ -281,47 +284,43 @@ export function SettingsView({
         </nav>
         <div ref={panel} className={styles.panel}>
           <SearchContext.Provider value={{ query, whole: false }}>
-            {searching ? (
-              <>
-                <div className={styles.tabHead}>
-                  <h2 className={styles.tabTitle}>Search</h2>
-                  <p className={styles.tabDescription}>
-                    {total === 0 ? 'No setting matches.' : `Settings that match “${query.trim()}”.`}
-                  </p>
-                </div>
-                {props &&
-                  sections.map((item) => (
+            <div className={styles.tabHead}>
+              <h2 className={styles.tabTitle}>{searching ? 'Search' : current.label}</h2>
+              <p className={styles.tabDescription}>
+                {!searching
+                  ? current.description
+                  : props && total === 0
+                    ? 'No setting matches.'
+                    : `Settings that match “${query.trim()}”.`}
+              </p>
+            </div>
+            {config.error && <ErrorText error={config.error.message} />}
+            {!props && !config.error && <p className={styles.hint}>Reading the configuration</p>}
+            {/* The open tab keeps its place when a search starts, so a text that it holds stays. */}
+            {props &&
+              sections.map(
+                (item) =>
+                  (searching || item.id === section) && (
                     <div
                       key={item.id}
                       data-tab={item.id}
-                      hidden={counts[item.id] === 0}
-                      className={styles.searchTab}
+                      hidden={searching && counts[item.id] === 0}
+                      className={searching ? styles.searchTab : styles.tabBlock}
                     >
-                      <button
-                        type="button"
-                        className={styles.searchTabTitle}
-                        onClick={() => openTab(item.id)}
-                      >
-                        {item.label}
-                        <Icon name="chevron" size={12} />
-                      </button>
+                      {searching && (
+                        <button
+                          type="button"
+                          className={styles.searchTabTitle}
+                          onClick={() => openTab(item.id)}
+                        >
+                          {item.label}
+                          <Icon name="chevron" size={12} />
+                        </button>
+                      )}
                       <Section id={item.id} props={props} onOpen={openTab} />
                     </div>
-                  ))}
-              </>
-            ) : (
-              <>
-                <div className={styles.tabHead}>
-                  <h2 className={styles.tabTitle}>{current.label}</h2>
-                  <p className={styles.tabDescription}>{current.description}</p>
-                </div>
-                {config.error && <ErrorText error={config.error.message} />}
-                {!props && !config.error && (
-                  <p className={styles.hint}>Reading the configuration</p>
-                )}
-                {props && <Section id={section} props={props} onOpen={openTab} />}
-              </>
-            )}
+                  ),
+              )}
           </SearchContext.Provider>
         </div>
       </div>

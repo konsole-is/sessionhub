@@ -181,16 +181,19 @@ describe('SettingsView', () => {
     );
   });
 
-  it('keeps an agent open while a save of its commands is refused', async () => {
+  it('keeps an agent open with the refused command while a save of its commands is refused', async () => {
     const { user, saveConfig } = setup();
-    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The command is empty.' });
+    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The command is wrong.' });
     await openSection(user, 'Agents');
     const claude = screen.getByRole('button', { name: 'claude' });
     await user.click(claude);
-    await user.clear(screen.getByRole('textbox', { name: 'Start command' }));
+    const command = screen.getByRole('textbox', { name: 'Start command' });
+    await user.clear(command);
+    await user.type(command, 'claud');
     await user.click(claude);
     expect(claude).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('alert')).toHaveTextContent('The command is empty.');
+    expect(screen.getByRole('alert')).toHaveTextContent('The command is wrong.');
+    expect(screen.getByRole('textbox', { name: 'Start command' })).toHaveValue('claud');
   });
 
   it('saves an added agent and a changed default agent', async () => {

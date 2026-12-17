@@ -149,47 +149,51 @@ function Provider({
           {settings.resume === null && <span className={styles.hint}>cannot resume</span>}
         </span>
       </button>
-      {open && (
-        <div id={bodyId} role="group" aria-labelledby={nameId} className={styles.providerBody}>
-          <TextSetting
-            label="Start command"
-            value={settings.command}
-            error={errors.command}
-            onSave={(command) => setAgent('command', (value) => ({ ...value, command }))}
-          />
-          <TextSetting
-            label="Resume command"
-            hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
-            value={settings.resume ?? ''}
-            error={errors.resume}
-            onSave={(resume) =>
-              setAgent('resume', (value) => ({ ...value, resume: resume.trim() || null }))
-            }
-          />
-          <TextSetting
-            label="Prompt arguments"
-            hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
-            value={settings.prompt ?? ''}
-            error={errors.prompt}
-            onSave={(prompt) =>
-              setAgent('prompt', ({ prompt: _old, ...value }) =>
-                prompt.trim() ? { ...value, prompt } : value,
-              )
-            }
-          />
-          <div className={styles.providerActions}>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={isDefault}
-              title={isDefault ? 'Choose another default agent first' : undefined}
-              onClick={onRemove}
-            >
-              Remove {agent}
-            </Button>
-          </div>
+      <div
+        id={bodyId}
+        role="group"
+        hidden={!open}
+        aria-labelledby={nameId}
+        className={styles.providerBody}
+      >
+        <TextSetting
+          label="Start command"
+          value={settings.command}
+          error={errors.command}
+          onSave={(command) => setAgent('command', (value) => ({ ...value, command }))}
+        />
+        <TextSetting
+          label="Resume command"
+          hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
+          value={settings.resume ?? ''}
+          error={errors.resume}
+          onSave={(resume) =>
+            setAgent('resume', (value) => ({ ...value, resume: resume.trim() || null }))
+          }
+        />
+        <TextSetting
+          label="Prompt arguments"
+          hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
+          value={settings.prompt ?? ''}
+          error={errors.prompt}
+          onSave={(prompt) =>
+            setAgent('prompt', ({ prompt: _old, ...value }) =>
+              prompt.trim() ? { ...value, prompt } : value,
+            )
+          }
+        />
+        <div className={styles.providerActions}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={isDefault}
+            title={isDefault ? 'Choose another default agent first' : undefined}
+            onClick={onRemove}
+          >
+            Remove {agent}
+          </Button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

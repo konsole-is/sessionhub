@@ -1,5 +1,9 @@
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { SettingsView } from './SettingsView.tsx';
 import { openSettings, tabButton } from './settingsTestSetup.tsx';
 
 const searchBox = () => screen.getByRole('searchbox', { name: 'Search settings' });
@@ -16,9 +20,10 @@ describe('The sidebar of Settings', () => {
     expect(tabButton('Notifications')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('marks whether auto-fix is on', async () => {
+  it('marks whether auto-fix is on, also for a screen reader', async () => {
     await openSettings('general', { autoFix: false, ciResults: true });
     expect(tabButton('Auto-fix')).toHaveTextContent('On');
+    expect(tabButton('Auto-fix')).toHaveAccessibleDescription('On');
   });
 });
 
@@ -49,6 +54,41 @@ describe('The search of Settings', () => {
     await user.type(searchBox(), 'codex');
     expect(screen.getByRole('region', { name: 'Providers' })).toBeVisible();
     expect(tabButton('Agents')).toHaveAccessibleDescription('1 match');
+  });
+
+  it('shows a setting again when an edit of the search matches it', async () => {
+    const { user } = await openSettings('general');
+    await user.type(searchBox(), 'focused windox');
+    expect(tabButton('Notifications')).not.toHaveAccessibleDescription();
+    await user.keyboard('{Backspace}');
+    expect(tabButton('Notifications')).toHaveAccessibleDescription('1 match');
+    expect(screen.getByRole('switch', { name: 'Not while I look at this session' })).toBeVisible();
+  });
+
+  it('keeps a refused text of the open tab when a search starts', async () => {
+    const { user, bridge } = await openSettings('terminal');
+    bridge.saveConfig.mockResolvedValue({ saved: false, config: null, error: 'Too big.' });
+    const size = screen.getByRole('spinbutton', { name: 'Font size' });
+    await user.clear(size);
+    await user.type(size, '40');
+    await user.click(searchBox());
+    await user.type(searchBox(), 'font size');
+    expect(screen.getByRole('spinbutton', { name: 'Font size' })).toHaveValue(40);
+    expect(screen.getByRole('alert')).toHaveTextContent('Too big.');
+  });
+
+  it('keeps the error of a configuration that could not be read during a search', async () => {
+    installBridge({
+      'config.get': () => {
+        throw new Error('The configuration file is not valid JSON.');
+      },
+    });
+    renderWithQueries(<SettingsView onClose={() => {}} />);
+    const user = userEvent.setup();
+    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
+    await user.type(searchBox(), 'sound');
+    expect(screen.getByText(/not valid JSON/)).toBeInTheDocument();
+    expect(screen.queryByText('No setting matches.')).not.toBeInTheDocument();
   });
 
   it('says when no setting matches', async () => {
