@@ -169,6 +169,22 @@ describe('PromptBar', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
+    it('gives the focus back to the bar when a new pick hides the focused button', async () => {
+      cutShipIt();
+      const { sendPrompt, onClose, user } = setup();
+      await user.tab();
+      await user.keyboard('{ArrowRight}');
+      expect(screen.queryByRole('button', { name: /Show (full prompt|less)/ })).toBeNull();
+      expect(screen.getByRole('group', { name: 'Saved prompts' })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(sendPrompt).toHaveBeenCalledWith({
+        sessionId: 's1',
+        text: 'Run the review loop.',
+        submit: true,
+      });
+      await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+    });
+
     it('hides the button for a prompt that fits, and closes the full view on a new pick', async () => {
       cutShipIt();
       const { user } = setup();

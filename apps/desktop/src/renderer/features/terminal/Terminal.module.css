@@ -20,6 +20,16 @@
   position: relative;
 }
 
+/* The agent terminal under its header. The prompt panel slides up over it and stays under
+   the header. */
+.agentArea {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* The shell rows, stacked to the right of the agent terminal. */
 .strip {
   display: flex;

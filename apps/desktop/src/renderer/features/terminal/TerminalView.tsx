@@ -347,7 +347,7 @@ export function TerminalView({
           </span>
         </header>
         {agent ? (
-          <>
+          <div className={styles.agentArea}>
             <TerminalPane
               key={agent.id}
               terminalId={agent.id}
@@ -363,7 +363,7 @@ export function TerminalView({
                 onOpenSettings={() => onOpenPromptSettings?.()}
               />
             )}
-          </>
+          </div>
         ) : (
           <div ref={notice} className={styles.notice}>
             <p>

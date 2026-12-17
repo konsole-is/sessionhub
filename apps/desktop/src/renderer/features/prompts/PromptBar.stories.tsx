@@ -137,3 +137,13 @@ export const Many: Story = { args: { prompts: many } };
 
 /** No saved prompts yet. */
 export const Empty: Story = { args: { prompts: [] } };
+
+/** More prompts than the column holds: the panel stops at the top of the column and scrolls. */
+export const MoreThanTheColumn: Story = {
+  args: {
+    prompts: Array.from({ length: 40 }, (_, at) => ({
+      name: `Prompt number ${at + 1}`,
+      text: `The text of prompt ${at + 1}.`,
+    })),
+  },
+};

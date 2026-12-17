@@ -62,6 +62,15 @@ export function PromptBar({
     return () => observer.disconnect();
   }, [text, full]);
 
+  // A hidden button loses the focus, and the bar closes when the focus leaves it. So the bar
+  // takes the focus back when the button hides while it has the focus.
+  const more = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!cut && !full && document.activeElement === more.current) {
+      bar.current?.focus({ preventScroll: true });
+    }
+  }, [cut, full]);
+
   // Set when the bar closes, so that a send that answers later does not close a newer bar.
   // StrictMode runs the cleanup and then the setup once more, so the setup must clear it.
   const closed = useRef(false);
@@ -157,6 +166,7 @@ export function PromptBar({
             </p>
             {/* The row stays when the button hides, so the panel keeps its height. */}
             <button
+              ref={more}
               type="button"
               className={styles.more}
               hidden={!cut && !full}
