@@ -42,6 +42,43 @@ const stops = () =>
     .map((item) => item.textContent);
 
 describe('useArrowList', () => {
+  it('passes over a disabled item, and never makes it the Tab stop', async () => {
+    function WithDisabled() {
+      const ref = useRef<HTMLUListElement>(null);
+      useArrowList(ref, { items: '[data-item]' });
+      return (
+        <ul ref={ref}>
+          <li>
+            <button type="button" data-item disabled aria-current="true">
+              Off
+            </button>
+          </li>
+          <li>
+            <button type="button" data-item>
+              One
+            </button>
+          </li>
+          <li>
+            <button type="button" data-item disabled>
+              Off again
+            </button>
+          </li>
+          <li>
+            <button type="button" data-item>
+              Two
+            </button>
+          </li>
+        </ul>
+      );
+    }
+    render(<WithDisabled />);
+    expect(button('One').tabIndex).toBe(0);
+    const user = userEvent.setup();
+    act(() => button('One').focus());
+    await user.keyboard('{ArrowDown}');
+    expect(button('Two')).toHaveFocus();
+  });
+
   it('keeps one Tab stop when a render changes the item selector and the items', () => {
     function Switching({ kind }: { kind: 'a' | 'b' }) {
       const ref = useRef<HTMLUListElement>(null);

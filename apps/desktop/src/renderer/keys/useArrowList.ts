@@ -18,7 +18,7 @@ const current = '[aria-current="true"], [aria-current="page"], [aria-selected="t
  * and End the first and the last. Nothing wraps around. A key with a modifier is left alone.
  * The list is one Tab stop: the item that last had the focus while it is in the list, else
  * the item with `aria-current` or `aria-selected`, else the first item. Items inside `hidden`
- * do not count.
+ * and disabled items do not count.
  */
 export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowListOptions) {
   const optionsRef = useRef(options);
@@ -30,7 +30,7 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
 
   const itemsOf = (element: HTMLElement) =>
     [...element.querySelectorAll<HTMLElement>(optionsRef.current.items)].filter(
-      (item) => !item.closest('[hidden]'),
+      (item) => !item.closest('[hidden]') && !item.matches(':disabled'),
     );
 
   const markStop = () => {
