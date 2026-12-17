@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { openSettings, rowOf } from './settingsTestSetup.tsx';
+import { openSettings, rowOf, tabButton } from './settingsTestSetup.tsx';
 
 describe('The Git tab of Settings', () => {
   it('shows its groups in order under its title', async () => {
@@ -70,6 +70,7 @@ describe('The Auto-fix card in Git', () => {
     const { user } = await openSettings('git');
     await user.click(within(card()).getByRole('button', { name: 'Auto-fix settings' }));
     expect(screen.getByRole('heading', { level: 2, name: 'Auto-fix' })).toBeInTheDocument();
+    expect(tabButton('Auto-fix')).toHaveFocus();
     expect(
       screen.getByRole('switch', { name: 'Send new review feedback to the session to fix' }),
     ).toBeInTheDocument();

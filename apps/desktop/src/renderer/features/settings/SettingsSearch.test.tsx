@@ -122,6 +122,7 @@ describe('The search of Settings', () => {
     const names = within(panel).getAllByRole('button', { name: 'Notifications' });
     await user.click(names.find((button) => !button.closest('nav'))!);
     expect(screen.getByRole('heading', { level: 2, name: 'Notifications' })).toBeInTheDocument();
+    expect(tabButton('Notifications')).toHaveFocus();
   });
 
   it('takes the focus on Ctrl F', async () => {

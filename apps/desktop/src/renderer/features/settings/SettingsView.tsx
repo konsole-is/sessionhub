@@ -164,6 +164,12 @@ export function SettingsView({
     setSection(id);
     if (panel.current) panel.current.scrollTop = 0;
   };
+  // A button in the panel that opens a tab leaves the page with it, so the focus goes to the tab.
+  const openTabFromPanel = (id: SectionId) => {
+    openTab(id);
+    const buttons = tabs.current?.querySelectorAll<HTMLElement>('[data-tab-button]');
+    buttons?.[sections.findIndex((item) => item.id === id)]?.focus();
+  };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const index = sections.findIndex((item) => item.id === section);
@@ -322,13 +328,13 @@ export function SettingsView({
                         <button
                           type="button"
                           className={styles.searchTabTitle}
-                          onClick={() => openTab(item.id)}
+                          onClick={() => openTabFromPanel(item.id)}
                         >
                           {item.label}
                           <Icon name="chevron" size={12} />
                         </button>
                       )}
-                      <Section id={item.id} props={props} onOpen={openTab} />
+                      <Section id={item.id} props={props} onOpen={openTabFromPanel} />
                     </div>
                   ),
               )}
