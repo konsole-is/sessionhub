@@ -444,6 +444,19 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it('ends the done state when a hook records a pull request that left_out does not name', () => {
+    const { store, adapter } = setup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+    };
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
   it('does not track a pull request that a tool only mentions', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));

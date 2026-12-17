@@ -12,6 +12,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
+import { pullRequestEndsDone } from './done-check.ts';
 
 const payloadSchema = z
   .object({
@@ -554,6 +555,12 @@ export class ClaudeAdapter {
           link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
+    }
+    // A pull request that the done report does not name ends the done state.
+    const current = this.store.getSession(session.id);
+    if (current && pullRequests.some((link) => pullRequestEndsDone(current, link.url))) {
+      this.store.updateSession(session.id, { done: null });
+      this.turns?.dropDone(session.id);
     }
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }

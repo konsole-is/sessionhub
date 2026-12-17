@@ -158,6 +158,21 @@ function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
   });
 }
 
+/**
+ * Whether a pull request that the session got after its done report ends the done state:
+ * true when the report is live and its left_out names no such URL.
+ */
+export function pullRequestEndsDone(session: SessionRecord, url: string): boolean {
+  const done = session.done;
+  if (!done || session.state === 'ended' || session.state === 'archived') return false;
+  return (
+    unexcused(
+      [{ key: url, why: '' }],
+      done.leftOut.flatMap((item) => item.refersTo ?? []),
+    ).length > 0
+  );
+}
+
 /** The blockers that no `refersTo` names, compared without case and outer spaces. */
 export function unexcused(blockers: DoneBlocker[], refersTo: string[]): DoneBlocker[] {
   const plain = (text: string) => text.trim().toLowerCase();

@@ -14,7 +14,7 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
-import { findDoneBlockers, openStatus, unexcused } from './done-check.ts';
+import { findDoneBlockers, openStatus, pullRequestEndsDone, unexcused } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -208,9 +208,16 @@ export class McpTools {
     } catch (error) {
       // A failed check of the current call leaves no earlier "done" of the turn standing. A
       // call that a later one or a new run of the agent replaced leaves their state alone.
-      if (this.endTurns.get(session.id) === call && this.agentRun(session.id) === run) {
+      const now = this.store.getSession(session.id);
+      if (
+        this.endTurns.get(session.id) === call &&
+        this.agentRun(session.id) === run &&
+        now &&
+        now.state !== 'ended' &&
+        now.state !== 'archived'
+      ) {
         this.dropDone(session.id);
-        if (this.store.getSession(session.id)?.done) {
+        if (now.done) {
           this.store.updateSession(session.id, { done: null });
           this.notifier.changed('sessions');
         }
@@ -546,6 +553,12 @@ export class McpTools {
       ...(args.path ? { path: resolve(session.cwd, args.path) } : {}),
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
+    const current = this.store.getSession(session.id);
+    if (args.kind === 'pr' && args.url && current && pullRequestEndsDone(current, args.url)) {
+      this.dropDone(session.id);
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);

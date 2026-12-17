@@ -1198,6 +1198,30 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('keeps an earlier report when the session stops during a later check', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    store.insertTerminal({ id: 'run-1', sessionId: 'a', kind: 'agent', title: '', cwd: '/r' });
+    await tools.call(caller, 'end_turn', report);
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('ends the done state when the agent adds a pull request that left_out does not name', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const url = 'https://github.com/acme/widgets/pull/9';
+    const left = { ...report, left_out: [{ item: 'PR', reason: 'Review', refers_to: url }] };
+    await tools.call(caller, 'end_turn', left);
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR', url });
+    expect(store.getSession('a')!.done).not.toBeNull();
+    const other = 'https://github.com/acme/widgets/pull/10';
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR 2', url: other });
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();
