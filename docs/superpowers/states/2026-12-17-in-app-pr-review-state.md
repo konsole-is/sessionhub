@@ -41,6 +41,7 @@ status: wave-2
 
 ## Bubble-up log
 
+- 2026-12-17: Copilot on #185 found that `threads.create` from the review view ("Ask the review session") carries no expected head, so after a re-pin a private question, and a later "Turn into a comment", could point at the wrong lines. Nothing re-pins before #176, so #185 declined it. Decision: #176, which moves the pins, adds an optional `head` to `threads.create`, refused with `outdated` in a review session when it is not the pinned head, and the review view sends `view.head`. Propagation: the #176 dispatch prompt carries this.
 - 2026-12-17: Copilot on #185 found that `reviews.readFile` reads the current pin, so a re-pin between `reviews.get` and a file read caches new content under the old commit. Decision: #185 adds an optional `at?: string` to `reviews.readFile` (the expected pinned commit of that side; `outdated` when it is not the current pin) and refetches the review on `outdated`. Propagation: #173 implements the daemon check in `readFile` once #185's protocol line is on main (or adds the identical line when it merges first).
 - 2026-12-17: Copilot on #180 asked for a head on addDraft, updateComment and submit, nullable reply lines, and a base side on readFile. Applied in #180 and in the plan's Tasks 1, 3, 4, 7, 9, 13 and 14. An evaluator also noted that #175 should document the other refusals (unknown replyTo, line edit without head, a submitted comment, approve on own PR, merged or closed PR) in the doc comments when it builds the handlers; carried into the #175 dispatch.
 
