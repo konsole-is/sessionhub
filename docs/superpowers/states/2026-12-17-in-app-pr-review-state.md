@@ -27,7 +27,7 @@ status: wave-2
 | #173  | feat/review-session-start       | /home/aegir/Documents/konsole-is/sessionhub-review-session-start | #203 → main  | self-merged |
 | #174  | feat/review-candidates          | /home/aegir/Documents/konsole-is/sessionhub-review-candidates    | #183 → main  | self-merged |
 | #175  | feat/review-drafts-and-submit   | /home/aegir/Documents/konsole-is/sessionhub-review-drafts        | #208 → main  | self-merged |
-| #176  | feat/review-follows-new-commits | /home/aegir/Documents/konsole-is/sessionhub-review-new-commits   |              | in progress |
+| #176  | feat/review-follows-new-commits | /home/aegir/Documents/konsole-is/sessionhub-review-new-commits   | #211 → main  | draft       |
 | #177  | feat/reviews-sidebar            | /home/aegir/Documents/konsole-is/sessionhub-reviews-sidebar      | #184 → main  | self-merged |
 | #178  | feat/review-view                | /home/aegir/Documents/konsole-is/sessionhub-review-view          | #185 → main  | self-merged |
 
