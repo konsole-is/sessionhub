@@ -118,7 +118,9 @@ export function ClampedMarkdown({ text, className, reserve }: ClampedMarkdownPro
   const [open, setOpen] = useState(false);
   const id = useId();
 
-  // The text above, such as a "Needs you" box, can change on any render of the page.
+  // The text above, such as a "Needs you" box, can change on any render of the page. An
+  // unchanged measure keeps the old state, so the update after a render ends there.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- it runs after every render on purpose.
   useLayoutEffect(() => {
     const next = measure(box.current, reserve?.current ?? null);
     if (next) setClamp((old) => (sameClamp(old, next) ? old : next));
