@@ -1,8 +1,11 @@
 import type { HostPullRequestRow } from '../code-host.ts';
 import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
 
-/** Open pull requests per repository and per search, as GitHub pages them. */
+/** Open pull requests per repository, and per page of the search. */
 const FIRST = 50;
+
+/** Pages of the search that one read asks for at most. */
+const MAX_PAGES = 10;
 
 const FIELDS =
   'number url title author { login } headRefName baseRefName isDraft ' +
@@ -85,13 +88,31 @@ export async function openPullRequests(
   return { rows, viewer };
 }
 
-/** The open pull requests, in any repository, that ask the viewer for a review. */
+/**
+ * The open pull requests, in any repository, that ask the viewer for a review: at most
+ * the first 500 that the search gives.
+ */
 export async function reviewRequested(graphql: GraphqlRunner): Promise<HostPullRequestRow[]> {
-  const data = (await graphql(
-    `query { search(query: "is:open is:pr review-requested:@me", type: ISSUE, first: ${FIRST}) ` +
-      `{ nodes { ... on PullRequest { repository { nameWithOwner } ${FIELDS} } } } }`,
-  )) as { search: { nodes: Array<Partial<Node> & { repository?: { nameWithOwner: string } }> } };
-  return data.search.nodes.flatMap((node) =>
-    node.repository ? [toRow(node.repository.nameWithOwner.toLowerCase(), node as Node, true)] : [],
-  );
+  const rows: HostPullRequestRow[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const data = (await graphql(
+      `query { search(query: "is:open is:pr review-requested:@me", type: ISSUE, first: ${FIRST}` +
+        `${after ? `, after: ${JSON.stringify(after)}` : ''}) ` +
+        `{ nodes { ... on PullRequest { repository { nameWithOwner } ${FIELDS} } } ` +
+        `pageInfo { hasNextPage endCursor } } }`,
+    )) as {
+      search: {
+        nodes: Array<Partial<Node> & { repository?: { nameWithOwner: string } }>;
+        pageInfo?: { hasNextPage: boolean; endCursor: string | null };
+      };
+    };
+    for (const node of data.search.nodes)
+      if (node.repository)
+        rows.push(toRow(node.repository.nameWithOwner.toLowerCase(), node as Node, true));
+    const next = data.search.pageInfo;
+    if (!next?.hasNextPage || !next.endCursor) break;
+    after = next.endCursor;
+  }
+  return rows;
 }

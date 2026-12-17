@@ -194,7 +194,9 @@ export interface CodeHost extends HostLinks {
   /**
    * The newest open pull requests of each repository `slugs`, by slug, in one request. A
    * repository that the host does not find, or does not let the owner read, gives no rows.
-   * Rejects when the request fails as a whole.
+   * Rejects when the request fails as a whole. It gives at most the 50 newest of each
+   * repository by update time, so an older one that asks the owner can come only through
+   * `reviewRequested`.
    */
   openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>>;
   /** The open pull requests, in any repository, that ask the owner for a review. */

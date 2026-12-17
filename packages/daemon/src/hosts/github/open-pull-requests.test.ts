@@ -107,4 +107,47 @@ describe('GithubHost.reviewRequested', () => {
     expect(await host.reviewRequested()).toEqual([row(4, { reviewRequested: true })]);
     expect(queries[0]).toContain('is:open is:pr review-requested:@me');
   });
+
+  it('reads every page of the search', async () => {
+    const queries: string[] = [];
+    const repository = { nameWithOwner: 'acme/widgets' };
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      return queries.length === 1
+        ? {
+            search: {
+              nodes: [{ ...node(4), repository }],
+              pageInfo: { hasNextPage: true, endCursor: 'page2' },
+            },
+          }
+        : {
+            search: {
+              nodes: [{ ...node(5), repository }],
+              pageInfo: { hasNextPage: false, endCursor: 'end' },
+            },
+          };
+    });
+    expect(await host.reviewRequested()).toEqual([
+      row(4, { reviewRequested: true }),
+      row(5, { reviewRequested: true }),
+    ]);
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).not.toContain('after:');
+    expect(queries[1]).toContain('after: "page2"');
+  });
+
+  it('stops after ten pages', async () => {
+    let calls = 0;
+    const host = new GithubHost(async () => {
+      calls += 1;
+      return {
+        search: {
+          nodes: [{ ...node(calls), repository: { nameWithOwner: 'acme/widgets' } }],
+          pageInfo: { hasNextPage: true, endCursor: `page${calls + 1}` },
+        },
+      };
+    });
+    expect(await host.reviewRequested()).toHaveLength(10);
+    expect(calls).toBe(10);
+  });
 });
