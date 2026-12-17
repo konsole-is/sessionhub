@@ -430,8 +430,8 @@ export function diffText(
 /**
  * The unified diff from the commit `from` to the commit `to`, as diffText gives it. It reads
  * no working tree or index, also not their `.gitattributes`, so edits and checkouts in any
- * worktree do not change it. Where git is 2.40 or later, the `.gitattributes` of `to` apply.
- * With `options.attrSource` false, the result is as with a git older than 2.40.
+ * worktree do not change it. Where git is 2.41 or later, the `.gitattributes` of `to` apply.
+ * With `options.attrSource` false, the result is as with a git older than 2.41.
  */
 export async function diffCommitsText(
   root: string,
@@ -439,7 +439,7 @@ export async function diffCommitsText(
   to: string,
   options: { attrSource?: boolean } = {},
 ): Promise<{ text: string; tooLarge: number[] }> {
-  if (options.attrSource ?? (await takesAttrSource()))
+  if (options.attrSource ?? (await gitTakesAttrSource()))
     return diffRevisions(root, [from, to], { args: [`--attr-source=${to}`] });
   const gitDir = await git(root, ['rev-parse', '--absolute-git-dir']);
   // An empty work tree and index, so that git finds no .gitattributes in either. Git also
@@ -458,13 +458,16 @@ export async function diffCommitsText(
 
 let attrSource: Promise<boolean> | null = null;
 
-/** True when the git on the PATH takes `--attr-source`, which came in git 2.40. */
-function takesAttrSource(): Promise<boolean> {
-  attrSource ??= tryGit(tmpdir(), ['--version']).then((output) => {
-    const [, major = '0', minor = '0'] = /(\d+)\.(\d+)/.exec(output ?? '') ?? [];
-    return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 40);
-  });
+/** True when the git on the PATH takes `--attr-source`. */
+function gitTakesAttrSource(): Promise<boolean> {
+  attrSource ??= tryGit(tmpdir(), ['--version']).then((output) => takesAttrSource(output ?? ''));
   return attrSource;
+}
+
+/** True when `version`, the output of `git --version`, is git 2.41 or later, which takes `--attr-source`. */
+export function takesAttrSource(version: string): boolean {
+  const [, major = '0', minor = '0'] = /(\d+)\.(\d+)/.exec(version) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 41);
 }
 
 async function diffRevisions(

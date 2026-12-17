@@ -2,7 +2,14 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-import { fetchPullRequest, mergeBase, pinCommit, showFilePrefix, unpinCommits } from './git.ts';
+import {
+  fetchPullRequest,
+  mergeBase,
+  pinCommit,
+  showFilePrefix,
+  takesAttrSource,
+  unpinCommits,
+} from './git.ts';
 
 describe('fetchPullRequest', { timeout: 30_000 }, () => {
   it('returns the head of the pull request and the tip of its base branch', async () => {
@@ -64,5 +71,16 @@ describe('showFilePrefix', { timeout: 30_000 }, () => {
     expect(await showFilePrefix(repo.dir, head, 'large.txt', 2000)).toBe('x'.repeat(2000));
     expect(await showFilePrefix(repo.dir, head, 'changed.txt', 2000)).toBe('one\ntwo\nthree\n');
     expect(await showFilePrefix(repo.dir, head, 'missing.txt', 2000)).toBeNull();
+  });
+});
+
+describe('takesAttrSource', () => {
+  it('is true from git 2.41 on', () => {
+    expect(takesAttrSource('git version 2.40.1')).toBe(false);
+    expect(takesAttrSource('git version 2.39.5 (Apple Git-154)')).toBe(false);
+    expect(takesAttrSource('git version 2.41.0')).toBe(true);
+    expect(takesAttrSource('git version 2.53.0')).toBe(true);
+    expect(takesAttrSource('git version 3.0.0')).toBe(true);
+    expect(takesAttrSource('')).toBe(false);
   });
 });

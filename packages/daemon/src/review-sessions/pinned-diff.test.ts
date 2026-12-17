@@ -49,7 +49,7 @@ describe('pinnedDiff', { timeout: 30_000 }, () => {
     expect(await pinnedDiff(repo.dir, repo.mergeBase, repo.head)).toEqual(before);
   });
 
-  it('ignores the .gitattributes of the main checkout, also where git is older than 2.40', async () => {
+  it('ignores the .gitattributes of the main checkout, also where git is older than 2.41', async () => {
     const repo = fetchedRepo();
     const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);
     const beforeText = await diffCommitsText(repo.dir, repo.mergeBase, repo.head, {
