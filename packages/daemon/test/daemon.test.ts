@@ -847,6 +847,26 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
+  it('deletes the saved CI logs of each session that it archives', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const plain = join(home, 'plain');
+    mkdirSync(plain);
+    const child = await daemon.sessions.create({ cwd: plain, prompt: 'A', parentId: parent.id });
+    for (const dir of [repo, realpathSync(plain)])
+      mkdirSync(join(dir, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.archive(parent.id);
+    expect(existsSync(join(repo, '.sessionhub'))).toBe(false);
+    expect(existsSync(join(daemon.sessions.get(child.id).cwd, '.sessionhub'))).toBe(false);
+  });
+
+  it('deletes the saved CI logs of an ended session that it clears', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.stop(session.id);
+    await client.request('sessions.archiveEnded', { sessionIds: [session.id] });
+    expect(existsSync(join(repo, '.sessionhub'))).toBe(false);
+  });
+
   it('clears only the sessions that still ended, and keeps a live session that one of them started', async () => {
     const ended = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: ended.id });

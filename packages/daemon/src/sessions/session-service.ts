@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository } from '../git/git.ts';
 import {
@@ -465,8 +466,21 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    for (const id of ids) this.removeCiLogs(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of ids) await this.removeCreatedWorktree(id, ids);
+  }
+
+  /** Deletes the CI logs that sessionhub saved in the folder of the session. */
+  private removeCiLogs(sessionId: string): void {
+    try {
+      removeAllCiLogs(this.get(sessionId).cwd);
+    } catch (error) {
+      process.stderr.write(
+        `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}
+`,
+      );
+    }
   }
 
   /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
@@ -642,6 +656,7 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
     return archived.length;
   }
