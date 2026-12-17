@@ -128,6 +128,7 @@ Before sessionhub sends a failure, it downloads the log of each failed check and
 - A download that fails does not stop the message. That check gets the link and the line "log not available".
 - A log over a size limit keeps its last part, because the error is usually near the end, and the file says that sessionhub cut it. (Builder's call: the limit.)
 - When a newer head commit gets a result, or the pull request merges or closes, the daemon deletes the log folders of the older commits.
+- When the owner archives the session, the daemon deletes the session's whole `ci-logs` folder, and `.sessionhub/` when it is then empty. This also applies to a session without a worktree, whose folder stays after the archive. A session that sessionhub reopens later downloads the logs again with its next failure.
 
 ## Implementation breakdown
 
