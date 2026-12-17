@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread } from '@sessionhub/protocol';
 import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
-import type { ReviewRecord } from './store.ts';
+import { openDatabase } from './db.ts';
+import { Store, type ReviewRecord } from './store.ts';
 
 const head = 'a'.repeat(40);
 
@@ -173,5 +177,46 @@ describe('the heads of private threads', () => {
     store.updateThread(id, { writtenAt: null });
     expect(store.threadsWrittenAt('review-1').size).toBe(0);
     expect(store.getThread(plain)).not.toBeNull();
+  });
+});
+
+describe('the migration of the heads of private threads', () => {
+  it('gives each private thread of a review session the pinned head, and no other thread', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+    try {
+      const file = join(folder, 'db.sqlite');
+      const store = new Store(openDatabase(file));
+      store.insertSession(sessionRecord({ id: 'review-1' }));
+      store.insertReview(reviewRecord());
+      store.insertSession(sessionRecord({ id: 'plain' }));
+      const place = { root: '/w', path: 'src/a.ts', fromLine: 1, toLine: 2 };
+      const asked = store.createThread({ sessionId: 'review-1', ...place });
+      store.createThread({ sessionId: 'plain', ...place });
+      store.createThread({
+        sessionId: 'review-1',
+        ...place,
+        host: {
+          host: 'github',
+          hostName: 'GitHub',
+          prUrl: 'https://github.com/acme/widgets/pull/7',
+          threadId: 'PRRT_1',
+          outdated: false,
+        },
+      });
+      // Back to the version before the column.
+      const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
+        user_version: number;
+      };
+      store.db.exec(
+        `ALTER TABLE threads DROP COLUMN written_at; PRAGMA user_version = ${version - 1};`,
+      );
+      store.db.close();
+      const migrated = new Store(openDatabase(file));
+      expect(migrated.threadsWrittenAt('review-1')).toEqual(new Map([[asked, head]]));
+      expect(migrated.threadsWrittenAt('plain').size).toBe(0);
+      migrated.db.close();
+    } finally {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 });

@@ -456,6 +456,31 @@ describe('ReviewView comments', () => {
     );
   });
 
+  it('marks a private thread whose code changed as outdated, and offers no comment from it', async () => {
+    const outdated = thread({
+      id: 4,
+      fromLine: 20,
+      toLine: 20,
+      outdated: true,
+      messages: [
+        {
+          id: 2,
+          threadId: 4,
+          author: 'agent',
+          authorName: 'agent',
+          body: 'It retries without a limit.',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    bridge(reviewView({ threads: [outdated] }));
+    show();
+    expect(await screen.findByText('Outdated: the code changed')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Turn into a comment' })).not.toBeInTheDocument();
+  });
+
   it('shows a host thread under its line and replies to it with a draft', async () => {
     const { request } = bridge(reviewView({ hostThreads: [hostThread()] }), {
       'reviews.addDraft': () => reviewComment({ replyTo: 'PRRT_1' }),

@@ -271,9 +271,7 @@ export class ReviewSessionService {
       reviewedHead: review.reviewedHead,
       changedSinceReview: await this.changedSinceReview(review),
       workspace: await this.workspace(sessionId, root, review, files),
-      threads: this.store
-        .threadsOf(sessionId)
-        .filter((thread) => thread.host === null && thread.root === root),
+      threads: this.privateThreads(sessionId, root),
       hostThreads: review.hostThreads,
       comments: this.store
         .reviewComments(sessionId)
@@ -282,6 +280,15 @@ export class ReviewSessionService {
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
     };
+  }
+
+  private privateThreads(sessionId: string, root: string): Thread[] {
+    // Each private thread of a review session has the head of its lines until its code changes.
+    const following = this.store.threadsWrittenAt(sessionId);
+    return this.store
+      .threadsOf(sessionId)
+      .filter((thread) => thread.host === null && thread.root === root)
+      .map((thread) => (following.has(thread.id) ? thread : { ...thread, outdated: true }));
   }
 
   /**

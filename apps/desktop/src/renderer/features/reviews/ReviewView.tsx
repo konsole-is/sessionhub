@@ -205,6 +205,7 @@ function TurnIntoComment({
   const action = useAction();
   const addDraft = useAddDraft(view);
   const answer = thread.messages.findLast((message) => message.author === 'agent');
+  if (thread.outdated) return <Badge tone="attention">Outdated: the code changed</Badge>;
   if (!answer || thread.toLine === null) return null;
   const range = { from: thread.fromLine ?? thread.toLine, to: thread.toLine };
   return (

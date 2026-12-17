@@ -246,6 +246,9 @@ describe('the review poller', { timeout: 30_000 }, () => {
       const heads = env.daemon.store.threadsWrittenAt(session.id);
       expect(heads.get(moves.id)).toBe(head);
       expect(heads.has(stays.id)).toBe(false);
+      const threads = new Map((await get()).threads.map((each) => [each.id, each]));
+      expect(threads.get(moves.id)!.outdated ?? false).toBe(false);
+      expect(threads.get(stays.id)!.outdated).toBe(true);
     });
 
     it('takes a proposal written at an earlier pinned head, and moves it to the new head', async () => {
