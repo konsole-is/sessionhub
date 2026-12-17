@@ -524,7 +524,7 @@ export function startScriptSession(
 
 **Files:**
 
-- Create: `apps/desktop/e2e/playwright.config.ts`, `apps/desktop/e2e/app.ts` (`launchApp(daemon): Promise<{ window: Page; close(): Promise<void> }>` starts the built Electron app with `daemon.env`, so that it connects to the socket of the test daemon and never to the user's own daemon. `agentScript` passes the same `env` to `sessionhub mcp`), `apps/desktop/e2e/project.spec.ts`
+- Create: `apps/desktop/e2e/playwright.config.ts`, `apps/desktop/e2e/app.ts` (`launchApp(daemon): Promise<{ window: Page; close(): Promise<void> }>` starts the built Electron app with `daemon.env`, so that it connects to the socket of the test daemon and never to the user's own daemon. It also passes `--user-data-dir=<a temporary folder>`, so that the test app has its own profile and its own single-instance lock, and never hands over to an app that the user has open. `agentScript` passes the same `env` to `sessionhub mcp`), `apps/desktop/e2e/project.spec.ts`
 - Modify: `apps/desktop/package.json` (`@playwright/test` as a dev dependency, `e2e` script), the CI workflow (the job builds the app, then runs the specs under `xvfb-run`)
 
 **Interfaces:**

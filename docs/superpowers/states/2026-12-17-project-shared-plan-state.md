@@ -7,7 +7,7 @@ feature_branch: docs/shared-projects-design
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: phase-2
+status: phase-3
 ---
 
 # Projects with one shared plan: orchestration state
@@ -26,7 +26,7 @@ status: phase-2
 | Issue | Branch                     | Worktree path | PR (to base) | Status      |
 | ----- | -------------------------- | ------------- | ------------ | ----------- |
 | #193  | feat/project-protocol      |               | #206         | merged      |
-| #194  | feat/project-log           |               |              | not-started |
+| #194  | feat/project-log           |               | #216         | merged      |
 | #195  | feat/project-sessions      |               |              | not-started |
 | #196  | feat/project-plan-stop     |               |              | not-started |
 | #197  | feat/project-agent-tools   |               |              | not-started |
@@ -43,7 +43,7 @@ status: phase-2
 | `project-protocol` | pre-merge stub PR | #193        | locked  |
 | `project-messages` | pre-merge stub PR | #193        | locked  |
 | `step-link`        | pre-merge stub PR | #193        | locked  |
-| `project-service`  | sequential        | #194        | pending |
+| `project-service`  | sequential        | #194        | locked  |
 | `e2e-harness`      | data-only         | #202        | pending |
 
 ## Bubble-up log
@@ -51,6 +51,7 @@ status: phase-2
 - #193 merged as b680df3. `Session.projectId` is in the protocol but the store leaves it out (`Omit` in `StoredSession`). #195 fills it from `project_sessions`. The stub `ProjectService` takes no constructor arguments. #194 adds the options of Task 3.
 - `project-messages` changes after its lock: #196 changes `PROJECT_RULE` to name `step_id` and the last line of `stopText`, from the review of the plan.
 - Decisions from the review of the plan (2026-12-17, orchestrator, owner away): a confirm that meets a new holder stops again and lands nothing. A stop of an agent's change shows in the asking session through `end_turn` with a question. A change note goes out with a hook, with the next sessionhub tool result, or typed when the session is free, and never while a question waits. #199 and #201 moved to phase 4, because their query hooks come with #195.
+- #194 merged as 613f3d4. Beyond the plan: `Store.transaction` nests through a savepoint, `insertPendingChange` replaces a pending change with the same id, and `request` refuses a session of another project with `in_other_project`. A session leaves a project only through a `leaveSession` request. `decide` refuses `reportStep` for a free step, so `linkPhases` sends an `assign` first.
 - sessionhub delivers review comments but no clean review. A session that requested Copilot ends its turn with `end_turn` "external". When it wakes with no comment, it reads the reviews of the pull request one time.
 
 ## Pending snapshot
