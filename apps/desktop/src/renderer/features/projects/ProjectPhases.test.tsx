@@ -187,15 +187,13 @@ describe('ProjectPhases', () => {
 describe('SessionPhases', () => {
   beforeEach(() => localStorage.clear());
 
-  const setup = (projectId: string | null | undefined) => {
+  const setup = (projectId: string | null | undefined, phases = [linked, loose, mixed]) => {
     installBridge({
       'projects.get': () => view,
       'sessions.list': () => [session(), session({ id: 's2', title: 'Export CLI' })],
     });
     const patch = projectId === undefined ? {} : { projectId };
-    return renderWithQueries(
-      <SessionPhases session={session(patch)} phases={[linked, loose, mixed]} />,
-    );
+    return renderWithQueries(<SessionPhases session={session(patch)} phases={phases} />);
   };
 
   it('renders no switch for a session outside a project, or from an older daemon', () => {
@@ -232,5 +230,26 @@ describe('SessionPhases', () => {
     setup('p1');
     expect(screen.getByRole('radio', { name: 'Project' })).toBeChecked();
     expect(await screen.findByText('Export CLI · Done')).toBeVisible();
+  });
+
+  it('starts at Project with the plan for a session with no phases yet', async () => {
+    setup('p1', []);
+    expect(screen.getByRole('radio', { name: 'Project' })).toBeChecked();
+    expect(await screen.findByRole('list', { name: 'Project plan' })).toHaveTextContent(
+      'Agree on the file format',
+    );
+    expect(localStorage.getItem('phases.side.s1')).toBeNull();
+  });
+
+  it('says on This session that the session reported no phases yet', async () => {
+    setup('p1', []);
+    await userEvent.setup().click(screen.getByRole('radio', { name: 'This session' }));
+    expect(screen.getByText('This session reported no phases yet.')).toBeVisible();
+  });
+
+  it('keeps the side that the owner chose before for a session with no phases', () => {
+    localStorage.setItem('phases.side.s1', 'session');
+    setup('p1', []);
+    expect(screen.getByRole('radio', { name: 'This session' })).toBeChecked();
   });
 });

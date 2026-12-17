@@ -2,7 +2,13 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type Overview, type Phase, type Terminal } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  type Overview,
+  type Phase,
+  type ProjectView,
+  type Terminal,
+} from '@sessionhub/protocol';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -57,14 +63,14 @@ const terminal = (patch: Partial<Terminal>): Terminal => ({
 const shell = (number: number) =>
   terminal({ id: `sh${number}`, kind: 'shell', title: `Shell ${number}` });
 
-function Harness() {
+function Harness({ projectId = null }: { projectId?: string | null }) {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
   const [side, setSide] = useState<Side | null>(null);
   return (
     <FocusZonesProvider value={zones}>
       <TerminalView
-        session={session({ state: 'idle' })}
+        session={session({ state: 'idle', projectId })}
         connectionEpoch={1}
         placement={placement}
         onPlacement={setPlacement}
@@ -475,6 +481,78 @@ describe('TerminalView side column', () => {
     setup(1);
     expect(await rows()).toHaveLength(1);
     expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+  });
+
+  describe('for a session in a project', () => {
+    beforeEach(() => localStorage.clear());
+
+    /** Renders a project session. The overview answers once overviewReady resolves. */
+    const setupProject = (
+      shells: number,
+      phases: Phase[] = [],
+      overviewReady: Promise<void> = Promise.resolve(),
+    ) => {
+      const answers = withPhases(phases);
+      const bridge = installBridge({
+        ...answers,
+        'overview.get': async () => {
+          await overviewReady;
+          return answers['overview.get']();
+        },
+        'projects.get': (): ProjectView => ({
+          project: {
+            id: 'p1',
+            name: 'Session export',
+            summary: '',
+            ownerId: 'm1',
+            createdAt: 0,
+            updatedAt: 0,
+          },
+          steps: [
+            { id: 'a', title: 'Agree on the format', state: 'next', sessionId: null, links: [] },
+          ],
+          sessionIds: ['s1'],
+          repositories: [],
+          pending: [],
+        }),
+        'sessions.list': () => [session()],
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [
+          terminal({}),
+          ...Array.from({ length: shells }, (_, index) => shell(index + 1)),
+        ],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      return { ...bridge, ...renderWithQueries(<Harness projectId="p1" />) };
+    };
+
+    it('shows the project plan in the Phases column before the session reports phases', async () => {
+      setupProject(0);
+      const plan = await within(await phasesRegion()).findByRole('list', { name: 'Project plan' });
+      expect(plan).toHaveTextContent('Agree on the format');
+    });
+
+    it('opens at This session once the phases of a project session load', async () => {
+      const overview = Promise.withResolvers<void>();
+      const { request } = setupProject(0, twoPhases, overview.promise);
+      // The agent terminal attaches once the list of terminals loads, before the overview.
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith('terminals.attach', expect.anything()),
+      );
+      overview.resolve();
+      const region = await phasesRegion();
+      expect(within(region).getByRole('radio', { name: 'This session' })).toBeChecked();
+      expect(within(region).getByText('Plan the change')).toBeInTheDocument();
+    });
+
+    it('offers a Phases tab beside the shells before the session reports phases', async () => {
+      setupProject(1);
+      expect(await rows()).toHaveLength(1);
+      await userEvent.click(await sideTab(/^Phases$/));
+      expect(await phasesRegion()).toBeInTheDocument();
+    });
   });
 });
 

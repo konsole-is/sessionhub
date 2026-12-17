@@ -54,12 +54,16 @@ const phases: Phase[] = [
 
 const exportButton = session({ id: 'button', title: 'Export button', projectId: 'p1' });
 
-/** The Phases column of a project session, opened at one side as a saved choice would. */
-function Column({ side }: { side: PhasesSide }) {
-  localStorage.setItem(`phases.side.${exportButton.id}`, side);
+/**
+ * The Phases column of a project session, opened at one side as a saved choice would. With no
+ * side, the column opens as it does before the owner chooses one.
+ */
+function Column({ side, shown = phases }: { side?: PhasesSide; shown?: Phase[] }) {
+  if (side) localStorage.setItem(`phases.side.${exportButton.id}`, side);
+  else localStorage.removeItem(`phases.side.${exportButton.id}`);
   return (
     <div style={{ width: 420 }}>
-      <SessionPhases session={exportButton} phases={phases} />
+      <SessionPhases session={exportButton} phases={shown} />
     </div>
   );
 }
@@ -88,3 +92,6 @@ type Story = StoryObj<typeof meta>;
 export const ProjectSide: Story = { render: () => <Column side="project" /> };
 
 export const ThisSessionSide: Story = { render: () => <Column side="session" /> };
+
+/** A project session that reported no phases yet: the column opens at the project plan. */
+export const NoPhasesYet: Story = { render: () => <Column shown={[]} /> };

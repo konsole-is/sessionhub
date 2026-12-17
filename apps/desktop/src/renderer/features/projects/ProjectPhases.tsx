@@ -32,14 +32,19 @@ const arrowSteps: Partial<Record<string, number>> = {
 
 const sideKey = (sessionId: string) => `phases.side.${sessionId}`;
 
-function readSide(sessionId: string): PhasesSide {
-  return localStorage.getItem(sideKey(sessionId)) === 'project' ? 'project' : 'session';
+/**
+ * The side that the owner chose before for the session, else the fallback. A session with no
+ * phases yet falls back to the project plan, because its own side is empty.
+ */
+function readSide(sessionId: string, fallback: PhasesSide): PhasesSide {
+  const chosen = localStorage.getItem(sideKey(sessionId));
+  return chosen === 'project' || chosen === 'session' ? chosen : fallback;
 }
 
 /**
  * The Phases column of a session. A session in a project gets a switch between the project
- * plan and its own phases, which it keeps for the session. A session outside a project shows
- * its phases with no switch.
+ * plan and its own phases, which it keeps for the session. It starts at the plan while the
+ * session has no phases. A session outside a project shows its phases with no switch.
  */
 export function SessionPhases({
   session,
@@ -74,7 +79,9 @@ function SwitchedPhases({
   phases: Phase[];
   links: PhaseLinkContext | undefined;
 }) {
-  const [side, setSide] = useState(() => readSide(sessionId));
+  const [side, setSide] = useState(() =>
+    readSide(sessionId, phases.length > 0 ? 'session' : 'project'),
+  );
   const project = useProject(projectId);
   const sessions = useSessions().data;
   const view = project.data;
@@ -94,7 +101,11 @@ function SwitchedPhases({
     <div className={styles.column}>
       <SideSwitch side={side} onChoose={choose} />
       {side === 'session' ? (
-        <Phases phases={phases} links={links} stepTitles={stepTitles} />
+        phases.length > 0 ? (
+          <Phases phases={phases} links={links} stepTitles={stepTitles} />
+        ) : (
+          <p className={overview.muted}>This session reported no phases yet.</p>
+        )
       ) : view ? (
         <ProjectPhases
           view={view}
