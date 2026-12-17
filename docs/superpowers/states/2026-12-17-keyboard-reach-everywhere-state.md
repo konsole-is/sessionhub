@@ -25,7 +25,7 @@ Settings came from standing instructions: the owner merges every pull request (a
 | #237  | feat/keyboard-parts-and-page-zone | /home/aegir/Documents/konsole-is/sessionhub-b4aa8b1a | #242 (main)  | open, head 84d8d4b |
 | #238  | feat/keyboard-git-tab             | same                                                 | #243 (#242)  | open               |
 | #239  | feat/keyboard-changes-review      | same                                                 | #245 (#243)  | open               |
-| #240  | feat/keyboard-phases-and-headers  | same                                                 | opening      | in-progress        |
+| #240  | feat/keyboard-phases-and-headers  | same                                                 | #246 (#245)  | open               |
 
 ## Stacks
 
