@@ -312,12 +312,20 @@ describe('GithubHost.submitReview', () => {
   });
 
   /** A host whose GraphQL answers each call by its operation, and records each call. */
-  function recordingHost(fail: (query: string) => Error | null = () => null) {
+  function recordingHost(
+    fail: (query: string) => Error | null = () => null,
+    reviews: () => unknown[] = () => [],
+  ) {
     const calls: Array<{ query: string; variables: Record<string, string> }> = [];
     const host = new GithubHost(async (query, variables = {}) => {
       calls.push({ query, variables });
       const failure = fail(query);
       if (failure) throw failure;
+      if (query.includes('reviews('))
+        return {
+          viewer: { login: 'owner' },
+          repository: { pullRequest: { reviews: { nodes: reviews() } } },
+        };
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
       if (query.includes('addPullRequestReview('))
@@ -397,5 +405,69 @@ describe('GithubHost.submitReview', () => {
         'You have a pending review on this pull request on GitHub. Submit or discard it there first.',
     });
     expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
+  });
+
+  /** A review of the owner on GitHub, as the check after a lost answer reads it. */
+  const published = (patch: Record<string, unknown> = {}) => ({
+    state: 'APPROVED',
+    body: 'Looks good.',
+    submittedAt: new Date().toISOString(),
+    commit: { oid: 'c'.repeat(40) },
+    author: { login: 'owner' },
+    ...patch,
+  });
+  const isCheck = (query: string) => query.includes('reviews(');
+  const lost = (match: string) => (query: string) =>
+    query.includes(match) ? new Error('gh: context deadline exceeded') : null;
+
+  it('ends as a success when the answer of the publishing call is lost but GitHub has the review', async () => {
+    const { host, calls } = recordingHost(lost('addPullRequestReview('), () => [published()]);
+    await host.submitReview(input());
+    expect(calls.filter((call) => call.query.includes('addPullRequestReview('))).toHaveLength(1);
+    expect(calls.some((call) => isCheck(call.query))).toBe(true);
+  });
+
+  it('ends as a success when the answer of submitPullRequestReview is lost, and deletes nothing', async () => {
+    const { host, calls } = recordingHost(lost('submitPullRequestReview'), () => [
+      published({ state: 'COMMENTED' }),
+    ]);
+    await host.submitReview(
+      input({ event: 'comment', replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
+    );
+    expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
+  });
+
+  it('rejects with the lost error when GitHub has no matching review', async () => {
+    for (const other of [
+      published({ body: 'Another text.' }),
+      published({ commit: { oid: 'd'.repeat(40) } }),
+      published({ state: 'PENDING' }),
+      published({ author: { login: 'mona' } }),
+      published({ submittedAt: new Date(Date.now() - 3_600_000).toISOString() }),
+    ]) {
+      const { host } = recordingHost(lost('addPullRequestReview('), () => [other]);
+      await expect(host.submitReview(input())).rejects.toThrow('context deadline exceeded');
+    }
+  });
+
+  it('rejects a clear refusal of GitHub without a check', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReview(')
+        ? new GraphqlError('Path could not be resolved', null)
+        : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow('Path could not be resolved');
+    expect(calls.some((call) => isCheck(call.query))).toBe(false);
+  });
+
+  it('says that the review may have been published when the check fails too', async () => {
+    const { host } = recordingHost((query) =>
+      query.includes('addPullRequestReview(') || isCheck(query)
+        ? new Error('gh: connection reset')
+        : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow(
+      'GitHub may have published the review. Look at the pull request on GitHub before you submit again.',
+    );
   });
 });
