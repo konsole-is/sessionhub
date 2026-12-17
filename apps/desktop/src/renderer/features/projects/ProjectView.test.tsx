@@ -146,6 +146,26 @@ describe('ProjectView', () => {
     );
   });
 
+  it('takes the next plan edit only after the changed plan is read again', async () => {
+    let reads = 0;
+    let finish: () => void = () => {};
+    const { user } = show({
+      'projects.get': () => {
+        reads += 1;
+        if (reads === 1) return heldPlan();
+        return new Promise<ProjectData>((resolve) => (finish = () => resolve(heldPlan())));
+      },
+      'projects.changePlan': (): PlanChangeResult => ({ applied: true, skipped: [] }),
+    });
+    await user.type(await screen.findByRole('textbox', { name: 'New step' }), 'A{Enter}');
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByRole('button', { name: 'Remove "Export command"' })).toBeDisabled();
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Remove "Export command"' })).toBeEnabled(),
+    );
+  });
+
   it('opens the stop dialog for a change that touches a held step, and confirms it with a reason', async () => {
     const confirmChange = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
     const { user } = show({

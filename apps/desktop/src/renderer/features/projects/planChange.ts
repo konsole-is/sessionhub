@@ -80,7 +80,7 @@ export function usePlanChange(projectId: string): PlanChangeFlow {
   const [skipped, setSkipped] = useState<string[]>([]);
 
   // The daemon also sends a `projects` notice, but the result of the request comes first.
-  const refresh = () => void client.invalidateQueries({ queryKey: keys.project(projectId) });
+  const refresh = () => client.invalidateQueries({ queryKey: keys.project(projectId) });
   const settle = (result: PlanChangeResult) => {
     if (result.applied) {
       setStop(null);
@@ -90,11 +90,14 @@ export function usePlanChange(projectId: string): PlanChangeFlow {
 
   return {
     change: async (changes) => {
-      const ok = await editing.run(async () =>
-        settle(await request('projects.changePlan', { projectId, changes })),
-      );
-      refresh();
-      return ok;
+      // The edit ends when the plan is read again, so that the next edit builds on the new plan.
+      return editing.run(async () => {
+        try {
+          settle(await request('projects.changePlan', { projectId, changes }));
+        } finally {
+          await refresh();
+        }
+      });
     },
     editing: { busy: editing.busy, error: editing.error },
     stop,
