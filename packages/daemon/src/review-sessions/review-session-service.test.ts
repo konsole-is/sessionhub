@@ -92,7 +92,9 @@ describe('review sessions', { timeout: 30_000 }, () => {
     client.close();
     await daemon.stop();
     vi.unstubAllEnvs();
-    rmSync(repo.home, { recursive: true, force: true });
+    // An agent or git process of the session can still write in the folder for a moment after
+    // the daemon stops, and macOS then fails the delete with ENOTEMPTY.
+    rmSync(repo.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
@@ -518,7 +520,7 @@ describe('reviews.candidates', () => {
   afterEach(async () => {
     client?.close();
     await daemon?.stop();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
