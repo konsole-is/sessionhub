@@ -82,8 +82,11 @@ export class FakeCodeHost implements CodeHost {
   readonly reviewable = new Map<string, PullRequestForReview>();
   /** The reads of `pullRequestForReview`, as "slug#number". */
   readonly reviewReads: string[] = [];
+  /** The error that `pullRequestForReview` rejects with, or null. */
+  reviewFail: Error | null = null;
   async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
     this.reviewReads.push(`${slug}#${number}`);
+    if (this.reviewFail) throw this.reviewFail;
     return this.reviewable.get(`${slug}#${number}`) ?? null;
   }
   /** The description of each item on the host, by key; the read's when not set. */

@@ -22,7 +22,9 @@ import {
   pinCommit,
   remoteUrl,
   repository,
+  showFilePrefix,
   tryGit,
+  unpinCommits,
 } from '../git/git.ts';
 import type { RepoRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
@@ -35,8 +37,8 @@ import { fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 /** How long the fetch of a pull request may take before its start fails. */
 export const REVIEW_FETCH_TIMEOUT_MS = 60_000;
 
-/** The start of a file that the classification of the file reads. */
-const HEAD_CHARACTERS = 2000;
+/** The start of a file that the classification of the file reads, as the Changes tab reads it. */
+const HEAD_BYTES = 2000;
 
 export interface ReviewSessionDeps {
   store: Store;
@@ -107,7 +109,12 @@ export class ReviewSessionService {
   private async startNow(mainCheckout: string, repo: RepoRef, number: number): Promise<Session> {
     const host = this.hosts.get(repo);
     if (!host) throw new RpcError(`sessionhub cannot reach ${repo.host}`, 'unavailable');
-    const found = await host.pullRequestForReview(repo.slug, number);
+    const found = await host.pullRequestForReview(repo.slug, number).catch((error: unknown) => {
+      throw new RpcError(
+        `could not read pull request #${number} of ${repo.slug}: ${(error as Error).message}`,
+        'unavailable',
+      );
+    });
     if (!found) throw new RpcError(`${repo.slug} has no pull request #${number}`, 'not_found');
     const fetched = await fetchPullRequest(
       mainCheckout,
@@ -152,20 +159,26 @@ export class ReviewSessionService {
         // takes the pull request for the session's own work.
         beforeLaunch: async (record) => {
           const refs = reviewRefs(record.id);
-          await pinCommit(mainCheckout, refs.head, fetched.head);
-          await pinCommit(mainCheckout, refs.base, base);
-          this.store.insertReview({
-            sessionId: record.id,
-            ...pr,
-            mainCheckout,
-            head: fetched.head,
-            base,
-            reviewedHead: null,
-            proposedOnce: false,
-            pendingReview: false,
-            hostThreads: [],
-            createdAt: Date.now(),
-          });
+          try {
+            await pinCommit(mainCheckout, refs.head, fetched.head);
+            await pinCommit(mainCheckout, refs.base, base);
+            this.store.insertReview({
+              sessionId: record.id,
+              ...pr,
+              mainCheckout,
+              head: fetched.head,
+              base,
+              reviewedHead: null,
+              proposedOnce: false,
+              pendingReview: false,
+              hostThreads: [],
+              createdAt: Date.now(),
+            });
+          } catch (error) {
+            // The archive that follows unpins only the commits of a stored review.
+            await unpinCommits(mainCheckout, refs.prefix).catch(() => {});
+            throw error;
+          }
         },
       },
     );
@@ -258,10 +271,7 @@ export class ReviewSessionService {
     const heads = new Map<string, string | null>();
     for (const file of files)
       if (file.status !== 'deleted' && !file.binary)
-        heads.set(
-          file.path,
-          (await fileAt(mainCheckout, head, file.path))?.slice(0, HEAD_CHARACTERS) ?? null,
-        );
+        heads.set(file.path, await showFilePrefix(mainCheckout, head, file.path, HEAD_BYTES));
     const wanted = files.flatMap((file) => importCandidates(file) ?? []);
     const before = [...new Set(wanted.flatMap((paths) => paths.before))];
     const after = [...new Set(wanted.flatMap((paths) => paths.after))];

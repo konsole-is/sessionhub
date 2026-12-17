@@ -166,8 +166,9 @@ export interface InternalCreateOptions {
    */
   alwaysWorktree?: boolean;
   /**
-   * Runs after the session is stored and before its agent starts. When it rejects, the
-   * session is archived and the start rejects with its error.
+   * Runs after the session is stored and before its agent starts, unless the session is
+   * archived by then. An archive of the session waits for it. When it rejects, the session
+   * is archived and the start rejects with its error.
    */
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
 }
@@ -323,9 +324,14 @@ export class SessionService {
         releasePlace();
       }
       await firstSnapshot;
-      if (internal.beforeLaunch) {
+      const { beforeLaunch } = internal;
+      if (beforeLaunch) {
         try {
-          await internal.beforeLaunch(this.get(record.id));
+          // In the turn of the session, so that an archive runs wholly before or after it.
+          await this.inTurn(record.id, async () => {
+            if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
+            await beforeLaunch(this.get(record.id));
+          });
         } catch (error) {
           await this.archive(record.id);
           throw error;
