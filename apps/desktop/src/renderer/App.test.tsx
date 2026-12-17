@@ -7,6 +7,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { session } from './test/fixtures.ts';
 import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
+import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
   RpcError,
@@ -469,7 +470,7 @@ describe('App session actions', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     press({ code: 'Comma', key: ',', ctrlKey: true });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: 'Shortcuts' }));
+    await user.click(await findTab('Shortcuts'));
     const table = screen.getByRole('table', { name: /terminal does not get/ });
     const rename = within(table).getByRole('row', { name: /^Rename the session/ });
     await user.click(within(rename).getByRole('button', { name: 'Change' }));
@@ -2001,17 +2002,11 @@ describe('App prompt bar', () => {
     act(() => textarea.focus());
     openBar();
     await userEvent.click(await screen.findByRole('button', { name: 'Add them in Settings' }));
-    expect(await screen.findByRole('tab', { name: 'Prompts' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(await findTab('Prompts')).toHaveAttribute('aria-current', 'page');
     // Ctrl+, later opens Settings at its first section again.
     await userEvent.click(screen.getByRole('button', { name: 'Back to the session' }));
     await agentTextarea();
     press({ code: 'Comma', key: ',', ctrlKey: true });
-    expect(await screen.findByRole('tab', { name: 'General' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
   });
 });

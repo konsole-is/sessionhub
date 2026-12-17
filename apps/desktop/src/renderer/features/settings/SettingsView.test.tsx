@@ -5,6 +5,7 @@ import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@session
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab, tabButton } from './settingsTestSetup.tsx';
 
 const config = (patch: Partial<Config> = {}): Config => ({
   ...defaultConfig(),
@@ -24,7 +25,7 @@ const savedConfig = (saveConfig: ReturnType<typeof installBridge>['saveConfig'])
   saveConfig.mock.calls.at(-1)![0];
 
 const openSection = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
-  user.click(await screen.findByRole('tab', { name }));
+  user.click(await findTab(name));
 
 describe('SettingsView', () => {
   it('puts the focus on its heading when it opens', async () => {
@@ -36,7 +37,7 @@ describe('SettingsView', () => {
     const { user } = setup();
     expect(await screen.findByRole('spinbutton', { name: 'Search depth' })).toBeInTheDocument();
     await openSection(user, 'Terminal');
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
     expect(screen.queryByRole('spinbutton', { name: 'Search depth' })).not.toBeInTheDocument();
   });
@@ -45,16 +46,16 @@ describe('SettingsView', () => {
     installBridge({ 'config.get': () => config() });
     renderWithQueries(<SettingsView onClose={() => {}} initialSection="terminal" />);
     expect(await screen.findByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Terminal')).toHaveAttribute('aria-current', 'page');
   });
 
   it('moves between the sections with Up and Down', async () => {
     const { user } = setup();
     await screen.findByRole('spinbutton', { name: 'Search depth' });
-    screen.getByRole('tab', { name: 'General' }).focus();
+    tabButton('General').focus();
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus();
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Agents')).toHaveFocus();
+    expect(tabButton('Agents')).toHaveAttribute('aria-current', 'page');
   });
 
   it('saves a folder added to the folders that the launcher searches', async () => {

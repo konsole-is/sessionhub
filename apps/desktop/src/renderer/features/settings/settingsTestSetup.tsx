@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
@@ -23,3 +23,15 @@ export async function openSettings(section: SectionId, reviews: Partial<Config['
 /** The row of the setting that `control` belongs to. */
 export const rowOf = (control: HTMLElement) =>
   control.closest('[class*="rowControl"]')!.parentElement!;
+
+const navigation = () => screen.getByRole('navigation', { name: 'Settings sections' });
+
+/** The button of the tab `name` in the sidebar. */
+export const tabButton = (name: string) => within(navigation()).getByRole('button', { name });
+
+/** The button of the tab `name` in the sidebar, once the page shows it. */
+export const findTab = async (name: string) =>
+  within(await screen.findByRole('navigation', { name: 'Settings sections' })).findByRole(
+    'button',
+    { name },
+  );

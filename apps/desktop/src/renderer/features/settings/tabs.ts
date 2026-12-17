@@ -166,7 +166,7 @@ export const settingsTabs: readonly SettingsTab[] = [
         title: 'What waits for you',
         description: 'The Git tab counts it in red, and auto-fix sends only these kinds.',
       },
-      { id: 'autofix-card', title: 'Auto-fix' },
+      { id: 'autofix-card', title: 'Auto-fix', words: ['auto-fix', 'autofix'] },
     ],
   },
   {

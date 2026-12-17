@@ -4,6 +4,7 @@ import { ALERT_SOUNDS } from '@sessionhub/protocol/auto-fix';
 import { playAlertSound, soundNames } from '../alerts/sounds.ts';
 import { Button } from '../../components/Button.tsx';
 import { CheckSetting, SelectSetting } from './fields.tsx';
+import { useHiddenBySearch } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import styles from './Settings.module.css';
@@ -22,6 +23,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
       },
     }));
   const previewId = useId();
+  const previewHidden = useHiddenBySearch();
   return (
     <>
       <SettingsGroup
@@ -46,7 +48,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
           faded={!settings.enabled}
           onSave={(value) => set('notWhileLooking', value)}
         />
-        <div className={`${styles.row} ${styles.wide}`}>
+        <div className={`${styles.row} ${styles.wide}`} hidden={previewHidden}>
           <div className={styles.rowText}>
             <span id={previewId} className={styles.label}>
               A notification

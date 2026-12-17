@@ -5,6 +5,7 @@ import { defaultConfig, type Config, type RepositoryRow } from '@sessionhub/prot
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab } from './settingsTestSetup.tsx';
 
 const widgets = '/home/owner/Documents/widgets';
 const notes = '/home/owner/Documents/notes';
@@ -26,7 +27,7 @@ const setup = async (current = config()) => {
   });
   renderWithQueries(<SettingsView onClose={() => {}} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+  await user.click(await findTab('Repositories'));
   const saved = () => bridge.saveConfig.mock.calls.at(-1)![0].worktrees;
   return { ...bridge, user, saved };
 };

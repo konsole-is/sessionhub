@@ -7,6 +7,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { fakeSpeech } from '../../test/speech.ts';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab, tabButton } from './settingsTestSetup.tsx';
 
 const setup = async (models: SpeechModelInfo[] = []) => {
   const bridge = installBridge({ 'config.get': () => defaultConfig() });
@@ -14,7 +15,7 @@ const setup = async (models: SpeechModelInfo[] = []) => {
   window.sessionhub!.speech = speech.speech;
   renderWithQueries(<SettingsView onClose={() => {}} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Speech' }));
+  await user.click(await findTab('Speech'));
   return { ...bridge, speech, user };
 };
 
@@ -64,8 +65,8 @@ describe('SpeechSection', () => {
   it('shows why the models could not be listed', async () => {
     const { speech } = await setup();
     speech.speech.listModels.mockRejectedValue(new Error('Speech to text is not available yet.'));
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'General' }));
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'Speech' }));
+    await userEvent.setup().click(tabButton('General'));
+    await userEvent.setup().click(tabButton('Speech'));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Speech to text is not available yet.',
     );

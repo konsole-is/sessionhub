@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Config } from '@sessionhub/protocol';
 import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
@@ -23,8 +30,9 @@ import { Providers } from './Providers.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { AutoFixSection } from './AutoFixSection.tsx';
-import { GitSection } from './GitSection.tsx';
+import { autoFixOn, GitSection, OnMark } from './GitSection.tsx';
 import { NotificationsSection } from './NotificationsSection.tsx';
+import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
@@ -81,9 +89,10 @@ export interface SectionProps {
 }
 
 /**
- * The Settings page: a list of sections, and the chosen section beside it. Each change saves
- * at once. The heading takes the focus when the page opens. Escape, outside a field that holds
- * an edit, and the Back button call onClose.
+ * The Settings page: a sidebar with a search box and the tabs, and the chosen tab beside it.
+ * Each change saves at once. A search shows the matching settings of every tab, and Ctrl F
+ * focuses its box. The heading takes the focus when the page opens. Escape, outside a field
+ * that holds an edit or a search, and the Back button call onClose.
  */
 export function SettingsView({
   onClose,
@@ -99,14 +108,31 @@ export function SettingsView({
   const config = useConfig();
   const { save, errors } = useSave();
   const [section, setSection] = useState<SectionId>(initialSection);
+  const [query, setQuery] = useState('');
+  const [counts, setCounts] = useState<Partial<Record<SectionId, number>>>({});
   const heading = useRef<HTMLHeadingElement>(null);
-  const tabs = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLUListElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const searching = query.trim() !== '';
 
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => {
     // A part of the page that used the key, such as a field or a recording, prevents it.
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f'
+      ) {
+        event.preventDefault();
+        searchBox.current?.focus();
+        searchBox.current?.select();
+        return;
+      }
+      if (event.key !== 'Escape') return;
       event.preventDefault();
       onClose();
     };
@@ -114,7 +140,33 @@ export function SettingsView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  // The counts come from the page as it shows: a setting that matches, or a group with words
+  // that matches as a whole and counts as one.
+  useLayoutEffect(() => {
+    if (!searching || !panel.current) return;
+    const next: Partial<Record<SectionId, number>> = {};
+    for (const block of panel.current.querySelectorAll<HTMLElement>('[data-tab]')) {
+      const shown = [
+        ...block.querySelectorAll<HTMLElement>(
+          '[data-setting]:not([hidden]), [data-words]:not([hidden])',
+        ),
+      ].filter(
+        (item) =>
+          !item.closest('[hidden]:not([data-tab])') &&
+          !(item.hasAttribute('data-setting') && item.closest('[data-words]')),
+      );
+      next[block.dataset.tab as SectionId] = shown.length;
+    }
+    setCounts((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+  }, [query, searching, config.data]);
+
+  const openTab = (id: SectionId) => {
+    setQuery('');
+    setSection(id);
+    if (panel.current) panel.current.scrollTop = 0;
+  };
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     const index = sections.findIndex((item) => item.id === section);
     const target =
       event.key === 'ArrowDown'
@@ -126,14 +178,15 @@ export function SettingsView({
             : event.key === 'End'
               ? sections.length - 1
               : null;
-    if (target === null) return;
+    if (target === null || !(event.target as HTMLElement).hasAttribute('data-tab-button')) return;
     event.preventDefault();
-    setSection(sections[target]!.id);
-    tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus();
+    openTab(sections[target]!.id);
+    tabs.current?.querySelectorAll<HTMLElement>('[data-tab-button]')[target]?.focus();
   };
 
   const props = config.data && { config: config.data, save, errors };
   const current = sections.find((item) => item.id === section)!;
+  const total = Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -146,43 +199,128 @@ export function SettingsView({
         </h1>
       </header>
       <div className={styles.body}>
-        <div
-          ref={tabs}
-          role="tablist"
-          aria-label="Settings sections"
-          aria-orientation="vertical"
-          className={styles.sections}
-          onKeyDown={onTabKeyDown}
-        >
-          {sections.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              id={`settings-tab-${item.id}`}
-              aria-selected={item.id === section}
-              aria-controls="settings-panel"
-              tabIndex={item.id === section ? 0 : -1}
-              className={styles.section}
-              onClick={() => setSection(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <div
-          role="tabpanel"
-          id="settings-panel"
-          aria-labelledby={`settings-tab-${section}`}
-          className={styles.panel}
-        >
-          <div className={styles.tabHead}>
-            <h2 className={styles.tabTitle}>{current.label}</h2>
-            <p className={styles.tabDescription}>{current.description}</p>
+        <nav aria-label="Settings sections" className={styles.sections}>
+          <div className={styles.searchBox}>
+            <Icon name="search" size={13} />
+            <input
+              ref={searchBox}
+              type="search"
+              aria-label="Search settings"
+              placeholder="Search settings"
+              spellCheck={false}
+              className={styles.searchInput}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  setQuery('');
+                }
+              }}
+            />
           </div>
-          {config.error && <ErrorText error={config.error.message} />}
-          {!props && !config.error && <p className={styles.hint}>Reading the configuration</p>}
-          {props && <Section id={section} props={props} onOpen={setSection} />}
+          <ul ref={tabs} className={styles.tabList} onKeyDown={onTabKeyDown}>
+            {sections.map((item) => {
+              const selected = !searching && item.id === section;
+              const count = counts[item.id] ?? 0;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    data-tab-button
+                    aria-current={selected ? 'page' : undefined}
+                    aria-describedby={searching ? `settings-count-${item.id}` : undefined}
+                    tabIndex={item.id === section ? 0 : -1}
+                    className={`${styles.section} ${searching && count === 0 ? styles.sectionDim : ''}`}
+                    onClick={() => openTab(item.id)}
+                  >
+                    <span className={styles.sectionLabel}>{item.label}</span>
+                    {searching ? (
+                      <span
+                        id={`settings-count-${item.id}`}
+                        aria-hidden="true"
+                        className={styles.count}
+                      >
+                        {count === 1 ? '1 match' : `${count} matches`}
+                      </span>
+                    ) : (
+                      item.id === 'autofix' &&
+                      config.data && (
+                        <span aria-hidden="true">
+                          <OnMark on={autoFixOn(config.data.reviews)} />
+                        </span>
+                      )
+                    )}
+                  </button>
+                  {selected && (
+                    <ul className={styles.groupLinks}>
+                      {item.groups.map((group) => (
+                        <li key={group.id}>
+                          <a
+                            href={`#settings-${group.id}`}
+                            className={styles.groupLink}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              document
+                                .getElementById(`settings-${group.id}`)
+                                ?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+                            }}
+                          >
+                            {group.title}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+        <div ref={panel} className={styles.panel}>
+          <SearchContext.Provider value={{ query, whole: false }}>
+            {searching ? (
+              <>
+                <div className={styles.tabHead}>
+                  <h2 className={styles.tabTitle}>Search</h2>
+                  <p className={styles.tabDescription}>
+                    {total === 0 ? 'No setting matches.' : `Settings that match “${query.trim()}”.`}
+                  </p>
+                </div>
+                {props &&
+                  sections.map((item) => (
+                    <div
+                      key={item.id}
+                      data-tab={item.id}
+                      hidden={counts[item.id] === 0}
+                      className={styles.searchTab}
+                    >
+                      <button
+                        type="button"
+                        className={styles.searchTabTitle}
+                        onClick={() => openTab(item.id)}
+                      >
+                        {item.label}
+                        <Icon name="chevron" size={12} />
+                      </button>
+                      <Section id={item.id} props={props} onOpen={openTab} />
+                    </div>
+                  ))}
+              </>
+            ) : (
+              <>
+                <div className={styles.tabHead}>
+                  <h2 className={styles.tabTitle}>{current.label}</h2>
+                  <p className={styles.tabDescription}>{current.description}</p>
+                </div>
+                {config.error && <ErrorText error={config.error.message} />}
+                {!props && !config.error && (
+                  <p className={styles.hint}>Reading the configuration</p>
+                )}
+                {props && <Section id={section} props={props} onOpen={openTab} />}
+              </>
+            )}
+          </SearchContext.Provider>
         </div>
       </div>
     </main>

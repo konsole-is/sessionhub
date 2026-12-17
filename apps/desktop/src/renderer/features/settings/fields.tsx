@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { useHiddenBySearch } from './search.ts';
 import styles from './Settings.module.css';
 
 /**
@@ -47,6 +48,7 @@ export function SettingRow({
   faded?: boolean;
   children: ReactNode;
 }) {
+  const hidden = useHiddenBySearch(label, hint);
   const className = [styles.row, wide && styles.wide, faded && styles.faded]
     .filter(Boolean)
     .join(' ');
@@ -75,12 +77,12 @@ export function SettingRow({
   );
   const control = <div className={styles.rowControl}>{children}</div>;
   return group ? (
-    <fieldset className={className} aria-labelledby={labelId}>
+    <fieldset className={className} aria-labelledby={labelId} hidden={hidden} data-setting>
       {text}
       {control}
     </fieldset>
   ) : (
-    <div className={className}>
+    <div className={className} hidden={hidden} data-setting>
       {text}
       {control}
     </div>
