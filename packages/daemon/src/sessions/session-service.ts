@@ -1252,14 +1252,16 @@ export class SessionService {
 
   /**
    * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
-   * needing the owner, because its agent did not set the wait again. A session for which
-   * `keep` returns true keeps waiting. Returns how many.
+   * needing the owner, because its agent did not set the wait again. A session keeps waiting
+   * while one of its child sessions is busy, or while `keep` returns true for it. Returns how
+   * many.
    */
   expireWaits(now: number, keep?: (sessionId: string) => boolean): number {
     let expired = 0;
     for (const session of this.store.listSessions()) {
       if (session.state !== 'waiting' || session.waitingSince == null) continue;
       if (now - session.waitingSince < WAIT_MS || keep?.(session.id)) continue;
+      if (this.hasBusyChild(session.id)) continue;
       const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
       this.store.updateSession(session.id, {
         state: 'needs_you',
@@ -1271,6 +1273,16 @@ export class SessionService {
     }
     if (expired > 0) this.notifier.changed('sessions');
     return expired;
+  }
+
+  /**
+   * Whether a child session of `sessionId` starts, works, waits, or waits for the owner. The
+   * parent then waits on its child, and the child's own state tells the owner what happens.
+   */
+  private hasBusyChild(sessionId: string): boolean {
+    return this.store
+      .childrenOf(sessionId)
+      .some((child) => ['starting', 'working', 'waiting', 'needs_you'].includes(child.state));
   }
 
   /**

@@ -60,6 +60,26 @@ describe('SessionService.expireWaits', () => {
     expect(store.getSession('a')).toMatchObject({ state: 'needs_you', attentionKind: 'overdue' });
   });
 
+  it.each(['starting', 'working', 'waiting', 'needs_you'] as const)(
+    'keeps a wait open past the hour while a child session is %s',
+    (state) => {
+      const { store, service } = setup();
+      store.insertSession(sessionRecord({ id: 'c', parentId: 'a', state }));
+      expect(service.expireWaits(1000 + WAIT_MS)).toBe(0);
+      expect(store.getSession('a')).toMatchObject({ state: 'waiting', waitingSince: 1000 });
+    },
+  );
+
+  it.each(['idle', 'ended'] as const)(
+    'ends a wait past the hour when the only child session is %s',
+    (state) => {
+      const { store, service } = setup();
+      store.insertSession(sessionRecord({ id: 'c', parentId: 'a', state }));
+      expect(service.expireWaits(1000 + WAIT_MS)).toBe(1);
+      expect(store.getSession('a')).toMatchObject({ state: 'needs_you', attentionKind: 'overdue' });
+    },
+  );
+
   it('ends the wait of a session that the daemon reopens after a restart', () => {
     const { store, service } = setup();
     service.recoverAfterStart();
