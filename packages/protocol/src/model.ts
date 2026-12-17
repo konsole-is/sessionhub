@@ -771,7 +771,10 @@ export interface ReviewView {
   head: string;
   /** The merge base of the pinned head and the base branch. */
   base: string;
-  /** The pinned head at the last Submit, or null before the first one. */
+  /**
+   * The commit of the owner's newest submitted review on GitHub, sent from the browser or from
+   * sessionhub. Null before the first one.
+   */
   reviewedHead: string | null;
   /** The files that changed since `reviewedHead`. Null without an earlier review, or when its commit is gone. */
   changedSinceReview: string[] | null;

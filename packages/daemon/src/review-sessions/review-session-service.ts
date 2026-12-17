@@ -6,7 +6,7 @@ import { RpcError } from '@sessionhub/protocol';
  * answers one `reviews.*` request. Until the review sessions are built, each fails with the
  * code `unavailable`.
  */
-export class ReviewService {
+export class ReviewSessionService {
   candidates(): Promise<ResultOf<'reviews.candidates'>> {
     return notBuilt();
   }

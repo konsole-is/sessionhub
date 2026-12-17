@@ -60,9 +60,9 @@
 - Modify: `packages/protocol/src/model.ts` (add the types below; `Session.review`)
 - Modify: `packages/protocol/src/methods.ts` (add the methods; `Topic` gets `'reviews'`)
 - Create: `packages/protocol/src/review-messages.ts`, export from `packages/protocol/src/index.ts` (or the package's barrel)
-- Create: `packages/daemon/src/review-sessions/review-service.ts` (stub class)
+- Create: `packages/daemon/src/review-sessions/review-session-service.ts` (stub class)
 - Modify: `packages/daemon/src/daemon.ts` (route the methods)
-- Test: `packages/protocol/src/review-messages.test.ts`, `packages/daemon/src/review-sessions/review-service.test.ts`
+- Test: `packages/protocol/src/review-messages.test.ts`, `packages/daemon/src/review-sessions/review-session-service.test.ts`
 
 **Interfaces:**
 
@@ -157,11 +157,11 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ```
 
 - Produces, in `review-messages.ts`: `reviewReference(slug: string, number: number): string` returns `[sessionhub review · <slug> #<number>]`; `reviewStartPrompt(pr: ReviewPullRequest): string`; `reviewProposeMessage(pr: ReviewPullRequest, hostThreads: HostReviewThread[]): string`; `reviewNewHeadMessage(pr: ReviewPullRequest, oldHead: string, newHead: string): string`. Each message starts with `reviewReference`. The start prompt says: this is a review session for the pull request; read, do not change files, commit or push; first call `explain_changes` for the files of the pull request; answer `[sessionhub comment N ...]` with `reply_to_comment`; propose comments only with `propose_review_comments`. The propose message lists each unresolved host thread as `path:line by author: first line of the first comment`, and asks not to repeat them. The new-head message gives both heads and asks to run `git checkout --detach <new head>` and call `explain_changes` again.
-- Produces, in the daemon: `class ReviewService` with one method per request above; each throws `new RpcError('reviews are not built yet', 'unavailable')` in this PR.
+- Produces, in the daemon: `class ReviewSessionService` (the daemon field `reviewSessions`) with one method per request above; each throws `new RpcError('reviews are not built yet', 'unavailable')` in this PR.
 - New `RpcError` codes used later: `pending_review`, `not_cloned`, `outdated`.
 
-- [ ] **Step 1: Write the failing tests.** `review-messages.test.ts`: `reviewReference('o/r', 7)` equals `[sessionhub review · o/r #7]`; each message starts with it; `reviewProposeMessage` with one unresolved and one resolved host thread names only the unresolved one; `reviewNewHeadMessage` contains `git checkout --detach <new head>`. `review-service.test.ts`: each `reviews.*` method through the daemon's request router fails with code `unavailable`.
-- [ ] **Step 2: Run them and see them fail.** `python3 W --memory 4G --cpus 4 -- pnpm exec vitest run packages/protocol/src/review-messages.test.ts packages/daemon/src/review-sessions/review-service.test.ts` fails on missing modules.
+- [ ] **Step 1: Write the failing tests.** `review-messages.test.ts`: `reviewReference('o/r', 7)` equals `[sessionhub review · o/r #7]`; each message starts with it; `reviewProposeMessage` with one unresolved and one resolved host thread names only the unresolved one; `reviewNewHeadMessage` contains `git checkout --detach <new head>`. `review-session-service.test.ts`: each `reviews.*` method through the daemon's request router fails with code `unavailable`.
+- [ ] **Step 2: Run them and see them fail.** `python3 W --memory 4G --cpus 4 -- pnpm exec vitest run packages/protocol/src/review-messages.test.ts packages/daemon/src/review-sessions/review-session-service.test.ts` fails on missing modules.
 - [ ] **Step 3: Add the types, methods, messages and the stub service; route the methods in `daemon.ts`.**
 - [ ] **Step 4: Run the tests and `pnpm -r typecheck` through the wrapper.** Both pass.
 - [ ] **Step 5: Commit** `feat(protocol): add the review types and requests (#172)`.
@@ -218,18 +218,18 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 - Modify: `packages/daemon/src/worktrees/session-worktree.ts` (`SessionWorktreeOptions.startAt?: string`)
 - Modify: `packages/daemon/src/sessions/session-service.ts` (an internal `create` option, not in `CreateSessionParams`: `{ worktreeAt?: string; alwaysWorktree?: boolean }`)
-- Modify: `packages/daemon/src/review-sessions/review-service.ts`
+- Modify: `packages/daemon/src/review-sessions/review-session-service.ts`
 - Modify: `packages/daemon/src/hosts/code-host.ts`, `packages/daemon/src/hosts/github/github-host.ts` (`pullRequestForReview`)
 - Modify: `packages/daemon/src/sessions/session-service.ts` archive path (unpin refs)
-- Test: `packages/daemon/src/review-sessions/review-service.test.ts`, `packages/daemon/src/worktrees/session-worktree.test.ts`
+- Test: `packages/daemon/src/review-sessions/review-session-service.test.ts`, `packages/daemon/src/worktrees/session-worktree.test.ts`
 
 **Interfaces:**
 
 - Consumes: Task 2 store methods, Task 3 git functions, `reviewStartPrompt`.
 - Produces on `CodeHost`: `pullRequestForReview(slug: string, number: number): Promise<{ url; title; author: string; baseRefName; headRefName; state; viewerIsAuthor: boolean } | null>` (one GraphQL query; `viewerIsAuthor` from `viewerDidAuthor`).
-- Produces: `ReviewService.start({ repo, number }): Promise<Session>`. Steps, in order: refuse a `repo` that is not a main checkout from `repositories.list`, with code `not_cloned`; find the slug from `origin` with `matchFetchUrl`; return the live review session of the same slug and number if one exists; serialize starts of the same slug and number (a `Map` of promises), so a double start makes one session; read the pull request with `pullRequestForReview`; `fetchPullRequest`; `mergeBase`; create the session with `SessionService.create({ cwd: repo, prompt: reviewStartPrompt(pr), title: '#<n> <title>' }, 'owner', { worktreeAt: head, alwaysWorktree: true })`; pin head and base; `insertReview`; notify `sessions` and `reviews`.
-- Produces: `ReviewService.get(sessionId): Promise<ReviewView>`. It builds `workspace` with the pinned diff and the session's explanations for the worktree root, through the same grouping code that `ChangesService` uses (extract that grouping into a function both call, so the "Not explained" group and the folds stay the same). `threads` are the session's threads on that root. `comments` excludes `rejected`. Refuses a session without a review with code `invalid`.
-- Produces: `ReviewService.readFile(sessionId, path)`: `fileAtHead` at the pinned head.
+- Produces: `ReviewSessionService.start({ repo, number }): Promise<Session>`. Steps, in order: refuse a `repo` that is not a main checkout from `repositories.list`, with code `not_cloned`; find the slug from `origin` with `matchFetchUrl`; return the live review session of the same slug and number if one exists; serialize starts of the same slug and number (a `Map` of promises), so a double start makes one session; read the pull request with `pullRequestForReview`; `fetchPullRequest`; `mergeBase`; create the session with `SessionService.create({ cwd: repo, prompt: reviewStartPrompt(pr), title: '#<n> <title>' }, 'owner', { worktreeAt: head, alwaysWorktree: true })`; pin head and base; `insertReview`; notify `sessions` and `reviews`.
+- Produces: `ReviewSessionService.get(sessionId): Promise<ReviewView>`. It builds `workspace` with the pinned diff and the session's explanations for the worktree root, through the same grouping code that `ChangesService` uses (extract that grouping into a function both call, so the "Not explained" group and the folds stay the same). `threads` are the session's threads on that root. `comments` excludes `rejected`. Refuses a session without a review with code `invalid`.
+- Produces: `ReviewSessionService.readFile(sessionId, path)`: `fileAtHead` at the pinned head.
 - `isReviewSession(store, sessionId): boolean` in `packages/daemon/src/review-sessions/is-review-session.ts`, used by Task 5.
 - Archive: delete the pinned refs with `unpinCommits(mainCheckout, 'refs/sessionhub/reviews/<id>/')`.
 
@@ -266,7 +266,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 - Modify: `packages/daemon/src/hosts/code-host.ts`, `packages/daemon/src/hosts/github/github-host.ts`
 - Create: `packages/daemon/src/review-sessions/candidates.ts`
-- Modify: `packages/daemon/src/review-sessions/review-service.ts`
+- Modify: `packages/daemon/src/review-sessions/review-session-service.ts`
 - Test: `packages/daemon/src/review-sessions/candidates.test.ts`, a `github-host` test for the query
 
 **Interfaces:**
@@ -288,7 +288,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 **Files:**
 
-- Modify: `packages/daemon/src/review-sessions/review-service.ts`
+- Modify: `packages/daemon/src/review-sessions/review-session-service.ts`
 - Test: `packages/daemon/src/review-sessions/review-comments.test.ts`
 
 **Interfaces:**
@@ -324,13 +324,13 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 **Files:**
 
 - Modify: `packages/daemon/src/hosts/code-host.ts`, `packages/daemon/src/hosts/github/github-host.ts`
-- Modify: `packages/daemon/src/review-sessions/review-service.ts`
+- Modify: `packages/daemon/src/review-sessions/review-session-service.ts`
 - Test: `packages/daemon/src/review-sessions/submit.test.ts`, a `github-host` test
 
 **Interfaces:**
 
 - Produces on `CodeHost`: `submitReview(input: { slug: string; number: number; commit: string; event: ReviewEvent; body: string; threads: Array<{ path: string; line: number; startLine: number | null; body: string }>; replies: Array<{ threadId: string; body: string }> }): Promise<void>`. Without replies: one `addPullRequestReview` with `event`, `commitOID`, `body` and `threads` (side `RIGHT`). With replies: `addPullRequestReview` without `event` (pending), `addPullRequestReviewThreadReply` with `pullRequestReviewId` per reply, then `submitPullRequestReview`; any failure after the first call runs `deletePullRequestReview` and rethrows. A GitHub error that says the viewer has a pending review becomes `RpcError(<exact pending text>, 'pending_review')`.
-- Produces: `ReviewService.submit({ sessionId, event, body })`: refuses `approve` and `request_changes` when `isOwn`; refuses a merged or closed pull request; sends every `draft` that is not `outdated`; on success sets those to `submitted`, `reviewedHead` = pinned head, `pendingReview` false; on failure changes nothing. Returns the count.
+- Produces: `ReviewSessionService.submit({ sessionId, event, body })`: refuses `approve` and `request_changes` when `isOwn`; refuses a merged or closed pull request; sends every `draft` that is not `outdated`; on success sets those to `submitted`, `reviewedHead` = pinned head, `pendingReview` false; on failure changes nothing. Returns the count.
 
 - [ ] **Step 1: Failing tests** with a fake GraphQL runner: the mutation carries the pinned head, the event in GitHub's enum (`APPROVE`, `REQUEST_CHANGES`, `COMMENT`), the threads with `startLine` only for ranges; replies use the three-step path; a failing reply deletes the pending review; the pending-review error maps to `pending_review` and leaves drafts as drafts; an outdated draft is not sent; `approve` on an own pull request is refused.
 - [ ] **Step 2–4.** Then `make check`.
@@ -365,7 +365,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 **Files:**
 
 - Create: `packages/daemon/src/review-sessions/line-map.ts`
-- Modify: `packages/daemon/src/review-sessions/review-service.ts` (`get` maps comments and private threads), `review-poller.ts`
+- Modify: `packages/daemon/src/review-sessions/review-session-service.ts` (`get` maps comments and private threads), `review-poller.ts`
 - Test: `packages/daemon/src/review-sessions/line-map.test.ts`
 
 **Interfaces:**

@@ -15,7 +15,7 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
-import { ReviewService as ReviewSessionService } from './review-sessions/review-service.ts';
+import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
