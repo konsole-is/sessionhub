@@ -185,7 +185,11 @@ export function invalidateTopic(
     return;
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
-  if (topic === 'changes') void client.invalidateQueries({ queryKey: keys.allFiles });
+  if (topic === 'changes') {
+    void client.invalidateQueries({ queryKey: keys.allFiles });
+    // The threads, the grouping and the reviewed marks of a review session send `changes`.
+    void client.invalidateQueries({ queryKey: sessionId ? keys.review(sessionId) : ['reviews'] });
+  }
   // A new pinned head changes the files that a review session reads.
   if (topic === 'reviews')
     void client.invalidateQueries({ queryKey: sessionId ? ['file', sessionId] : keys.allFiles });
