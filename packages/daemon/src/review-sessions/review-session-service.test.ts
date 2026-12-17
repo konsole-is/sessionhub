@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MethodName, ParamsOf, RpcClient } from '@sessionhub/protocol';
+import {
+  reviewStartPrompt,
+  type MethodName,
+  type ParamsOf,
+  type RpcClient,
+} from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
 import { Daemon, type DaemonOptions } from '../daemon.ts';
@@ -354,12 +359,25 @@ describe('review sessions', { timeout: 30_000 }, () => {
     const args = JSON.parse(line.slice('args: '.length).trim()) as string[];
     const at = args.indexOf('--setting-sources');
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(args.slice(at, at + 5)).toEqual([
+    // The agent has no prompt template, so the prompt comes last. A flag ends the values of
+    // --mcp-config before it.
+    expect(args.slice(at)).toEqual([
       '--setting-sources',
       'user',
-      '--strict-mcp-config',
       '--mcp-config',
       JSON.stringify({ mcpServers: { sessionhub: server } }),
+      '--strict-mcp-config',
+      reviewStartPrompt({
+        slug: 'acme/widgets',
+        number: 1,
+        title: 'Faster export',
+        author: 'mona',
+        url: 'https://github.com/acme/widgets/pull/1',
+        baseRefName: 'main',
+        headRefName: 'faster-export',
+        state: 'open',
+        isOwn: false,
+      }),
     ]);
   });
 

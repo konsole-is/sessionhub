@@ -41,13 +41,13 @@ describe('untrustedCodeArgs', () => {
     ).toEqual([
       '--setting-sources',
       'user',
-      '--strict-mcp-config',
       '--mcp-config',
       JSON.stringify({
         mcpServers: {
           sessionhub: { type: 'stdio', command: '/bin/sessionhub', args: ['--dev', 'mcp'] },
         },
       }),
+      '--strict-mcp-config',
     ]);
     vi.unstubAllEnvs();
   });

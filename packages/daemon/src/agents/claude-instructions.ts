@@ -20,9 +20,10 @@ export class ClaudeInstructions implements AgentInstructions {
     return [
       '--setting-sources',
       'user',
-      '--strict-mcp-config',
       '--mcp-config',
       JSON.stringify({ mcpServers: { sessionhub: sessionhubMcpServer(sessionhub) } }),
+      // --mcp-config takes each word up to the next flag, so a prompt after it needs this flag.
+      '--strict-mcp-config',
     ];
   }
 }
