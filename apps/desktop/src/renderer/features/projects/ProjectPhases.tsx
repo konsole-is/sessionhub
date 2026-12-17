@@ -4,7 +4,7 @@ import { request } from '../../api/bridge.ts';
 import { useProject, useSessions } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { PhaseItemRow, Phases, type PhaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseItemRow, phaseKeys, Phases, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import styles from './ProjectPhases.module.css';
 
@@ -292,6 +292,7 @@ function OutsideThePlan({
   const headingId = useId();
   const action = useAction();
   const last = view.steps.at(-1)?.id ?? null;
+  const keys = phaseKeys(phases);
   const propose = (phase: Phase) =>
     void action.run(async () => {
       const result = await request('projects.changePlan', {
@@ -309,7 +310,7 @@ function OutsideThePlan({
       </span>
       <ol className={styles.outsideList}>
         {phases.map((phase, index) => (
-          <li key={`${index}:${phase.title}`} className={styles.outsideRow}>
+          <li key={keys[index]} className={styles.outsideRow}>
             <Phases phases={[phase]} links={links} />
             <button
               type="button"

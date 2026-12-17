@@ -127,6 +127,21 @@ describe('ProjectPhases', () => {
     expect(within(row).getByRole('link', { name: '#7' })).toHaveAttribute('href', pr);
   });
 
+  it('keeps a phase outside the plan open when another one shows above it', async () => {
+    const done: Phase = {
+      title: 'Clean up',
+      state: 'done',
+      items: [{ title: 'Remove a flag', state: 'done' }],
+    };
+    const { rerender } = render(<ProjectPhases view={view} sessionId="s1" phases={[done]} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Clean up/ }));
+    rerender(<ProjectPhases view={view} sessionId="s1" phases={[loose, done]} />);
+    expect(screen.getByRole('button', { name: /Clean up/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
   it("sends one add change with the phase's title and this session on Propose as a step", async () => {
     const sent: unknown[] = [];
     installBridge({

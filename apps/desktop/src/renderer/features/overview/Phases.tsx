@@ -37,14 +37,11 @@ export function Phases({
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
   const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
-  const seen = new Map<string, number>();
+  const keys = phaseKeys(phases);
   return (
     <ol className={styles.phases}>
-      {phases.map((phase) => {
-        // Two phases with one title stay apart by how many came before.
-        const count = seen.get(phase.title) ?? 0;
-        seen.set(phase.title, count + 1);
-        const key = `${count}:${phase.title}`;
+      {phases.map((phase, index) => {
+        const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
@@ -59,6 +56,19 @@ export function Phases({
       })}
     </ol>
   );
+}
+
+/**
+ * A key for each phase that stays with it across reports, also when phases are added or
+ * removed above it. Two phases with one title stay apart by how many came before.
+ */
+export function phaseKeys(phases: Phase[]): string[] {
+  const seen = new Map<string, number>();
+  return phases.map((phase) => {
+    const count = seen.get(phase.title) ?? 0;
+    seen.set(phase.title, count + 1);
+    return `${count}:${phase.title}`;
+  });
 }
 
 function PhaseRow({
