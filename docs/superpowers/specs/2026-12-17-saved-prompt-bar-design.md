@@ -42,7 +42,7 @@ A new request, `sessions.sendPrompt`, takes the session id, the text, and `submi
 
 The shortcuts get a new action, `prompts`. The default is Alt+P, and Ctrl+Alt+P on macOS, because Option and a letter type a character there. The Shortcuts section of Settings lists the action, and you can change it there.
 
-A new section of Settings, Prompts, comes after Shortcuts. It shows one row for each prompt: a number, the name, the text, buttons to move the row up or down, and a delete button. An "Add prompt" button adds a row. The section shows the key that opens the bar. Changes save as the owner types, as in the other sections.
+A new section of Settings, Prompts, comes after Shortcuts. It shows one row for each prompt: a number, the name, the text, buttons to move the row up or down, and a delete button. An "Add prompt" button adds a row. The section shows the key that opens the bar. A field saves when it loses the focus, as in the other sections.
 
 The prompt bar lives in the agent pane of the terminal view. It is hidden until the shortcut or the header button opens it. When the list is empty, the bar says so and links to the Prompts section of Settings. The sketch is in the sessionhub UI canvas, boards PromptBar and PromptSettings.
 

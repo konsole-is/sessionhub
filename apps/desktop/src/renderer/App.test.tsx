@@ -1983,5 +1983,13 @@ describe('App prompt bar', () => {
       'aria-selected',
       'true',
     );
+    // Ctrl+, later opens Settings at its first section again.
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the session' }));
+    await agentTextarea();
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    expect(await screen.findByRole('tab', { name: 'General' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });

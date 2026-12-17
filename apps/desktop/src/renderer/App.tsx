@@ -96,6 +96,8 @@ export function App() {
   );
   // The session whose prompt bar is open. Another session shows its bar closed.
   const [promptsFor, setPromptsFor] = useState<string | null>(null);
+  // The section that Settings opens at.
+  const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
   const shortcutMap = shortcuts.map;
   const speech = useSpeechController();
@@ -288,8 +290,10 @@ export function App() {
       event.stopPropagation();
       header?.closeMenu();
       if (action === 'launcher') setLauncherOpen(true);
-      else if (action === 'settings') setView('settings');
-      else if (action === 'prevSession' || action === 'nextSession') {
+      else if (action === 'settings') {
+        setSettingsSection('general');
+        setView('settings');
+      } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
         if (next) select(next);
@@ -380,7 +384,6 @@ export function App() {
     };
   }, [shortcutMap, talk]);
 
-  const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const openSettings = useCallback(() => {
     setSettingsSection('general');
     setView('settings');
