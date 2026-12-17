@@ -391,8 +391,14 @@ export class Daemon {
     // The state that the Stop set shows only once the answer is known: a blocked stop goes on
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
+    const agentRun = () =>
+      this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
+    const run = agentRun();
     try {
       const again = event.payload.stop_hook_active === true;
+      // Work that the agent did after end_turn "done" ends the done state, before the
+      // reminder reads the choice of the turn.
+      await this.mcp.recheckDone(session.id, REMINDER_TIMEOUT_MS);
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
         Promise.race([
@@ -400,6 +406,9 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
         ]).catch(() => null),
       ]);
+      // A stop and a reopen of the session while the checks ran started a new run of the
+      // agent: this Stop is about the old one.
+      if (agentRun() !== run) return null;
       if (!reminder && !warning && !ci) {
         this.checkoutWatch.turnEnded(session.id);
         return null;

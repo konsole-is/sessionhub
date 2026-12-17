@@ -35,14 +35,12 @@ export async function findDoneBlockers(
   gitRoots: string[],
   missing: string[] = [],
 ): Promise<DoneBlocker[]> {
-  const found = await Promise.all(gitRoots.map((root) => submodules(root)));
+  const found = await inBatches(gitRoots, (root) => submodules(root));
   // A submodule can also be a folder of the session: each folder is checked once.
   const folders = [...new Set([...gitRoots, ...found.flatMap((paths) => paths ?? [])])];
   const unreadable = new Set(gitRoots.filter((_, index) => found[index] === null));
-  const results = await Promise.all(
-    folders.map((root) =>
-      uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
-    ),
+  const results = await inBatches(folders, (root) =>
+    uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
   );
   const items: Item[] = missing.map((dir) => ({
     key: dir,
@@ -86,6 +84,23 @@ export async function findDoneBlockers(
 }
 
 type Item = DoneBlocker & { open: boolean };
+
+/** At most this many git processes run at once, also in a checkout with many submodules. */
+const GIT_AT_ONCE = 8;
+
+/** `work` for each item, in order, with at most GIT_AT_ONCE of them running at once. */
+async function inBatches<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(GIT_AT_ONCE, items.length) }, worker));
+  return results;
+}
 
 /** Each phase and step of the last status report of the session, open or not. */
 function statusItems(store: Store, session: SessionRecord): Item[] {

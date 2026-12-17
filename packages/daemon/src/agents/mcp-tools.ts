@@ -14,7 +14,13 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
-import { findDoneBlockers, openStatus, endDoneForPullRequest, unexcused } from './done-check.ts';
+import {
+  type DoneBlocker,
+  endDoneForPullRequest,
+  findDoneBlockers,
+  openStatus,
+  unexcused,
+} from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -225,6 +231,60 @@ export class McpTools {
     }
   }
 
+  /**
+   * The open work of the session for end_turn "done", and the session record whose folders
+   * it read.
+   */
+  private async blockersOf(
+    session: SessionRecord,
+  ): Promise<{ blockers: DoneBlocker[]; current: SessionRecord }> {
+    // ownRoots adds the worktrees that the session made to its folders: the check reads the
+    // folders of the record that it returns.
+    const own = await this.changes.ownRoots(session);
+    const current = own.session;
+    // A folder in or below a .git entry that git did not take as a repository is in a
+    // repository whose metadata git cannot read: the check reports that repository.
+    const roots = own.roots.flatMap((ref) => {
+      if (ref.isGit) return [ref.root];
+      const above = gitEntryAbove(ref.root);
+      return above ? [above] : [];
+    });
+    const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
+    return { blockers: await findDoneBlockers(this.store, current, roots, missing), current };
+  }
+
+  /**
+   * Checks the session again for open work, as at a Stop after end_turn "done". When work
+   * that the left_out of its done report does not name is open, it clears the report and
+   * the done choice, and returns true. A check that fails, or that takes longer than
+   * `budgetMs`, keeps the report.
+   */
+  async recheckDone(sessionId: string, budgetMs: number): Promise<boolean> {
+    const session = this.store.getSession(sessionId);
+    const done = session?.done;
+    if (!session || !done || done.clearedAt !== null) return false;
+    if (session.state === 'ended' || session.state === 'archived') return false;
+    const check = this.blockersOf(session).then(({ blockers }) => blockers);
+    check.catch(() => {});
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(resolve, budgetMs, null);
+      timer.unref();
+    });
+    const blockers = await Promise.race([check, late])
+      .catch((): null => null)
+      .finally(() => clearTimeout(timer));
+    const now = this.store.getSession(sessionId);
+    // A later end_turn replaced the report that the check read.
+    if (!blockers || now?.done?.at !== done.at) return false;
+    const named = done.leftOut.flatMap((item) => item.refersTo ?? []);
+    if (unexcused(blockers, named).length === 0) return false;
+    this.dropDone(sessionId);
+    this.store.updateSession(sessionId, { done: null });
+    this.notifier.changed('sessions');
+    return true;
+  }
+
   private async checkDone(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.end_turn>,
@@ -234,22 +294,10 @@ export class McpTools {
     run: string | null,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
-    const check = (async () => {
-      // A folder in or below a .git entry that git did not take as a repository is in a
-      // repository whose metadata git cannot read: the check reports that repository.
-      // ownRoots adds the worktrees that the session made to its folders: the check reads the
-      // folders of the record that it returns.
-      const own = await this.changes.ownRoots(session);
-      const current = own.session;
-      const roots = own.roots.flatMap((ref) => {
-        if (ref.isGit) return [ref.root];
-        const above = gitEntryAbove(ref.root);
-        return above ? [above] : [];
-      });
-      const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
-      const blockers = await findDoneBlockers(this.store, current, roots, missing);
-      return { blockers, checked: folders(current) };
-    })();
+    const check = this.blockersOf(session).then(({ blockers, current }) => ({
+      blockers,
+      checked: folders(current),
+    }));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new RpcError(TOO_LONG, 'invalid')), DONE_CHECK_MS);

@@ -1258,6 +1258,38 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  it('ends the done state when a recheck finds work that left_out does not name', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await tools.call(caller, 'end_turn', report);
+    expect(await tools.recheckDone('a', 10_000)).toBe(false);
+    writeFileSync(join(dir, 'late.txt'), 'late\n');
+    expect(await tools.recheckDone('a', 10_000)).toBe(true);
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('keeps the done report when a recheck finds only work that left_out names', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const left = { ...report, left_out: [{ item: 'Repo', reason: 'Later', refers_to: dir }] };
+    await tools.call(caller, 'end_turn', left);
+    writeFileSync(join(dir, 'late.txt'), 'late\n');
+    expect(await tools.recheckDone('a', 10_000)).toBe(false);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('checks many folders of a session and names only the dirty one', async () => {
+    const { store, tools } = setup();
+    const folders = Array.from({ length: 20 }, () => repo());
+    writeFileSync(join(folders[13]!, 'dirty.txt'), 'x\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: folders[0]!, workspaces: folders.slice(1) }));
+    const refused = await tools.call(caller, 'end_turn', report).catch((e: Error) => e.message);
+    expect(refused).toContain(`refers_to "${folders[13]}"`);
+    expect(refused.match(/refers_to/g)).toHaveLength(1);
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();
