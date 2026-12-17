@@ -1,5 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -28,6 +35,22 @@ function gitRepo(): string {
   execFileSync('git', ['init', '-q', dir]);
   return dir;
 }
+
+/**
+ * A session folder whose `.sessionhub` is a symbolic link to a folder outside it, which holds
+ * a file at `ci-logs/acme/widgets/120-aaaaaaa/lint.log`. Gives both folders.
+ */
+function linkedOut(): { dir: string; outside: string } {
+  const outside = folder();
+  mkdirSync(join(outside, 'ci-logs', 'acme', 'widgets', '120-aaaaaaa'), { recursive: true });
+  writeFileSync(join(outside, 'ci-logs', 'acme', 'widgets', '120-aaaaaaa', 'lint.log'), 'x');
+  const dir = folder();
+  symlinkSync(outside, join(dir, '.sessionhub'));
+  return { dir, outside };
+}
+
+const outsideLog = (outside: string) =>
+  join(outside, 'ci-logs', 'acme', 'widgets', '120-aaaaaaa', 'lint.log');
 
 /** A fetch that gives `text` for each log id, and records the ids. */
 function fetcher(text: (logId: string) => string = (id) => `log of ${id}\n`) {
@@ -166,6 +189,20 @@ describe('saveCiLogs', () => {
     ).toBe('');
   });
 
+  it('saves no log through a symbolic link that leads out of the session folder', async () => {
+    const { dir, outside } = linkedOut();
+    const saved = await saveCiLogs(
+      dir,
+      'acme/widgets',
+      7,
+      COMMIT,
+      [check('lint', '1')],
+      fetcher().fetchLog,
+    );
+    expect(saved[0]!.path).toBeNull();
+    expect(existsSync(join(outside, 'ci-logs', 'acme', 'widgets', '7-3f2a9c1'))).toBe(false);
+  });
+
   it('saves the logs in a folder that is not in a git repository', async () => {
     const dir = folder();
     const [saved] = await saveCiLogs(
@@ -233,6 +270,12 @@ describe('removeOldCiLogs', () => {
     );
   });
 
+  it('deletes nothing through a symbolic link that leads out of the session folder', () => {
+    const { dir, outside } = linkedOut();
+    removeOldCiLogs(dir, 'acme/widgets', 120, null);
+    expect(existsSync(outsideLog(outside))).toBe(true);
+  });
+
   it('does nothing in a folder without logs', () => {
     expect(() => removeOldCiLogs(folder(), 'acme/widgets', 120, null)).not.toThrow();
   });
@@ -253,6 +296,12 @@ describe('removeAllCiLogs', () => {
     removeAllCiLogs(dir);
     expect(existsSync(join(dir, '.sessionhub', 'ci-logs'))).toBe(false);
     expect(existsSync(join(dir, '.sessionhub', 'other'))).toBe(true);
+  });
+
+  it('deletes nothing through a symbolic link that leads out of the session folder', () => {
+    const { dir, outside } = linkedOut();
+    removeAllCiLogs(dir);
+    expect(existsSync(outsideLog(outside))).toBe(true);
   });
 
   it('does nothing in a folder without logs', () => {

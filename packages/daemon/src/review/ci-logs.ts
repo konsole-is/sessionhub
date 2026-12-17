@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import type { HostCheck } from '@sessionhub/protocol';
 import { tryGit } from '../git/git.ts';
 
@@ -34,6 +34,24 @@ function safeName(name: string, fallback: string): string {
 /** A file name for the log of the check called checkName, without a path separator. */
 export function logFileName(checkName: string): string {
   return `${safeName(checkName, 'check')}.log`;
+}
+
+/**
+ * Whether no part of the path `rel` in the folder `folder` is a symbolic link. A checkout can
+ * hold a link such as `.sessionhub -> ../elsewhere`, and the daemon must not write or delete
+ * through it outside the session folder.
+ */
+function noLinkOn(folder: string, rel: string): boolean {
+  let path = folder;
+  for (const part of rel.split(sep)) {
+    path = join(path, part);
+    try {
+      if (lstatSync(path).isSymbolicLink()) return false;
+    } catch {
+      return true;
+    }
+  }
+  return true;
 }
 
 /** The folder, relative to the session folder, of the logs of the repository `slug`. */
@@ -94,6 +112,7 @@ export async function saveCiLogs(
       let name = logFileName(check.name);
       for (let n = 2; used.has(name); n++) name = logFileName(`${check.name}-${n}`);
       used.add(name);
+      if (!noLinkOn(folder, join(dir, name))) throw new Error('its path holds a symbolic link');
       await mkdir(join(folder, dir), { recursive: true });
       await writeFile(join(folder, dir, name), text);
       saved.push({ check, path: join(dir, name), bytes: Buffer.byteLength(text) });
@@ -118,7 +137,7 @@ export function removeOldCiLogs(
   keepCommit: string | null,
 ): void {
   const logs = join(folder, repoDir(slug));
-  if (!existsSync(logs)) return;
+  if (!existsSync(logs) || !noLinkOn(folder, repoDir(slug))) return;
   const keep = keepCommit ? `${number}-${shortSha(keepCommit)}` : null;
   for (const name of readdirSync(logs))
     if (name.startsWith(`${number}-`) && name !== keep)
@@ -127,6 +146,7 @@ export function removeOldCiLogs(
 
 /** Removes every saved log of the session folder `folder`, and `.sessionhub` when it is then empty. */
 export function removeAllCiLogs(folder: string): void {
+  if (!noLinkOn(folder, LOGS)) return;
   rmSync(join(folder, LOGS), { recursive: true, force: true });
   const root = join(folder, ROOT);
   if (existsSync(root) && readdirSync(root).length === 0) rmdirSync(root);
