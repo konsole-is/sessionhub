@@ -14,7 +14,8 @@ import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
+import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isWithin, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
@@ -30,6 +31,8 @@ export interface WorktreeServiceOptions {
   pollPullRequests: (sessionId: string) => void;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
+  /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
+  dropDone?: (sessionId: string) => void;
 }
 
 /** A pull request as the Worktrees tab matches it to a worktree. */
@@ -60,6 +63,7 @@ export class WorktreeService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
   private readonly processFolders: () => Promise<string[]>;
+  private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
   private readonly askedAt = new Map<string, number>();
 
@@ -71,6 +75,7 @@ export class WorktreeService {
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
     this.processFolders = options.processFolders ?? processFolders;
+    this.dropDone = options.dropDone ?? (() => {});
   }
 
   async list(session: SessionRecord): Promise<Worktree[]> {
@@ -83,10 +88,11 @@ export class WorktreeService {
   /**
    * Adds each worktree that a marker says the session or a session it started made to the
    * declared folders of that session, so that the Changes tab and the end-of-turn reminder
-   * see it without the Worktrees tab.
+   * see it without the Worktrees tab. With `ownOnly`, it adds only the worktrees that the
+   * session itself made.
    */
-  async claim(session: SessionRecord): Promise<void> {
-    await this.claimed(session);
+  async claim(session: SessionRecord, ownOnly = false): Promise<void> {
+    await this.claimed(session, ownOnly);
   }
 
   async openInEditor(session: SessionRecord, path: string): Promise<void> {
@@ -176,8 +182,8 @@ export class WorktreeService {
    * that one of them made (its marker), runs in (its folder) or declared. A worktree that
    * a marker claims also becomes a declared folder of that session.
    */
-  private async claimed(session: SessionRecord): Promise<Claimed[]> {
-    const sessions = [session, ...this.store.descendantsOf(session.id)];
+  private async claimed(session: SessionRecord, ownOnly = false): Promise<Claimed[]> {
+    const sessions = ownOnly ? [session] : [session, ...this.store.descendantsOf(session.id)];
     const ids = new Set(sessions.map((owner) => owner.id));
     const folders = sessions.flatMap((owner) =>
       [owner.cwd, ...owner.workspaces].flatMap((dir) => {
@@ -217,8 +223,10 @@ export class WorktreeService {
 
   private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
-    const pr = await this.matchedPullRequest(entry);
+    const review = this.reviewOf(entry);
+    const pr = review ? null : await this.matchedPullRequest(entry);
     const base = {
+      label: review ? `Review of #${review.number}` : null,
       path: worktree.path,
       name: basename(worktree.path),
       branch: worktree.branch,
@@ -236,10 +244,16 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    const unsaved = await this.unsavedWork(worktree, pr);
+    if (review && this.store.getSession(review.sessionId)?.state !== 'archived')
+      return { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
+    // A review session pushes no work, so only its uncommitted files count as unsaved.
+    const unsaved = review
+      ? await uncommittedWork(worktree.path)
+      : await this.unsavedWork(worktree, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
       return { ...base, state: 'in_use', reason: 'The worktree is locked in git.' };
+    if (review) return { ...base, state: 'safe', reason: 'The review session is archived.' };
     if (!pr) return { ...base, state: 'no_pr', reason: 'No pull request has this branch.' };
     if (pr.state === 'open' || pr.state === 'draft')
       return { ...base, state: 'pr_open', reason: `Pull request #${pr.number} is ${pr.state}.` };
@@ -257,8 +271,8 @@ export class WorktreeService {
     worktree: LinkedWorktree,
     pr: FoundPullRequest | null,
   ): Promise<string | null> {
-    const files = (await uncommittedFiles(worktree.path)).length;
-    if (files > 0) return `${files} uncommitted ${files === 1 ? 'file' : 'files'}.`;
+    const uncommitted = await uncommittedWork(worktree.path);
+    if (uncommitted) return uncommitted;
     if (!worktree.head) return null;
     if (pr?.headRefOid && pr.headRefOid === worktree.head) return null;
     let count: number;
@@ -271,6 +285,12 @@ export class WorktreeService {
     }
     if (count === 0) return null;
     return `${count} ${count === 1 ? 'commit is' : 'commits are'} on no remote branch.`;
+  }
+
+  /** The review of the review session that made the worktree, or null. */
+  private reviewOf(entry: Claimed): ReviewRecord | null {
+    const { madeBy } = entry.worktree;
+    return madeBy ? this.store.review(madeBy) : null;
   }
 
   /** The pull request of the worktree's branch that the session tracks, or null. */
@@ -321,7 +341,7 @@ export class WorktreeService {
     }> = [];
     for (const entry of claimed) {
       const { branch } = entry.worktree;
-      if (!branch || this.trackedPullRequest(entry)) continue;
+      if (!branch || this.trackedPullRequest(entry) || this.reviewOf(entry)) continue;
       const remotes = await hostRemotes(entry.main);
       const repos = new Map(
         [...remotes.values()].map((repo) => [`${repo.host}:${repo.slug}`, repo]),
@@ -373,6 +393,11 @@ export class WorktreeService {
           entry.sessionId,
           `Found pull request #${pick.number} of ${entry.worktree.branch}`,
         );
+        if (
+          (pick.state === 'open' || pick.state === 'draft') &&
+          endDoneForPullRequest(this.store, entry.sessionId, pick.url, this.dropDone)
+        )
+          this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, entry.sessionId);
         this.pollPullRequests(entry.sessionId);
       }
@@ -454,4 +479,10 @@ function realOrSame(path: string): string {
   } catch {
     return path;
   }
+}
+
+/** A note that says how many files of the worktree at `path` are uncommitted, or null for none. */
+async function uncommittedWork(path: string): Promise<string | null> {
+  const files = (await uncommittedFiles(path)).length;
+  return files > 0 ? `${files} uncommitted ${files === 1 ? 'file' : 'files'}.` : null;
 }

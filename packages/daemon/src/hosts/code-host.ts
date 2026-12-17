@@ -116,6 +116,18 @@ export const queryKey = (query: BranchQuery) => `${query.slug}\0${query.branch}`
 /** What happened to a remote branch that the daemon asked a host to delete. */
 export type BranchDeletion = 'deleted' | 'missing' | 'moved';
 
+/** A pull request as a review session starts on it. */
+export interface PullRequestForReview {
+  url: string;
+  title: string;
+  author: string;
+  baseRefName: string;
+  headRefName: string;
+  state: PullRequestStatus['state'];
+  /** True when the owner wrote the pull request. */
+  viewerIsAuthor: boolean;
+}
+
 /** The part of a code host that reads links and remotes. It needs no login and no network. */
 export interface HostLinks {
   /** A short name, such as `github`. */
@@ -197,6 +209,11 @@ export interface CodeHost extends HostLinks {
    * when the host cannot give it, such as for a log that expired.
    */
   checkLog(slug: string, logId: string): Promise<string>;
+  /**
+   * The pull request `number` of the repository `slug`, for the start of a review session.
+   * Null when the host has no such pull request. Rejects when the read fails.
+   */
+  pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null>;
   /**
    * The newest open pull requests of each repository `slugs`, by the slug that was asked
    * for. Each entry and each of its rows give the slug of the repository as the host names

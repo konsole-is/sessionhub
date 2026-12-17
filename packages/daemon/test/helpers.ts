@@ -3,9 +3,30 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
-import { Store, type SessionRecord } from '../src/store/store.ts';
+import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
+
+/** The longest Unix socket path, in bytes, that macOS takes. Linux takes 107. */
+const MAX_SOCKET_PATH = 103;
+
+/**
+ * The paths of a test daemon with the home folder `home`, with its socket in a new folder
+ * directly in the temporary folder, so that the socket path does not grow with `home`.
+ * Throws when the socket path is longer than macOS takes, also on Linux. The caller removes
+ * `runtimeDir`.
+ */
+export function testDaemonPaths(home: string): Paths {
+  const paths = resolvePaths({
+    HOME: home,
+    SESSIONHUB_RUNTIME_DIR: mkdtempSync(join(tmpdir(), 'sessionhub-run-')),
+  });
+  const length = Buffer.byteLength(paths.socket);
+  if (length > MAX_SOCKET_PATH)
+    throw new Error(`the socket path ${paths.socket} is ${length} bytes, over ${MAX_SOCKET_PATH}`);
+  return paths;
+}
 
 export function memoryStore(): Store {
   return new Store(openDatabase(':memory:'));
@@ -33,6 +54,31 @@ export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord
     createdAt: 1,
     updatedAt: 1,
     endedAt: null,
+    ...patch,
+  };
+}
+
+/** The review of acme/widgets #7 by the session review-1, at the head a…a over the base b…b. */
+export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
+  return {
+    sessionId: 'review-1',
+    slug: 'acme/widgets',
+    number: 7,
+    url: 'https://github.com/acme/widgets/pull/7',
+    title: 'Faster export',
+    author: 'mona',
+    baseRefName: 'main',
+    headRefName: 'faster-export',
+    mainCheckout: '/repos/widgets',
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    reviewedHead: null,
+    state: 'open',
+    isOwn: false,
+    proposedOnce: false,
+    pendingReview: false,
+    hostThreads: [],
+    createdAt: 5,
     ...patch,
   };
 }

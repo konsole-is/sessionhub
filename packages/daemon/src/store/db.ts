@@ -231,6 +231,47 @@ const migrations: string[] = [
     -- 0 while the last read did not find this result again, such as during a rerun.
     confirmed INTEGER NOT NULL DEFAULT 1
   );`,
+  // The report of an agent that ended its turn with end_turn "done", as JSON.
+  `ALTER TABLE sessions ADD COLUMN done TEXT;`,
+  // The review sessions: one row per session that reviews a pull request, with its pinned
+  // commits, and the drafts and proposals of its comments.
+  `CREATE TABLE reviews (
+    session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    base_ref_name TEXT NOT NULL,
+    head_ref_name TEXT NOT NULL,
+    main_checkout TEXT NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT NOT NULL,
+    reviewed_head TEXT,
+    state TEXT NOT NULL,
+    is_own INTEGER NOT NULL DEFAULT 0,
+    proposed_once INTEGER NOT NULL DEFAULT 0,
+    pending_review INTEGER NOT NULL DEFAULT 0,
+    host_threads TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE review_comments (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    from_line INTEGER,
+    to_line INTEGER,
+    reply_to TEXT,
+    body TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    state TEXT NOT NULL,
+    outdated INTEGER NOT NULL DEFAULT 0,
+    -- The pinned head at which the lines were picked.
+    written_at TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX review_comments_session ON review_comments (session_id, id);`,
 ];
 
 export type Database = DatabaseSync;

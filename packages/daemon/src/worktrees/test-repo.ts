@@ -38,6 +38,57 @@ export function testRepo(name = 'widgets') {
 }
 
 /**
+ * A repository as testRepo makes it, with a bare `origin` that holds the pull request 1 of
+ * a fork: `refs/pull/1/head` names its head, and no branch of origin holds it. Main of origin
+ * has one more commit after the pull request started. Against the merge base, the pull
+ * request changes changed.txt, adds added.txt, renames old-name.txt to new-name.txt, deletes
+ * gone.txt and adds the binary file image.bin. `pushHead` pushes a new commit to the pull
+ * request and returns it.
+ */
+export function testRepoWithPullRequest(name = 'widgets') {
+  const repo = testRepo(name);
+  const { home, dir, git } = repo;
+  const write = (folder: string, file: string, text: string | Buffer) =>
+    writeFileSync(join(folder, file), text);
+  write(dir, 'changed.txt', 'one\ntwo\nthree\n');
+  write(dir, 'old-name.txt', 'a file that only moves\n'.repeat(10));
+  write(dir, 'gone.txt', 'deleted by the pull request\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'files');
+  const origin = join(home, 'origin.git');
+  git(home, 'clone', '-q', '--bare', dir, origin);
+  git(dir, 'remote', 'add', 'origin', origin);
+  git(dir, 'fetch', '-q', 'origin');
+  const mergeBase = git(dir, 'rev-parse', 'HEAD');
+  const fork = join(home, 'fork');
+  git(home, 'clone', '-q', origin, fork);
+  write(fork, 'changed.txt', 'one\nTWO\nthree\n');
+  write(fork, 'added.txt', 'new\n');
+  git(fork, 'mv', 'old-name.txt', 'new-name.txt');
+  git(fork, 'rm', '-q', 'gone.txt');
+  write(fork, 'image.bin', Buffer.from([0, 1, 2, 3, 0, 255]));
+  git(fork, 'add', '.');
+  git(fork, 'commit', '-q', '-m', 'the pull request');
+  git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+  const head = git(fork, 'rev-parse', 'HEAD');
+  const other = join(home, 'other');
+  git(home, 'clone', '-q', origin, other);
+  write(other, 'later.txt', 'later\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '-q', '-m', 'later on main');
+  git(other, 'push', '-q', 'origin', 'main');
+  const baseTip = git(other, 'rev-parse', 'HEAD');
+  let pushes = 0;
+  const pushHead = () => {
+    write(fork, 'added.txt', `new ${++pushes}\n`);
+    git(fork, 'commit', '-q', '-am', `push ${pushes}`);
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    return git(fork, 'rev-parse', 'HEAD');
+  };
+  return { ...repo, origin, fork, head, mergeBase, baseTip, pushHead };
+}
+
+/**
  * Adds the submodule "lib" to main of the repository `dir` and checks it out in `checkout`:
  * `dir` itself, or a new session worktree there on the branch session/3f9a2c1d. The
  * submodule's own configuration sets a clean filter for its changed file notes.txt.

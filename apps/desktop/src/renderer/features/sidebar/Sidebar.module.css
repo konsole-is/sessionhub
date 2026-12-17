@@ -271,3 +271,36 @@ button.section {
   background: var(--surface-hover);
   color: var(--text);
 }
+
+/*
+ * A row of the Ended group. Hidden, its Reopen button stays focusable, because the arrow
+ * keys of the sessions zone step through its buttons.
+ */
+.stopped {
+  position: relative;
+}
+
+.reopen {
+  position: absolute;
+  top: 6px;
+  right: var(--space-2);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stopped:hover .reopen,
+.stopped:focus-within .reopen {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.reopen:hover {
+  color: var(--text);
+}

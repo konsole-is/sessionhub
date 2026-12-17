@@ -4,6 +4,7 @@ import type {
   Artifact,
   ArtifactKind,
   CreatedWorktree,
+  DoneReport,
   LineNote,
   Message,
   MessageAuthor,
@@ -17,6 +18,9 @@ import type {
   HostThreadRef,
   IssueDetail,
   PullRequestDetail,
+  HostReviewThread,
+  ReviewComment,
+  SessionReview,
 } from '@sessionhub/protocol';
 import { json, type Database } from './db.ts';
 
@@ -125,6 +129,124 @@ export interface CoverageRecord {
   at: number;
 }
 
+/** The review of a review session: its pull request and the commits that its diff reads. */
+export interface ReviewRecord {
+  sessionId: string;
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  baseRefName: string;
+  headRefName: string;
+  /** The real path of the main checkout that holds the pinned refs. */
+  mainCheckout: string;
+  /** The pinned head commit. */
+  head: string;
+  /** The pinned merge base of the head and the base branch. */
+  base: string;
+  /** The commit of the owner's newest submitted review, or null before the first. */
+  reviewedHead: string | null;
+  state: PullRequestStatus['state'];
+  isOwn: boolean;
+  proposedOnce: boolean;
+  pendingReview: boolean;
+  hostThreads: HostReviewThread[];
+  createdAt: number;
+}
+
+/** A comment of a review, with its session and the pinned head that its lines belong to. */
+export interface ReviewCommentRecord extends ReviewComment {
+  sessionId: string;
+  writtenAt: string;
+}
+
+const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
+  slug: 'slug',
+  number: 'number',
+  url: 'url',
+  title: 'title',
+  author: 'author',
+  baseRefName: 'base_ref_name',
+  headRefName: 'head_ref_name',
+  mainCheckout: 'main_checkout',
+  head: 'head',
+  base: 'base',
+  reviewedHead: 'reviewed_head',
+  state: 'state',
+  isOwn: 'is_own',
+  proposedOnce: 'proposed_once',
+  pendingReview: 'pending_review',
+  hostThreads: 'host_threads',
+  createdAt: 'created_at',
+};
+
+const reviewCommentColumns: Record<
+  keyof Omit<ReviewCommentRecord, 'id' | 'sessionId' | 'createdAt'>,
+  string
+> = {
+  path: 'path',
+  fromLine: 'from_line',
+  toLine: 'to_line',
+  replyTo: 'reply_to',
+  body: 'body',
+  origin: 'origin',
+  state: 'state',
+  outdated: 'outdated',
+  writtenAt: 'written_at',
+  updatedAt: 'updated_at',
+};
+
+function toReview(row: Row): ReviewRecord {
+  return {
+    sessionId: row.session_id as string,
+    slug: row.slug as string,
+    number: row.number as number,
+    url: row.url as string,
+    title: row.title as string,
+    author: row.author as string,
+    baseRefName: row.base_ref_name as string,
+    headRefName: row.head_ref_name as string,
+    mainCheckout: row.main_checkout as string,
+    head: row.head as string,
+    base: row.base as string,
+    reviewedHead: (row.reviewed_head as string | null) ?? null,
+    state: row.state as PullRequestStatus['state'],
+    isOwn: row.is_own === 1,
+    proposedOnce: row.proposed_once === 1,
+    pendingReview: row.pending_review === 1,
+    hostThreads: json<HostReviewThread[]>(row.host_threads, []),
+    createdAt: row.created_at as number,
+  };
+}
+
+function toReviewComment(row: Row): ReviewCommentRecord {
+  return {
+    id: row.id as number,
+    sessionId: row.session_id as string,
+    path: row.path as string,
+    fromLine: (row.from_line as number | null) ?? null,
+    toLine: (row.to_line as number | null) ?? null,
+    replyTo: (row.reply_to as string | null) ?? null,
+    body: row.body as string,
+    origin: row.origin as ReviewCommentRecord['origin'],
+    state: row.state as ReviewCommentRecord['state'],
+    outdated: row.outdated === 1,
+    writtenAt: row.written_at as string,
+    createdAt: row.created_at as number,
+    updatedAt: row.updated_at as number,
+  };
+}
+
+/**
+ * The columns of a session row with the pull request of its review, if it has one. Name the
+ * session columns as `s.<column>`.
+ */
+const SESSION_ROWS = `SELECT s.*, r.slug AS review_slug, r.number AS review_number,
+  r.title AS review_title, r.author AS review_author
+  FROM sessions s LEFT JOIN reviews r ON r.session_id = s.id`;
+
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
 function toSession(row: Row): SessionRecord {
@@ -147,12 +269,22 @@ function toSession(row: Row): SessionRecord {
         : ((str(row.attention_kind) ?? undefined) as SessionRecord['attentionKind']),
     waitingSince: typeof row.waiting_since === 'number' ? row.waiting_since : null,
     attentionOptions: json<string[] | null>(row.attention_options, null),
+    done: json<DoneReport | null>(row.done, null),
     needsReopen: row.needs_reopen === 1,
     hooksSeen: row.hooks_seen === 1,
     workspaces: json<string[]>(row.workspaces, []),
     ancestors: json<number[]>(row.ancestors, []),
     titleBy: row.title_by as TitleBy,
     createdWorktree: json<CreatedWorktree | null>(row.created_worktree, null),
+    review:
+      typeof row.review_slug === 'string'
+        ? ({
+            slug: row.review_slug,
+            number: row.review_number as number,
+            title: row.review_title as string,
+            author: row.review_author as string,
+          } satisfies SessionReview)
+        : null,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
     endedAt: (row.ended_at as number | null) ?? null,
@@ -177,6 +309,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   attentionKind: 'attention_kind',
   waitingSince: 'waiting_since',
   attentionOptions: 'attention_options',
+  done: 'done',
   needsReopen: 'needs_reopen',
   hooksSeen: 'hooks_seen',
   workspaces: 'workspaces',
@@ -290,27 +423,25 @@ export class Store {
   }
 
   getSession(id: string): SessionRecord | null {
-    const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row | undefined;
+    const row = this.db.prepare(`${SESSION_ROWS} WHERE s.id = ?`).get(id) as Row | undefined;
     return row ? toSession(row) : null;
   }
 
   findSessionByAgentId(agent: string, agentSessionId: string): SessionRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM sessions WHERE agent = ? AND agent_session_id = ?')
+      .prepare(`${SESSION_ROWS} WHERE s.agent = ? AND s.agent_session_id = ?`)
       .get(agent, agentSessionId) as Row | undefined;
     return row ? toSession(row) : null;
   }
 
   listSessions(): SessionRecord[] {
-    return (this.db.prepare('SELECT * FROM sessions ORDER BY created_at').all() as Row[]).map(
-      toSession,
-    );
+    return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(toSession);
   }
 
   childrenOf(parentId: string): SessionRecord[] {
     return (
       this.db
-        .prepare('SELECT * FROM sessions WHERE parent_id = ? ORDER BY created_at')
+        .prepare(`${SESSION_ROWS} WHERE s.parent_id = ? ORDER BY s.created_at`)
         .all(parentId) as Row[]
     ).map(toSession);
   }
@@ -327,7 +458,7 @@ export class Store {
              SELECT id, 1 FROM sessions WHERE parent_id = ?
              UNION SELECT s.id, tree.depth + 1 FROM sessions s JOIN tree ON s.parent_id = tree.id
              WHERE tree.depth < ?)
-           SELECT s.* FROM sessions s JOIN (SELECT id, MIN(depth) AS depth FROM tree GROUP BY id) t
+           ${SESSION_ROWS} JOIN (SELECT id, MIN(depth) AS depth FROM tree GROUP BY id) t
            ON s.id = t.id WHERE s.id != ? ORDER BY t.depth, s.created_at`,
         )
         .all(id, MAX_DEPTH, id) as Row[]
@@ -1248,6 +1379,105 @@ export class Store {
       .prepare('SELECT path FROM reviewed WHERE session_id = ? AND root = ?')
       .all(sessionId, root) as Row[];
     return new Set(rows.map((row) => row.path as string));
+  }
+
+  // Reviews of pull requests
+
+  insertReview(record: ReviewRecord): void {
+    const keys = Object.keys(reviewColumns) as Array<keyof typeof reviewColumns>;
+    const columns = ['session_id', ...keys.map((key) => reviewColumns[key])];
+    this.db
+      .prepare(
+        `INSERT INTO reviews (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      )
+      .run(record.sessionId, ...keys.map((key) => toColumnValue(record[key])));
+  }
+
+  /** The review of the session, or null when it is no review session. */
+  review(sessionId: string): ReviewRecord | null {
+    const row = this.db.prepare('SELECT * FROM reviews WHERE session_id = ?').get(sessionId) as
+      Row | undefined;
+    return row ? toReview(row) : null;
+  }
+
+  /** Every review, oldest first. */
+  reviews(): ReviewRecord[] {
+    return (this.db.prepare('SELECT * FROM reviews ORDER BY created_at').all() as Row[]).map(
+      toReview,
+    );
+  }
+
+  updateReview(sessionId: string, patch: Partial<Omit<ReviewRecord, 'sessionId'>>): void {
+    const entries = Object.entries(patch).filter(([, value]) => value !== undefined) as Array<
+      [keyof typeof reviewColumns, unknown]
+    >;
+    if (entries.length === 0) return;
+    const sets = entries.map(([key]) => `${reviewColumns[key]} = ?`).join(', ');
+    this.db
+      .prepare(`UPDATE reviews SET ${sets} WHERE session_id = ?`)
+      .run(...entries.map(([, value]) => toColumnValue(value)), sessionId);
+  }
+
+  insertReviewComment(
+    sessionId: string,
+    comment: Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ): ReviewCommentRecord {
+    const now = Date.now();
+    const result = this.db
+      .prepare(
+        `INSERT INTO review_comments (session_id, path, from_line, to_line, reply_to, body, origin,
+           state, outdated, written_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sessionId,
+        comment.path,
+        comment.fromLine,
+        comment.toLine,
+        comment.replyTo,
+        comment.body,
+        comment.origin,
+        comment.state,
+        comment.outdated ? 1 : 0,
+        comment.writtenAt,
+        now,
+        now,
+      );
+    return this.reviewComment(Number(result.lastInsertRowid))!;
+  }
+
+  /** The comments of the review of the session, in the order they were written. */
+  reviewComments(sessionId: string): ReviewCommentRecord[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM review_comments WHERE session_id = ? ORDER BY id')
+        .all(sessionId) as Row[]
+    ).map(toReviewComment);
+  }
+
+  /** Sets `updatedAt` to now unless the patch gives it. Null when no comment has the id. */
+  updateReviewComment(
+    id: number,
+    patch: Partial<Omit<ReviewCommentRecord, 'id' | 'sessionId' | 'createdAt'>>,
+  ): ReviewCommentRecord | null {
+    const entries = Object.entries({ ...patch, updatedAt: patch.updatedAt ?? Date.now() }).filter(
+      ([, value]) => value !== undefined,
+    ) as Array<[keyof typeof reviewCommentColumns, unknown]>;
+    const sets = entries.map(([key]) => `${reviewCommentColumns[key]} = ?`).join(', ');
+    this.db
+      .prepare(`UPDATE review_comments SET ${sets} WHERE id = ?`)
+      .run(...entries.map(([, value]) => toColumnValue(value)), id);
+    return this.reviewComment(id);
+  }
+
+  deleteReviewComment(id: number): void {
+    this.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id);
+  }
+
+  private reviewComment(id: number): ReviewCommentRecord | null {
+    const row = this.db.prepare('SELECT * FROM review_comments WHERE id = ?').get(id) as
+      Row | undefined;
+    return row ? toReviewComment(row) : null;
   }
 }
 

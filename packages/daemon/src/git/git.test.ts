@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,6 +21,7 @@ import {
   fetchBranch,
   fetchFromOrigin,
   filesCommittedSince,
+  gitRecords,
   GitTimeout,
   headCommit,
   headCommitOrFail,
@@ -28,6 +30,7 @@ import {
   filesOnRef,
   generatedByAttributes,
   repoFiles,
+  repoRoot,
   repository,
   resolveBase,
   showFile,
@@ -79,6 +82,27 @@ describe('repository', () => {
 
   it('finds no repository outside one', async () => {
     expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
+
+describe('gitRecords', () => {
+  it('keeps only the records that pass, with their spaces', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, ' keep me '), 'a\n');
+    writeFileSync(join(dir, 'drop.txt'), 'b\n');
+    const records = await gitRecords(dir, ['ls-files', '--others', '-z'], (record) =>
+      record.includes('keep'),
+    );
+    expect(records).toEqual([' keep me ']);
+  });
+});
+
+describe('repoRoot', () => {
+  it('keeps a space at the end of the folder name', async () => {
+    const { dir } = repo();
+    const spaced = `${dir} `;
+    renameSync(dir, spaced);
+    expect(await repoRoot(spaced)).toBe(realpathSync(spaced));
   });
 });
 
@@ -205,6 +229,118 @@ describe('filesOnRef', () => {
     git('switch', '-q', 'feat/b');
     expect([
       ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'added' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('finds a change that the base branch holds together with a change of other lines', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    const candidates = [{ path: 'a.txt', status: 'modified' }];
+    expect([...(await filesOnRef(dir, 'main', candidates))]).toEqual([]);
+    expect([...(await filesOnRef(dir, 'main', candidates, null, since))]).toEqual(['a.txt']);
+  });
+
+  it('does not count a change that the base branch does not hold', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('finds a held change in a file whose checkout has other line endings', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, '.gitattributes'), 'a.txt text eol=crlf\n');
+    commit(git, dir, 'a.txt', 'one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual(['a.txt']);
+  });
+
+  it('compares the bytes of a file that is not UTF-8', async () => {
+    const { dir, git } = repo();
+    const bytes = (last: number) => Buffer.from([0x61, 0x0a, last, 0x0a]);
+    writeFileSync(join(dir, 'a.bin'), bytes(0xe9));
+    git('add', '.');
+    git('commit', '-q', '-m', 'a');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    writeFileSync(join(dir, 'a.bin'), bytes(0xeb));
+    git('commit', '-q', '-am', 'branch');
+    git('switch', '-q', 'main');
+    writeFileSync(join(dir, 'a.bin'), bytes(0xea));
+    git('commit', '-q', '-am', 'main');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.bin', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('does not count a change of the executable bit that the base branch does not have', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    chmodSync(join(dir, 'a.sh'), 0o755);
+    git('commit', '-q', '-am', 'executable');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.sh', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('reads the mode as git does, from the execute bit of the owner', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    chmodSync(join(dir, 'a.txt'), 0o654);
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual(['a.txt']);
+  });
+
+  it('compares a changed symlink by its target, not by the file that it points to', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'two.txt'), 'one.txt');
+    symlinkSync('one.txt', join(dir, 'link'));
+    git('add', '.');
+    git('commit', '-q', '-m', 'link');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    rmSync(join(dir, 'link'));
+    symlinkSync('two.txt', join(dir, 'link'));
+    git('commit', '-q', '-am', 'retarget');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'base.txt', 'later\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'link', status: 'modified' }], null, since)),
     ]).toEqual([]);
   });
 

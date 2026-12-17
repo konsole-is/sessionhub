@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@sessionhub/protocol';
-import { bridge } from '../../api/bridge.ts';
+import { bridge, request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { restartLabel } from '../restart/label.ts';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
-import { statusText } from '../../components/sessionState.ts';
+import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { Start } from '../launcher/starts.ts';
@@ -75,16 +77,52 @@ function SessionLink({
       className={`${styles.session} ${child ? styles.child : ''}`}
       aria-current={selected ? 'true' : undefined}
       data-switch-target={switchTarget ? 'true' : undefined}
+      data-session-id={session.id}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
       onFocus={onFocus}
     >
-      <StateDot state={session.state} />
+      <StateDot state={session.state} done={isDone(session)} />
       <span className={styles.text}>
         <span className={styles.title}>{title(session)}</span>
         <span className={styles.meta}>{meta(session)}</span>
       </span>
     </button>
+  );
+}
+
+/**
+ * A row of the Ended group, with a Reopen button that shows on hover or focus. Like the rows,
+ * it is no tab stop: the arrow keys reach it, and Alt+S reopens the selected session.
+ */
+function StoppedLink({
+  onReopen,
+  ...props
+}: Parameters<typeof SessionLink>[0] & {
+  /** Called with the Reopen button when the owner clicks it. */
+  onReopen: (button: HTMLElement) => void;
+}) {
+  const reopen = useAction();
+  return (
+    <div className={styles.stopped}>
+      <SessionLink {...props} />
+      <button
+        type="button"
+        className={styles.reopen}
+        tabIndex={-1}
+        aria-label={`Reopen ${props.session.title}`}
+        title="Reopen this session"
+        aria-disabled={reopen.busy}
+        onClick={(event) => {
+          if (reopen.busy) return;
+          onReopen(event.currentTarget);
+          void reopen.run(() => request('sessions.reopen', { sessionId: props.session.id }));
+        }}
+      >
+        Reopen
+      </button>
+      <ErrorText error={reopen.error} />
+    </div>
   );
 }
 
@@ -134,6 +172,8 @@ export function Sidebar({
   width,
 }: SidebarProps) {
   const [showEnded, setShowEnded] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  const clearDone = useAction();
   // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
   const [clearing, setClearing] = useState<string[] | null>(null);
   const [startingReview, setStartingReview] = useState(false);
@@ -142,12 +182,23 @@ export function Sidebar({
   // The zone holds the rows and the buttons below them, so the gear button ends the list.
   const zone = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'sessions' }, zone);
+  // A Clear or Reopen button that the list removes takes the focus with it. The focus then
+  // goes to the control that this selector names, unless the owner moved it.
+  const refocus = useRef<{ from: HTMLElement; selector: string } | null>(null);
+  useEffect(() => {
+    const pending = refocus.current;
+    if (!pending || (pending.from.isConnected && document.activeElement === pending.from)) return;
+    refocus.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    zone.current?.querySelector<HTMLElement>(pending.selector)?.focus();
+  });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const shown = [
     ...starts.map((start) => start.key),
     ...[
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
+      ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
       ...grouped.reviews,
     ].map((session) => session.id),
@@ -215,12 +266,51 @@ export function Sidebar({
               ))}
             </div>
           ))}
+          {grouped.done.length > 0 && (
+            <>
+              <div className={styles.sectionRow}>
+                <button
+                  type="button"
+                  className={styles.section}
+                  aria-expanded={showDone}
+                  onClick={() => setShowDone(!showDone)}
+                >
+                  Done <span className={styles.count}>{grouped.done.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.clear}
+                  aria-label="Clear the done sessions"
+                  title="Move every done session to Ended"
+                  aria-disabled={clearDone.busy}
+                  onClick={(event) => {
+                    if (clearDone.busy) return;
+                    refocus.current = {
+                      from: event.currentTarget,
+                      selector: '[data-group="ended"]',
+                    };
+                    void clearDone.run(() =>
+                      request('sessions.clearDone', {
+                        sessionIds: grouped.done.map((session) => session.id),
+                      }),
+                    );
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              <ErrorText error={clearDone.error} />
+              {showDone &&
+                grouped.done.map((session) => <SessionLink key={session.id} {...row(session)} />)}
+            </>
+          )}
           {grouped.ended.length > 0 && (
             <>
               <div className={styles.sectionRow}>
                 <button
                   type="button"
                   className={styles.section}
+                  data-group="ended"
                   aria-expanded={showEnded}
                   onClick={() => setShowEnded(!showEnded)}
                 >
@@ -237,7 +327,18 @@ export function Sidebar({
                 </button>
               </div>
               {showEnded &&
-                grouped.ended.map((session) => <SessionLink key={session.id} {...row(session)} />)}
+                grouped.ended.map((session) => (
+                  <StoppedLink
+                    key={session.id}
+                    {...row(session)}
+                    onReopen={(from) => {
+                      refocus.current = {
+                        from,
+                        selector: `[data-session-id="${CSS.escape(session.id)}"]`,
+                      };
+                    }}
+                  />
+                ))}
             </>
           )}
           <div className={styles.reviewsHeader}>

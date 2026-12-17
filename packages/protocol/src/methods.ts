@@ -98,6 +98,11 @@ export interface Methods {
   'sessions.archive': { params: { sessionId: string }; result: null };
   /** Archives each of the sessions that still ended, and returns how many it archived. */
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
+  /**
+   * Moves each of the sessions that ended with a done report from the Done group of the
+   * sidebar to the Ended group, and returns how many it moved.
+   */
+  'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
@@ -225,7 +230,9 @@ export interface Methods {
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
   /**
    * The file at `path` at the pinned head, or with `side: 'base'` at the pinned merge base, such
-   * as the old content of a deleted file. Null when that commit has no such file.
+   * as the old content of a deleted file. Null when that commit has no such file. `at` is the
+   * pinned commit of that side that the view expects. The daemon refuses the read with the code
+   * `outdated` when `at` is not the current pin of that side.
    */
   'reviews.readFile': {
     params: { sessionId: string; path: string; side?: 'head' | 'base'; at?: string };

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
@@ -207,6 +207,15 @@ describe('CiSender', () => {
 
   it('drops a result for a session whose agent does not report its turns', async () => {
     const { store, sender, settle, typed } = await setup([5], { agent: 'codex' });
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('drops a result for a review session, whose pull request is not its own work', async () => {
+    const { store, sender, settle, typed } = await setup();
+    store.insertReview(reviewRecord({ sessionId: 'A', number: 5 }));
     await settle({ 5: ciRead(failing) });
     await sender.run();
     expect(typed()).toBe('');
