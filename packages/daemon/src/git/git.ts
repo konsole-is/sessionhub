@@ -394,22 +394,52 @@ export function diffText(
 
 /**
  * The unified diff from the commit `from` to the commit `to`, as diffText gives it. It reads
- * no working tree, so edits and checkouts in any worktree do not change it.
+ * no working tree or index, also not their `.gitattributes`, so edits and checkouts in any
+ * worktree do not change it. Where git is 2.40 or later, the `.gitattributes` of `to` apply.
+ * With `options.attrSource` false, the result is as with a git older than 2.40.
  */
-export function diffCommitsText(
+export async function diffCommitsText(
   root: string,
   from: string,
   to: string,
+  options: { attrSource?: boolean } = {},
 ): Promise<{ text: string; tooLarge: number[] }> {
-  return diffRevisions(root, [from, to]);
+  if (options.attrSource ?? (await takesAttrSource()))
+    return diffRevisions(root, [from, to], { args: [`--attr-source=${to}`] });
+  const gitDir = await git(root, ['rev-parse', '--absolute-git-dir']);
+  // An empty work tree and index, so that git finds no .gitattributes in either. Git also
+  // reads the .gitattributes of the folder that it runs in.
+  const empty = mkdtempSync(join(tmpdir(), 'sessionhub-no-attributes-'));
+  try {
+    return await diffRevisions(root, [from, to], {
+      args: ['--git-dir', gitDir.trim(), '--work-tree', empty],
+      env: { GIT_INDEX_FILE: join(empty, 'index') },
+      cwd: empty,
+    });
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+}
+
+let attrSource: Promise<boolean> | null = null;
+
+/** True when the git on the PATH takes `--attr-source`, which came in git 2.40. */
+function takesAttrSource(): Promise<boolean> {
+  attrSource ??= tryGit(tmpdir(), ['--version']).then((output) => {
+    const [, major = '0', minor = '0'] = /(\d+)\.(\d+)/.exec(output ?? '') ?? [];
+    return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 40);
+  });
+  return attrSource;
 }
 
 async function diffRevisions(
   root: string,
   revisions: string[],
+  context: { args?: string[]; env?: Record<string, string>; cwd?: string } = {},
 ): Promise<{ text: string; tooLarge: number[] }> {
   const args = [
     ...NO_REPO_COMMANDS,
+    ...(context.args ?? []),
     '-c',
     'core.quotePath=false',
     '-c',
@@ -427,7 +457,7 @@ async function diffRevisions(
     ...revisions,
     '--',
   ];
-  const env = await withoutRepoFilters(root);
+  const env = { ...(await withoutRepoFilters(root)), ...context.env };
   const parts: string[] = [];
   const tooLarge: number[] = [];
   let total = 0;
@@ -473,7 +503,7 @@ async function diffRevisions(
     } else body.push(line);
   };
   return new Promise((resolve, reject) => {
-    const child = spawnGit(args, root, env);
+    const child = spawnGit(args, context.cwd ?? root, env);
     const decoder = new StringDecoder('utf8');
     let rest = '';
     // A line longer than one file's limit is dropped up to its end, so memory stays bounded.

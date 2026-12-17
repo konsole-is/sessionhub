@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { diffCommitsText } from '../git/git.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import { fileAt, pinnedDiff } from './pinned-diff.ts';
 
@@ -46,6 +47,21 @@ describe('pinnedDiff', { timeout: 30_000 }, () => {
     repo.git(repo.dir, 'commit', '-q', '-m', 'agent commit', 'added.txt');
     writeFileSync(join(repo.dir, 'changed.txt'), 'edited again\n');
     expect(await pinnedDiff(repo.dir, repo.mergeBase, repo.head)).toEqual(before);
+  });
+
+  it('ignores the .gitattributes of the main checkout, also where git is older than 2.40', async () => {
+    const repo = fetchedRepo();
+    const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);
+    const beforeText = await diffCommitsText(repo.dir, repo.mergeBase, repo.head, {
+      attrSource: false,
+    });
+    writeFileSync(join(repo.dir, '.gitattributes'), 'changed.txt -diff\n');
+    repo.git(repo.dir, 'add', '.gitattributes');
+    writeFileSync(join(repo.dir, '.gitattributes'), 'changed.txt -diff\nadded.txt -diff\n');
+    expect(await pinnedDiff(repo.dir, repo.mergeBase, repo.head)).toEqual(before);
+    expect(
+      await diffCommitsText(repo.dir, repo.mergeBase, repo.head, { attrSource: false }),
+    ).toEqual(beforeText);
   });
 
   it('rejects a commit that the repository does not have', async () => {
