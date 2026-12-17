@@ -14,6 +14,10 @@ interface MessageListProps {
   onPostToHost?: (message: Message) => Promise<unknown>;
   /** The name of the code host of the thread, such as "GitHub". */
   hostName?: string;
+  /** Which messages offer Post. Without it, every message but the reviewer's does. */
+  canPost?: (message: Message) => boolean;
+  /** The id of the message that asks the owner a question that still waits. */
+  waitingId?: number;
 }
 
 function PostButton({
@@ -57,6 +61,8 @@ export function MessageList({
   messages,
   onPostToHost,
   hostName = 'the code host',
+  canPost = (message) => message.author !== 'host',
+  waitingId,
 }: MessageListProps) {
   return (
     <ol className={styles.messages}>
@@ -67,17 +73,16 @@ export function MessageList({
           data-author={message.author}
         >
           <div className={styles.meta}>
-            <span className={styles.sender}>
-              {message.author === 'you' ? 'You' : message.authorName}
-            </span>
+            <span className={styles.sender}>{message.authorName}</span>
             <span>{when(message.at)}</span>
+            {message.id === waitingId && <span className={styles.waits}>Waits for you</span>}
             {message.fromTranscript && (
               <span title="Read from the session transcript">from transcript</span>
             )}
             {message.author !== 'host' && message.postedToHost && <span>posted to {hostName}</span>}
           </div>
           <div className={styles.body}>{message.body}</div>
-          {onPostToHost && message.author !== 'host' && !message.postedToHost && (
+          {onPostToHost && canPost(message) && !message.postedToHost && (
             <PostButton
               message={message}
               hostName={hostName}

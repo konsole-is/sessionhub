@@ -1,13 +1,16 @@
-import { useState } from 'react';
-import type { HostItem, Thread } from '@sessionhub/protocol';
+import type { HostItem, Message, Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
+import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { Markdown } from '../overview/Markdown.tsx';
+import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Git.module.css';
 
 export type AskEntry = { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
+
+/** The answer that Go ahead sends. */
+export const GO_AHEAD = 'Yes, go ahead as you propose.';
 
 /** The thread that carries the owner's messages to the session about `entry`, if any. */
 export function askedThread(
@@ -20,125 +23,119 @@ export function askedThread(
 }
 
 /**
- * Ask the session and Send to fix for one entry, with the private conversation that
- * follows: the owner's messages and the session's answers, which reach the code host only
- * with Post. A conflict can only be sent to fix.
+ * The private chat with the session about one entry: what auto-fix sent, the session's
+ * question and answers, and the owner's messages. Nothing here reaches the code host, except
+ * the session's answer to a fix and a message that the owner posts with Post.
+ *
+ * While the session's question waits, the message field answers it, and Go ahead answers
+ * "Yes, go ahead as you propose."; either closes the question and lets the session finish
+ * the fix. Close without answering marks the entry as read and tells the session nothing.
+ * Otherwise the field asks the session, which answers here without changing code, and Send
+ * to fix has it make the change. While a fix runs, the field adds to that fix.
  */
-export function AskSession({
+export function SessionChat({
   item,
   sessionId,
   entry,
   thread,
+  question,
+  waitingId,
 }: {
   item: HostItem;
   sessionId: string;
   entry: AskEntry;
   thread: Thread | undefined;
+  /** The question with which the session handed the entry back, while it waits. */
+  question?: string | null;
+  /** The id that marks the entry as read, while it waits for the owner. */
+  waitingId?: string | null;
 }) {
-  const [mode, setMode] = useState<'ask' | 'fix' | null>(null);
-  const [text, setText] = useState('');
-  const send = useAction();
-  const post = useAction();
-  const firstYou = thread?.messages.findIndex((message) => message.author === 'you') ?? -1;
-  const messages = firstYou < 0 ? [] : thread!.messages.slice(firstYou);
-  const last = messages.at(-1);
-  const waiting = last?.author === 'you' && !thread!.resolved;
-  const canPost = entry.kind !== 'conflict';
+  const action = useAction();
+  const messages = (thread?.messages ?? []).filter((message) => message.author !== 'host');
+  const agent = messages.findLast((message) => message.author === 'agent')?.authorName;
+  const asked = question
+    ? messages.findLast((message) => message.author === 'agent' && message.body === question)
+    : undefined;
+  const fixing = thread?.fix === true && !thread.resolved;
+  const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
+  const send = (body: string, fix: boolean) =>
+    request('git.ask', { key: item.key, sessionId, entry, body, fix });
+  const run = (perform: () => Promise<unknown>) => void action.run(perform);
+  const name = agent ?? 'the session';
+  const canPost = (message: Message) =>
+    entry.kind !== 'conflict' && !fixing && message.author === 'agent';
 
   return (
-    <>
+    <section className={styles.chat} aria-label={`With ${name}, only you see this`}>
+      <p className={styles.chatHead}>
+        <span className={styles.chatTitle}>With {name}</span>
+        <span className={styles.muted}>a private chat, only you see this</span>
+      </p>
+      {question && !asked && (
+        <p className={styles.chatQuestion}>
+          <span className={styles.muted}>{name} asks you</span> {question}
+        </p>
+      )}
       {messages.length > 0 && (
-        <div className={styles.private} aria-label="With the session">
-          <p className={styles.muted}>
-            {thread!.fix
-              ? 'Sent to fix. The answer is posted on ' + item.hostName + '.'
-              : 'Only you see this.'}
-          </p>
-          {messages.map((message) => (
-            <div key={message.id} className={styles.privateMessage}>
-              <p className={styles.muted}>{message.authorName}</p>
-              <Markdown text={message.body} />
-              {message.author === 'agent' && canPost && !message.postedToHost && !thread!.fix && (
-                <Button
-                  size="sm"
-                  disabled={post.busy}
-                  onClick={() =>
-                    void post.run(() => request('threads.postToHost', { messageId: message.id }))
-                  }
-                >
-                  Post to {item.hostName}
-                </Button>
-              )}
-              {message.author === 'agent' && message.postedToHost && (
-                <p className={styles.muted}>Posted on {item.hostName}.</p>
-              )}
-            </div>
-          ))}
-          {waiting && (
-            <p className={styles.muted} role="status">
-              Waiting for the session to answer.
-            </p>
-          )}
-          <ErrorText error={post.error} />
-        </div>
+        <MessageList
+          messages={messages}
+          hostName={item.hostName}
+          canPost={canPost}
+          onPostToHost={(message) => request('threads.postToHost', { messageId: message.id })}
+          {...(asked ? { waitingId: asked.id } : {})}
+        />
       )}
-      {mode === null ? (
-        <div className={styles.entryActions}>
-          {entry.kind !== 'conflict' && (
-            <Button size="sm" variant="ghost" onClick={() => setMode('ask')}>
-              Ask the session
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => setMode('fix')}>
-            Send to fix
-          </Button>
-        </div>
-      ) : (
-        <form
-          className={styles.editor}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send
-              .run(() =>
-                request('git.ask', {
-                  key: item.key,
-                  sessionId,
-                  entry,
-                  body: text,
-                  fix: mode === 'fix',
-                }),
-              )
-              .then((sent) => {
-                if (!sent) return;
-                setText('');
-                setMode(null);
-              });
-          }}
-        >
-          <textarea
-            aria-label={mode === 'ask' ? 'Question for the session' : 'Note for the fix'}
-            placeholder={mode === 'fix' ? 'Optional' : undefined}
-            value={text}
-            rows={3}
-            autoFocus
-            onChange={(event) => setText(event.target.value)}
-          />
-          <ErrorText error={send.error} />
-          <div className={styles.editorButtons}>
+      {waiting && (
+        <p className={styles.muted} role="status">
+          {fixing
+            ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
+            : `Waiting for ${name} to answer.`}
+        </p>
+      )}
+      <div className={styles.entryActions}>
+        {question ? (
+          <>
             <Button
-              type="submit"
-              variant="primary"
               size="sm"
-              disabled={send.busy || (mode === 'ask' && !text.trim())}
+              disabled={action.busy}
+              onClick={() => run(() => send(GO_AHEAD, true))}
             >
-              {mode === 'ask' ? 'Ask' : 'Send to fix'}
+              Go ahead
             </Button>
-            <Button size="sm" disabled={send.busy} onClick={() => setMode(null)}>
-              Cancel
+            {waitingId && (
+              <Button
+                size="sm"
+                disabled={action.busy}
+                onClick={() =>
+                  run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
+                }
+              >
+                Close without answering
+              </Button>
+            )}
+          </>
+        ) : (
+          !fixing && (
+            <Button size="sm" disabled={action.busy} onClick={() => run(() => send('', true))}>
+              Send to fix
             </Button>
-          </div>
-        </form>
-      )}
-    </>
+          )
+        )}
+      </div>
+      <ErrorText error={action.error} />
+      <Composer
+        placeholder={
+          question
+            ? `Answer ${name}`
+            : fixing
+              ? `Add to the fix`
+              : entry.kind === 'conflict'
+                ? `Message ${name} about the conflicts`
+                : `Message ${name}`
+        }
+        // A conflict can only be sent to fix, so a message about it is a note for the fix.
+        onSend={(body) => send(body, Boolean(question) || fixing || entry.kind === 'conflict')}
+      />
+    </section>
   );
 }
