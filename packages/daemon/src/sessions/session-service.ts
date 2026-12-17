@@ -21,7 +21,6 @@ import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
-import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
@@ -211,6 +210,8 @@ export class SessionService {
   private readonly startingChildren = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
+  /** The starts whose session is stored and whose agent is not launched yet, by session. */
+  private readonly starts = new Map<string, Promise<void>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   /**
@@ -325,14 +326,7 @@ export class SessionService {
         return inserted;
       });
     })();
-    // The start stays tracked until its agent launched, so that a stop waits for it.
-    const starting = (async () => {
-      let record: SessionRecord;
-      try {
-        record = await placing;
-      } finally {
-        releasePlace();
-      }
+    const launch = async (record: SessionRecord): Promise<Session> => {
       await firstSnapshot;
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
@@ -364,6 +358,23 @@ export class SessionService {
       );
       this.notifier.changed('sessions');
       return publicSession(this.get(record.id));
+    };
+    // The start stays tracked until its agent launched, so that a stop waits for it.
+    const starting = (async () => {
+      let record: SessionRecord;
+      try {
+        record = await placing;
+      } finally {
+        releasePlace();
+      }
+      let started!: () => void;
+      this.starts.set(record.id, new Promise<void>((resolve) => (started = resolve)));
+      try {
+        return await launch(record);
+      } finally {
+        this.starts.delete(record.id);
+        started();
+      }
     })();
     this.placings.add(starting);
     try {
@@ -765,6 +776,9 @@ export class SessionService {
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
+    const starting = this.starts.get(sessionId);
+    // The start launches the agent, and the reopen then finds it running.
+    if (starting) await starting;
     return this.inTurn(sessionId, () => this.reopenNow(sessionId));
   }
 
@@ -1393,12 +1407,12 @@ export class SessionService {
 
   /**
    * The words, with a space before them, that the start or resume command `command` of the
-   * session gets: its instructions, and for a review session the words that keep its agent
-   * from running a command that the pull request configures.
+   * session gets: its instructions, and for a worktree of untrusted code the words that keep
+   * its agent from running a command that the code configures.
    */
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
-    const untrusted = isReviewSession(this.store, sessionId)
+    const untrusted = this.get(sessionId).createdWorktree?.untrustedCode
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
     return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');

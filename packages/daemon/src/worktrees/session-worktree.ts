@@ -132,6 +132,7 @@ export async function createSessionWorktree(
         baseCommit: made.baseCommit,
         baseRef: base.ref,
         mainCheckout,
+        ...(options.untrustedCode ? { untrustedCode: true } : {}),
       },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,

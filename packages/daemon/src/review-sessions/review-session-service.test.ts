@@ -381,6 +381,48 @@ describe('review sessions', { timeout: 30_000 }, () => {
     ]);
   });
 
+  it('launches one agent, for untrusted code, when a reopen comes while the session starts', async () => {
+    // A program named claude that is the fake agent, so that the Claude side is used.
+    const claude = join(home, 'bin', 'claude');
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+      mode: 0o755,
+    });
+    client.close();
+    await daemon.stop();
+    // The first look at the main checkout holds the start for a while.
+    await startDaemon({
+      readMainCheckout: async (main) => {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        return readMainCheckout(main);
+      },
+    });
+    const config = await client.request('config.get', {});
+    await client.request('config.set', {
+      config: {
+        ...config,
+        agents: { ...config.agents, claude: { command: claude, resume: null } },
+        defaultAgent: 'claude',
+      },
+    });
+    const started = start();
+    await waitFor(() => daemon.store.listSessions().length > 0);
+    const [session] = daemon.store.listSessions();
+    await client.request('sessions.reopen', { sessionId: session!.id });
+    await started;
+    const agents = (await client.request('terminals.list', { sessionId: session!.id })).filter(
+      (terminal) => terminal.kind === 'agent',
+    );
+    expect(agents).toHaveLength(1);
+    await waitFor(() => daemon.host.buffer(agents[0]!.id).includes('args: '));
+    const lines = daemon.host
+      .buffer(agents[0]!.id)
+      .split('\n')
+      .filter((text) => text.startsWith('args: '));
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!.slice('args: '.length).trim())).toContain('--strict-mcp-config');
+  });
+
   it('refuses get and readFile for a session that is no review session', async () => {
     const plain = await client.request('sessions.create', { cwd: repo.dir });
     await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({

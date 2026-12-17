@@ -356,6 +356,8 @@ describe('createSessionWorktree', () => {
     const result = await create(repo, { untrustedCode: true, preparerFor: () => preparer });
     expect(calls).toEqual([]);
     expect(result.trustError).toBeNull();
+    expect(result.created.untrustedCode).toBe(true);
+    expect((await create(testRepo())).created.untrustedCode).toBeUndefined();
   });
 
   // root reads a file of mode 000.

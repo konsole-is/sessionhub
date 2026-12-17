@@ -239,6 +239,8 @@ export interface CreatedWorktree {
    * git folder of the main checkout is elsewhere. Missing in records from before it existed.
    */
   mainCheckout?: string;
+  /** True when the worktree holds code that the owner does not trust, such as a pull request to review. */
+  untrustedCode?: boolean;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */
