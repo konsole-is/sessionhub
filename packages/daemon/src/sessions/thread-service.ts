@@ -297,6 +297,9 @@ export class ThreadService {
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
+          // The agent still owes an answer to the text that it got, and that answer would
+          // count for this edit too. The edit waits until then.
+          if (entry.kind !== 'thread' && this.get(threadId).fix) continue;
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
           if (entry.kind === 'comment' || entry.kind === 'review')
@@ -474,9 +477,11 @@ export class ThreadService {
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
-    if (resolve && key && (entry === 'comment' || entry === 'review'))
+    if (resolve && key && (entry === 'comment' || entry === 'review')) {
       // An edit after the text that the agent got still waits.
       this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
+      this.store.clearHostQuestion(key, host!.threadId);
+    }
     if (thread.fix && host) {
       const reply = this.get(threadId)
         .messages.filter((m) => m.author === 'agent')

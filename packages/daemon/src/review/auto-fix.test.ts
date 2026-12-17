@@ -318,7 +318,7 @@ describe('AutoFix', () => {
   });
 
   it('sends a comment again when its author edits it after auto-fix sent it', async () => {
-    const { autoFix, settings, add, typed } = await setup();
+    const { autoFix, settings, add, typed, threads, store } = await setup();
     settings.reviews.autoFix = true;
     settings.reviews.waitingBots = ['coverage-bot'];
     await autoFix.run();
@@ -329,6 +329,7 @@ describe('AutoFix', () => {
     await add(report);
     await autoFix.run();
     expect(typed()).toContain('Coverage 80%.');
+    await threads.agentReply('A', store.findHostThread('A', 'IC_cov')!, 'Noted.', true);
     await add({ ...report, body: 'Coverage 70%.', editedAt: Date.now() + 5000 });
     await autoFix.run();
     // A second message waits until the first one is typed.
@@ -336,17 +337,19 @@ describe('AutoFix', () => {
   });
 
   it('sends a comment again when its author edited it after the read that auto-fix sent', async () => {
-    const { autoFix, settings, add, typed } = await setup();
+    const { autoFix, settings, add, typed, threads, store } = await setup();
     settings.reviews.autoFix = true;
     settings.reviews.waitingBots = ['coverage-bot'];
     await autoFix.run();
     const report = {
       ...comment('IC_cov', 'coverage-bot', 'Coverage 80%.'),
       author: { login: 'coverage-bot', bot: true },
+      createdAt: Date.now() - 10_000,
     };
     await add(report);
     const editedAt = Date.now();
     await autoFix.run();
+    await threads.agentReply('A', store.findHostThread('A', 'IC_cov')!, 'Noted.', true);
     await add({ ...report, body: 'Coverage 70%.', editedAt });
     await autoFix.run();
     await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
@@ -359,9 +362,10 @@ describe('AutoFix', () => {
     const ask = comment('IC_ask', 'erin', 'Rename it.');
     await add(ask);
     await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    await threads.agentReply('A', threadId, 'Which name?', true);
     await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
     await autoFix.run();
-    const threadId = store.findHostThread('A', 'IC_ask')!;
     await threads.agentReply('A', threadId, 'Renamed.', true);
     expect(code.writes.at(-1)).toContain('> @erin: Rename it to fetchWidgets.');
   });
@@ -497,6 +501,40 @@ describe('AutoFix', () => {
     expect(store.getSession('A')).toMatchObject({ state: 'needs_you', attentionKind: 'review' });
     reviews.markRead(KEY, ['IC_new']);
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
+  });
+
+  it('clears the question when the session resolves the entry with an answer', async () => {
+    const { autoFix, settings, add, threads, store, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add({
+      ...comment('IC_new', 'erin', 'Rename it everywhere?'),
+      createdAt: Date.now() - 10_000,
+    });
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_new')!;
+    threads.askOwner('A', threadId, 'This touches the public API. Go ahead?');
+    await threads.agentReply('A', threadId, 'The owner said yes in the terminal. Renamed.', true);
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
+  });
+
+  it('sends an edit only after the agent answered the text that it got before', async () => {
+    const { autoFix, settings, add, store, threads, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    const sends = () =>
+      store.getThread(threadId)!.messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+    expect(sends()).toHaveLength(1);
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    await autoFix.run();
+    expect(sends()).toHaveLength(2);
+    await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
   });
 
   it('refuses a question about a comment that is no review feedback', async () => {
