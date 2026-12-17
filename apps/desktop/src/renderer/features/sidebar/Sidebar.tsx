@@ -204,19 +204,21 @@ export function Sidebar({
   });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  // The last row that had the focus. When it moves into the Done group, the focus follows
-  // it, or goes to the Done heading while the group is folded, so the arrow keys still work.
+  // The last row that had the focus. When the list draws its session again, in another
+  // group or under another parent, the focus follows it, or goes to the Done heading while
+  // the session is in the folded Done group, so the arrow keys still work.
   const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
   useEffect(() => {
     const last = lastFocused.current;
     if (!last || last.row.isConnected) return;
     lastFocused.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
-    if (!grouped.done.some((session) => session.id === last.id)) return;
-    const selector = showDone
-      ? `[data-session-id="${CSS.escape(last.id)}"]`
-      : '[data-group="done"]';
-    zone.current?.querySelector<HTMLElement>(selector)?.focus();
+    const moved = zone.current?.querySelector<HTMLElement>(
+      `[data-session-id="${CSS.escape(last.id)}"]`,
+    );
+    if (moved) moved.focus();
+    else if (grouped.done.some((session) => session.id === last.id))
+      zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
   });
   const shown = [
     ...starts.map((start) => start.key),

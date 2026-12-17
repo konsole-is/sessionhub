@@ -292,6 +292,26 @@ describe('App session actions', () => {
     expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('keeps the focus on a child row when its parent becomes done', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Parent', state: 'working', createdAt: 1 }),
+      session({ id: 's3', title: 'Child', state: 'working', parentId: 's2', createdAt: 2 }),
+    ];
+    const { client } = setup([], { 'sessions.list': () => [...sessions] });
+    const child = () => document.querySelector<HTMLElement>('[data-session-id="s3"]');
+    const row = await waitFor(() => {
+      expect(child()).not.toBeNull();
+      return child()!;
+    });
+    act(() => row.focus());
+    sessions[1] = { ...sessions[1]!, state: 'idle', done };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(child()).not.toBe(row));
+    await waitFor(() => expect(child()).toHaveFocus());
+  });
+
   it('reopens a stopped session from its row in the Ended group', async () => {
     const { request } = setup(
       [session({ state: 'idle' }), session({ id: 's2', title: 'Stopped fix', state: 'ended' })],
