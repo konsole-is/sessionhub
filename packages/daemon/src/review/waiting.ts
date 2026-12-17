@@ -43,6 +43,8 @@ export interface WaitingOptions {
   waits?: { threads: boolean; comments: boolean; conflicts: boolean };
   /** The logins of the bots whose plain comments wait. Case does not count. */
   waitingBots?: readonly string[];
+  /** A review by a bot that was submitted before this time does not wait. */
+  botReviewsFrom?: number;
   /** The ids of the entries that auto-fix sent to the session: they wait for the session. */
   sent?: ReadonlySet<string>;
   /**
@@ -91,6 +93,7 @@ export function waitingEntries(
   if ('threads' in detail) {
     for (const review of detail.reviews) {
       if (own(review.author.login) || isRead(marks, review.id, null)) continue;
+      if (review.author.bot && review.submittedAt < (options.botReviewsFrom ?? 0)) continue;
       entries.push({
         kind: 'review',
         id: review.id,

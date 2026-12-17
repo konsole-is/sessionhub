@@ -40,6 +40,23 @@ describe('waitingEntries', () => {
     expect(ids(entries)).toContain('review:R_BOT');
   });
 
+  it('does not let a review by a bot from before botReviewsFrom wait', () => {
+    const detail = pr();
+    const review = {
+      ...detail.reviews[0]!,
+      id: 'R_BOT',
+      author: { login: 'reviewer', bot: true },
+      submittedAt: 100,
+    };
+    const reviews = { ...detail, reviews: [review] };
+    expect(ids(waitingEntries(reviews, 'alice', new Map(), { botReviewsFrom: 101 }))).not.toContain(
+      'review:R_BOT',
+    );
+    expect(ids(waitingEntries(reviews, 'alice', new Map(), { botReviewsFrom: 100 }))).toContain(
+      'review:R_BOT',
+    );
+  });
+
   it('lets a plain comment of a bot wait only when its author is listed, whatever the case', () => {
     const listed = waitingEntries(pr(), 'alice', new Map(), { waitingBots: ['Coverage-Bot'] });
     expect(ids(listed)).toContain('comment:IC_1');

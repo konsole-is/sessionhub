@@ -25,6 +25,7 @@ The agent must see all review feedback on its pull request. A review goes to the
 
 - sessionhub stays provider-agnostic. The rule uses reviews and plain comments, which other code hosts also have. Nothing names Copilot.
 - A plain bot comment can wait because its author is on the list. Then it waits again after each edit by the bot. The same rule applies to a comment by a person.
+- Bot reviews did not wait before this change, so the owner never read the ones already on open pull requests. A bot review submitted before the daemon first runs this release does not wait. Without this rule, an update would make all of them wait, and auto-fix would send them all.
 - The turn-on of auto-fix still skips what waits at that moment, including bot reviews that wait only because of this change.
 
 ## Approaches

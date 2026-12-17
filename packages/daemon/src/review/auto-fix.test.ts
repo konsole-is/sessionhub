@@ -304,6 +304,19 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.kind)).toEqual(['conflict']);
   });
 
+  it('never sends a bot review from before this release, which waited for no one then', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({
+      reviews: [
+        { ...review('R_old', 'copilot', 'An old finding.'), submittedAt: Date.now() - 60_000 },
+      ],
+    });
+    await autoFix.run();
+    expect(typed()).toBe('');
+  });
+
   it('groups the threads of a review without text under the author of its first comment', async () => {
     const { autoFix, settings, addReviews, typed } = await setup();
     settings.reviews.autoFix = true;

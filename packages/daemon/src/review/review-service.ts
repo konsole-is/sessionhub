@@ -91,6 +91,11 @@ export class ReviewService {
     this.config = options.config;
     this.hosts = options.hosts;
     this.fetchBase = options.fetchBase ?? (async () => 'skipped');
+    // Bot reviews did not wait before this value existed, so those already on an item were
+    // never read by the owner. Without it, an update would make them all wait, and auto-fix
+    // would send them all.
+    if (this.store.value('botReviewsFrom') === null)
+      this.store.setValue('botReviewsFrom', String(Date.now()));
   }
 
   start(): void {
@@ -402,6 +407,7 @@ export class ReviewService {
       reopened: reopenedOf(this.store.hostFixes().get(key)),
       waits: this.config().reviews.waits,
       waitingBots: this.config().reviews.waitingBots,
+      botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       sent: this.store.hostSends().get(key) ?? new Set(),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
     };
@@ -485,6 +491,7 @@ export class ReviewService {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
         waitingBots: this.config().reviews.waitingBots,
+        botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       });
       if (entries.length > 0) found.push({ member, entries });
     }
