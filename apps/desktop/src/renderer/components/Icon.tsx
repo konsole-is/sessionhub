@@ -15,6 +15,8 @@ const paths = {
   ),
   restart: <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" />,
   chevron: <path d="M6 3.5l4.5 4.5L6 12.5" />,
+  up: <path d="M4 10l4-4 4 4" />,
+  down: <path d="M4 6l4 4 4-4" />,
   pullRequest: (
     <>
       <circle cx="4.5" cy="3.5" r="1.5" />
@@ -43,6 +45,7 @@ const paths = {
   comment: <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />,
   send: <path d="M4 3l9 5-9 5z" fill="currentColor" />,
   plus: <path d="M8 3v10M3 8h10" />,
+  list: <path d="M3 4.5h10M3 8h10M3 11.5h6" />,
   gear: (
     <>
       <circle cx="8" cy="8" r="2.2" />
