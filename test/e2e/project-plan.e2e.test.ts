@@ -22,22 +22,30 @@ describe('the plan of a project, with script agents', () => {
   let b: Session;
   let agentA: AgentScript;
   let agentB: AgentScript;
+  /** What afterEach stops: only what this test started, also when its beforeEach failed. */
+  let started: { daemon?: TestDaemon; agents: AgentScript[] } = { agents: [] };
 
   beforeEach(async () => {
+    started = { agents: [] };
     daemon = await startTestDaemon();
+    started.daemon = daemon;
     const repo = gitRepo(daemon, 'widgets');
     project = await daemon.client.request('projects.create', { name: 'Export' });
     a = await startScriptSession(daemon, { cwd: repo, projectId: project.id, title: 'Parser (a)' });
     b = await startScriptSession(daemon, { cwd: repo, projectId: project.id, title: 'Docs (b)' });
     agentA = await agentScript(daemon, a.id);
+    started.agents.push(agentA);
     agentB = await agentScript(daemon, b.id);
+    started.agents.push(agentB);
   });
 
   afterEach(async (context) => {
-    saveLogOnFailure(daemon, context.task);
-    await agentA?.close();
-    await agentB?.close();
-    await daemon?.stop();
+    saveLogOnFailure(started.daemon, context.task);
+    try {
+      for (const agent of started.agents) await agent.close();
+    } finally {
+      await started.daemon?.stop();
+    }
   });
 
   const view = () => daemon.client.request('projects.get', { projectId: project.id });

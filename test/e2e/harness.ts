@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -22,6 +22,8 @@ const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
 const cliBin = join(root, 'packages/cli/bin/sessionhub.js');
 /** Plays the agent of a script session: it prints a line, then waits for input until "quit". */
 const scriptAgent = join(root, 'packages/daemon/test/fixtures/fake-agent.mjs');
+/** Where a failed flow, or a daemon that did not start, leaves its daemon log for CI to upload. */
+export const FAILED_LOGS = join(root, 'test-results', 'e2e');
 
 /** A daemon process that `startTestDaemon` started. */
 export interface TestDaemon {
@@ -117,7 +119,11 @@ export async function startTestDaemon(): Promise<TestDaemon> {
     client = await connectWhenUp(paths.socket, child);
   } catch (error) {
     await kill(child, exited);
-    throw new Error(`${(error as Error).message}\n--- daemon log ---\n${log()}`, { cause: error });
+    const text = log();
+    mkdirSync(FAILED_LOGS, { recursive: true });
+    writeFileSync(join(FAILED_LOGS, `start-${basename(home)}.log`), text);
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    throw new Error(`${(error as Error).message}\n--- daemon log ---\n${text}`, { cause: error });
   }
   return {
     client,
@@ -260,9 +266,6 @@ export async function waitFor(
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-
-/** Where a failed flow leaves the log of its daemon, for CI to upload. */
-export const FAILED_LOGS = join(root, 'test-results', 'e2e');
 
 /** Copies the daemon log to FAILED_LOGS when the test `task` failed. Call it before `stop`. */
 export function saveLogOnFailure(

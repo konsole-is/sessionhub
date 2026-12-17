@@ -10,10 +10,14 @@ import {
 import { launchApp, type TestApp } from './app.ts';
 
 let daemon: TestDaemon;
+/** The daemon that afterEach stops: only one that this test started. */
+let started: TestDaemon | undefined;
 let app: TestApp | undefined;
 
 test.beforeEach(async () => {
+  started = undefined;
   daemon = await startTestDaemon();
+  started = daemon;
 });
 
 // Playwright reads the fixtures of a hook from its first parameter, which must be an object
@@ -25,8 +29,11 @@ test.afterEach(async ({}, testInfo) => {
     await app?.close(failed ? testInfo.outputPath('trace.zip') : undefined);
   } finally {
     app = undefined;
-    saveLogOnFailure(daemon, { name: testInfo.title, result: { state: failed ? 'fail' : 'pass' } });
-    await daemon.stop();
+    saveLogOnFailure(started, {
+      name: testInfo.title,
+      result: { state: failed ? 'fail' : 'pass' },
+    });
+    await started?.stop();
   }
 });
 
