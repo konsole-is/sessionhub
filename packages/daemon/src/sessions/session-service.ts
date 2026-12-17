@@ -163,7 +163,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class SessionService {
   private loggedUnreadableGroups = false;
   /** The message that each agent terminal types now, by terminal id. */
-  private readonly typing = new Map<string, Promise<void>>();
+  private readonly typing = new Map<string, Promise<boolean>>();
   private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
@@ -923,17 +923,25 @@ export class SessionService {
     const id = this.agentTerminal(sessionId)!.id;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
-    // before it, so that two messages do not run together.
-    const type = async () => {
-      if (!this.host.isAlive(id)) return;
+    // before it, so that two messages do not run together. The agent can exit during a wait,
+    // and the shell that stays must not get the text, so a write after a wait checks it again.
+    const stillRuns = async () => {
+      await this.refreshAgents();
+      return this.agentRunning(sessionId);
+    };
+    const type = async (waited: boolean): Promise<boolean> => {
+      if (waited && !(await stillRuns())) return false;
       this.host.write(id, toInputText(text));
-      if (!submit) return;
+      if (!submit) return true;
       await pause(SUBMIT_DELAY_MS);
-      if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
+      if (!(await stillRuns())) return false;
+      this.host.write(id, SUBMIT);
       await pause(SUBMIT_DELAY_MS);
+      return true;
     };
     const before = this.typing.get(id);
-    const typed = before ? before.then(type, type) : type();
+    const afterWait = () => type(true);
+    const typed = before ? before.then(afterWait, afterWait) : type(false);
     this.typing.set(id, typed);
     const done = () => {
       if (this.typing.get(id) === typed) this.typing.delete(id);
@@ -955,8 +963,7 @@ export class SessionService {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
     }
-    await this.typing.get(this.agentTerminal(sessionId)!.id);
-    return true;
+    return (await this.typing.get(this.agentTerminal(sessionId)!.id)) === true;
   }
 
   /**

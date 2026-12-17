@@ -1284,6 +1284,17 @@ describe('daemon over its socket', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it('types no queued saved prompt into the shell when the agent exits before its turn', async () => {
+    const { session, terminal } = await startSession();
+    const marker = join(home, 'prompt-marker');
+    await daemon.sessions.refreshAgents();
+    expect(daemon.sessions.sendToAgent(session.id, 'quit')).toBe(true);
+    expect(await daemon.sessions.sendPrompt(session.id, `touch ${marker}`, true)).toBe(false);
+    expect(daemon.host.isAlive(terminal.id)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it('counts an agent that a wrapper script starts as running, and the bare shell not', async () => {
     const wrapper = join(home, 'agent-wrapper.sh');
     // No exec: the script stays in the foreground, and the agent runs below it.
