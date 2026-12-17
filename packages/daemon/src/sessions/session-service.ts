@@ -463,33 +463,36 @@ export class SessionService {
     ];
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
+    const parents: string[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            const before = this.get(id).state;
             // A reopen that was sent before the archive can make an ended session live again.
-            if (running === 'keep' && id !== sessionId && this.get(id).state !== 'ended') return;
+            if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
+            if (before !== 'archived') parents.push(id);
           }),
         ),
       );
     } finally {
       for (const id of ids) this.archiving.delete(id);
     }
-    if (running === 'keep') this.tellKeptSessions(archived);
+    if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
     for (const id of archived) this.removeCiLogs(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
   }
 
-  /** Writes, in the activity of each live session that one of `archived` started, that its parent was archived. */
-  private tellKeptSessions(archived: string[]): void {
-    for (const id of archived) {
+  /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
+  private tellKeptSessions(parents: string[]): void {
+    for (const id of parents) {
       const parent = this.get(id);
       for (const child of this.store.childrenOf(id)) {
         if (child.state === 'ended' || child.state === 'archived') continue;

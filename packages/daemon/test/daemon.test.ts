@@ -1007,6 +1007,15 @@ describe('daemon over its socket', () => {
         ).toEqual([]);
     });
 
+    it('tells a kept session one time when its parent is archived two times', async () => {
+      const { parent, live } = await family();
+      await daemon.sessions.archive(parent.id, 'keep');
+      await daemon.sessions.archive(parent.id, 'keep');
+      expect(
+        activity(live.id).filter((text) => text.startsWith('The parent session')),
+      ).toHaveLength(1);
+    });
+
     it('lets a kept session start a session', async () => {
       const { parent, live } = await family();
       await client.request('sessions.archive', {
