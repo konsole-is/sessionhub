@@ -1,7 +1,9 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { HostItem } from '@sessionhub/protocol';
-import { useGit } from '../../api/queries.ts';
+import { useGit, useSessions } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { StateDot } from '../../components/StateDot.tsx';
+import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { GitTarget } from './target.ts';
@@ -11,6 +13,8 @@ import {
   gitFilters,
   hostProblem,
   itemState,
+  sessionGroups,
+  sourceSession,
   stateLabels,
   step,
   type GitFilter,
@@ -24,21 +28,28 @@ const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
 
 /**
  * The pull requests and issues of a session and its child sessions: a list with filters on
- * the left, and the selected item on the right.
+ * the left, and the selected item on the right. While an item belongs to another session,
+ * the list is grouped by session, a Session menu narrows it to one session, and the selected
+ * item names its session.
  */
 export function GitView({
   sessionId,
   onOpenInChanges,
+  onShowSession,
   target = null,
 }: {
   sessionId: string;
+  /** Opens the session that an item comes from. */
+  onShowSession?: (sessionId: string) => void;
   /** An entry to open, such as the entry of a clicked notification. */
   target?: GitTarget | null;
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const { data: view, error } = useGit(sessionId);
+  const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
+  const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
   const items = view?.items ?? [];
@@ -47,13 +58,41 @@ export function GitView({
   if (target && targetKey && target.nonce !== targeted) {
     setTargeted(target.nonce);
     setFilter('all');
+    setSessionFilter(null);
     setSelectedKey(targetKey);
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
-  const rows = useRef<HTMLUListElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
 
-  const shown = filterItems(items, filter);
+  const titles = new Map((sessions ?? []).map((session) => [session.id, session.title]));
+  const states = new Map((sessions ?? []).map((session) => [session.id, session.state]));
+  const sources = sessionGroups(items, sessionId, titles);
+  const grouped = sources.some((group) => group.sessionId !== sessionId);
+  // A chosen session that lost its last item filters nothing.
+  const chosenSession =
+    grouped && sources.some((group) => group.sessionId === sessionFilter) ? sessionFilter : null;
+  const sessionOptions: FilterOption[] = [
+    { id: null, label: 'All sessions', count: items.length },
+    ...sources.map((group) => ({
+      id: group.sessionId,
+      label: group.title,
+      count: group.items.length,
+    })),
+  ];
+  const groups = sessionGroups(
+    filterItems(
+      chosenSession
+        ? items.filter((item) => sourceSession(item, sessionId) === chosenSession)
+        : items,
+      filter,
+    ),
+    sessionId,
+    titles,
+  );
+  // The rows in the order on the screen, which the arrow keys follow.
+  const shown = groups.flatMap((group) => group.items);
+  const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected = items.find((item) => item.key === selectedKey) ?? shown[0] ?? null;
   // The row that Tab reaches: the selected one, else the first, when a filter hides it.
   const focusIndex = Math.max(
@@ -61,6 +100,12 @@ export function GitView({
     shown.findIndex((item) => item.key === selected?.key),
   );
   const problem = view ? hostProblem(view.hosts) : null;
+  const sourceOf = (item: HostItem) => {
+    const group = sources.find((source) => source.items.includes(item));
+    return group && group.sessionId !== sessionId
+      ? { id: group.sessionId, title: group.title }
+      : null;
+  };
 
   const focusRow = (index: number) =>
     rows.current?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus();
@@ -80,6 +125,7 @@ export function GitView({
   };
   const openItem = (key: string) => {
     setFilter('all');
+    setSessionFilter(null);
     setSelectedKey(key);
   };
 
@@ -104,6 +150,15 @@ export function GitView({
             </button>
           ))}
         </div>
+        {grouped && (
+          <FilterMenu
+            label="Session"
+            title="Filter by session"
+            options={sessionOptions}
+            value={chosenSession}
+            onChange={setSessionFilter}
+          />
+        )}
         {problem && <p className={styles.problem}>{problem}</p>}
         <ErrorText error={error?.message ?? null} />
         {shown.length === 0 ? (
@@ -113,19 +168,39 @@ export function GitView({
               : 'Nothing here for this filter.'}
           </p>
         ) : (
-          <ul ref={rows} className={styles.rows}>
-            {shown.map((item, index) => (
-              <li key={item.key}>
-                <ItemRow
-                  item={item}
-                  current={item.key === selected?.key}
-                  focusable={index === focusIndex}
-                  onSelect={() => setSelectedKey(item.key)}
-                  onKeyDown={(event) => onRowKey(event, index)}
-                />
-              </li>
+          <div ref={rows} className={styles.groups}>
+            {groups.map((group) => (
+              <section key={group.sessionId} aria-label={grouped ? group.title : undefined}>
+                {grouped && (
+                  <div className={styles.groupHead}>
+                    {states.has(group.sessionId) && (
+                      <StateDot state={states.get(group.sessionId)!} />
+                    )}
+                    <h3 className={styles.groupTitle}>{group.title}</h3>
+                    <span className={styles.groupCount} aria-hidden="true">
+                      {group.items.length}
+                    </span>
+                  </div>
+                )}
+                <ul className={styles.rows}>
+                  {group.items.map((item) => {
+                    const index = indexOf.get(item.key)!;
+                    return (
+                      <li key={item.key}>
+                        <ItemRow
+                          item={item}
+                          current={item.key === selected?.key}
+                          focusable={index === focusIndex}
+                          onSelect={() => setSelectedKey(item.key)}
+                          onKeyDown={(event) => onRowKey(event, index)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
       </nav>
       <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
@@ -136,6 +211,8 @@ export function GitView({
             item={selected}
             items={items}
             sessionId={sessionId}
+            source={sourceOf(selected)}
+            {...(onShowSession ? { onShowSession } : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
             target={target && targetKey === selected.key ? target : null}
