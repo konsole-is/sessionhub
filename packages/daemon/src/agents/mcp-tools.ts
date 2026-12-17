@@ -13,7 +13,7 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { proposeComments } from '../review-sessions/proposals.ts';
+import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import { keepPhaseHistory } from './phase-history.ts';
 import {
   type DoneBlocker,
@@ -33,6 +33,11 @@ export interface McpToolsOptions {
   notifier: Notifier;
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
+  /**
+   * Stores the proposals of a review session in order with the other changes of its review.
+   * Without it, `propose_review_comments` stores them at once.
+   */
+  storeProposals?: (sessionId: string, rows: ProposalRow[]) => Promise<void>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -124,6 +129,7 @@ export class McpTools {
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
   private readonly dropDone: (sessionId: string) => void;
+  private readonly storeProposals: McpToolsOptions['storeProposals'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
 
@@ -134,6 +140,7 @@ export class McpTools {
     this.changes = options.changes;
     this.notifier = options.notifier;
     this.dropDone = options.dropDone ?? (() => {});
+    this.storeProposals = options.storeProposals;
   }
 
   /**
@@ -392,6 +399,7 @@ export class McpTools {
           this.notifier,
           session,
           (args as z.infer<typeof toolSchemas.propose_review_comments>).comments,
+          this.storeProposals,
         );
       case 'ask_owner':
         return this.askOwner(session, args);

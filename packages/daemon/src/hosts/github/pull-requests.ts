@@ -64,7 +64,7 @@ const threadFields = `id isResolved isOutdated path line startLine
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const fields = `
-  id title state isDraft reviewDecision baseRefName headRefName headRefOid
+  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
@@ -78,26 +78,57 @@ const fields = `
     oid messageHeadline committedDate author { name user { login } }
   } } }
   ${conversationFields}
-  reviews(last: 100) { nodes { id state body submittedAt createdAt ${userFields} } }
+  reviews(last: 100) { nodes { id state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields} } }
   closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
+// The last 100 reviews of a busy pull request can leave out those of the owner.
+const ownReviewFields = `
+  ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { commit { oid } } }
+  ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
+`;
+
 /** The field of a repository that reads an item of each kind, with its own fields. */
-function itemField(ref: ItemRef): string {
-  if (ref.kind === 'pr') return `pullRequest(number: ${ref.number}) { ${fields} }`;
+function itemField(ref: ItemRef, own: boolean): string {
+  const pr = own ? fields + ownReviewFields : fields;
+  if (ref.kind === 'pr') return `pullRequest(number: ${ref.number}) { ${pr} }`;
   if (ref.kind === 'issue') return `issue: issue(number: ${ref.number}) { ${issueFields} }`;
   return `item: issueOrPullRequest(number: ${ref.number}) { __typename
-    ... on PullRequest { ${fields} } ... on Issue { ${issueFields} } }`;
+    ... on PullRequest { ${pr} } ... on Issue { ${issueFields} } }`;
 }
 
-/** One GraphQL query for several pull requests and issues, one alias each. */
-export function buildQuery(refs: ItemRef[]): string {
+/**
+ * One GraphQL query for several pull requests and issues, one alias each. When `own` is true
+ * and an item can be a pull request, it also reads the newest submitted review of the owner and
+ * whether the owner has a pending review, and it takes the owner's login in the variable `viewer`.
+ */
+export function buildQuery(refs: ItemRef[], own = false): string {
+  const reads = own && readsOwnReviews(refs);
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref)} }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref, reads)} }`,
   );
-  return `query { viewer { login }\n${parts.join('\n')} }`;
+  return `query${reads ? '($viewer: String!)' : ''} { viewer { login }\n${parts.join('\n')} }`;
+}
+
+// GitHub refuses a query that declares a variable that no field uses, and only the field of a
+// pull request uses the login.
+const readsOwnReviews = (refs: ItemRef[]) => refs.some((ref) => ref.kind !== 'issue');
+
+/**
+ * The query of `buildQuery` for the items `refs`, with the variables that it uses. With the
+ * login `viewer` of the owner, it reads the reviews of the owner on each item that can be a
+ * pull request.
+ */
+export function itemsQuery(
+  refs: ItemRef[],
+  viewer: string | null,
+): { query: string; variables?: Record<string, string> } {
+  const own = viewer !== null && readsOwnReviews(refs);
+  return own
+    ? { query: buildQuery(refs, true), variables: { viewer } }
+    : { query: buildQuery(refs) };
 }
 
 interface CheckNode {
@@ -163,14 +194,21 @@ export interface PullRequestNode {
       submittedAt: string | null;
       createdAt: string;
       author: UserNode | null;
+      commit?: { oid: string } | null;
+      viewerDidAuthor?: boolean;
     }>;
   };
   closingIssuesReferences?: { nodes: LinkNode[] };
+  /** The newest submitted review of the owner, when the query asked for it. */
+  ownReviews?: { nodes: Array<{ commit: { oid: string } | null }> };
+  /** The pending reviews of the owner, when the query asked for them. */
+  ownPending?: { totalCount: number };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
   baseRefName: string;
   headRefName: string;
   headRefOid?: string;
+  baseRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
     nodes: Array<{
@@ -345,6 +383,11 @@ export function toSnapshot(
   const reviewDecision = node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null;
   const history = node.history?.nodes ?? [];
   const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
+  const allReviews = node.reviews?.nodes ?? [];
+  const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
+  const ownSubmitted = ownReviews
+    .filter((review) => review.state !== 'PENDING' && review.submittedAt)
+    .sort((a, b) => Date.parse(a.submittedAt!) - Date.parse(b.submittedAt!));
   return {
     kind: 'pr',
     title: node.title,
@@ -364,6 +407,7 @@ export function toSnapshot(
       baseRefName: node.baseRefName,
       headRefName: node.headRefName,
       headRefOid: node.headRefOid ?? null,
+      baseRefOid: node.baseRefOid ?? null,
       updatedAt: node.updatedAt ? Date.parse(node.updatedAt) : 0,
       body: node.body ?? '',
       reviewDecision,
@@ -391,7 +435,7 @@ export function toSnapshot(
       checksTruncated: checksCommit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
       checks: contexts.map(toCheck),
       ...toConversation(node.comments),
-      reviews: (node.reviews?.nodes ?? [])
+      reviews: allReviews
         .filter((review) => review.body.trim() !== '')
         .map((review) => ({
           id: review.id,
@@ -399,7 +443,14 @@ export function toSnapshot(
           state: reviewStates[review.state] ?? 'commented',
           body: review.body,
           submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
+          commitOid: review.commit?.oid ?? null,
         })),
+      viewerReviewCommit: node.ownReviews
+        ? (node.ownReviews.nodes[0]?.commit?.oid ?? null)
+        : (ownSubmitted.at(-1)?.commit?.oid ?? null),
+      viewerHasPendingReview: node.ownPending
+        ? node.ownPending.totalCount > 0
+        : ownReviews.some((review) => review.state === 'PENDING'),
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },

@@ -144,6 +144,8 @@ export interface ReviewRecord {
   mainCheckout: string;
   /** The pinned head commit. */
   head: string;
+  /** The head that the review session last heard of. A message about the pinned head is owed until it is the same. */
+  notifiedHead: string;
   /** The pinned merge base of the head and the base branch. */
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
@@ -172,6 +174,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   headRefName: 'head_ref_name',
   mainCheckout: 'main_checkout',
   head: 'head',
+  notifiedHead: 'notified_head',
   base: 'base',
   reviewedHead: 'reviewed_head',
   state: 'state',
@@ -210,6 +213,7 @@ function toReview(row: Row): ReviewRecord {
     headRefName: row.head_ref_name as string,
     mainCheckout: row.main_checkout as string,
     head: row.head as string,
+    notifiedHead: (row.notified_head as string | null) ?? (row.head as string),
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],
@@ -1180,10 +1184,12 @@ export class Store {
     toLine: number | null;
     host?: HostThreadRef | null;
     resolved?: boolean;
+    /** The pinned head that the lines belong to, for a private thread of a review session. */
+    writtenAt?: string | null;
   }): number {
     const result = this.db
       .prepare(
-        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, written_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         input.sessionId,
@@ -1193,6 +1199,7 @@ export class Store {
         input.toLine,
         input.resolved ? 1 : 0,
         input.host ? JSON.stringify(input.host) : null,
+        input.writtenAt ?? null,
         Date.now(),
       );
     return Number(result.lastInsertRowid);
@@ -1212,17 +1219,22 @@ export class Store {
     patch: {
       resolved?: boolean;
       host?: HostThreadRef;
+      path?: string;
       fromLine?: number | null;
       toLine?: number | null;
       fix?: boolean;
+      /** Null when the lines follow no head any more. */
+      writtenAt?: string | null;
     },
   ): void {
     const columns: Array<[string, string | number | null]> = [];
     if (patch.resolved !== undefined) columns.push(['resolved', patch.resolved ? 1 : 0]);
     if (patch.fix !== undefined) columns.push(['fix', patch.fix ? 1 : 0]);
     if (patch.host !== undefined) columns.push(['host_ref', JSON.stringify(patch.host)]);
+    if (patch.path !== undefined) columns.push(['path', patch.path]);
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
     if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
+    if (patch.writtenAt !== undefined) columns.push(['written_at', patch.writtenAt]);
     if (columns.length === 0) return;
     const sets = columns.map(([column]) => `${column} = ?`).join(', ');
     this.db
@@ -1327,6 +1339,14 @@ export class Store {
         .prepare('SELECT * FROM threads WHERE session_id = ? ORDER BY created_at')
         .all(sessionId) as Row[]
     ).map((row) => this.toThread(row));
+  }
+
+  /** The pinned head that the lines of each thread of the session belong to, by thread id. */
+  threadsWrittenAt(sessionId: string): Map<number, string> {
+    const rows = this.db
+      .prepare('SELECT id, written_at FROM threads WHERE session_id = ? AND written_at IS NOT NULL')
+      .all(sessionId) as Row[];
+    return new Map(rows.map((row) => [row.id as number, row.written_at as string]));
   }
 
   /** Threads whose last message is from the owner and still waits for the agent. */
