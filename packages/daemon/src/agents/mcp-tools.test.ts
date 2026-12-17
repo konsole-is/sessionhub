@@ -1183,6 +1183,21 @@ describe('end_turn done', () => {
     );
   });
 
+  it('ends the done state when a later status report adds work that left_out does not name', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const left = { ...report, left_out: [{ item: 'Docs', reason: 'Later', refers_to: 'Docs' }] };
+    await tools.call(caller, 'end_turn', left);
+    const status = (title: string) => ({
+      summary: 'Working.',
+      phases: [{ title, state: 'next' }],
+    });
+    await tools.call(caller, 'report_status', status('Docs'));
+    expect(store.getSession('a')!.done).not.toBeNull();
+    await tools.call(caller, 'report_status', status('Tests'));
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('reads no folder of a child session for done', async () => {
     const { store, tools } = setup();
     const child = repo();

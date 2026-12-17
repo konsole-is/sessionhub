@@ -14,7 +14,7 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
-import { findDoneBlockers, unexcused } from './done-check.ts';
+import { findDoneBlockers, openStatus, unexcused } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -402,6 +402,23 @@ export class McpTools {
     const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
+    // Open work that the done report does not account for ends the done state.
+    const current = this.store.getSession(session.id);
+    const done = current?.done;
+    if (
+      done &&
+      current.state !== 'ended' &&
+      current.state !== 'archived' &&
+      done.clearedAt === null &&
+      unexcused(
+        openStatus(this.store, session),
+        done.leftOut.flatMap((item) => item.refersTo ?? []),
+      ).length > 0
+    ) {
+      this.dropDone(session.id);
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
     const linked = new Set(
       phases
         .flatMap((phase) => [phase, ...(phase.items ?? [])])

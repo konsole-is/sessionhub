@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { gitEntries, uncommittedFilesOrFail } from '../git/git.ts';
+import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 
 /**
@@ -44,7 +44,7 @@ export async function findDoneBlockers(
       uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
     ),
   );
-  const items: (DoneBlocker & { open: boolean })[] = missing.map((dir) => ({
+  const items: Item[] = missing.map((dir) => ({
     key: dir,
     why: `The folder ${dir} of the session does not exist anymore.`,
     open: true,
@@ -66,20 +66,7 @@ export async function findDoneBlockers(
   });
   // Read after git, with no await between here and the caller's decision, so that a status
   // report that came while git ran counts.
-  for (const phase of store.getStatus(session.id)?.phases ?? []) {
-    const phaseKey = phase.title.trim() || UNTITLED;
-    items.push({
-      key: phaseKey,
-      why: `The phase "${phase.title}" is ${phase.state}.`,
-      open: phase.state !== 'done',
-    });
-    for (const step of phase.items ?? [])
-      items.push({
-        key: `${phaseKey} / ${step.title.trim() || UNTITLED}`,
-        why: `The step "${step.title}" of the phase "${phase.title}" is ${step.state}.`,
-        open: step.state !== 'done',
-      });
-  }
+  items.push(...statusItems(store, session));
   for (const pr of store.trackedPullRequests()) {
     if (pr.sessionId !== session.id) continue;
     if (!pr.pr)
@@ -98,19 +85,52 @@ export async function findDoneBlockers(
     .map(({ key, why }) => ({ key, why }));
 }
 
+type Item = DoneBlocker & { open: boolean };
+
+/** Each phase and step of the last status report of the session, open or not. */
+function statusItems(store: Store, session: SessionRecord): Item[] {
+  const items: Item[] = [];
+  for (const phase of store.getStatus(session.id)?.phases ?? []) {
+    const phaseKey = phase.title.trim() || UNTITLED;
+    items.push({
+      key: phaseKey,
+      why: `The phase "${phase.title}" is ${phase.state}.`,
+      open: phase.state !== 'done',
+    });
+    for (const step of phase.items ?? [])
+      items.push({
+        key: `${phaseKey} / ${step.title.trim() || UNTITLED}`,
+        why: `The step "${step.title}" of the phase "${phase.title}" is ${step.state}.`,
+        open: step.state !== 'done',
+      });
+  }
+  return items;
+}
+
+/** The phases and steps of the last status report of the session that are not done. */
+export function openStatus(store: Store, session: SessionRecord): DoneBlocker[] {
+  return numbered(statusItems(store, session))
+    .filter((item) => item.open)
+    .map(({ key, why }) => ({ key, why }));
+}
+
 /**
  * The initialized submodules that the index of the repository at `root` tracks, as folders
  * inside it, or null when git cannot read the index.
  */
 async function submodules(root: string): Promise<string[] | null> {
-  const entries = await gitEntries(root, ['ls-files', '--stage', '-z']);
+  const entries = await gitRecords(
+    root,
+    ['ls-files', '--stage', '-z'],
+    (record) => record.startsWith('160000 '),
+    GIT_TIMEOUT_MS,
+  ).catch((): null => null);
   if (entries === null) return null;
   const inside = (path: string) => {
     const rel = relative(realpathSync(root), path);
     return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
   return entries
-    .filter((entry) => entry.startsWith('160000 '))
     .map((entry) => join(root, entry.slice(entry.indexOf('\t') + 1)))
     .filter((path) => existsSync(join(path, '.git')))
     .map((path) => realpathSync(path))
