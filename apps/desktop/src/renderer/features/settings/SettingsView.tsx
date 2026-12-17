@@ -295,6 +295,15 @@ export function SettingsView({
                     ? 'No setting matches.'
                     : `Settings that match “${query.trim()}”.`}
               </p>
+              <span role="status" className={styles.srOnly}>
+                {searching && props
+                  ? total === 0
+                    ? 'No setting matches.'
+                    : total === 1
+                      ? '1 setting matches.'
+                      : `${total} settings match.`
+                  : ''}
+              </span>
             </div>
             {config.error && <ErrorText error={config.error.message} />}
             {!props && !config.error && <p className={styles.hint}>Reading the configuration</p>}

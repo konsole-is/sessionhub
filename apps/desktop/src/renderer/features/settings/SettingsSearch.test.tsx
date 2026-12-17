@@ -32,6 +32,7 @@ describe('The search of Settings', () => {
     const { user, saved } = await openSettings('general');
     await user.type(searchBox(), 'sound');
     expect(tabButton('Notifications')).toHaveAccessibleDescription('2 matches');
+    expect(screen.getByRole('status')).toHaveTextContent('2 settings match.');
     expect(tabButton('General')).not.toHaveAccessibleDescription();
     expect(screen.getByRole('region', { name: 'Sound' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Desktop notifications' })).not.toBeInTheDocument();
@@ -94,7 +95,7 @@ describe('The search of Settings', () => {
   it('says when no setting matches', async () => {
     const { user } = await openSettings('general');
     await user.type(searchBox(), 'zzz');
-    expect(screen.getByText('No setting matches.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No setting matches.');
   });
 
   it('ends on Escape in the search box, without closing Settings', async () => {
