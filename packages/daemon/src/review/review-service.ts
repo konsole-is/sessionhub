@@ -4,6 +4,7 @@ import type {
   HostItem,
   HostState,
   IssueDetail,
+  Message,
   PullRequestDetail,
   Thread,
   WaitingEntry,
@@ -551,12 +552,13 @@ export class ReviewService {
   }
 
   /**
-   * Marks comments and reviews of the item `key` as read. When nothing waits for its
+   * Marks comments and reviews of the item `key` as read at the time `at`, which keeps a
+   * later read mark. An edit after the time `at` waits again. When nothing waits for its
    * owning session any more, the session stops showing review feedback as wanting the
    * owner.
    */
-  markRead(key: string, ids: string[]): void {
-    this.store.markHostItemRead(key, ids, Date.now());
+  markRead(key: string, ids: string[], at = Date.now()): void {
+    this.store.markHostItemRead(key, ids, at);
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }
@@ -882,8 +884,7 @@ export class ReviewService {
       if (thread.host.entry) {
         // A comment or a review text cannot hold replies, so the answer is a new comment
         // that quotes it.
-        // An edited comment adds its new text, which the agent got, after the first.
-        const answered = thread.messages.findLast((entry) => entry.author === 'host');
+        const answered = lastHostText(thread.messages, messageId);
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
         posted = await host.addComment(
           ref,
@@ -939,6 +940,17 @@ function reopenedOf(fixes: HostFix[] | undefined): Map<string, number> {
   for (const fix of fixes ?? [])
     if (fix.threadId && fix.reopenedAt !== null) reopened.set(fix.threadId, fix.reopenedAt);
   return reopened;
+}
+
+/**
+ * The newest text of the code host in a thread, of the messages before the message `before`
+ * when it is given. The thread holds each revision of an edited comment that the agent got.
+ */
+export function lastHostText(messages: readonly Message[], before?: number): Message | undefined {
+  return messages
+    .filter((m) => m.author === 'host' && (before === undefined || m.id < before))
+    .sort((a, b) => a.id - b.id)
+    .at(-1);
 }
 
 /**

@@ -796,7 +796,7 @@ export class Store {
   private insertMarks(key: string, ids: string[], at: number): void {
     const mark = this.db.prepare(
       `INSERT INTO host_item_marks (key, entry_id, read_at) VALUES (?, ?, ?)
-       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = excluded.read_at`,
+       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)`,
     );
     for (const id of ids) mark.run(key, id, at);
   }

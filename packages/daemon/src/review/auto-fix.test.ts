@@ -366,6 +366,40 @@ describe('AutoFix', () => {
     expect(code.writes.at(-1)).toContain('> @erin: Rename it to fetchWidgets.');
   });
 
+  it('keeps an edit waiting that came before the agent answered the earlier text', async () => {
+    const { autoFix, settings, add, store, threads, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    expect(waiting().map((entry) => entry.id)).toContain('IC_ask');
+  });
+
+  it('quotes the text that an answer replied to when the owner posts it again later', async () => {
+    const { autoFix, settings, add, store, threads, code } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = comment('IC_ask', 'erin', 'Rename it.');
+    await add(ask);
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    const addComment = code.addComment.bind(code);
+    code.addComment = async () => {
+      throw new Error('offline');
+    };
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    code.addComment = addComment;
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    const answer = store.getThread(threadId)!.messages.find((m) => m.body === 'Renamed.')!;
+    await threads.postToHost(answer.id);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it.\n');
+  });
+
   it('sends a comment that waited at the turn-on once its author edits it', async () => {
     const { autoFix, settings, add, typed } = await setup();
     const old = comment('IC_old', 'erin', 'Rename it.');

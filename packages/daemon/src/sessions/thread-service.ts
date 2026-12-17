@@ -8,7 +8,7 @@ import {
   type WaitingEntry,
 } from '@sessionhub/protocol';
 
-import type { ReviewService } from '../review/review-service.ts';
+import { lastHostText, type ReviewService } from '../review/review-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
@@ -324,16 +324,17 @@ export class ThreadService {
   }
 
   /** Adds the text of an edited comment to its thread, so that an answer quotes it. */
-  private refreshQuote(threadId: number, quote: { author: string; text: string }): void {
-    const last = this.get(threadId).messages.findLast((message) => message.author === 'host');
-    if (last?.body === quote.text) return;
+  private refreshQuote(
+    threadId: number,
+    quote: { author: string; text: string; at: number },
+  ): void {
+    if (lastHostText(this.get(threadId).messages)?.body === quote.text) return;
     this.store.addMessage({
       threadId,
       author: 'host',
       authorName: quote.author,
       body: quote.text,
-      // After the text that it replaces, which the thread holds with the host's own time.
-      at: Math.max(Date.now(), (last?.at ?? 0) + 1),
+      at: quote.at,
       posted: true,
     });
   }
@@ -405,7 +406,11 @@ export class ThreadService {
     }
     const comment = detail?.comments.find((c) => c.id === entry.id);
     if (!comment) throw new RpcError('this comment is not on the item', 'not_found');
-    return { author: comment.author.login, text: comment.body, at: comment.createdAt };
+    return {
+      author: comment.author.login,
+      text: comment.body,
+      at: comment.editedAt ?? comment.createdAt,
+    };
   }
 
   /**
@@ -470,7 +475,8 @@ export class ThreadService {
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
     if (resolve && key && (entry === 'comment' || entry === 'review'))
-      this.reviews.markRead(key, [host!.threadId]);
+      // An edit after the text that the agent got still waits.
+      this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
     if (thread.fix && host) {
       const reply = this.get(threadId)
         .messages.filter((m) => m.author === 'agent')
