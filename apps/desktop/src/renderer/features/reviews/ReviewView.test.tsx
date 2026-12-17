@@ -402,3 +402,36 @@ describe('ReviewView comments', () => {
     });
   });
 });
+
+describe('ReviewView after a new head', () => {
+  it('reads the files again at the new head, also when only the review refetched', async () => {
+    let view = reviewView();
+    const reads: string[] = [];
+    installBridge({
+      'reviews.get': () => view,
+      'reviews.readFile': () => {
+        reads.push(view.head);
+        return { content: fileContent };
+      },
+    });
+    const { client } = show();
+    await screen.findByRole('button', { name: 'Select line 5' });
+    view = reviewView({ head: 'bbbb' });
+    await client.invalidateQueries({ queryKey: ['reviews', 's1'] });
+    await waitFor(() => expect(reads).toEqual(['0123456789abcdef', 'bbbb']));
+  });
+
+  it('drops the selected lines and the form text when a new head arrives', async () => {
+    let view = reviewView();
+    bridge(view, { 'reviews.get': () => view });
+    const { client } = show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short');
+    view = reviewView({ head: 'bbbb' });
+    await client.invalidateQueries({ queryKey: ['reviews', 's1'] });
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Comment on line 5' })).not.toBeInTheDocument(),
+    );
+  });
+});

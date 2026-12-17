@@ -11,8 +11,14 @@ export const keys = {
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
   git: (sessionId: string) => ['git', sessionId] as const,
-  file: (sessionId: string, root: string, path: string, side: FileSide, source: string) =>
-    ['file', sessionId, root, path, side, source] as const,
+  file: (
+    sessionId: string,
+    root: string,
+    path: string,
+    side: FileSide,
+    source: string,
+    pin: string | null,
+  ) => ['file', sessionId, root, path, side, source, pin] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
@@ -74,6 +80,11 @@ export interface FileSource {
   readsBase: boolean;
   /** Null when the file does not exist on that side. */
   read: (sessionId: string, root: string, path: string, side: FileSide) => Promise<string | null>;
+  /**
+   * The commit that a side reads, for a source whose commits move. It is part of the query key,
+   * so a new commit reads the file again.
+   */
+  pin?: (side: FileSide) => string;
 }
 
 /** Reads the session's folder on disk, as the Changes tab does. */
@@ -99,7 +110,7 @@ export const useFile = (
 ) => {
   const source = use(FileSourceContext);
   return useQuery({
-    queryKey: keys.file(sessionId, root, path ?? '', side, source.name),
+    queryKey: keys.file(sessionId, root, path ?? '', side, source.name, source.pin?.(side) ?? null),
     queryFn: () => source.read(sessionId, root, path!, side),
     enabled: path !== null && active,
   });
@@ -113,13 +124,14 @@ export const useReview = (sessionId: string, active = true) =>
     enabled: active,
   });
 
-/** Reads the files of a review session at its pinned commits. */
-export const reviewFileSource: FileSource = {
+/** Reads the files of a review session at the pinned commits `head` and `base`. */
+export const reviewFileSource = ({ head, base }: { head: string; base: string }): FileSource => ({
   name: 'reviews',
   readsBase: true,
   read: (sessionId, _root, path, side) =>
     request('reviews.readFile', { sessionId, path, side }).then((result) => result.content),
-};
+  pin: (side) => (side === 'head' ? head : base),
+});
 
 export const useRestartStatus = () =>
   useQuery({

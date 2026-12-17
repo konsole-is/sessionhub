@@ -264,6 +264,10 @@ export function ReviewView({
     [view],
   );
 
+  const head = view?.head ?? '';
+  const base = view?.base ?? '';
+  const fileSource = useMemo(() => reviewFileSource({ head, base }), [head, base]);
+
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
   const changed = view.changedSinceReview;
@@ -302,7 +306,7 @@ export function ReviewView({
     <ReviewContext value={state}>
       <ViewerContext value={sessionId}>
         <ThreadLookContext value={look}>
-          <FileSourceContext value={reviewFileSource}>
+          <FileSourceContext value={fileSource}>
             <div className={styles.review}>
               <ReviewHeader view={view} />
               <div className={styles.body}>
@@ -347,7 +351,8 @@ export function ReviewView({
                   )}
                   {located ? (
                     <FileView
-                      key={located.file.path}
+                      // Lines picked at an older head name other code at the new one.
+                      key={`${located.file.path}@${view.head}`}
                       workspace={view.workspace}
                       change={located.change}
                       file={located.file}
