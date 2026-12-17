@@ -903,6 +903,19 @@ describe('App focus zones', () => {
     expect(textareaOf(bottom!)).toHaveFocus();
   });
 
+  it('goes back to the lower shell row after a visit to the agent terminal from its header', async () => {
+    setup([session({ state: 'idle' })], liveTerminals(2));
+    const [top, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
+    const shell = await waitForTextarea(bottom!);
+    act(() => visibleTextareaOf(top!).focus());
+    act(() => within(bottom!).getByRole('button', { name: 'Close shell' }).focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(await agentTextarea()).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(shell).toHaveFocus();
+  });
+
   const numberedShells = (open: number[]) => () => [
     terminal({ id: 'agent' }),
     ...open.map((number) =>
