@@ -249,6 +249,30 @@ describe('App session actions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus());
   });
 
+  it('stops an open done session from its row in the Done group', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const { request } = setup(
+      [session({ state: 'idle' }), session({ id: 's2', title: 'Finished fix', done })],
+      { 'sessions.stop': () => null },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Done/ }));
+    await user.click(screen.getByRole('button', { name: 'Stop Finished fix' }));
+    expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 's2' });
+  });
+
+  it('offers no Stop on a done row for an open session that started outside sessionhub', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    setup([
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Terminal fix', outside: true, done }),
+    ]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Done/ }));
+    expect(screen.getByRole('button', { name: /Terminal fix/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop Terminal fix' })).toBeNull();
+  });
+
   it('reopens a stopped session from its row in the Ended group', async () => {
     const { request } = setup(
       [session({ state: 'idle' }), session({ id: 's2', title: 'Stopped fix', state: 'ended' })],
