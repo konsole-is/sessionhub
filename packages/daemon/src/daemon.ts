@@ -14,6 +14,7 @@ import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
+import { loadIdentity } from './projects/identity.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
@@ -89,7 +90,7 @@ export class Daemon {
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
   readonly reviewPoller: ReviewPoller;
-  readonly projects = new ProjectService();
+  readonly projects: ProjectService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -147,6 +148,12 @@ export class Daemon {
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       cliCommand: this.cliCommand,
+    });
+    this.projects = new ProjectService({
+      store: this.store,
+      identity: loadIdentity(this.store, this.paths.stateDir),
+      sessions: this.sessions,
+      notify: (topic) => this.notifier.changed(topic),
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');

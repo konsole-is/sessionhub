@@ -8,7 +8,13 @@ import type {
   LineNote,
   Message,
   MessageAuthor,
+  PendingPlanChange,
   Phase,
+  PhaseLink,
+  PhaseState,
+  Project,
+  ProjectRepository,
+  ProjectStep,
   PullRequestStatus,
   Session,
   SessionState,
@@ -22,6 +28,7 @@ import type {
   ReviewComment,
   SessionReview,
 } from '@sessionhub/protocol';
+import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import { json, type Database } from './db.ts';
 
 type Row = Record<string, unknown>;
@@ -377,20 +384,32 @@ const MAX_DEPTH = 50;
 /** All reads and writes of the database. Only the daemon opens it. */
 export class Store {
   readonly db: Database;
+  /** How many calls of `transaction` run now, one inside the other. */
+  private depth = 0;
 
   constructor(db: Database) {
     this.db = db;
   }
 
+  /**
+   * Runs the work in one transaction. Work inside the work of another call is part of the outer
+   * transaction. A throw undoes the writes of the work that threw, and the throw goes on to
+   * the caller.
+   */
   transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN');
+    const level = this.depth;
+    const savepoint = `work_${level}`;
+    this.db.exec(level === 0 ? 'BEGIN' : `SAVEPOINT ${savepoint}`);
+    this.depth = level + 1;
     try {
       const result = work();
-      this.db.exec('COMMIT');
+      this.db.exec(level === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
       return result;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      this.db.exec(level === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
       throw error;
+    } finally {
+      this.depth = level;
     }
   }
 
@@ -992,6 +1011,19 @@ export class Store {
       .run(confirmed ? 1 : 0, key);
   }
 
+  /**
+   * Stores the value under the name unless the name has a value, and returns the value that the
+   * name holds then. Of two daemons that call it at once, both get the same value.
+   */
+  valueOnce(name: string, value: string): string {
+    this.db
+      .prepare(
+        'INSERT INTO daemon_values (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING',
+      )
+      .run(name, value);
+    return this.value(name)!;
+  }
+
   /** A value that the daemon keeps for itself, or null. */
   value(name: string): string | null {
     const row = this.db.prepare('SELECT value FROM daemon_values WHERE name = ?').get(name) as
@@ -1501,6 +1533,224 @@ export class Store {
       Row | undefined;
     return row ? toReviewComment(row) : null;
   }
+
+  // Projects. Only ProjectService writes them: the log first, then the tables built from it.
+
+  /** Throws when the project already has an event with that seq. */
+  insertProjectEvent(event: ProjectEvent): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_events (project_id, seq, at, member_id, session_id, kind, body)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.projectId,
+        event.seq,
+        event.at,
+        event.memberId,
+        event.sessionId,
+        event.body.kind,
+        JSON.stringify(event.body),
+      );
+  }
+
+  /** The events of the project in seq order, only those after `afterSeq` when it is given. */
+  projectEvents(projectId: string, afterSeq = 0): ProjectEvent[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM project_events WHERE project_id = ? AND seq > ? ORDER BY seq')
+        .all(projectId, afterSeq) as Row[]
+    ).map((row) => ({
+      projectId: row.project_id as string,
+      seq: row.seq as number,
+      at: row.at as number,
+      memberId: row.member_id as string,
+      sessionId: row.session_id as string | null,
+      body: json<ProjectEventBody>(row.body, { kind: row.kind } as ProjectEventBody),
+    }));
+  }
+
+  /** The seq of the last event of the project, 0 when it has none. */
+  lastProjectSeq(projectId: string): number {
+    const row = this.db
+      .prepare('SELECT max(seq) AS seq FROM project_events WHERE project_id = ?')
+      .get(projectId) as { seq: number | null };
+    return row.seq ?? 0;
+  }
+
+  /** Every project, oldest first. */
+  projects(): Project[] {
+    return (this.db.prepare('SELECT * FROM projects ORDER BY created_at, id').all() as Row[]).map(
+      toProject,
+    );
+  }
+
+  project(id: string): Project | null {
+    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined;
+    return row ? toProject(row) : null;
+  }
+
+  /** In plan order. */
+  projectSteps(projectId: string): ProjectStep[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM project_steps WHERE project_id = ? ORDER BY position')
+        .all(projectId) as Row[]
+    ).map((row) => ({
+      id: row.id as string,
+      title: row.title as string,
+      state: row.state as PhaseState,
+      sessionId: row.session_id as string | null,
+      links: json<PhaseLink[]>(row.links, []),
+    }));
+  }
+
+  /** The id of the project that the session is in, or null. */
+  projectOfSession(sessionId: string): string | null {
+    const row = this.db
+      .prepare('SELECT project_id FROM project_sessions WHERE session_id = ?')
+      .get(sessionId) as Row | undefined;
+    return row ? (row.project_id as string) : null;
+  }
+
+  /** The ids of the sessions in the project, in join order. */
+  sessionsOfProject(projectId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT session_id FROM project_sessions WHERE project_id = ? ORDER BY joined_at, rowid',
+        )
+        .all(projectId) as Row[]
+    ).map((row) => row.session_id as string);
+  }
+
+  /** In the order they were added. */
+  projectRepositories(projectId: string): ProjectRepository[] {
+    return (
+      this.db
+        .prepare('SELECT name, path FROM project_repositories WHERE project_id = ? ORDER BY rowid')
+        .all(projectId) as Row[]
+    ).map((row) => ({ name: row.name as string, path: row.path as string }));
+  }
+
+  /**
+   * Makes the built tables of the project match the state. A session that joins gets the time
+   * `joinedAt` gives for it. A session that stays keeps its time.
+   */
+  saveProjectState(state: ProjectState, joinedAt: (sessionId: string) => number): void {
+    const { project } = state;
+    this.db
+      .prepare(
+        `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, summary = excluded.summary,
+           owner_id = excluded.owner_id, updated_at = excluded.updated_at`,
+      )
+      .run(
+        project.id,
+        project.name,
+        project.summary,
+        project.ownerId,
+        project.createdAt,
+        project.updatedAt,
+      );
+    this.db.prepare('DELETE FROM project_steps WHERE project_id = ?').run(project.id);
+    const insertStep = this.db.prepare(
+      `INSERT INTO project_steps (id, project_id, position, title, state, session_id, links)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    state.steps.forEach((step, position) =>
+      insertStep.run(
+        step.id,
+        project.id,
+        position,
+        step.title,
+        step.state,
+        step.sessionId,
+        JSON.stringify(step.links),
+      ),
+    );
+    const kept = new Set(state.sessionIds);
+    for (const sessionId of this.sessionsOfProject(project.id))
+      if (!kept.has(sessionId))
+        this.db.prepare('DELETE FROM project_sessions WHERE session_id = ?').run(sessionId);
+    const insertSession = this.db.prepare(
+      `INSERT INTO project_sessions (session_id, project_id, joined_at) VALUES (?, ?, ?)
+       ON CONFLICT (session_id) DO NOTHING`,
+    );
+    for (const sessionId of state.sessionIds)
+      insertSession.run(sessionId, project.id, joinedAt(sessionId));
+    this.db.prepare('DELETE FROM project_repositories WHERE project_id = ?').run(project.id);
+    const insertRepository = this.db.prepare(
+      'INSERT INTO project_repositories (project_id, path, name) VALUES (?, ?, ?)',
+    );
+    for (const repository of state.repositories)
+      insertRepository.run(project.id, repository.path, repository.name);
+  }
+
+  /** Deletes the rows that the log of the project builds. The log and the pending changes stay. */
+  deleteProjectRows(projectId: string): void {
+    for (const table of ['project_steps', 'project_sessions', 'project_repositories'])
+      this.db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+  }
+
+  /** Replaces a pending change with the same id. */
+  insertPendingChange(change: PendingPlanChange): void {
+    const { id, projectId, at, ...body } = change;
+    this.db
+      .prepare(
+        `INSERT INTO project_pending_changes (id, project_id, body, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, body = excluded.body,
+           at = excluded.at`,
+      )
+      .run(id, projectId, JSON.stringify(body), at);
+  }
+
+  /** Oldest first. */
+  pendingChanges(projectId: string): PendingPlanChange[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM project_pending_changes WHERE project_id = ? ORDER BY at, rowid')
+        .all(projectId) as Row[]
+    ).map(toPendingChange);
+  }
+
+  pendingChange(id: string): PendingPlanChange | null {
+    const row = this.db.prepare('SELECT * FROM project_pending_changes WHERE id = ?').get(id) as
+      Row | undefined;
+    return row ? toPendingChange(row) : null;
+  }
+
+  deletePendingChange(id: string): void {
+    this.db.prepare('DELETE FROM project_pending_changes WHERE id = ?').run(id);
+  }
+}
+
+function toProject(row: Row): Project {
+  return {
+    id: row.id as string,
+    name: row.name as string,
+    summary: row.summary as string,
+    ownerId: row.owner_id as string,
+    createdAt: row.created_at as number,
+    updatedAt: row.updated_at as number,
+  };
+}
+
+function toPendingChange(row: Row): PendingPlanChange {
+  const body = json<Omit<PendingPlanChange, 'id' | 'projectId' | 'at'>>(row.body, {
+    changes: [],
+    reason: null,
+    touches: [],
+    requestedBy: null,
+  });
+  return {
+    id: row.id as string,
+    projectId: row.project_id as string,
+    ...body,
+    at: row.at as number,
+  };
 }
 
 /** A stored pull request status. Statuses from before 0.2 have no branch names. */

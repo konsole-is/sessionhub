@@ -2,12 +2,15 @@ import { chmodSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { PendingPlanChange, PlanChangeTouch } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase, type Database } from './db.ts';
+import type { ProjectEvent, ProjectState } from '../projects/project-events.ts';
 import { ACTIVITY_KEPT, Store } from './store.ts';
 
 /** Takes a database back to version 3, the version before the code host rename. */
 function toVersion3(db: Database): void {
+  dropProjectTables(db);
   db.exec(`
     ALTER TABLE sessions DROP COLUMN model;
     ALTER TABLE threads DROP COLUMN written_at;
@@ -31,6 +34,17 @@ function toVersion3(db: Database): void {
     CREATE UNIQUE INDEX threads_github ON threads (session_id, json_extract(github, '$.threadId'));
     ALTER TABLE messages RENAME COLUMN host_id TO github_id;
     PRAGMA user_version = 3;`);
+}
+
+/** Drops the tables of the projects, which the newest migration adds. */
+function dropProjectTables(db: Database): void {
+  db.exec(`
+    DROP TABLE projects;
+    DROP TABLE project_events;
+    DROP TABLE project_steps;
+    DROP TABLE project_sessions;
+    DROP TABLE project_repositories;
+    DROP TABLE project_pending_changes;`);
 }
 
 describe('Store', () => {
@@ -438,6 +452,73 @@ describe('openDatabase', () => {
     expect(store.getMessage(first)).toMatchObject({ postedToHost: true });
   });
 
+  it('runs a transaction inside another as part of it, and rolls both back on a throw', () => {
+    const store = memoryStore();
+    store.transaction(() => {
+      store.insertSession(sessionRecord({ id: 'a' }));
+      store.transaction(() => store.insertSession(sessionRecord({ id: 'b' })));
+    });
+    expect(() =>
+      store.transaction(() => {
+        store.insertSession(sessionRecord({ id: 'c' }));
+        store.transaction(() => {
+          store.insertSession(sessionRecord({ id: 'd' }));
+          throw new Error('stop');
+        });
+      }),
+    ).toThrow('stop');
+    expect(store.listSessions().map((session) => session.id)).toEqual(['a', 'b']);
+    store.transaction(() => store.insertSession(sessionRecord({ id: 'e' })));
+    expect(store.listSessions()).toHaveLength(3);
+  });
+
+  it('undoes only the writes of an inner transaction that throws, when the outer work catches it', () => {
+    const store = memoryStore();
+    store.transaction(() => {
+      store.insertSession(sessionRecord({ id: 'a' }));
+      try {
+        store.transaction(() => {
+          store.insertSession(sessionRecord({ id: 'b' }));
+          throw new Error('stop');
+        });
+      } catch {
+        // The outer work goes on without the inner writes.
+      }
+      store.insertSession(sessionRecord({ id: 'c' }));
+    });
+    expect(store.listSessions().map((session) => session.id)).toEqual(['a', 'c']);
+  });
+
+  it('rolls back a transaction whose commit fails, and runs the next one', () => {
+    const store = memoryStore();
+    expect(() =>
+      store.transaction(() => {
+        // A deferred foreign key fails at the commit, not at the insert.
+        store.db.exec('PRAGMA defer_foreign_keys = ON');
+        store.insertTerminal({
+          id: 't1',
+          sessionId: 'missing',
+          kind: 'shell',
+          title: 'Shell',
+          cwd: '/tmp',
+        });
+      }),
+    ).toThrow(/FOREIGN KEY/);
+    expect(store.getTerminal('t1')).toBeNull();
+    store.transaction(() => {
+      store.insertSession(sessionRecord({ id: 'a' }));
+      store.transaction(() => store.insertSession(sessionRecord({ id: 'b' })));
+    });
+    expect(store.listSessions()).toHaveLength(2);
+  });
+
+  it('keeps the first value that one name gets, and returns it', () => {
+    const store = memoryStore();
+    expect(store.valueOnce('member_id', 'first')).toBe('first');
+    expect(store.valueOnce('member_id', 'second')).toBe('first');
+    expect(store.value('member_id')).toBe('first');
+  });
+
   it('lists every descendant of a session, nearest first, and every ancestor', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -447,3 +528,155 @@ describe('openDatabase', () => {
     expect(store.ancestorsOf('c')).toEqual(['b', 'a']);
   });
 });
+
+describe('Store projects', () => {
+  const made = (projectId: string, seq: number, at = seq): ProjectEvent => ({
+    projectId,
+    seq,
+    at,
+    memberId: 'm1',
+    sessionId: null,
+    body:
+      seq === 1
+        ? { kind: 'project.made', name: 'Export', ownerId: 'm1' }
+        : { kind: 'session.joined', sessionId: `s${seq}` },
+  });
+
+  const state: ProjectState = {
+    project: {
+      id: 'p1',
+      name: 'Export',
+      summary: 'CSV',
+      ownerId: 'm1',
+      createdAt: 1,
+      updatedAt: 5,
+    },
+    steps: [
+      { id: 'x', title: 'Parser', state: 'done', sessionId: 'a', links: [] },
+      {
+        id: 'y',
+        title: 'Command',
+        state: 'next',
+        sessionId: null,
+        links: [{ kind: 'web', url: 'https://example.com' }],
+      },
+    ],
+    sessionIds: ['b', 'a'],
+    repositories: [{ name: 'widgets', path: '/src/widgets' }],
+  };
+
+  it('gives back the events of one project in seq order, after a seq when asked', () => {
+    const store = memoryStore();
+    for (const seq of [3, 1, 2]) store.insertProjectEvent(made('p1', seq));
+    store.insertProjectEvent(made('p2', 1));
+    expect(store.projectEvents('p1').map((event) => event.seq)).toEqual([1, 2, 3]);
+    expect(store.projectEvents('p1', 1).map((event) => event.seq)).toEqual([2, 3]);
+    expect(store.projectEvents('p1')[1]).toEqual(made('p1', 2));
+    expect(store.lastProjectSeq('p1')).toBe(3);
+    expect(store.lastProjectSeq('p3')).toBe(0);
+  });
+
+  it('refuses a second event with the same seq in one project', () => {
+    const store = memoryStore();
+    store.insertProjectEvent(made('p1', 1));
+    expect(() => store.insertProjectEvent(made('p1', 1, 9))).toThrow();
+    expect(store.projectEvents('p1')).toEqual([made('p1', 1)]);
+  });
+
+  it('gives back an event of a kind that it does not know, as it was written', () => {
+    const store = memoryStore();
+    const event = { ...made('p1', 1), body: { kind: 'decision.accepted', choice: 2 } };
+    store.insertProjectEvent(event as unknown as ProjectEvent);
+    expect(store.projectEvents('p1')).toEqual([event]);
+  });
+
+  it('writes the built tables of a project and reads them back', () => {
+    const store = memoryStore();
+    store.saveProjectState(state, (sessionId) => (sessionId === 'b' ? 1 : 2));
+    expect(store.project('p1')).toEqual(state.project);
+    expect(store.projects()).toEqual([state.project]);
+    expect(store.projectSteps('p1')).toEqual(state.steps);
+    expect(store.sessionsOfProject('p1')).toEqual(['b', 'a']);
+    expect(store.projectOfSession('a')).toBe('p1');
+    expect(store.projectOfSession('c')).toBeNull();
+    expect(store.projectRepositories('p1')).toEqual(state.repositories);
+    expect(store.project('p2')).toBeNull();
+  });
+
+  it('keeps the join time of a session that stays, and drops what the state no longer holds', () => {
+    const store = memoryStore();
+    store.saveProjectState(state, () => 1);
+    store.saveProjectState(
+      { ...state, steps: [state.steps[1]!], sessionIds: ['b', 'a', 'c'], repositories: [] },
+      () => 0,
+    );
+    expect(store.projectSteps('p1').map((step) => step.id)).toEqual(['y']);
+    // 'c' joined at 0, before the others in time, but the others keep their time of 1.
+    expect(store.sessionsOfProject('p1')).toEqual(['c', 'b', 'a']);
+    expect(store.projectRepositories('p1')).toEqual([]);
+    store.saveProjectState({ ...state, sessionIds: ['c'] }, () => 0);
+    expect(store.sessionsOfProject('p1')).toEqual(['c']);
+    expect(store.projectOfSession('a')).toBeNull();
+  });
+
+  it('deletes the built rows of a project and keeps its log', () => {
+    const store = memoryStore();
+    store.insertProjectEvent(made('p1', 1));
+    store.saveProjectState(state, () => 1);
+    store.deleteProjectRows('p1');
+    expect(store.project('p1')).toBeNull();
+    expect(store.projectSteps('p1')).toEqual([]);
+    expect(store.sessionsOfProject('p1')).toEqual([]);
+    expect(store.projectRepositories('p1')).toEqual([]);
+    expect(store.projectEvents('p1')).toHaveLength(1);
+  });
+
+  it('keeps pending changes by project, replaces one with the same id, and deletes one', () => {
+    const store = memoryStore();
+    const pending: PendingPlanChange = {
+      id: 'c1',
+      projectId: 'p1',
+      changes: [{ kind: 'remove', stepId: 'x' }],
+      reason: 'Scope cut',
+      touches: [],
+      requestedBy: 'a',
+      at: 4,
+    };
+    store.insertPendingChange(pending);
+    store.insertPendingChange({ ...pending, id: 'c2', projectId: 'p2' });
+    expect(store.pendingChanges('p1')).toEqual([pending]);
+    expect(store.pendingChange('c1')).toEqual(pending);
+    const touched = { ...pending, touches: [touch] };
+    store.insertPendingChange(touched);
+    expect(store.pendingChanges('p1')).toEqual([touched]);
+    store.deletePendingChange('c1');
+    expect(store.pendingChange('c1')).toBeNull();
+    expect(store.pendingChanges('p2')).toHaveLength(1);
+  });
+
+  it('opens a database from before the project tables and adds them', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const fresh = new Store(openDatabase(file));
+    const version = (fresh.db.prepare('PRAGMA user_version').get() as { user_version: number })
+      .user_version;
+    fresh.insertSession(sessionRecord({ id: 'a' }));
+    dropProjectTables(fresh.db);
+    fresh.db.exec(`PRAGMA user_version = ${version - 1}`);
+    fresh.db.close();
+    const store = new Store(openDatabase(file));
+    expect(store.getSession('a')).not.toBeNull();
+    store.saveProjectState(state, () => 1);
+    expect(store.projects()).toEqual([state.project]);
+    store.db.close();
+  });
+});
+
+const touch: PlanChangeTouch = {
+  stepId: 'x',
+  stepTitle: 'Parser',
+  sessionId: 'a',
+  sessionTitle: 'Parser (Sam)',
+  state: 'doing',
+  phasesDone: 1,
+  phasesTotal: 2,
+};
