@@ -273,6 +273,11 @@ export class SessionService {
     return this.repositories.mainCheckout(cwd);
   }
 
+  /** Lets the next lookup of `cwd` ask git again when git found no repository there, such as before a `git init`. */
+  forgetRepositoryMiss(cwd: string): void {
+    this.repositories.forgetMiss(cwd);
+  }
+
   /** Tells the overview of the session and of each session above it that its status changed. */
   statusChanged(sessionId: string): void {
     overviewChanged(this.notifier, this.store, sessionId);
@@ -584,6 +589,7 @@ export class SessionService {
     for (const id of marked) this.archiving.add(id);
     const archived: string[] = [];
     const parents: string[] = [];
+    const projectAnswers: Promise<void>[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
@@ -594,7 +600,7 @@ export class SessionService {
             this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
-            this.projects?.sessionArchived(id);
+            if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
@@ -607,6 +613,7 @@ export class SessionService {
     }
     if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
+    await Promise.all(projectAnswers);
     for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
@@ -832,6 +839,7 @@ export class SessionService {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
+    const projectAnswers: Promise<void>[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
@@ -839,7 +847,7 @@ export class SessionService {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
-            this.projects?.sessionArchived(id);
+            if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
             archived.push(id);
@@ -850,6 +858,7 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    await Promise.all(projectAnswers);
     for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);

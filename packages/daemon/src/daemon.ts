@@ -628,7 +628,10 @@ export class Daemon {
         this.projects.addSession(projectId, sessionId),
         null
       ),
-      'projects.removeSession': ({ sessionId }) => (this.projects.removeSession(sessionId), null),
+      'projects.removeSession': async ({ sessionId }) => (
+        await this.projects.removeSession(sessionId),
+        null
+      ),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),

@@ -92,7 +92,7 @@ export class ProjectService {
       if (from) this.planFromSession(projectId, from);
     });
     this.notify('projects');
-    if (from) this.sawRepository(from);
+    if (from) this.joinedRepository(from);
     return this.store.project(projectId)!;
   }
 
@@ -104,25 +104,30 @@ export class ProjectService {
   addSession(projectId: string, sessionId: string): void {
     this.liveSession(sessionId);
     this.join(projectId, sessionId);
-    this.sawRepository(sessionId);
+    this.joinedRepository(sessionId);
   }
 
   /**
    * Takes the session out of its project. Its steps stay in their state and lose their
-   * session, and a pending change that touches only its steps is dropped. Its status report
-   * stays. Fails with `not_in_project` for a session outside a project.
+   * session, and a pending change that touches only its steps is dropped. The session that
+   * asked for such a change gets the answer that `dropChange` sends. The status report of
+   * the removed session stays. Fails with `not_in_project` for a session outside a project.
    */
-  removeSession(sessionId: string): void {
+  async removeSession(sessionId: string): Promise<void> {
     const projectId = this.store.projectOfSession(sessionId);
     if (projectId === null)
       throw new RpcError(`session ${sessionId} is not in a project`, 'not_in_project');
-    this.leave(projectId, sessionId);
+    await this.tellDropped(this.leave(projectId, sessionId));
   }
 
-  /** Takes an archived session out of its project, as `removeSession` does. */
-  sessionArchived(sessionId: string): void {
+  /**
+   * Takes an archived session out of its project, as `removeSession` does. The store
+   * changes before this returns, and the promise settles when the answers are sent.
+   */
+  sessionArchived(sessionId: string): Promise<void> {
     const projectId = this.store.projectOfSession(sessionId);
-    if (projectId !== null) this.leave(projectId, sessionId);
+    if (projectId === null) return Promise.resolve();
+    return this.tellDropped(this.leave(projectId, sessionId));
   }
 
   /**
@@ -299,17 +304,35 @@ export class ProjectService {
     allowed(this.request(projectId, { kind: 'joinSession', sessionId }, APP));
   }
 
-  /** Takes the session out of the project, and drops each pending change that touches only its steps. */
-  private leave(projectId: string, sessionId: string): void {
-    this.store.transaction(() => {
+  /**
+   * Takes the session out of the project, and drops each pending change that touches only its
+   * steps. Returns the dropped changes.
+   */
+  private leave(projectId: string, sessionId: string): PendingPlanChange[] {
+    return this.store.transaction(() => {
       allowed(this.request(projectId, { kind: 'leaveSession', sessionId }, APP));
-      for (const pending of this.store.pendingChanges(projectId))
-        if (
-          pending.touches.length > 0 &&
-          pending.touches.every((touch) => touch.sessionId === sessionId)
-        )
-          this.store.deletePendingChange(pending.id);
+      const dropped = this.store
+        .pendingChanges(projectId)
+        .filter(
+          (pending) =>
+            pending.touches.length > 0 &&
+            pending.touches.every((touch) => touch.sessionId === sessionId),
+        );
+      for (const pending of dropped) this.store.deletePendingChange(pending.id);
+      return dropped;
     });
+  }
+
+  /** Tells the session that asked for each dropped change, as `dropChange` does. */
+  private async tellDropped(dropped: PendingPlanChange[]): Promise<void> {
+    for (const pending of dropped) await this.answer(pending, 'dropped', []);
+  }
+
+  /** Adds the repository of a session that joins, and asks git again if it found none before. */
+  private joinedRepository(sessionId: string): void {
+    const session = this.store.getSession(sessionId);
+    if (session) this.sessions.forgetRepositoryMiss(session.cwd);
+    this.sawRepository(sessionId);
   }
 
   /**

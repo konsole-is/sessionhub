@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
@@ -182,6 +182,21 @@ describe('sessions in a project', () => {
     ]);
   });
 
+  it('looks the folder up again when a session joins, after git init made it a repository', async () => {
+    const folder = join(realpathSync(home), 'later');
+    mkdirSync(folder);
+    const session = await client.request('sessions.create', { cwd: folder });
+    // The list looks the folder up, and git finds no repository yet.
+    await waitFor(() => daemon.sessions.list()[0]?.repository === null);
+    gitRepo(folder);
+    const project = await client.request('projects.create', { name: 'Export' });
+    await client.request('projects.addSession', { projectId: project.id, sessionId: session.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    expect((await client.request('projects.get', { projectId: project.id })).repositories).toEqual([
+      { name: 'later', path: folder },
+    ]);
+  });
+
   it('adds the repository of a session that joins after the daemon knew it', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     // The list looks the repository up.
@@ -303,5 +318,34 @@ describe('sessions in a project', () => {
     expect(view.sessionIds).toEqual([other.id]);
     expect(kinds(project.id).at(-1)).toBe('session.left');
     expect(view.pending.map((change) => change.id)).toEqual(['shared']);
+  });
+
+  it('tells the session that asked for a change when the removal of the holder drops it', async () => {
+    const project = await client.request('projects.create', { name: 'Export' });
+    const asker = await client.request('sessions.create', { cwd: repo, projectId: project.id });
+    const holder = await client.request('sessions.create', { cwd: repo, projectId: project.id });
+    await client.request('projects.changePlan', {
+      projectId: project.id,
+      changes: [{ kind: 'add', title: 'Parser', after: null, sessionId: holder.id }],
+    });
+    const [step] = (await client.request('projects.get', { projectId: project.id })).steps;
+    const stopped = await client.request('projects.changePlan', {
+      projectId: project.id,
+      changes: [{ kind: 'remove', stepId: step!.id }],
+      reason: 'Scope cut',
+      sessionId: asker.id,
+    });
+    expect(stopped.applied).toBe(false);
+    const sent = vi.spyOn(daemon.sessions, 'sendToAgent');
+
+    await client.request('projects.removeSession', { sessionId: holder.id });
+
+    expect((await client.request('projects.get', { projectId: project.id })).pending).toEqual([]);
+    expect(sent).toHaveBeenCalledWith(
+      asker.id,
+      expect.stringContaining(
+        '[sessionhub project] The owner dropped your plan change "Scope cut".',
+      ),
+    );
   });
 });

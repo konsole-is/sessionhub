@@ -37,6 +37,13 @@ export class RepositoryNames {
     return undefined;
   }
 
+  /** Lets the next `get` or `mainCheckout` look `cwd` up again when git found no repository there. */
+  forgetMiss(cwd: string): void {
+    if (this.known.get(cwd) !== null) return;
+    this.known.delete(cwd);
+    this.mains.delete(cwd);
+  }
+
   private look(cwd: string): void {
     if (!this.pending.has(cwd)) {
       this.pending.add(cwd);
