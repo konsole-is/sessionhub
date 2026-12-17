@@ -8,6 +8,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { RadioSetting, type SaveOutcome } from './fields.tsx';
+import { SettingsGroup } from './SettingsGroup.tsx';
 import styles from './Settings.module.css';
 
 const modelNames: Record<SpeechModelId, string> = {
@@ -32,14 +33,16 @@ export function SpeechSection({
 }) {
   const shortcut = useShortcuts().label('pushToTalk');
   return (
-    <>
-      <p className={styles.hint}>
-        {shortcut
+    <SettingsGroup
+      id="speech-model"
+      description={`${
+        shortcut
           ? `Hold ${shortcut}, or click the microphone on the agent terminal, and speak.`
-          : 'Click the microphone on the agent terminal and speak.'}{' '}
-        The text goes into the agent's input without Enter. The speech stays on this computer.
-      </p>
+          : 'Click the microphone on the agent terminal and speak.'
+      } The text goes into the agent's input without Enter. The speech stays on this computer.`}
+    >
       <RadioSetting
+        cards
         label="Speech model"
         hint="It downloads the first time you speak."
         value={model}
@@ -54,7 +57,7 @@ export function SpeechSection({
         onSave={onSave}
       />
       <DownloadedModels />
-    </>
+    </SettingsGroup>
   );
 }
 
@@ -76,7 +79,7 @@ function DownloadedModels() {
       }
     });
   return (
-    <div className={styles.field}>
+    <div className={`${styles.row} ${styles.wide}`}>
       <span id={labelId} className={styles.label}>
         Downloaded models
       </span>

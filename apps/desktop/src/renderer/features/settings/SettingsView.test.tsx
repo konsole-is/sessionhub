@@ -5,6 +5,7 @@ import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@session
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab, tabButton } from './settingsTestSetup.tsx';
 
 const config = (patch: Partial<Config> = {}): Config => ({
   ...defaultConfig(),
@@ -24,7 +25,7 @@ const savedConfig = (saveConfig: ReturnType<typeof installBridge>['saveConfig'])
   saveConfig.mock.calls.at(-1)![0];
 
 const openSection = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
-  user.click(await screen.findByRole('tab', { name }));
+  user.click(await findTab(name));
 
 describe('SettingsView', () => {
   it('puts the focus on its heading when it opens', async () => {
@@ -36,7 +37,7 @@ describe('SettingsView', () => {
     const { user } = setup();
     expect(await screen.findByRole('spinbutton', { name: 'Search depth' })).toBeInTheDocument();
     await openSection(user, 'Terminal');
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
     expect(screen.queryByRole('spinbutton', { name: 'Search depth' })).not.toBeInTheDocument();
   });
@@ -45,16 +46,16 @@ describe('SettingsView', () => {
     installBridge({ 'config.get': () => config() });
     renderWithQueries(<SettingsView onClose={() => {}} initialSection="terminal" />);
     expect(await screen.findByRole('spinbutton', { name: 'Font size' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Terminal')).toHaveAttribute('aria-current', 'page');
   });
 
   it('moves between the sections with Up and Down', async () => {
     const { user } = setup();
     await screen.findByRole('spinbutton', { name: 'Search depth' });
-    screen.getByRole('tab', { name: 'General' }).focus();
+    tabButton('General').focus();
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus();
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+    expect(tabButton('Agents')).toHaveFocus();
+    expect(tabButton('Agents')).toHaveAttribute('aria-current', 'page');
   });
 
   it('saves a folder added to the folders that the launcher searches', async () => {
@@ -111,13 +112,15 @@ describe('SettingsView', () => {
     await openSection(user, 'Terminal');
     await user.click(screen.getByRole('radio', { name: 'Opens a menu' }));
     expect(savedConfig(saveConfig).terminal.rightClick).toBe('menu');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Most shell rows' }), '3');
+    const rows = screen.getByRole('radiogroup', { name: 'Most shell rows' });
+    await user.click(within(rows).getByRole('radio', { name: '3' }));
     expect(savedConfig(saveConfig).terminal.shellRows).toBe(3);
   });
 
   it('saves an empty resume command as no resume command', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
+    await user.click(screen.getByRole('button', { name: 'claude' }));
     const claude = screen.getByRole('group', { name: 'claude' });
     const resume = within(claude).getByRole('textbox', { name: 'Resume command' });
     await user.clear(resume);
@@ -147,6 +150,52 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).agentInstructions).toBe(DEFAULT_AGENT_INSTRUCTIONS);
   });
 
+  it('shows each agent on one closed line with its start command', async () => {
+    const { user } = setup();
+    await openSection(user, 'Agents');
+    const claude = screen.getByRole('button', { name: 'claude' });
+    expect(claude).toHaveAttribute('aria-expanded', 'false');
+    expect(claude).toHaveAccessibleDescription(/Default.*claude/);
+    expect(screen.getByRole('button', { name: 'gemini' })).toHaveAccessibleDescription(
+      /cannot resume/,
+    );
+    expect(screen.queryByRole('textbox', { name: 'Start command' })).not.toBeInTheDocument();
+    await user.click(claude);
+    expect(claude).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      within(screen.getByRole('group', { name: 'claude' })).getByRole('textbox', {
+        name: 'Start command',
+      }),
+    ).toHaveValue('claude');
+    await user.click(claude);
+    expect(screen.queryByRole('group', { name: 'claude' })).not.toBeInTheDocument();
+  });
+
+  it('opens an added agent, so that its commands can be set at once', async () => {
+    const { user } = setup();
+    await openSection(user, 'Agents');
+    await user.type(screen.getByRole('textbox', { name: 'New agent name' }), 'fake{Enter}');
+    expect(await screen.findByRole('button', { name: 'fake' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('keeps an agent open with the refused command while a save of its commands is refused', async () => {
+    const { user, saveConfig } = setup();
+    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The command is wrong.' });
+    await openSection(user, 'Agents');
+    const claude = screen.getByRole('button', { name: 'claude' });
+    await user.click(claude);
+    const command = screen.getByRole('textbox', { name: 'Start command' });
+    await user.clear(command);
+    await user.type(command, 'claud');
+    await user.click(claude);
+    expect(claude).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('The command is wrong.');
+    expect(screen.getByRole('textbox', { name: 'Start command' })).toHaveValue('claud');
+  });
+
   it('saves an added agent and a changed default agent', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
@@ -156,20 +205,20 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).defaultAgent).toBe('codex');
   });
 
-  it('saves the switches of the Windows and GitHub sections', async () => {
+  it('saves the switches of the Windows and Git tabs', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Windows');
-    await user.click(screen.getByRole('checkbox', { name: /floating panel when the window/ }));
+    await user.click(screen.getByRole('switch', { name: /floating panel when the window/ }));
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
-    await openSection(user, 'GitHub');
-    await user.click(screen.getByRole('checkbox', { name: /Check GitHub/ }));
+    await openSection(user, 'Git');
+    await user.click(screen.getByRole('switch', { name: /Check GitHub/ }));
     expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
   });
 
   it('says that XWayland applies when the app starts again', async () => {
     const { user } = setup();
     await openSection(user, 'Windows');
-    expect(screen.getByRole('checkbox', { name: /XWayland/ })).toHaveAccessibleDescription(
+    expect(screen.getByRole('switch', { name: /XWayland/ })).toHaveAccessibleDescription(
       /starts again/,
     );
   });
