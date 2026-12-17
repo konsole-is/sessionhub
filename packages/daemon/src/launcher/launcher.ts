@@ -18,12 +18,12 @@ const SKIP = new Set([
 ]);
 const CACHE_MS = 60_000;
 
-const SCAN_CONCURRENCY = 16;
+export const SCAN_CONCURRENCY = 16;
 
-type Limiter = <T>(work: () => Promise<T>) => Promise<T>;
+export type Limiter = <T>(work: () => Promise<T>) => Promise<T>;
 
 /** Runs at most `slots` pieces of work at a time. */
-function limiter(slots: number): Limiter {
+export function limiter(slots: number): Limiter {
   let active = 0;
   const waiting: Array<() => void> = [];
   return async (work) => {
