@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { diffFile, fileContent, thread } from '../../test/changes.ts';
+import { diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostThread, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
@@ -578,6 +578,30 @@ describe('ReviewView comments on code that changed', () => {
     bridge(reviewView({ comments: [reviewComment({ replyTo: 'PRRT_gone', body: 'Agreed.' })] }));
     show();
     expect(within(await region()).getByText('Agreed.')).toBeInTheDocument();
+  });
+
+  it('lists a draft reply whose thread on GitHub is on a file that left the diff', async () => {
+    bridge(
+      reviewView({
+        hostThreads: [hostThread({ id: 'PRRT_2', path: 'gone.go' })],
+        comments: [reviewComment({ replyTo: 'PRRT_2', path: 'gone.go', body: 'Still true.' })],
+      }),
+    );
+    show();
+    expect(within(await region()).getByText('Still true.')).toBeInTheDocument();
+  });
+
+  it('lists a proposal on a file that became binary', async () => {
+    bridge(
+      reviewView({
+        workspace: workspace({ diff: [diffFile({ binary: true, hunks: [] })] }),
+        comments: [reviewComment({ state: 'proposed', origin: 'agent', body: 'On binary' })],
+      }),
+    );
+    show();
+    const list = await region();
+    expect(within(list).getByText('On binary')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
   });
 
   it('has no such list when every comment has its line', async () => {

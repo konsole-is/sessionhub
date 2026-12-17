@@ -257,8 +257,9 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
 }
 
 /**
- * The drafts and proposals that no line shows: their file left the diff or was deleted, their
- * line is past the end of the open file, or their thread on GitHub is gone. Renders nothing
+ * The drafts and proposals that no line shows: their file left the diff, was deleted or became
+ * binary, their line is past the end of the open file, or their thread on GitHub is gone or on
+ * such a file. Renders nothing
  * when there are none. Needs the FileSourceContext of the review, to count the lines of the
  * file at `openPath`.
  */
@@ -285,13 +286,20 @@ export function ChangedCodeComments({
     () => (content === null ? null : splitLines(content).length),
     [content],
   );
-  const hostIds = new Set(view.hostThreads.map((thread) => thread.id));
+  // A file that left the diff or became binary shows no lines, so nothing under them.
+  const showsLines = (path: string) => {
+    const diff = diffs.get(path);
+    return diff !== undefined && !diff.binary;
+  };
+  const hostIds = new Set(
+    view.hostThreads.filter((thread) => showsLines(thread.path)).map((thread) => thread.id),
+  );
   const lost = view.comments.filter((comment) => {
     if (comment.state !== 'draft' && comment.state !== 'proposed') return false;
     if (hidden.has(comment.id)) return false;
     if (comment.replyTo !== null) return !hostIds.has(comment.replyTo);
-    const diff = diffs.get(comment.path);
-    if (!diff || diff.status === 'deleted' || comment.toLine === null) return true;
+    if (!showsLines(comment.path) || comment.toLine === null) return true;
+    if (diffs.get(comment.path)?.status === 'deleted') return true;
     return comment.path === openPath && lineCount !== null && comment.toLine > lineCount;
   });
   if (lost.length === 0) return null;
