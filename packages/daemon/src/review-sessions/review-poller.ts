@@ -289,13 +289,23 @@ export class ReviewPoller {
   private async tellNewHead(sessionId: string): Promise<void> {
     const review = this.store.review(sessionId);
     if (!review || review.notifiedHead === review.head) return;
+    if (review.state === 'merged' || review.state === 'closed') return;
     if (this.store.getSession(sessionId)?.state === 'archived') return;
     await this.sessions.refreshAgents();
     const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, review.head);
-    if (this.sessions.sendToAgent(sessionId, message))
-      this.store.updateReview(sessionId, { notifiedHead: review.head });
+    let timer: NodeJS.Timeout | undefined;
+    // A typing that hangs counts as not delivered, so that it does not hold the poll.
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), NEW_HEAD_TYPING_MS);
+    });
+    const typed = await Promise.race([this.sessions.typeToAgent(sessionId, message), late]);
+    clearTimeout(timer);
+    if (typed) this.store.updateReview(sessionId, { notifiedHead: review.head });
   }
 }
+
+/** How long the poller waits for the typing of a new-head message. */
+const NEW_HEAD_TYPING_MS = 30_000;
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
 async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {

@@ -18,7 +18,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   beforeEach(async () => {
     env = await reviewDaemon();
     session = await env.start();
-    vi.spyOn(env.daemon.sessions, 'sendToAgent');
+    vi.spyOn(env.daemon.sessions, 'typeToAgent');
   });
 
   afterEach(() => env.close());
@@ -70,7 +70,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   /** The texts that the daemon typed into the agent of the review session. */
   const sends = () =>
     vi
-      .mocked(env.daemon.sessions.sendToAgent)
+      .mocked(env.daemon.sessions.typeToAgent)
       .mock.calls.filter(([id]) => id === session.id)
       .map(([, text]) => String(text));
   const draft = (patch: Partial<ReviewCommentRecord> = {}) =>
@@ -395,7 +395,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 
   it('tells the session of a new head at a later poll when its agent did not take the message', async () => {
-    vi.mocked(env.daemon.sessions.sendToAgent).mockReturnValueOnce(false);
+    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head);
     await env.daemon.reviewPoller.poll();
@@ -404,6 +404,29 @@ describe('the review poller', { timeout: 30_000 }, () => {
     const sent = sends().filter((text) => text.includes(NEW_HEAD_TEXT));
     expect(sent).toHaveLength(2);
     expect(sent[1]).toContain(`from ${env.repo.head} to ${head}`);
+  });
+
+  it('keeps the head that the agent heard of when the queued typing fails later, and sends again', async () => {
+    vi.mocked(env.daemon.sessions.typeToAgent).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(false), 100)),
+    );
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(env.repo.head);
+    await env.daemon.reviewPoller.poll();
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(2);
+    expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head);
+  });
+
+  it('sends no new-head message once the pull request merged', async () => {
+    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    answer(head, { state: 'MERGED' });
+    await env.daemon.reviewPoller.poll();
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(1);
   });
 
   it('shows every file as not reviewed when the commit of the review cannot be read, and keeps the marks', async () => {

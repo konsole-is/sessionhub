@@ -1048,9 +1048,23 @@ export class SessionService {
     text: string,
     { submit = true }: { submit?: boolean } = {},
   ): boolean {
+    return this.queueTyping(sessionId, text, submit) !== null;
+  }
+
+  /**
+   * Types a message into the agent's input box and submits it, as `sendToAgent` does, and
+   * resolves when the typing ends: true when the text and the Enter reached the agent, false
+   * when the agent does not run or exited before. Await refreshAgents first.
+   */
+  typeToAgent(sessionId: string, text: string): Promise<boolean> {
+    return this.queueTyping(sessionId, text, true) ?? Promise.resolve(false);
+  }
+
+  /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
+  private queueTyping(sessionId: string, text: string, submit: boolean): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
-      return false;
+      return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
@@ -1079,7 +1093,7 @@ export class SessionService {
       if (this.typing.get(id) === typed) this.typing.delete(id);
     };
     void typed.then(done, done);
-    return true;
+    return typed.catch(() => false);
   }
 
   /**
