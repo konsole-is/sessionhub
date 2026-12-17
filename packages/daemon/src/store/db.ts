@@ -272,6 +272,57 @@ const migrations: string[] = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX review_comments_session ON review_comments (session_id, id);`,
+  // The projects. project_events is the log of each project. projects, project_steps,
+  // project_sessions and project_repositories are built from that log. They have no foreign
+  // keys, so that a delete in another table cannot change them past the log.
+  `CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE project_events (
+    project_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    member_id TEXT NOT NULL,
+    session_id TEXT,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (project_id, seq)
+  );
+  CREATE TABLE project_steps (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL,
+    session_id TEXT,
+    links TEXT NOT NULL
+  );
+  CREATE INDEX project_steps_project ON project_steps (project_id, position);
+  CREATE TABLE project_sessions (
+    session_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    joined_at INTEGER NOT NULL
+  );
+  CREATE INDEX project_sessions_project ON project_sessions (project_id, joined_at);
+  CREATE TABLE project_repositories (
+    project_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (project_id, path)
+  );
+  -- The plan changes that wait for the owner. They are not in the log until confirmed.
+  CREATE TABLE project_pending_changes (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX project_pending_changes_project ON project_pending_changes (project_id, at);`,
 ];
 
 export type Database = DatabaseSync;
