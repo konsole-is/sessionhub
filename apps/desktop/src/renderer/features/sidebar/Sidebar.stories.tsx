@@ -116,3 +116,30 @@ export const Starting: Story = {
     ],
   },
 };
+
+/** Hover a row, or move focus to it, to see its whole title and status line. */
+export const LongText: Story = {
+  args: {
+    grouped: groupSessions([
+      session({
+        id: 'l1',
+        title: 'Shared multi-user sessions with one plan that every agent reads',
+        state: 'needs_you',
+        attention:
+          "Waited an hour on Sub-session for #194 (pull request 216), and Copilot's review of it, without news",
+        attentionKind: 'overdue',
+        createdAt: 1,
+      }),
+      session({
+        id: 'l2',
+        title: 'Project log and rules',
+        state: 'waiting',
+        attention: 'Copilot review and CI on #216',
+        parentId: 'l1',
+        cwd: '/work/sessionhub-01e36c7d',
+        createdAt: 2,
+      }),
+    ]),
+    selectedId: 'l1',
+  },
+};
