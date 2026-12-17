@@ -102,6 +102,13 @@ describe('change notes', () => {
       expect(projects.takeNote('b', Date.now() + 60_000)).toBe(PROJECT_CHANGED_NOTE);
     });
 
+    it('gives no note to a session that left the project after the change', () => {
+      changeByA();
+      projects.request(projectId, { kind: 'leaveSession', sessionId: 'b' }, app);
+      expect(projects.changedSince('b')).toBe(false);
+      expect(projects.takeNote('b', Date.now())).toBeNull();
+    });
+
     it('holds no text of the change', () => {
       changeByA('Secret step');
       expect(projects.takeNote('b', Date.now())).not.toContain('Secret step');

@@ -179,6 +179,8 @@ export class ProjectService {
     });
     if (decision.kind === 'allow') {
       if (request.kind === 'changePlan') this.markChanged(projectId, actor.sessionId);
+      // A session outside the project cannot read it, and must not carry the mark to another.
+      if (request.kind === 'leaveSession') this.changed.delete(request.sessionId);
       this.notify('projects');
       if (request.kind === 'joinSession' || request.kind === 'leaveSession')
         this.notify('sessions');
