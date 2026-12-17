@@ -27,7 +27,7 @@ describe('The search of Settings', () => {
     const { user, saved } = await openSettings('general');
     await user.type(searchBox(), 'sound');
     expect(tabButton('Notifications')).toHaveAccessibleDescription('2 matches');
-    expect(tabButton('General')).toHaveAccessibleDescription('0 matches');
+    expect(tabButton('General')).not.toHaveAccessibleDescription();
     expect(screen.getByRole('region', { name: 'Sound' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Desktop notifications' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('switch', { name: 'Play a sound' }));

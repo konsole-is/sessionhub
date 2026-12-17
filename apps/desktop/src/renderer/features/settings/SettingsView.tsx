@@ -229,28 +229,30 @@ export function SettingsView({
                     type="button"
                     data-tab-button
                     aria-current={selected ? 'page' : undefined}
-                    aria-describedby={searching ? `settings-count-${item.id}` : undefined}
+                    aria-describedby={
+                      searching && count > 0 ? `settings-count-${item.id}` : undefined
+                    }
                     tabIndex={item.id === section ? 0 : -1}
                     className={`${styles.section} ${searching && count === 0 ? styles.sectionDim : ''}`}
                     onClick={() => openTab(item.id)}
                   >
                     <span className={styles.sectionLabel}>{item.label}</span>
-                    {searching ? (
-                      <span
-                        id={`settings-count-${item.id}`}
-                        aria-hidden="true"
-                        className={styles.count}
-                      >
-                        {count === 1 ? '1 match' : `${count} matches`}
-                      </span>
-                    ) : (
-                      item.id === 'autofix' &&
-                      config.data && (
-                        <span aria-hidden="true">
-                          <OnMark on={autoFixOn(config.data.reviews)} />
-                        </span>
-                      )
-                    )}
+                    {searching
+                      ? count > 0 && (
+                          <span
+                            id={`settings-count-${item.id}`}
+                            aria-hidden="true"
+                            className={styles.count}
+                          >
+                            {count === 1 ? '1 match' : `${count} matches`}
+                          </span>
+                        )
+                      : item.id === 'autofix' &&
+                        config.data && (
+                          <span aria-hidden="true">
+                            <OnMark on={autoFixOn(config.data.reviews)} />
+                          </span>
+                        )}
                   </button>
                   {selected && (
                     <ul className={styles.groupLinks}>
