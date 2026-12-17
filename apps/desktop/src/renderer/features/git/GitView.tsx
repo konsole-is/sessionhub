@@ -19,6 +19,7 @@ import {
   step,
   type GitFilter,
 } from './git.ts';
+import { CountBadge } from './CountBadge.tsx';
 import styles from './Git.module.css';
 
 const LIST_WIDTH: WidthBounds = { min: 260, max: 560, default: 320 };
@@ -256,16 +257,8 @@ function ItemRow({
       </span>
       <span className={styles.number}>#{item.number}</span>
       <span className={styles.title}>{item.title || item.url}</span>
-      {waiting > 0 && (
-        <span className={styles.waitCount} aria-label={`${waiting} wait for you`}>
-          {waiting}
-        </span>
-      )}
-      {fixed > 0 && (
-        <span className={styles.fixedCount} aria-label={`${fixed} Auto-fixed`}>
-          ✓{fixed}
-        </span>
-      )}
+      {waiting > 0 && <CountBadge kind="waiting" count={waiting} />}
+      {fixed > 0 && <CountBadge kind="fixed" count={fixed} />}
     </button>
   );
 }

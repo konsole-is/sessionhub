@@ -16,8 +16,8 @@
 
 .you {
   margin-left: 28px;
-  border-color: var(--accent-line);
-  background: var(--accent-tint);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
 }
 
 .host {

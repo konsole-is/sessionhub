@@ -7,8 +7,9 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
-import { SessionChat, askedThread } from './SessionChat.tsx';
+import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
 import { Conversation } from './Conversation.tsx';
+import { CountBadge } from './CountBadge.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
 import type { ConversationFilter } from './conversation.ts';
 import {
@@ -226,7 +227,13 @@ function Summary({
               onClick={() => run(row)}
             >
               <span className={styles.actionLabel}>{row.label}</span>
-              <span className={styles.actionValue}>{row.value}</span>
+              <span className={styles.actionValue}>
+                {row.count !== undefined && (row.tone === 'waiting' || row.tone === 'fixed') ? (
+                  <CountBadge kind={row.tone} count={row.count} />
+                ) : (
+                  row.value
+                )}
+              </span>
               {row.hint && (
                 <span className={styles.actionHint}>
                   {row.hint}
@@ -309,8 +316,10 @@ function Conflicts({
   const files = item.pullRequest?.conflictFiles;
   const entry = { kind: 'conflict' as const, id: 'conflict' };
   const waiting = item.waiting.find((other) => other.kind === 'conflict');
+  const thread = askedThread(threads, item, entry);
   return (
     <div className={styles.panel}>
+      <AutoFixNote thread={thread} />
       <p>
         {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
         {files
@@ -328,7 +337,7 @@ function Conflicts({
         item={item}
         sessionId={sessionId}
         entry={entry}
-        thread={askedThread(threads, item, entry)}
+        thread={thread}
         question={waiting?.question ?? null}
         waitingId={waiting?.id ?? null}
       />

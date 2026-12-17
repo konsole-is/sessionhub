@@ -1,3 +1,5 @@
+import type { Message } from './model.ts';
+
 /** The instructions that follow each message that auto-fix sends, until the owner changes them. */
 export const DEFAULT_REVIEW_INSTRUCTIONS = [
   'Fix what the feedback asks for when the change is clear and small enough to review, push it,',
@@ -16,6 +18,17 @@ export interface AutoFixItem {
   label: string;
   /** The blocks, never split. */
   blocks: string[];
+}
+
+/** The author name of the note that auto-fix adds to a thread when it sends the thread. */
+export const AUTO_FIX_AUTHOR = 'Auto-fix';
+
+/**
+ * True for the note that auto-fix adds to a thread when it sends the thread to the session.
+ * The owner did not write it, so the Git tab shows it on the entry, not in the chat.
+ */
+export function isAutoFixNote(message: Pick<Message, 'author' | 'authorName'>): boolean {
+  return message.author === 'you' && message.authorName === AUTO_FIX_AUTHOR;
 }
 
 /** The most characters of one message, so that an agent's input box takes it whole. */

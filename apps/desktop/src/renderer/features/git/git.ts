@@ -1,11 +1,12 @@
 import type { HostItem, HostState } from '@sessionhub/protocol';
 import type { ConversationFilter } from './conversation.ts';
 
-export type GitFilter = 'all' | 'waiting' | 'pr' | 'issue';
+export type GitFilter = 'all' | 'waiting' | 'autoFixed' | 'pr' | 'issue';
 
 export const filterLabels: Record<GitFilter, string> = {
   all: 'All',
   waiting: 'Waits for me',
+  autoFixed: 'Auto-fixed',
   pr: 'Pull requests',
   issue: 'Issues',
 };
@@ -15,6 +16,7 @@ export const gitFilters = Object.keys(filterLabels) as GitFilter[];
 /** The items that the filter shows, in the order of the list. */
 export function filterItems(items: HostItem[], filter: GitFilter): HostItem[] {
   if (filter === 'waiting') return items.filter((item) => item.waiting.length > 0);
+  if (filter === 'autoFixed') return items.filter((item) => item.autoFixed.length > 0);
   if (filter === 'pr' || filter === 'issue') return items.filter((item) => item.kind === filter);
   return items;
 }
@@ -150,6 +152,8 @@ export interface ActionRow {
   /** What a click does, such as "Merge on GitHub". Null for a row that does nothing. */
   hint: string | null;
   tone: 'waiting' | 'fixed' | 'good' | 'bad' | 'neutral';
+  /** The entries that the row counts, shown as the badge of the list row in place of the value. */
+  count?: number;
   action: RowAction;
 }
 
@@ -167,6 +171,7 @@ export function actionRows(item: HostItem): ActionRow[] {
       value: waiting === 0 ? 'Nothing' : entries(waiting),
       hint: waiting === 0 ? null : 'Open them',
       tone: waiting === 0 ? 'neutral' : 'waiting',
+      ...(waiting === 0 ? {} : { count: waiting }),
       action: waiting === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'waiting' },
     },
     {
@@ -175,6 +180,7 @@ export function actionRows(item: HostItem): ActionRow[] {
       value: fixed === 0 ? 'Nothing' : entries(fixed),
       hint: fixed === 0 ? null : 'Review them',
       tone: fixed === 0 ? 'neutral' : 'fixed',
+      ...(fixed === 0 ? {} : { count: fixed }),
       action: fixed === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'autoFixed' },
     },
   ];
