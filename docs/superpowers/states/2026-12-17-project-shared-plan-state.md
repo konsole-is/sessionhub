@@ -3,8 +3,11 @@ feature: project-shared-plan
 spec: docs/superpowers/specs/2026-12-17-shared-projects-design.md
 plan: docs/superpowers/plans/2026-12-17-project-shared-plan-plan.md
 tracking_issue: '#192'
-feature_branch: feat/project-shared-plan
-status: planning
+feature_branch: docs/shared-projects-design
+sub_pr_approval: autonomous
+sub_pr_review_loop: on
+sub_pr_target: main
+status: foundational-wave
 ---
 
 # Projects with one shared plan: orchestration state
@@ -49,4 +52,6 @@ status: planning
 
 ## Pending snapshot
 
-The design doc is in pull request #190. The owner granted filing issues autonomously on 2026-12-17. Not decided yet: `sub_pr_target` (recommended: main), `sub_pr_approval` and `sub_pr_review_loop`. Ask the owner at the start of the build.
+Owner grant (2026-12-17): the orchestrator decides the pull request layout and works autonomously to the end of epic #192. Each phase runs in a sub-session. Every pull request is reviewed locally until clean before it opens, then Copilot reviews it until clean, then it merges. Sub-sessions follow the same rule. The owner is away: do not block on a question, decide what the owner would want and record the decision here. No review watch: request Copilot once after each push, and handle the comments that sessionhub delivers.
+
+Layout chosen: every sub-PR targets `main` and closes its sub-issue. The planning files travel in pull request #190.
