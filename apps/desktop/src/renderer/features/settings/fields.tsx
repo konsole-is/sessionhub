@@ -381,8 +381,9 @@ const arrowSteps: Record<string, number> = {
 };
 
 /**
- * A choice of two to four short options as segmented buttons, which saves at once. The arrow
- * keys move to the next or the previous option and save it, as in a group of radio buttons.
+ * A choice of two to four short options as segmented buttons, or of longer options as `cards`
+ * under the label, which saves at once. The arrow keys move to the next or the previous option
+ * and save it, as in a group of radio buttons.
  */
 export function RadioSetting<T extends string | number>({
   label,
@@ -392,6 +393,7 @@ export function RadioSetting<T extends string | number>({
   hint,
   error,
   faded,
+  cards = false,
 }: {
   label: string;
   value: T;
@@ -400,6 +402,7 @@ export function RadioSetting<T extends string | number>({
   hint?: ReactNode;
   error?: string;
   faded?: boolean;
+  cards?: boolean;
 }) {
   const labelId = useId();
   const description = useDescription(hint, error);
@@ -420,13 +423,14 @@ export function RadioSetting<T extends string | number>({
       hint={hint}
       error={error}
       faded={faded}
+      wide={cards}
       {...description}
     >
       <div
         role="radiogroup"
         aria-labelledby={labelId}
         aria-describedby={description.describedBy}
-        className={styles.segmented}
+        className={cards ? styles.choiceCards : styles.segmented}
       >
         {options.map((option, index) => (
           <button
@@ -438,12 +442,13 @@ export function RadioSetting<T extends string | number>({
             role="radio"
             aria-checked={index === selected}
             tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1}
-            className={styles.segment}
+            className={cards ? styles.choiceCard : styles.segment}
             onClick={() => {
               if (index !== selected) void onSave(option.value);
             }}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
+            {cards && <span className={styles.ring} aria-hidden="true" />}
             {option.label}
           </button>
         ))}

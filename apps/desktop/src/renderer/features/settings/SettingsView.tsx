@@ -21,34 +21,17 @@ import { FolderList } from './FolderList.tsx';
 import { PromptsSection } from './PromptsSection.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
-import { ReviewAlertsSection } from './ReviewAlertsSection.tsx';
+import { AutoFixSection } from './AutoFixSection.tsx';
+import { GitSection } from './GitSection.tsx';
+import { NotificationsSection } from './NotificationsSection.tsx';
+import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
+import { settingsTabs, type SectionId } from './tabs.ts';
 import styles from './Settings.module.css';
 
-export type SectionId =
-  | 'general'
-  | 'agents'
-  | 'terminal'
-  | 'speech'
-  | 'windows'
-  | 'github'
-  | 'reviews'
-  | 'repositories'
-  | 'shortcuts'
-  | 'prompts';
+export type { SectionId };
 
-const sections: Array<{ id: SectionId; label: string }> = [
-  { id: 'general', label: 'General' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'speech', label: 'Speech' },
-  { id: 'windows', label: 'Windows' },
-  { id: 'github', label: 'GitHub' },
-  { id: 'reviews', label: 'Review alerts' },
-  { id: 'repositories', label: 'Repositories' },
-  { id: 'shortcuts', label: 'Shortcuts' },
-  { id: 'prompts', label: 'Prompts' },
-];
+const sections = settingsTabs;
 
 /**
  * Saves a change to the configuration through the main process, which asks the owner before a
@@ -149,6 +132,7 @@ export function SettingsView({
   };
 
   const props = config.data && { config: config.data, save, errors };
+  const current = sections.find((item) => item.id === section)!;
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -191,105 +175,139 @@ export function SettingsView({
           aria-labelledby={`settings-tab-${section}`}
           className={styles.panel}
         >
+          <div className={styles.tabHead}>
+            <h2 className={styles.tabTitle}>{current.label}</h2>
+            <p className={styles.tabDescription}>{current.description}</p>
+          </div>
           {config.error && <ErrorText error={config.error.message} />}
           {!props && !config.error && <p className={styles.hint}>Reading the configuration</p>}
-          {props && section === 'general' && <General {...props} />}
-          {props && section === 'agents' && <Agents {...props} />}
-          {props && section === 'terminal' && <Terminal {...props} />}
-          {props && section === 'speech' && (
-            <SpeechSection
-              model={props.config.speech.model}
-              error={errors['speech.model']}
-              onSave={(model) =>
-                save('speech.model', (current) => ({
-                  ...current,
-                  speech: { ...current.speech, model },
-                }))
-              }
-            />
-          )}
-          {props && section === 'windows' && <Windows {...props} />}
-          {props && section === 'github' && <GitHub {...props} />}
-          {props && section === 'reviews' && (
-            <ReviewAlertsSection
-              reviews={props.config.reviews}
-              errors={errors}
-              onSave={(field, change) =>
-                save(field, (current) => ({ ...current, reviews: change(current.reviews) }))
-              }
-            />
-          )}
-          {props && section === 'repositories' && <RepositoriesSection {...props} />}
-          {props && section === 'shortcuts' && (
-            <ShortcutsSection
-              shortcuts={props.config.shortcuts}
-              error={errors.shortcuts}
-              onSave={(shortcuts) => save('shortcuts', (current) => ({ ...current, shortcuts }))}
-            />
-          )}
-          {props && section === 'prompts' && (
-            <PromptsSection
-              prompts={props.config.prompts}
-              error={errors.prompts}
-              onSave={(edit) =>
-                save('prompts', (current) => ({ ...current, prompts: edit(current.prompts) }))
-              }
-            />
-          )}
+          {props && <Section id={section} props={props} onOpen={setSection} />}
         </div>
       </div>
     </main>
   );
 }
 
+/** The groups of the tab `id`. `onOpen` opens another tab. */
+function Section({
+  id,
+  props,
+  onOpen,
+}: {
+  id: SectionId;
+  props: SectionProps;
+  onOpen: (id: SectionId) => void;
+}) {
+  const { config, save, errors } = props;
+  switch (id) {
+    case 'general':
+      return <General {...props} />;
+    case 'agents':
+      return <Agents {...props} />;
+    case 'terminal':
+      return <Terminal {...props} />;
+    case 'speech':
+      return (
+        <SpeechSection
+          model={config.speech.model}
+          error={errors['speech.model']}
+          onSave={(model) =>
+            save('speech.model', (current) => ({
+              ...current,
+              speech: { ...current.speech, model },
+            }))
+          }
+        />
+      );
+    case 'windows':
+      return <Windows {...props} />;
+    case 'notifications':
+      return <NotificationsSection {...props} />;
+    case 'git':
+      return <GitSection {...props} onOpenAutoFix={() => onOpen('autofix')} />;
+    case 'autofix':
+      return <AutoFixSection {...props} />;
+    case 'repositories':
+      return <RepositoriesSection {...props} />;
+    case 'prompts':
+      return (
+        <SettingsGroup id="saved-prompts" card={false}>
+          <PromptsSection
+            prompts={config.prompts}
+            error={errors.prompts}
+            onSave={(edit) =>
+              save('prompts', (current) => ({ ...current, prompts: edit(current.prompts) }))
+            }
+          />
+        </SettingsGroup>
+      );
+    case 'shortcuts':
+      return (
+        <SettingsGroup id="shortcut-keys" card={false}>
+          <ShortcutsSection
+            shortcuts={config.shortcuts}
+            error={errors.shortcuts}
+            onSave={(shortcuts) => save('shortcuts', (current) => ({ ...current, shortcuts }))}
+          />
+        </SettingsGroup>
+      );
+  }
+}
+
 function General({ config, save, errors }: SectionProps) {
   return (
     <>
-      <FolderList
-        label="Folders that the launcher searches"
-        folders={config.roots}
-        error={errors.roots}
-        onSave={(roots) => save('roots', (current) => ({ ...current, roots }))}
-      />
-      <NumberSetting
-        label="Search depth"
-        hint="How many folder levels below each folder the launcher searches, from 1 to 6."
-        value={config.scanDepth}
-        error={errors.scanDepth}
-        onSave={(scanDepth) => save('scanDepth', (current) => ({ ...current, scanDepth }))}
-      />
-      <FolderList
-        label="Pinned folders"
-        hint="The launcher always lists these folders, git repositories or not."
-        folders={config.pinned}
-        error={errors.pinned}
-        onSave={(pinned) => save('pinned', (current) => ({ ...current, pinned }))}
-      />
-      <TextSetting
-        label="Editor command"
-        hint="{file} and {line} are replaced. A change asks for your approval."
-        value={config.editor}
-        error={errors.editor}
-        onSave={(editor) => save('editor', (current) => ({ ...current, editor }))}
-      />
-      <TextSetting
-        label="External terminal command"
-        hint="{dir} is replaced. A change asks for your approval."
-        value={config.externalTerminal}
-        error={errors.externalTerminal}
-        onSave={(externalTerminal) =>
-          save('externalTerminal', (current) => ({ ...current, externalTerminal }))
-        }
-      />
-      <FolderList
-        label="Claude configuration folders"
-        hint="sessionhub reads the sessions of these folders and checks their hooks."
-        folders={config.claudeConfigDirs}
-        error={errors.claudeConfigDirs}
-        onSave={(claudeConfigDirs) =>
-          save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
-        }
-      />
+      <SettingsGroup id="launcher">
+        <FolderList
+          label="Folders that the launcher searches"
+          folders={config.roots}
+          error={errors.roots}
+          onSave={(roots) => save('roots', (current) => ({ ...current, roots }))}
+        />
+        <NumberSetting
+          label="Search depth"
+          hint="How many folder levels below each folder the launcher searches, from 1 to 6."
+          value={config.scanDepth}
+          error={errors.scanDepth}
+          onSave={(scanDepth) => save('scanDepth', (current) => ({ ...current, scanDepth }))}
+        />
+        <FolderList
+          label="Pinned folders"
+          hint="The launcher always lists these folders, git repositories or not."
+          folders={config.pinned}
+          error={errors.pinned}
+          onSave={(pinned) => save('pinned', (current) => ({ ...current, pinned }))}
+        />
+      </SettingsGroup>
+      <SettingsGroup id="apps">
+        <TextSetting
+          label="Editor command"
+          hint="{file} and {line} are replaced. A change asks for your approval."
+          value={config.editor}
+          error={errors.editor}
+          onSave={(editor) => save('editor', (current) => ({ ...current, editor }))}
+        />
+        <TextSetting
+          label="External terminal command"
+          hint="{dir} is replaced. A change asks for your approval."
+          value={config.externalTerminal}
+          error={errors.externalTerminal}
+          onSave={(externalTerminal) =>
+            save('externalTerminal', (current) => ({ ...current, externalTerminal }))
+          }
+        />
+      </SettingsGroup>
+      <SettingsGroup id="claude">
+        <FolderList
+          label="Claude configuration folders"
+          hint="sessionhub reads the sessions of these folders and checks their hooks."
+          folders={config.claudeConfigDirs}
+          error={errors.claudeConfigDirs}
+          onSave={(claudeConfigDirs) =>
+            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
+          }
+        />
+      </SettingsGroup>
     </>
   );
 }
@@ -327,100 +345,108 @@ function Agents({ config, save, errors }: SectionProps) {
   };
   return (
     <>
-      <TextAreaSetting
-        label="Instructions for each session"
-        hint="Added to the system prompt of each session that sessionhub starts, for agents that take them (Claude Code). They come before your global instructions. A change reaches a session when it starts or reopens."
-        value={config.agentInstructions}
-        defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
-        error={errors.agentInstructions}
-        onSave={(agentInstructions) =>
-          save('agentInstructions', (current) => ({ ...current, agentInstructions }))
-        }
-      />
-      <p className={styles.hint}>
-        sessionhub runs these commands. A change to a command asks for your approval first.
-      </p>
-      {names.map((agent) => {
-        const settings = config.agents[agent]!;
-        return (
-          <fieldset key={agent} className={styles.agent}>
-            <legend className={styles.agentName}>{agent}</legend>
-            <TextSetting
-              label="Start command"
-              value={settings.command}
-              error={errors[`agents.${agent}.command`]}
-              onSave={(command) => setAgent(agent, 'command', (value) => ({ ...value, command }))}
-            />
-            <TextSetting
-              label="Resume command"
-              hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
-              value={settings.resume ?? ''}
-              error={errors[`agents.${agent}.resume`]}
-              onSave={(resume) =>
-                setAgent(agent, 'resume', (value) => ({ ...value, resume: resume.trim() || null }))
-              }
-            />
-            <TextSetting
-              label="Prompt arguments"
-              hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
-              value={settings.prompt ?? ''}
-              error={errors[`agents.${agent}.prompt`]}
-              onSave={(prompt) =>
-                setAgent(agent, 'prompt', ({ prompt: _old, ...value }) =>
-                  prompt.trim() ? { ...value, prompt } : value,
-                )
-              }
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={agent === config.defaultAgent}
-              title={
-                agent === config.defaultAgent ? 'Choose another default agent first' : undefined
-              }
-              onClick={() => void removeAgent(agent)}
-            >
-              Remove {agent}
-            </Button>
-          </fieldset>
-        );
-      })}
-      <form
-        className={styles.addRow}
-        onSubmit={(event) => {
-          event.preventDefault();
-          addAgent();
-        }}
-      >
-        <input
-          className={styles.input}
-          aria-label="New agent name"
-          placeholder="Agent name"
-          spellCheck={false}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
+      <SettingsGroup id="providers">
+        {names.map((agent) => {
+          const settings = config.agents[agent]!;
+          return (
+            <fieldset key={agent} className={styles.agent}>
+              <legend className={styles.agentName}>{agent}</legend>
+              <TextSetting
+                label="Start command"
+                value={settings.command}
+                error={errors[`agents.${agent}.command`]}
+                onSave={(command) => setAgent(agent, 'command', (value) => ({ ...value, command }))}
+              />
+              <TextSetting
+                label="Resume command"
+                hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
+                value={settings.resume ?? ''}
+                error={errors[`agents.${agent}.resume`]}
+                onSave={(resume) =>
+                  setAgent(agent, 'resume', (value) => ({
+                    ...value,
+                    resume: resume.trim() || null,
+                  }))
+                }
+              />
+              <TextSetting
+                label="Prompt arguments"
+                hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
+                value={settings.prompt ?? ''}
+                error={errors[`agents.${agent}.prompt`]}
+                onSave={(prompt) =>
+                  setAgent(agent, 'prompt', ({ prompt: _old, ...value }) =>
+                    prompt.trim() ? { ...value, prompt } : value,
+                  )
+                }
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={agent === config.defaultAgent}
+                title={
+                  agent === config.defaultAgent ? 'Choose another default agent first' : undefined
+                }
+                onClick={() => void removeAgent(agent)}
+              >
+                Remove {agent}
+              </Button>
+            </fieldset>
+          );
+        })}
+        <form
+          className={styles.addRow}
+          onSubmit={(event) => {
+            event.preventDefault();
+            addAgent();
+          }}
+        >
+          <input
+            className={styles.input}
+            aria-label="New agent name"
+            placeholder="Agent name"
+            spellCheck={false}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <Button type="submit" size="sm">
+            Add agent
+          </Button>
+        </form>
+        <ErrorText error={nameError ?? errors.agents ?? null} />
+      </SettingsGroup>
+      <SettingsGroup id="new-sessions">
+        <SelectSetting
+          label="Default agent"
+          value={config.defaultAgent}
+          options={names.map((agent) => ({ value: agent, label: agent }))}
+          error={errors.defaultAgent}
+          onSave={(defaultAgent) =>
+            save('defaultAgent', (current) => ({ ...current, defaultAgent }))
+          }
         />
-        <Button type="submit" size="sm">
-          Add agent
-        </Button>
-      </form>
-      <ErrorText error={nameError ?? errors.agents ?? null} />
-      <SelectSetting
-        label="Default agent"
-        value={config.defaultAgent}
-        options={names.map((agent) => ({ value: agent, label: agent }))}
-        error={errors.defaultAgent}
-        onSave={(defaultAgent) => save('defaultAgent', (current) => ({ ...current, defaultAgent }))}
-      />
-      <CheckSetting
-        label="Remind the agent to report its work at the end of a turn"
-        hint="Only Claude Code agents, once a turn, when they changed files without an explanation or a status report."
-        checked={config.remindToReport}
-        error={errors.remindToReport}
-        onSave={(remindToReport) =>
-          save('remindToReport', (current) => ({ ...current, remindToReport }))
-        }
-      />
+        <CheckSetting
+          label="Remind the agent to report its work at the end of a turn"
+          hint="Only Claude Code agents, once a turn, when they changed files without an explanation or a status report."
+          checked={config.remindToReport}
+          error={errors.remindToReport}
+          onSave={(remindToReport) =>
+            save('remindToReport', (current) => ({ ...current, remindToReport }))
+          }
+        />
+      </SettingsGroup>
+      <SettingsGroup id="instructions">
+        <TextAreaSetting
+          label="Instructions for each session"
+          hint="Added to the system prompt of each session that sessionhub starts, for agents that take them (Claude Code). They come before your global instructions. A change reaches a session when it starts or reopens."
+          value={config.agentInstructions}
+          defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
+          error={errors.agentInstructions}
+          onSave={(agentInstructions) =>
+            save('agentInstructions', (current) => ({ ...current, agentInstructions }))
+          }
+        />
+      </SettingsGroup>
     </>
   );
 }
@@ -436,39 +462,45 @@ function Terminal({ config, save, errors }: SectionProps) {
     }));
   return (
     <>
-      <NumberSetting
-        label="Font size"
-        hint="From 8 to 32. Open terminals start again with the new size."
-        value={config.terminal.fontSize}
-        error={errors['terminal.fontSize']}
-        onSave={(value) => setTerminal('fontSize', value)}
-      />
-      <NumberSetting
-        label="Lines kept to scroll back"
-        hint="From 1000 to 200000."
-        value={config.terminal.scrollback}
-        error={errors['terminal.scrollback']}
-        onSave={(value) => setTerminal('scrollback', value)}
-      />
-      <RadioSetting
-        label="Right click"
-        hint="Without a selection."
-        value={config.terminal.rightClick}
-        options={[
-          { value: 'paste', label: 'Pastes' },
-          { value: 'menu', label: 'Opens a menu' },
-        ]}
-        error={errors['terminal.rightClick']}
-        onSave={(value) => setTerminal('rightClick', value)}
-      />
-      <SelectSetting
-        label="Most shell rows"
-        hint="More shells open as tabs in the rows."
-        value={config.terminal.shellRows}
-        options={[1, 2, 3, 4].map((count) => ({ value: count, label: String(count) }))}
-        error={errors['terminal.shellRows']}
-        onSave={(value) => setTerminal('shellRows', value)}
-      />
+      <SettingsGroup id="text">
+        <NumberSetting
+          label="Font size"
+          hint="From 8 to 32. Open terminals start again with the new size."
+          value={config.terminal.fontSize}
+          error={errors['terminal.fontSize']}
+          onSave={(value) => setTerminal('fontSize', value)}
+        />
+        <NumberSetting
+          label="Lines kept to scroll back"
+          hint="From 1000 to 200000."
+          value={config.terminal.scrollback}
+          error={errors['terminal.scrollback']}
+          onSave={(value) => setTerminal('scrollback', value)}
+        />
+      </SettingsGroup>
+      <SettingsGroup id="mouse">
+        <RadioSetting
+          label="Right click"
+          hint="Without a selection."
+          value={config.terminal.rightClick}
+          options={[
+            { value: 'paste', label: 'Pastes' },
+            { value: 'menu', label: 'Opens a menu' },
+          ]}
+          error={errors['terminal.rightClick']}
+          onSave={(value) => setTerminal('rightClick', value)}
+        />
+      </SettingsGroup>
+      <SettingsGroup id="shells">
+        <RadioSetting
+          label="Most shell rows"
+          hint="More shells open as tabs in the rows."
+          value={config.terminal.shellRows}
+          options={[1, 2, 3, 4].map((count) => ({ value: count, label: String(count) }))}
+          error={errors['terminal.shellRows']}
+          onSave={(value) => setTerminal('shellRows', value)}
+        />
+      </SettingsGroup>
     </>
   );
 }
@@ -476,57 +508,28 @@ function Terminal({ config, save, errors }: SectionProps) {
 function Windows({ config, save, errors }: SectionProps) {
   return (
     <>
-      <CheckSetting
-        label="Show the floating panel when the window is minimized"
-        checked={config.panelOnMinimize}
-        error={errors.panelOnMinimize}
-        onSave={(panelOnMinimize) =>
-          save('panelOnMinimize', (current) => ({ ...current, panelOnMinimize }))
-        }
-      />
-      {bridge().platform === 'linux' && (
+      <SettingsGroup id="floating-panel">
         <CheckSetting
-          label="Run under XWayland, so the floating panel can stay on top"
-          hint="Applies when sessionhub starts again."
-          checked={config.floatingPanelX11}
-          error={errors.floatingPanelX11}
-          onSave={(floatingPanelX11) =>
-            save('floatingPanelX11', (current) => ({ ...current, floatingPanelX11 }))
+          label="Show the floating panel when the window is minimized"
+          checked={config.panelOnMinimize}
+          error={errors.panelOnMinimize}
+          onSave={(panelOnMinimize) =>
+            save('panelOnMinimize', (current) => ({ ...current, panelOnMinimize }))
           }
         />
-      )}
-    </>
-  );
-}
-
-function GitHub({ config, save, errors }: SectionProps) {
-  type GithubPoll = Config['hosts']['github'];
-  const setGithub = <K extends keyof GithubPoll>(field: K, value: GithubPoll[K]) =>
-    save(`hosts.github.${field}`, (current) => ({
-      ...current,
-      hosts: { ...current.hosts, github: { ...current.hosts.github, [field]: value } },
-    }));
-  return (
-    <>
-      <CheckSetting
-        label="Check GitHub for the status of pull requests"
-        hint="sessionhub reads it with gh."
-        checked={config.hosts.github.enabled}
-        error={errors['hosts.github.enabled']}
-        onSave={(value) => setGithub('enabled', value)}
-      />
-      <NumberSetting
-        label="Minutes between checks of a running session"
-        value={config.hosts.github.liveIntervalMinutes}
-        error={errors['hosts.github.liveIntervalMinutes']}
-        onSave={(value) => setGithub('liveIntervalMinutes', value)}
-      />
-      <NumberSetting
-        label="Minutes between checks of other pull requests"
-        value={config.hosts.github.idleIntervalMinutes}
-        error={errors['hosts.github.idleIntervalMinutes']}
-        onSave={(value) => setGithub('idleIntervalMinutes', value)}
-      />
+        {bridge().platform === 'linux' && (
+          <CheckSetting
+            label="Run under XWayland, so the floating panel can stay on top"
+            hint="Applies when sessionhub starts again."
+            checked={config.floatingPanelX11}
+            error={errors.floatingPanelX11}
+            faded={!config.panelOnMinimize}
+            onSave={(floatingPanelX11) =>
+              save('floatingPanelX11', (current) => ({ ...current, floatingPanelX11 }))
+            }
+          />
+        )}
+      </SettingsGroup>
     </>
   );
 }

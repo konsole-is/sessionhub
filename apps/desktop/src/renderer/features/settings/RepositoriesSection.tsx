@@ -4,6 +4,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
 import type { SectionProps } from './SettingsView.tsx';
+import { SettingsGroup } from './SettingsGroup.tsx';
 import styles from './Settings.module.css';
 
 type Worktrees = Config['worktrees'];
@@ -49,43 +50,53 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
   );
   return (
     <>
-      <CheckSetting
-        label="Start new sessions in a worktree"
-        hint="sessionhub makes a new worktree and branch for each new session in a git repository."
-        checked={worktrees.startSessionsInWorktree}
-        error={errors['worktrees.startSessionsInWorktree']}
-        onSave={(value) => setWorktrees('startSessionsInWorktree', value)}
-      />
-      <TextSetting
-        label="Folder of a new session worktree"
-        hint={`{repoParent} is the folder that holds the repository, {repo} is its folder name and {id} is the short id of the session. For example: ${sessionWorktreePath(worktrees.path, '~/Documents/sessionhub', '3f9a2c1d')}`}
-        value={worktrees.path}
-        error={errors['worktrees.path']}
-        onSave={(value) => setWorktrees('path', value)}
-      />
-      <TextAreaSetting
-        rows={3}
-        label="Files to copy into a new worktree"
-        hint="Patterns of files that git ignores, such as .env. Write one pattern on each line."
-        value={patternsText(worktrees.copyFiles)}
-        error={errors['worktrees.copyFiles']}
-        onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
-      />
-      {repositories.error && <ErrorText error={repositories.error.message} />}
-      {repositories.isPending && <p className={styles.hint}>Looking for repositories</p>}
-      {repositories.data && rows.length === 0 && (
-        <p className={styles.hint}>No repositories in the folders that the launcher searches.</p>
-      )}
-      {rows.map((row) => (
-        <Repository
-          key={row.path}
-          row={row}
-          entry={worktrees.repositories[row.path]}
-          globalOn={worktrees.startSessionsInWorktree}
-          errors={errors}
-          setEntry={(field, change) => setEntry(row.path, field, change)}
+      <SettingsGroup id="worktrees">
+        <CheckSetting
+          label="Start new sessions in a worktree"
+          hint="sessionhub makes a new worktree and branch for each new session in a git repository."
+          checked={worktrees.startSessionsInWorktree}
+          error={errors['worktrees.startSessionsInWorktree']}
+          onSave={(value) => setWorktrees('startSessionsInWorktree', value)}
         />
-      ))}
+        <TextSetting
+          label="Folder of a new session worktree"
+          hint={`{repoParent} is the folder that holds the repository, {repo} is its folder name and {id} is the short id of the session. For example: ${sessionWorktreePath(worktrees.path, '~/Documents/sessionhub', '3f9a2c1d')}`}
+          value={worktrees.path}
+          error={errors['worktrees.path']}
+          faded={!worktrees.startSessionsInWorktree}
+          onSave={(value) => setWorktrees('path', value)}
+        />
+        <TextAreaSetting
+          rows={3}
+          label="Files to copy into a new worktree"
+          hint="Patterns of files that git ignores, such as .env. Write one pattern on each line."
+          value={patternsText(worktrees.copyFiles)}
+          error={errors['worktrees.copyFiles']}
+          faded={!worktrees.startSessionsInWorktree}
+          onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
+        />
+      </SettingsGroup>
+      <SettingsGroup id="each-repository">
+        {repositories.error && <ErrorText error={repositories.error.message} />}
+        {repositories.isPending && (
+          <p className={`${styles.hint} ${styles.cardNote}`}>Looking for repositories</p>
+        )}
+        {repositories.data && rows.length === 0 && (
+          <p className={`${styles.hint} ${styles.cardNote}`}>
+            No repositories in the folders that the launcher searches.
+          </p>
+        )}
+        {rows.map((row) => (
+          <Repository
+            key={row.path}
+            row={row}
+            entry={worktrees.repositories[row.path]}
+            globalOn={worktrees.startSessionsInWorktree}
+            errors={errors}
+            setEntry={(field, change) => setEntry(row.path, field, change)}
+          />
+        ))}
+      </SettingsGroup>
     </>
   );
 }

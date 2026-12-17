@@ -1,0 +1,231 @@
+/** The tabs of Settings, in the order of the sidebar. */
+export type SectionId =
+  | 'general'
+  | 'agents'
+  | 'terminal'
+  | 'speech'
+  | 'windows'
+  | 'notifications'
+  | 'git'
+  | 'autofix'
+  | 'repositories'
+  | 'prompts'
+  | 'shortcuts';
+
+export type GroupId =
+  | 'launcher'
+  | 'apps'
+  | 'claude'
+  | 'providers'
+  | 'new-sessions'
+  | 'instructions'
+  | 'text'
+  | 'mouse'
+  | 'shells'
+  | 'speech-model'
+  | 'floating-panel'
+  | 'desktop-notifications'
+  | 'sound'
+  | 'pull-requests'
+  | 'waits'
+  | 'autofix-card'
+  | 'review-feedback'
+  | 'ci-results'
+  | 'worktrees'
+  | 'each-repository'
+  | 'saved-prompts'
+  | 'shortcut-keys';
+
+export interface SettingsGroupInfo {
+  id: GroupId;
+  title: string;
+  description?: string;
+  /**
+   * The words that a search finds this group by, for a group that holds an editor of its own.
+   * Such a group shows whole or not at all.
+   */
+  words?: readonly string[];
+}
+
+export interface SettingsTab {
+  id: SectionId;
+  label: string;
+  description: string;
+  groups: readonly SettingsGroupInfo[];
+}
+
+export const settingsTabs: readonly SettingsTab[] = [
+  {
+    id: 'general',
+    label: 'General',
+    description:
+      'Where sessionhub looks for repositories, and the apps that it opens for a session.',
+    groups: [
+      {
+        id: 'launcher',
+        title: 'Launcher',
+        description: 'The folders that Ctrl Space searches for repositories.',
+      },
+      {
+        id: 'apps',
+        title: 'Apps',
+        description: 'The commands that open a session outside sessionhub.',
+      },
+      {
+        id: 'claude',
+        title: 'Claude Code',
+        description: 'Where sessionhub finds the sessions of Claude Code.',
+      },
+    ],
+  },
+  {
+    id: 'agents',
+    label: 'Agents',
+    description: 'The coding agents that sessionhub starts, and what each session is told.',
+    groups: [
+      {
+        id: 'providers',
+        title: 'Providers',
+        description:
+          'Each agent, and the commands that start and resume it. sessionhub runs these commands. A change to a command asks for your approval first.',
+        words: [
+          'agent',
+          'provider',
+          'claude',
+          'codex',
+          'gemini',
+          'command',
+          'resume',
+          'prompt arguments',
+        ],
+      },
+      {
+        id: 'new-sessions',
+        title: 'New sessions',
+        description: 'What a session gets when you start it.',
+      },
+      { id: 'instructions', title: 'Instructions' },
+    ],
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal',
+    description: 'How the terminals of the agents and the shells look and act.',
+    groups: [
+      { id: 'text', title: 'Text' },
+      { id: 'mouse', title: 'Mouse' },
+      { id: 'shells', title: 'Shells' },
+    ],
+  },
+  {
+    id: 'speech',
+    label: 'Speech',
+    description: 'Talk to a session. Speech to text runs on this computer.',
+    groups: [
+      {
+        id: 'speech-model',
+        title: 'Speech model',
+        words: ['speech', 'voice', 'model', 'moonshine', 'parakeet', 'download'],
+      },
+    ],
+  },
+  {
+    id: 'windows',
+    label: 'Windows',
+    description: 'The windows of sessionhub on your desktop.',
+    groups: [
+      {
+        id: 'floating-panel',
+        title: 'Floating panel',
+        description: 'A small window that lists the sessions that wait for you.',
+      },
+    ],
+  },
+  {
+    id: 'notifications',
+    label: 'Notifications',
+    description: 'How sessionhub tells you that a session waits for you.',
+    groups: [
+      { id: 'desktop-notifications', title: 'Desktop notifications' },
+      { id: 'sound', title: 'Sound' },
+    ],
+  },
+  {
+    id: 'git',
+    label: 'Git',
+    description:
+      'How sessionhub follows your pull requests, and which of their events wait for you.',
+    groups: [
+      {
+        id: 'pull-requests',
+        title: 'Pull requests',
+        description: 'sessionhub reads them with gh.',
+      },
+      {
+        id: 'waits',
+        title: 'What waits for you',
+        description: 'The Git tab counts it in red, and auto-fix sends only these kinds.',
+      },
+      { id: 'autofix-card', title: 'Auto-fix' },
+    ],
+  },
+  {
+    id: 'autofix',
+    label: 'Auto-fix',
+    description:
+      'sessionhub sends what a pull request needs to the session that owns it, so that its agent fixes it and answers.',
+    groups: [
+      {
+        id: 'review-feedback',
+        title: 'Review feedback',
+        description:
+          'The comments, reviews and threads that wait for you on a pull request of a session.',
+      },
+      {
+        id: 'ci-results',
+        title: 'CI results',
+        description: 'The checks on the latest commit of a pull request of a session.',
+      },
+    ],
+  },
+  {
+    id: 'repositories',
+    label: 'Repositories',
+    description: 'How a new session uses git worktrees, in all repositories and in each one.',
+    groups: [
+      {
+        id: 'worktrees',
+        title: 'New sessions',
+        description: 'A worktree gives each session its own branch and folder.',
+      },
+      {
+        id: 'each-repository',
+        title: 'Each repository',
+        description:
+          'The repositories in the folders that the launcher searches. Each can change the settings above.',
+        words: ['repository', 'worktree', 'override', 'files to copy'],
+      },
+    ],
+  },
+  {
+    id: 'prompts',
+    label: 'Prompts',
+    description: 'Saved prompts that you send to a session from the bar under its terminal.',
+    groups: [{ id: 'saved-prompts', title: 'Saved prompts', words: ['prompt', 'saved', 'bar'] }],
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    description: 'The keys of sessionhub. A change works at once.',
+    groups: [{ id: 'shortcut-keys', title: 'Keys', words: ['shortcut', 'key'] }],
+  },
+];
+
+/** The group `id`, and the tab that holds it. */
+export function findGroup(id: GroupId): { tab: SettingsTab; group: SettingsGroupInfo } {
+  for (const tab of settingsTabs) {
+    const group = tab.groups.find((item) => item.id === id);
+    if (group) return { tab, group };
+  }
+  throw new Error(`No settings group ${id}`);
+}

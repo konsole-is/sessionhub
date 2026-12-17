@@ -111,7 +111,8 @@ describe('SettingsView', () => {
     await openSection(user, 'Terminal');
     await user.click(screen.getByRole('radio', { name: 'Opens a menu' }));
     expect(savedConfig(saveConfig).terminal.rightClick).toBe('menu');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Most shell rows' }), '3');
+    const rows = screen.getByRole('radiogroup', { name: 'Most shell rows' });
+    await user.click(within(rows).getByRole('radio', { name: '3' }));
     expect(savedConfig(saveConfig).terminal.shellRows).toBe(3);
   });
 
@@ -156,12 +157,12 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).defaultAgent).toBe('codex');
   });
 
-  it('saves the switches of the Windows and GitHub sections', async () => {
+  it('saves the switches of the Windows and Git tabs', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Windows');
     await user.click(screen.getByRole('switch', { name: /floating panel when the window/ }));
     expect(savedConfig(saveConfig).panelOnMinimize).toBe(false);
-    await openSection(user, 'GitHub');
+    await openSection(user, 'Git');
     await user.click(screen.getByRole('switch', { name: /Check GitHub/ }));
     expect(savedConfig(saveConfig).hosts.github.enabled).toBe(false);
   });
