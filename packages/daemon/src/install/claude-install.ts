@@ -169,7 +169,8 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
   return { configDir, hooks, mcp };
 }
 
-function registeredServer(configDir: string): McpServer | undefined {
+/** The sessionhub MCP server as Claude Code keeps it in `configDir`, if it is there. */
+export function registeredServer(configDir: string): McpServer | undefined {
   return readJson<{ mcpServers?: Record<string, McpServer> }>(claudeJsonFile(configDir), {})
     .mcpServers?.sessionhub;
 }

@@ -323,6 +323,48 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(worktreeGit(session.cwd, 'rev-parse', 'HEAD')).toBe(repo.head);
   });
 
+  it('starts Claude Code without the settings and MCP servers of the repository', async () => {
+    // A program named claude that is the fake agent, so that the Claude side is used.
+    const claude = join(home, 'bin', 'claude');
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+      mode: 0o755,
+    });
+    const claudeConfig = join(home, 'claude-config');
+    mkdirSync(claudeConfig);
+    const server = { type: 'stdio', command: '/bin/sessionhub', args: ['mcp'], env: {} };
+    writeFileSync(
+      join(claudeConfig, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: server } }),
+    );
+    vi.stubEnv('CLAUDE_CONFIG_DIR', claudeConfig);
+    const config = await client.request('config.get', {});
+    await client.request('config.set', {
+      config: {
+        ...config,
+        agents: { ...config.agents, claude: { command: claude, resume: null } },
+        defaultAgent: 'claude',
+      },
+    });
+    const session = await start();
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    const line = daemon.host
+      .buffer(terminal!.id)
+      .split('\n')
+      .find((text) => text.startsWith('args: '))!;
+    const args = JSON.parse(line.slice('args: '.length).trim()) as string[];
+    const at = args.indexOf('--setting-sources');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(args.slice(at, at + 5)).toEqual([
+      '--setting-sources',
+      'user',
+      '--strict-mcp-config',
+      '--mcp-config',
+      JSON.stringify({ mcpServers: { sessionhub: server } }),
+    ]);
+  });
+
   it('refuses get and readFile for a session that is no review session', async () => {
     const plain = await client.request('sessions.create', { cwd: repo.dir });
     await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({

@@ -12,6 +12,11 @@ export interface AgentInstructions {
   readonly tracksTurns: boolean;
   /** The agent's hooks can hand it a note while it works, without typed input. */
   readonly hookNotes: boolean;
+  /**
+   * The command-line words that keep the agent from running a command that the files of
+   * the folder configure, such as a hook or an MCP server, for a folder of untrusted code.
+   */
+  untrustedCodeArgs(): string[];
 }
 
 /** The agents that take instructions, by the name of their program. */

@@ -21,6 +21,7 @@ import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
@@ -160,6 +161,11 @@ export function publicSession(record: SessionRecord): Session {
 export interface InternalCreateOptions {
   /** The commit at which the new session worktree starts, in place of the default branch. */
   worktreeAt?: string;
+  /**
+   * The session worktree holds code that the owner does not trust, so no agent trusts the
+   * folder. Use it with `alwaysWorktree`.
+   */
+  untrustedCode?: boolean;
   /**
    * Starts the session in a new session worktree, whatever the settings of the repository
    * say. The start fails with `worktree_failed` for a folder that is not in a main checkout.
@@ -345,7 +351,7 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start = agentConfig.command + this.instructionArgs(record.id, agentConfig.command);
+      const start = agentConfig.command + this.launchArgs(record.id, agentConfig.command);
       const command = params.prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(
         now,
@@ -769,7 +775,7 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume + this.instructionArgs(sessionId, resume),
+        resume + this.launchArgs(sessionId, resume),
       );
     }
     for (const terminal of terminals) {
@@ -1264,6 +1270,7 @@ export class SessionService {
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const made = await createSessionWorktree({
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
+      ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,
       startFolder: folder,
       mainCheckout,
@@ -1360,6 +1367,19 @@ export class SessionService {
       return '';
     }
     return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
+  }
+
+  /**
+   * The words, with a space before them, that the start or resume command `command` of the
+   * session gets: its instructions, and for a review session the words that keep its agent
+   * from running a command that the pull request configures.
+   */
+  private launchArgs(sessionId: string, command: string): string {
+    const instructions = this.instructionArgs(sessionId, command);
+    const untrusted = isReviewSession(this.store, sessionId)
+      ? (instructionsFor(command)?.untrustedCodeArgs() ?? [])
+      : [];
+    return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
   }
 
   private removeInstructions(sessionId: string): void {

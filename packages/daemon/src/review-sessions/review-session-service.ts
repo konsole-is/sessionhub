@@ -156,6 +156,7 @@ export class ReviewSessionService {
       {
         worktreeAt: fetched.head,
         alwaysWorktree: true,
+        untrustedCode: true,
         // The review exists before the agent runs, so that from its first turn on nothing
         // takes the pull request for the session's own work.
         beforeLaunch: async (record) => {

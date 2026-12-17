@@ -48,6 +48,8 @@ export interface SessionWorktreeOptions {
    * creation removes what it made and throws `worktree_failed`.
    */
   signal?: AbortSignal;
+  /** The worktree holds code that the owner does not trust, so no agent trusts it. */
+  untrustedCode?: boolean;
   /** Finds the preparer of an agent. Tests replace it. */
   preparerFor?: (agent: string) => WorktreePreparer | null;
 }
@@ -116,12 +118,13 @@ export async function createSessionWorktree(
       ...(preparer?.extraCopyFiles ?? []),
     ]);
     signal?.throwIfAborted();
-    const trustError = preparer
-      ? await preparer.trust(mainCheckout, path, options.configDir).then(
-          () => null,
-          (error: unknown) => (error instanceof Error ? error.message : String(error)),
-        )
-      : null;
+    const trustError =
+      preparer && !options.untrustedCode
+        ? await preparer.trust(mainCheckout, path, options.configDir).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          )
+        : null;
     return {
       created: {
         path,

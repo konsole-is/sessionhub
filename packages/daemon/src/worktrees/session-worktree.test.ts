@@ -346,6 +346,18 @@ describe('createSessionWorktree', () => {
     expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
   });
 
+  it('lets no preparer trust a worktree for untrusted code', async () => {
+    const repo = testRepo();
+    const calls: unknown[][] = [];
+    const preparer: WorktreePreparer = {
+      extraCopyFiles: [],
+      trust: async (...args) => void calls.push(args),
+    };
+    const result = await create(repo, { untrustedCode: true, preparerFor: () => preparer });
+    expect(calls).toEqual([]);
+    expect(result.trustError).toBeNull();
+  });
+
   // root reads a file of mode 000.
   it.skipIf(process.getuid?.() === 0)(
     'removes the worktree and its branch when a later step fails',
