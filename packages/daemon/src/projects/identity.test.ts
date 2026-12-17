@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -49,6 +49,19 @@ describe('loadIdentity', () => {
     const missing = join(stateDir, 'state');
     expect(loadIdentity(store, missing).deviceSeed).toHaveLength(32);
     expect(statSync(missing).mode & 0o777).toBe(0o700);
+  });
+
+  it('closes a seed file that is open to others before it reads it', () => {
+    const first = loadIdentity(store, stateDir);
+    const file = join(stateDir, 'device.seed');
+    chmodSync(file, 0o644);
+    expect(loadIdentity(store, stateDir).deviceSeed.equals(first.deviceSeed)).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('takes the member id that the store already holds', () => {
+    store.setValue('member_id', 'kept');
+    expect(loadIdentity(store, stateDir).memberId).toBe('kept');
   });
 
   it('refuses a seed file of the wrong length, and leaves it as it is', () => {

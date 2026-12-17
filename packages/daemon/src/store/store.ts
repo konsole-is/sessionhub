@@ -387,27 +387,24 @@ export class Store {
 
   /**
    * Runs the work in one transaction. Work inside the work of another call is part of the outer
-   * transaction: a throw rolls back the whole outer transaction.
+   * transaction. A throw undoes the writes of the work that threw, and the throw goes on to
+   * the caller.
    */
   transaction<T>(work: () => T): T {
-    if (this.depth > 0) return this.nested(work);
-    this.db.exec('BEGIN');
-    try {
-      const result = this.nested(work);
-      this.db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
-  }
-
-  private nested<T>(work: () => T): T {
+    const savepoint = `work_${this.depth}`;
+    this.db.exec(this.depth === 0 ? 'BEGIN' : `SAVEPOINT ${savepoint}`);
     this.depth += 1;
     try {
-      return work();
-    } finally {
+      const result = work();
       this.depth -= 1;
+      this.db.exec(this.depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
+      return result;
+    } catch (error) {
+      this.depth -= 1;
+      this.db.exec(
+        this.depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
+      );
+      throw error;
     }
   }
 
@@ -1007,6 +1004,19 @@ export class Store {
     this.db
       .prepare('UPDATE ci_results SET confirmed = ? WHERE key = ?')
       .run(confirmed ? 1 : 0, key);
+  }
+
+  /**
+   * Stores the value under the name unless the name has a value, and returns the value that the
+   * name holds then. Of two daemons that call it at once, both get the same value.
+   */
+  valueOnce(name: string, value: string): string {
+    this.db
+      .prepare(
+        'INSERT INTO daemon_values (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING',
+      )
+      .run(name, value);
+    return this.value(name)!;
   }
 
   /** A value that the daemon keeps for itself, or null. */

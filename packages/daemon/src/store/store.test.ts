@@ -470,6 +470,30 @@ describe('openDatabase', () => {
     expect(store.listSessions()).toHaveLength(3);
   });
 
+  it('undoes only the writes of an inner transaction that throws, when the outer work catches it', () => {
+    const store = memoryStore();
+    store.transaction(() => {
+      store.insertSession(sessionRecord({ id: 'a' }));
+      try {
+        store.transaction(() => {
+          store.insertSession(sessionRecord({ id: 'b' }));
+          throw new Error('stop');
+        });
+      } catch {
+        // The outer work goes on without the inner writes.
+      }
+      store.insertSession(sessionRecord({ id: 'c' }));
+    });
+    expect(store.listSessions().map((session) => session.id)).toEqual(['a', 'c']);
+  });
+
+  it('keeps the first value that one name gets, and returns it', () => {
+    const store = memoryStore();
+    expect(store.valueOnce('member_id', 'first')).toBe('first');
+    expect(store.valueOnce('member_id', 'second')).toBe('first');
+    expect(store.value('member_id')).toBe('first');
+  });
+
   it('lists every descendant of a session, nearest first, and every ancestor', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));

@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePrivateDir } from '../private-dir.ts';
 import type { Store } from '../store/store.ts';
@@ -25,11 +25,7 @@ const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'he
  * file as it is.
  */
 export function loadIdentity(store: Store, stateDir: string): Identity {
-  let memberId = store.value('member_id');
-  if (!memberId) {
-    memberId = randomUUID();
-    store.setValue('member_id', memberId);
-  }
+  const memberId = store.valueOnce('member_id', randomUUID());
   const deviceSeed = loadSeed(join(stateDir, SEED_FILE), stateDir);
   return { memberId, deviceSeed, devicePublicKey: publicKeyOf(deviceSeed) };
 }
@@ -58,6 +54,8 @@ function loadSeed(file: string, stateDir: string): Buffer {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
   }
+  // A file from a backup or an older copy can have a wider mode.
+  chmodSync(file, 0o600);
   const seed = readFileSync(file);
   if (seed.length !== SEED_BYTES)
     throw new Error(
