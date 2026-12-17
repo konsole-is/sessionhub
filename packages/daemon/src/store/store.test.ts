@@ -487,6 +487,29 @@ describe('openDatabase', () => {
     expect(store.listSessions().map((session) => session.id)).toEqual(['a', 'c']);
   });
 
+  it('rolls back a transaction whose commit fails, and runs the next one', () => {
+    const store = memoryStore();
+    expect(() =>
+      store.transaction(() => {
+        // A deferred foreign key fails at the commit, not at the insert.
+        store.db.exec('PRAGMA defer_foreign_keys = ON');
+        store.insertTerminal({
+          id: 't1',
+          sessionId: 'missing',
+          kind: 'shell',
+          title: 'Shell',
+          cwd: '/tmp',
+        });
+      }),
+    ).toThrow(/FOREIGN KEY/);
+    expect(store.getTerminal('t1')).toBeNull();
+    store.transaction(() => {
+      store.insertSession(sessionRecord({ id: 'a' }));
+      store.transaction(() => store.insertSession(sessionRecord({ id: 'b' })));
+    });
+    expect(store.listSessions()).toHaveLength(2);
+  });
+
   it('keeps the first value that one name gets, and returns it', () => {
     const store = memoryStore();
     expect(store.valueOnce('member_id', 'first')).toBe('first');

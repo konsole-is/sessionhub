@@ -391,20 +391,19 @@ export class Store {
    * the caller.
    */
   transaction<T>(work: () => T): T {
-    const savepoint = `work_${this.depth}`;
-    this.db.exec(this.depth === 0 ? 'BEGIN' : `SAVEPOINT ${savepoint}`);
-    this.depth += 1;
+    const level = this.depth;
+    const savepoint = `work_${level}`;
+    this.db.exec(level === 0 ? 'BEGIN' : `SAVEPOINT ${savepoint}`);
+    this.depth = level + 1;
     try {
       const result = work();
-      this.depth -= 1;
-      this.db.exec(this.depth === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
+      this.db.exec(level === 0 ? 'COMMIT' : `RELEASE ${savepoint}`);
       return result;
     } catch (error) {
-      this.depth -= 1;
-      this.db.exec(
-        this.depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
-      );
+      this.db.exec(level === 0 ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
       throw error;
+    } finally {
+      this.depth = level;
     }
   }
 

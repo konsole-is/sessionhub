@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MethodName, ParamsOf, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
-import { memoryStore, testDaemonPaths } from '../../test/helpers.ts';
+import { memoryStore, sessionRecord, testDaemonPaths } from '../../test/helpers.ts';
 import { Daemon } from '../daemon.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
@@ -217,6 +217,14 @@ describe('ProjectService', () => {
     });
     expect(store.projectEvents(other.id)).toHaveLength(1);
     expect(store.projectOfSession('a')).toBe(projectId);
+  });
+
+  it('leaves archived sessions out of the view, and keeps them in the project', () => {
+    store.insertSession(sessionRecord({ id: 'a', state: 'archived' }));
+    store.insertSession(sessionRecord({ id: 'b' }));
+    const { projectId } = projectWithHeldStep();
+    expect(service.get(projectId).sessionIds).toEqual(['b']);
+    expect(store.sessionsOfProject(projectId)).toEqual(['a', 'b']);
   });
 
   it('lets the holder report its step', () => {

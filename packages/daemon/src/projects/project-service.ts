@@ -48,10 +48,14 @@ export class ProjectService {
     return this.store.projects();
   }
 
-  /** Fails with `not_found` for an unknown project. */
+  /** Fails with `not_found` for an unknown project. `sessionIds` leaves out archived sessions. */
   get(projectId: string): ProjectView {
     const state = this.loadState(projectId);
-    return { ...state, pending: this.store.pendingChanges(projectId) };
+    // An archived session stays in the project, so that the rules still see the steps it held.
+    const sessionIds = state.sessionIds.filter(
+      (sessionId) => this.store.getSession(sessionId)?.state !== 'archived',
+    );
+    return { ...state, sessionIds, pending: this.store.pendingChanges(projectId) };
   }
 
   /**
