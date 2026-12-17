@@ -746,6 +746,25 @@ describe('App focus zones', () => {
     expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
   });
 
+  it('reaches the buttons at the top of the sidebar with Up from the session rows', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}');
+    expect(screen.getByRole('button', { name: 'Open the floating panel' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Open a repo/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(await agentTextarea()).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    ).toHaveFocus();
+  });
+
   it('reaches the sessions list with Shift Left from the session name and the tab row', async () => {
     setup(twoSessions, liveTerminals());
     expect(await agentTextarea()).toHaveFocus();
@@ -1512,7 +1531,7 @@ describe('App focus zones', () => {
     expectRingOn('header buttons');
     await user.keyboard('{Escape}{Shift>}{ArrowLeft}{/Shift}');
     expectRingOn('sessions list');
-    act(() => screen.getByRole('button', { name: /Open a repo/ }).focus());
+    act(() => screen.getByRole('separator', { name: 'Sidebar width' }).focus());
     expect(zoneRing()).toHaveLength(0);
   });
 });
