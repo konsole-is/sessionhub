@@ -7,6 +7,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { fakeSpeech } from '../../test/speech.ts';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab, tabButton } from './settingsTestSetup.tsx';
 
 const setup = async (models: SpeechModelInfo[] = []) => {
   const bridge = installBridge({ 'config.get': () => defaultConfig() });
@@ -14,14 +15,14 @@ const setup = async (models: SpeechModelInfo[] = []) => {
   window.sessionhub!.speech = speech.speech;
   renderWithQueries(<SettingsView onClose={() => {}} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Speech' }));
+  await user.click(await findTab('Speech'));
   return { ...bridge, speech, user };
 };
 
 describe('SpeechSection', () => {
   it('saves the model that the owner picks', async () => {
     const { user, saveConfig } = await setup();
-    const choice = screen.getByRole('group', { name: 'Speech model' });
+    const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(within(choice).getByRole('radio', { name: /Moonshine base/ })).toBeChecked();
     await user.click(within(choice).getByRole('radio', { name: /Parakeet TDT 0.6B/ }));
     expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model: 'parakeet-tdt-0.6b' });
@@ -64,8 +65,8 @@ describe('SpeechSection', () => {
   it('shows why the models could not be listed', async () => {
     const { speech } = await setup();
     speech.speech.listModels.mockRejectedValue(new Error('Speech to text is not available yet.'));
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'General' }));
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'Speech' }));
+    await userEvent.setup().click(tabButton('General'));
+    await userEvent.setup().click(tabButton('Speech'));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Speech to text is not available yet.',
     );

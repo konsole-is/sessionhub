@@ -59,11 +59,15 @@ export const SpeechModelOnDisk: Story = {
 
 export const Windows: Story = { args: { initialSection: 'windows' } };
 
-export const GitHub: Story = { args: { initialSection: 'github' } };
+export const Notifications: Story = { args: { initialSection: 'notifications' } };
 
-export const ReviewAlerts: Story = { args: { initialSection: 'reviews' } };
+export const Git: Story = { args: { initialSection: 'git' } };
+
+export const AutoFix: Story = { args: { initialSection: 'autofix' } };
 
 export const Repositories: Story = { args: { initialSection: 'repositories' } };
+
+export const Prompts: Story = { args: { initialSection: 'prompts' } };
 
 export const Shortcuts: Story = { args: { initialSection: 'shortcuts' } };
 

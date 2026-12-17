@@ -5,6 +5,7 @@ import { defaultConfig, type Config, type RepositoryRow } from '@sessionhub/prot
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { findTab } from './settingsTestSetup.tsx';
 
 const widgets = '/home/owner/Documents/widgets';
 const notes = '/home/owner/Documents/notes';
@@ -26,7 +27,7 @@ const setup = async (current = config()) => {
   });
   renderWithQueries(<SettingsView onClose={() => {}} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+  await user.click(await findTab('Repositories'));
   const saved = () => bridge.saveConfig.mock.calls.at(-1)![0].worktrees;
   return { ...bridge, user, saved };
 };
@@ -89,7 +90,7 @@ describe('RepositoriesSection', () => {
 
   it('the global switch and the global patterns save to the worktrees settings', async () => {
     const { user, saved } = await setup();
-    await user.click(screen.getByRole('checkbox', { name: 'Start new sessions in a worktree' }));
+    await user.click(screen.getByRole('switch', { name: 'Start new sessions in a worktree' }));
     expect(saved().startSessionsInWorktree).toBe(false);
     const patterns = screen.getByRole('textbox', { name: 'Files to copy into a new worktree' });
     expect(patterns).toHaveValue('.env\n.env.*');
