@@ -54,7 +54,7 @@ export function StopDialog({
             <li key={index}>{line}</li>
           ))}
         </ul>
-        {pending.reason && (
+        {pending.requestedBy && pending.reason && (
           <p className={styles.asked}>
             Reason of the agent: <span>{pending.reason}</span>
           </p>
@@ -67,8 +67,8 @@ export function StopDialog({
             ))}
           </ul>
           <p className={styles.hint}>
-            Those sessions keep their phases. Close this dialog to decide later: the change waits
-            in the project.
+            Those sessions keep their phases. Close this dialog to decide later: the change waits in
+            the project.
           </p>
         </div>
         <label className={dialogs.field}>

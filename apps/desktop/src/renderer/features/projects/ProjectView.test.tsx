@@ -67,10 +67,7 @@ describe('ProjectView', () => {
       within(repositories)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual([
-      expect.stringContaining('sessionhub'),
-      expect.stringContaining('sessionhub-site'),
-    ]);
+    ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);
   });
 
   it('offers only the sessions of the project in the assign menu', async () => {
@@ -112,10 +109,25 @@ describe('ProjectView', () => {
     );
   });
 
-  it('opens the stop dialog for a change that touches a held step, and confirms it with a reason', async () => {
-    const confirmChange = vi.fn(
-      (): PlanChangeResult => ({ applied: true, skipped: [] }),
+  it('keeps the summary editor open with the error of a refused save', async () => {
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => {
+        throw new Error('the project is archived');
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit the summary' }));
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const editor = screen.getByRole('textbox', { name: 'Summary' }).closest('form')!;
+    expect(await within(editor).findByRole('alert')).toHaveTextContent('the project is archived');
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue(
+      'Export a session to one JSON file. More.',
     );
+  });
+
+  it('opens the stop dialog for a change that touches a held step, and confirms it with a reason', async () => {
+    const confirmChange = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
     const { user } = show({
       'projects.get': () => heldPlan(),
       'projects.changePlan': () => stopped,
@@ -136,15 +148,13 @@ describe('ProjectView', () => {
   });
 
   it('keeps the dialog open with the new holder when a step got another session before the confirm', async () => {
-    const confirmChange = vi.fn(
-      (): PlanChangeResult => ({
-        applied: false,
-        pending: pendingChange({
-          id: 'c1',
-          touches: [touch({ sessionId: 's1', sessionTitle: 'Export API', phasesDone: 0 })],
-        }),
+    const confirmChange = vi.fn((): PlanChangeResult => ({
+      applied: false,
+      pending: pendingChange({
+        id: 'c1',
+        touches: [touch({ sessionId: 's1', sessionTitle: 'Export API', phasesDone: 0 })],
       }),
-    );
+    }));
     const { user } = show({
       'projects.get': () => heldPlan(),
       'projects.changePlan': () => stopped,
@@ -159,9 +169,7 @@ describe('ProjectView', () => {
         'Step "Export command" is held by Export API. It is doing: 0 of 3 phases done.',
       ),
     ).toBeInTheDocument();
-    expect(
-      within(dialog).queryByText(/is held by Export \(Sam\)/),
-    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/is held by Export \(Sam\)/)).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 

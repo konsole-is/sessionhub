@@ -52,7 +52,7 @@ describe('StopDialog', () => {
   });
 
   it('shows the reason that the agent gave', () => {
-    show(pendingChange({ reason: 'The export moves to the next release' }));
+    show(pendingChange({ reason: 'The export moves to the next release', requestedBy: 's1' }));
     expect(screen.getByText('The export moves to the next release')).toBeInTheDocument();
   });
 

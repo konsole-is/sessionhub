@@ -114,7 +114,7 @@ function StepRow({
             {step.title} <span className={overview.muted}>· {stateLabel[step.state]}</span>
             {holder && (
               <>
-                {' '}
+                <span className={overview.muted}> · </span>
                 <button
                   type="button"
                   className={styles.holder}
@@ -145,7 +145,12 @@ function StepRow({
             </option>
           ))}
         </select>
-        <Button variant="ghost" size="sm" aria-label={`Rename ${name}`} onClick={() => setRenaming(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Rename ${name}`}
+          onClick={() => setRenaming(true)}
+        >
           Rename
         </Button>
         <IconButton

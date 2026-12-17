@@ -6,7 +6,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
 import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
-import { usePlanChange, type PlanChangeFlow } from './planChange.ts';
+import { usePlanChange } from './planChange.ts';
 import { ProjectPlan } from './ProjectPlan.tsx';
 import styles from './ProjectView.module.css';
 
@@ -32,7 +32,9 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
-  const members = view.sessionIds.flatMap((id) => sessions.find((session) => session.id === id) ?? []);
+  const members = view.sessionIds.flatMap(
+    (id) => sessions.find((session) => session.id === id) ?? [],
+  );
 
   return (
     <section className={styles.view} aria-label={project.name}>
@@ -72,13 +74,7 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
             onDrop={flow.drop}
           />
           <section className={overview.card} aria-label="Summary">
-            <Summary
-              // A new summary from an agent closes an open text again.
-              key={project.summary}
-              text={project.summary}
-              flow={flow}
-              reserve={planRef}
-            />
+            <Summary projectId={projectId} text={project.summary} reserve={planRef} />
           </section>
           <section ref={planRef} className={overview.card} aria-label="Plan">
             <h2 className={overview.heading}>Plan</h2>
@@ -116,16 +112,20 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
   );
 }
 
-/** The summary of the project, clamped to the room above the plan, and its editor. */
+/**
+ * The summary of the project, clamped to the room above the plan, and its editor. A summary
+ * change never touches a step, so it never stops.
+ */
 function Summary({
+  projectId,
   text,
-  flow,
   reserve,
 }: {
+  projectId: string;
   text: string;
-  flow: PlanChangeFlow;
   reserve: RefObject<HTMLElement | null>;
 }) {
+  const flow = usePlanChange(projectId);
   const [draft, setDraft] = useState<string | null>(null);
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -153,18 +153,25 @@ function Summary({
             Cancel
           </Button>
         </div>
+        <ErrorText error={flow.editing.error} />
       </form>
     );
   return (
     <>
       <div className={styles.cardHeading}>
         <h2 className={overview.heading}>Summary</h2>
-        <Button variant="ghost" size="sm" aria-label="Edit the summary" onClick={() => setDraft(text)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Edit the summary"
+          onClick={() => setDraft(text)}
+        >
           Edit
         </Button>
       </div>
       {text ? (
-        <ClampedMarkdown className={overview.summary} text={text} reserve={reserve} />
+        // A new summary, also one from an agent, starts clamped again.
+        <ClampedMarkdown key={text} className={overview.summary} text={text} reserve={reserve} />
       ) : (
         <p className={overview.empty}>The project has no summary yet.</p>
       )}

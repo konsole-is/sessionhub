@@ -27,7 +27,9 @@ export const session = (patch: Partial<Session> = {}): Session => ({
   ...patch,
 });
 
-export const projectStep = (patch: Partial<ProjectStep> & Pick<ProjectStep, 'id'>): ProjectStep => ({
+export const projectStep = (
+  patch: Partial<ProjectStep> & Pick<ProjectStep, 'id'>,
+): ProjectStep => ({
   title: `Step ${patch.id}`,
   state: 'next',
   sessionId: null,

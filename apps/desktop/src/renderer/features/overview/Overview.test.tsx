@@ -502,11 +502,11 @@ describe('Overview of a project session', () => {
 
   it('reads no project for a session outside a project', async () => {
     const { request } = installBridge({
-      'overview.get': () => overview({ status: { summary: 'Working on it', phases: [], diagram: null, at: 0 } }),
+      'overview.get': () =>
+        overview({ status: { summary: 'Working on it', phases: [], diagram: null, at: 0 } }),
     });
     show();
     await screen.findByText('Working on it');
     expect(request.mock.calls.map(([method]) => method)).not.toContain('projects.get');
   });
 });
-

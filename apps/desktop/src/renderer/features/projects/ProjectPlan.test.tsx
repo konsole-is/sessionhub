@@ -135,7 +135,10 @@ describe('ProjectPlan', () => {
   it('adds the first step of an empty plan at the top, and says that the plan is empty', async () => {
     const { onChange, user } = show([]);
     expect(screen.getByText('The plan has no steps yet.')).toBeInTheDocument();
-    await user.type(screen.getByRole('textbox', { name: 'New step' }), 'Agree on the format{Enter}');
+    await user.type(
+      screen.getByRole('textbox', { name: 'New step' }),
+      'Agree on the format{Enter}',
+    );
     expect(onChange).toHaveBeenCalledWith([
       { kind: 'add', title: 'Agree on the format', after: null, sessionId: null },
     ]);
