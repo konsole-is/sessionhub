@@ -260,6 +260,8 @@ export function useOwnMoves(
  */
 export function useRefElement<T extends HTMLElement>(ref: RefObject<T | null>): T | null {
   const [element, setElement] = useState<T | null>(null);
+  // It runs after every render on purpose, and sets the state only when the element changed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     if (ref.current !== element) setElement(ref.current);
   });
