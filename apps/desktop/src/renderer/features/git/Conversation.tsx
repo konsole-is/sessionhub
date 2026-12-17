@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { isAutoFixNote, type HostComment, type HostItem, type Thread } from '@sessionhub/protocol';
-import { SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
+import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
+import { AutoFixNote, SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -125,7 +125,6 @@ function Entry({
   const thread = entry.kind === 'thread' ? entry.thread : null;
   const ask: AskEntry = { kind: entry.kind, id: entry.id };
   const chat = askedThread(threads, item, ask);
-  const sentByAutoFix = chat?.messages.findLast(isAutoFixNote);
   const agent = chat?.messages.findLast((message) => message.author === 'agent')?.authorName;
   const label = entry.question
     ? `${agent ?? 'The session'} asks you`
@@ -146,11 +145,7 @@ function Entry({
       <header className={styles.entryHead}>
         {label && <Badge tone={label === 'Auto-fixed' ? 'accent' : 'danger'}>{label}</Badge>}
         <span className={styles.entryTitle}>{entryHeading(entry)}</span>
-        {sentByAutoFix && (
-          <Badge>
-            {sentByAutoFix.body.replace(/\.$/, '')} · {when(sentByAutoFix.at)}
-          </Badge>
-        )}
+        <AutoFixNote thread={chat} />
         {thread?.resolved && <span className={styles.muted}>Resolved</span>}
         {thread?.outdated && <span className={styles.muted}>Outdated</span>}
       </header>

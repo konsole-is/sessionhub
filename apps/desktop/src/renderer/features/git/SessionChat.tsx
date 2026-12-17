@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import { isAutoFixNote, type HostItem, type Message, type Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
+import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { when } from '../../components/format.ts';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Git.module.css';
 
@@ -21,6 +23,20 @@ export function askedThread(
 ): Thread | undefined {
   const id = entry.kind === 'conflict' ? `conflict:${item.key}` : entry.id;
   return threads.find((thread) => thread.host?.prUrl === item.url && thread.host.threadId === id);
+}
+
+/**
+ * The note that auto-fix sent the entry to the session, with its time, or nothing. It shows
+ * beside the entry, because the chat leaves the note out: the owner did not write it.
+ */
+export function AutoFixNote({ thread }: { thread: Thread | undefined }) {
+  const note = thread?.messages.findLast(isAutoFixNote);
+  if (!note) return null;
+  return (
+    <Badge>
+      {note.body.replace(/\.$/, '')} · {when(note.at)}
+    </Badge>
+  );
 }
 
 /**
@@ -78,14 +94,17 @@ export function SessionChat({
 
   // The chat opens by itself only when the owner has something to do in it.
   const needsYou = Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
-  const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
-  const open = chosenOpen ?? needsYou;
+  // What the owner is asked now. A choice to open or close the chat holds only while it
+  // stays the same, so a new question opens the chat again.
+  const attention = needsYou ? `${waitingId ?? ''}:${question ?? ''}` : null;
+  const [chosen, setChosen] = useState<{ open: boolean; attention: string | null } | null>(null);
+  const open = chosen && chosen.attention === attention ? chosen.open : needsYou;
   const Name = name.charAt(0).toUpperCase() + name.slice(1);
   const status = question
     ? `${Name} asks you`
     : waitingId
       ? 'Waits for you'
-      : waiting
+      : waiting || fixing
         ? `${Name} works on it`
         : 'Nothing to answer';
   const last = chat.at(-1);
@@ -104,7 +123,7 @@ export function SessionChat({
           variant="ghost"
           className={styles.chatToggle}
           aria-expanded={open}
-          onClick={() => setChosenOpen(!open)}
+          onClick={() => setChosen({ open: !open, attention })}
         >
           {open ? 'Close chat' : chat.length > 0 ? `Open chat (${chat.length})` : 'Open chat'}
         </Button>

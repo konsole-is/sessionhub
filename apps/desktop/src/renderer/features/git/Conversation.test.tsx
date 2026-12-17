@@ -8,6 +8,7 @@ import { prItem, pullRequestDetail } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { conversation, entryHeading } from './conversation.ts';
 import { GitView } from './GitView.tsx';
+import { SessionChat } from './SessionChat.tsx';
 
 const erin = { login: 'erin', bot: false };
 const comment = (id: string, body: string, createdAt: number) => ({
@@ -596,6 +597,60 @@ describe('The private chat with the session', () => {
       'Also X.{Enter}',
     );
     await waitFor(() => expect(asks).toEqual([expect.objectContaining({ fix: true })]));
+  });
+
+  it('shows the note of auto-fix on merge conflicts in the Conflicts tab', async () => {
+    const user = userEvent.setup();
+    const note = {
+      id: 4,
+      threadId: 40,
+      author: 'you' as const,
+      authorName: 'Auto-fix',
+      body: 'Auto-fix sent this to Claude.',
+      at: 4,
+      postedToHost: false,
+      fromTranscript: false,
+    };
+    const conflict = asked(`conflict:github:acme/widgets#5`, {}, 'conflict');
+    show(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) }), {}, vi.fn(), [
+      { ...conflict, messages: [note] },
+    ]);
+    await user.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Auto-fix sent this to Claude ·/);
+    const chat = screen.getByRole('region', { name: /only you see this/ });
+    expect(chat).not.toHaveTextContent('Auto-fix sent this');
+  });
+
+  it('opens a chat that the owner closed again when the session asks a new question', async () => {
+    const user = userEvent.setup();
+    installBridge();
+    const chat = (question: string | null, waitingId: string | null) => (
+      <SessionChat
+        item={item()}
+        sessionId="s1"
+        entry={{ kind: 'thread', id: 'T1' }}
+        thread={asked('T1')}
+        question={question}
+        waitingId={waitingId}
+      />
+    );
+    const { rerender } = renderWithQueries(chat('Rename it?', 'C2'));
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    rerender(chat('Rename it?', 'C2'));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    rerender(chat('And the docs?', 'C3'));
+    expect(screen.getByRole('textbox', { name: 'Answer Claude' })).toBeInTheDocument();
+  });
+
+  it('says the session works on a fix while the fix runs after an answer', async () => {
+    show(item(), {}, vi.fn(), [asked('T1', { fix: true })]);
+    await openConversation();
+    const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
+      name: /only you see this/,
+    });
+    expect(chat).toHaveTextContent('Claude works on it');
+    expect(chat).not.toHaveTextContent('Nothing to answer');
   });
 
   describe('while the session asks the owner a question', () => {
