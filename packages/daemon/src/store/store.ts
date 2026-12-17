@@ -432,9 +432,7 @@ export class Store {
   }
 
   listSessions(): SessionRecord[] {
-    return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(
-      toSession,
-    );
+    return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(toSession);
   }
 
   childrenOf(parentId: string): SessionRecord[] {

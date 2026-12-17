@@ -71,7 +71,12 @@ describe('the reviews of the store', () => {
       hostThreads: [],
     });
     expect(store.review('review-1')).toEqual(
-      reviewRecord({ head: 'c'.repeat(40), reviewedHead: head, proposedOnce: true, hostThreads: [] }),
+      reviewRecord({
+        head: 'c'.repeat(40),
+        reviewedHead: head,
+        proposedOnce: true,
+        hostThreads: [],
+      }),
     );
   });
 

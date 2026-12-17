@@ -385,9 +385,28 @@ const MAX_DIFF = 64 * 1024 * 1024;
  * than 64 Mi characters in all, the text keeps only that file's header lines, and
  * `tooLarge` holds the file's position among the files of the diff.
  */
-export async function diffText(
+export function diffText(
   root: string,
   commit: string,
+): Promise<{ text: string; tooLarge: number[] }> {
+  return diffRevisions(root, [commit]);
+}
+
+/**
+ * The unified diff from the commit `from` to the commit `to`, as diffText gives it. It reads
+ * no working tree, so edits and checkouts in any worktree do not change it.
+ */
+export function diffCommitsText(
+  root: string,
+  from: string,
+  to: string,
+): Promise<{ text: string; tooLarge: number[] }> {
+  return diffRevisions(root, [from, to]);
+}
+
+async function diffRevisions(
+  root: string,
+  revisions: string[],
 ): Promise<{ text: string; tooLarge: number[] }> {
   const args = [
     ...NO_REPO_COMMANDS,
@@ -405,7 +424,8 @@ export async function diffText(
     '--dst-prefix=b/',
     '--find-renames',
     '-U3',
-    commit,
+    ...revisions,
+    '--',
   ];
   const env = await withoutRepoFilters(root);
   const parts: string[] = [];
@@ -629,8 +649,8 @@ function removeLeftovers(mirror: string): void {
 }
 
 /**
- * Fetches `branch` of the remote `origin` into `refs/remotes/origin/<branch>` of the bare
- * repository `gitDir`, whose configuration sessionhub wrote, with `env` from mirrorEnv.
+ * Fetches the refspecs `refspecs` from the remote `origin` into the bare repository `gitDir`,
+ * whose configuration sessionhub wrote, with `env` from mirrorEnv.
  * Git reads no configuration of another repository, so it runs only the user's own
  * programs. Allows HTTPS and SSH, and local paths with `allowFile`, asks for no password,
  * and starts no gc. Rejects when the fetch fails, and with a GitTimeout after `timeout` ms.
@@ -638,7 +658,7 @@ function removeLeftovers(mirror: string): void {
 async function fetchWithOwnConfig(
   gitDir: string,
   env: NodeJS.ProcessEnv,
-  branch: string,
+  refspecs: string[],
   options: { timeout: number; filter?: string; allowFile?: boolean },
 ): Promise<void> {
   const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
@@ -673,11 +693,16 @@ async function fetchWithOwnConfig(
       '--no-recurse-submodules',
       ...(options.filter ? [`--filter=${options.filter}`] : []),
       'origin',
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+      ...refspecs,
     ],
     gitDir,
     { env, timeout: options.timeout },
   );
+}
+
+/** The refspec that fetches `branch` of origin into `refs/remotes/origin/<branch>`. */
+function branchRefspec(branch: string): string {
+  return `+refs/heads/${branch}:refs/remotes/origin/${branch}`;
 }
 
 async function fetchIntoMirror(
@@ -705,7 +730,7 @@ async function fetchIntoMirror(
     await config('remote.origin.promisor', 'true');
     await config('remote.origin.partialclonefilter', 'blob:none');
     const first = (await mirroredTip(mirror, branch)) === null;
-    await fetchWithOwnConfig(mirror, env, branch, {
+    await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
       timeout: first ? 10 * 60_000 : 60_000,
       filter: 'blob:none',
     });
@@ -994,8 +1019,40 @@ async function isBranchName(name: string): Promise<boolean> {
   }
 }
 
-/** The last fetchFromOrigin of each repository, by the real path of its common git folder. */
-const originFetches = new Map<string, Promise<string | null>>();
+/** The last fetch from origin of each repository, by the real path of its common git folder. */
+const originFetches = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `work` with the time left of `timeoutMs`, after the earlier fetches from origin of the
+ * repository of `root` end. Null when git cannot read the repository, or no time is left.
+ */
+async function inOriginTurn<T>(
+  root: string,
+  timeoutMs: number,
+  work: (left: number) => Promise<T | null>,
+): Promise<T | null> {
+  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!common) return null;
+  let key: string;
+  try {
+    key = realpathSync(common);
+  } catch {
+    return null;
+  }
+  const before = originFetches.get(key) ?? Promise.resolve();
+  const deadline = Date.now() + timeoutMs;
+  const next = async () => {
+    const left = deadline - Date.now();
+    return left > 0 ? work(left) : null;
+  };
+  const run = before.then(next, next);
+  originFetches.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (originFetches.get(key) === run) originFetches.delete(key);
+  }
+}
 
 /**
  * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
@@ -1008,31 +1065,73 @@ export async function fetchFromOrigin(
   branch: string,
   timeoutMs: number,
 ): Promise<string | null> {
-  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!common) return null;
-  let key: string;
-  try {
-    key = realpathSync(common);
-  } catch {
-    return null;
-  }
-  const before = originFetches.get(key) ?? Promise.resolve();
-  const deadline = Date.now() + timeoutMs;
-  const work = async () => {
-    const left = deadline - Date.now();
-    return left > 0 ? fetchOnce(root, branch, left) : null;
-  };
-  const run = before.then(work, work);
-  originFetches.set(key, run);
-  try {
-    return await run;
-  } finally {
-    if (originFetches.get(key) === run) originFetches.delete(key);
-  }
+  if (!(await isBranchName(branch))) return null;
+  return inOriginTurn(root, timeoutMs, async (left) => {
+    const ref = `refs/remotes/origin/${branch}`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
+    const fetched = await fetchIntoScratch(root, [branchRefspec(branch)], [ref], [ref], left);
+    const tip = fetched?.[0];
+    if (!tip) return null;
+    await moveRef(root, ref, tip, published);
+    return tip;
+  });
 }
 
-async function fetchOnce(root: string, branch: string, timeoutMs: number): Promise<string | null> {
-  if (!(await isBranchName(branch))) return null;
+/**
+ * Fetches the head of the pull request `number` and the branch `baseBranch` from the remote
+ * `origin` of `root`, with the safety rules of fetchFromOrigin, and sets `origin/<baseBranch>`
+ * of `root` as fetchFromOrigin does. The head can come from a fork: no branch of origin needs
+ * to hold it. The objects land in `root`, but no ref of `root` names the head: pin it before
+ * git can prune it. Null when the fetch fails, takes longer than `timeoutMs`, or origin has no
+ * such pull request.
+ */
+export async function fetchPullRequest(
+  root: string,
+  number: number,
+  baseBranch: string,
+  timeoutMs: number,
+): Promise<{ head: string; baseTip: string } | null> {
+  if (!Number.isSafeInteger(number) || number <= 0 || !(await isBranchName(baseBranch)))
+    return null;
+  return inOriginTurn(root, timeoutMs, async (left) => {
+    const baseRef = `refs/remotes/origin/${baseBranch}`;
+    const headRef = `refs/pull/${number}/head`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', baseRef]);
+    const fetched = await fetchIntoScratch(
+      root,
+      [`+${headRef}:${headRef}`, branchRefspec(baseBranch)],
+      [headRef, baseRef],
+      [baseRef],
+      left,
+    );
+    if (!fetched) return null;
+    const [head, baseTip] = fetched as [string, string];
+    await moveRef(root, baseRef, baseTip, published);
+    return { head, baseTip };
+  });
+}
+
+/**
+ * Sets `ref` of `root` to `tip`, only when it still holds `published` (null: no such ref).
+ * Another git that moved the ref in between keeps its value.
+ */
+async function moveRef(root: string, ref: string, tip: string, published: string | null) {
+  await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
+}
+
+/**
+ * Fetches `refspecs` from the first URL of origin of `root` into a new scratch repository
+ * whose configuration sessionhub wrote, and that writes its objects into `root`. Returns the
+ * commit of each ref of `read` in the scratch repository. `haves` are refs of `root` whose
+ * commits the fetch need not send. Null on any failure.
+ */
+async function fetchIntoScratch(
+  root: string,
+  refspecs: string[],
+  read: string[],
+  haves: string[],
+  timeoutMs: number,
+): Promise<string[] | null> {
   // Git fetches from the first URL of a remote, and `config --get` gives the last.
   const raw = (await tryGit(root, ['config', '--get-all', 'remote.origin.url']))?.split('\n')[0];
   const facts = await tryGit(root, [
@@ -1051,19 +1150,16 @@ async function fetchOnce(root: string, branch: string, timeoutMs: number): Promi
     const env = mirrorEnv(scratch, { GIT_TERMINAL_PROMPT: '0' });
     env.GIT_OBJECT_DIRECTORY = join(common, 'objects');
     await git(scratch, ['config', 'remote.origin.url', url], undefined, env);
-    const ref = `refs/remotes/origin/${branch}`;
-    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
     // The commits that root has already, so that the fetch sends only what is new.
-    const haves = [ref, 'HEAD'];
-    for (const [index, have] of haves.entries()) {
+    for (const [index, have] of [...haves, 'HEAD'].entries()) {
       const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${have}^{commit}`]);
       if (commit) await git(scratch, ['update-ref', `refs/haves/${index}`, commit], undefined, env);
     }
-    await fetchWithOwnConfig(scratch, env, branch, { timeout: timeoutMs, allowFile: true });
-    const tip = (await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim();
-    // Fails when another git moved the ref during the fetch, and its value then stays.
-    await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
-    return tip;
+    await fetchWithOwnConfig(scratch, env, refspecs, { timeout: timeoutMs, allowFile: true });
+    const commits: string[] = [];
+    for (const ref of read)
+      commits.push((await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim());
+    return commits;
   } catch {
     return null;
   } finally {
@@ -1125,6 +1221,22 @@ export async function generatedByAttributes(root: string, paths: string[]): Prom
 
 export function remoteUrl(root: string): Promise<string | null> {
   return tryGit(root, ['remote', 'get-url', 'origin']);
+}
+
+/** Points `ref` of the repository of `root` at `commit`. */
+export async function pinCommit(root: string, ref: string, commit: string): Promise<void> {
+  await git(root, ['update-ref', ref, commit]);
+}
+
+/** Deletes each ref whose name starts with `prefix`, such as `refs/sessionhub/reviews/<id>/`. */
+export async function unpinCommits(root: string, prefix: string): Promise<void> {
+  const refs = await git(root, ['for-each-ref', '--format=%(refname)', prefix]);
+  for (const ref of refs.split('\n').filter(Boolean)) await git(root, ['update-ref', '-d', ref]);
+}
+
+/** The best common ancestor of the commits `a` and `b`, or null when they have none. */
+export function mergeBase(root: string, a: string, b: string): Promise<string | null> {
+  return tryGit(root, ['merge-base', a, b]);
 }
 
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {
