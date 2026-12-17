@@ -269,3 +269,19 @@
   align-items: flex-end;
   gap: var(--space-2);
 }
+
+/* One saved prompt: its name, its text, and the buttons that move or delete it. */
+.prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.promptButtons {
+  display: flex;
+  gap: var(--space-1);
+  padding-top: 22px;
+}

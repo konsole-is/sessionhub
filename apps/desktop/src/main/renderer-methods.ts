@@ -18,6 +18,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'sessions.takeOver',
   'sessions.answer',
   'sessions.choose',
+  'sessions.sendPrompt',
   'terminals.list',
   'terminals.openShell',
   'terminals.close',

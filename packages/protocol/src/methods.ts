@@ -101,6 +101,10 @@ export interface Methods {
   'sessions.answer': { params: { sessionId: string; allow: boolean }; result: boolean };
   /** Answers a question of the agent with one of its answer options, by index. */
   'sessions.choose': { params: { sessionId: string; option: number }; result: boolean };
+  'sessions.sendPrompt': {
+    params: { sessionId: string; text: string; submit: boolean };
+    result: boolean;
+  };
   'terminals.list': { params: { sessionId: string }; result: Terminal[] };
   'terminals.openShell': { params: { sessionId: string }; result: Terminal };
   'terminals.close': { params: { terminalId: string }; result: null };

@@ -73,6 +73,21 @@ describe('appShortcut', () => {
     );
   });
 
+  it('opens the saved prompts on Alt+P, also from the terminal', () => {
+    expect(appShortcut(key({ key: 'p', code: 'KeyP', altKey: true, inTerminal: true }))).toBe(
+      'prompts',
+    );
+    expect(appShortcut(key({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true }), 'mac')).toBe(
+      'prompts',
+    );
+  });
+
+  it('leaves Alt+P to a text field of the app', () => {
+    expect(
+      appShortcut(key({ key: 'p', code: 'KeyP', altKey: true, inTextField: true })),
+    ).toBeNull();
+  });
+
   it('leaves terminal shortcuts such as Ctrl+C and Ctrl+Shift+V alone', () => {
     expect(appShortcut(key({ key: 'c', code: 'KeyC', ctrlKey: true }))).toBeNull();
     expect(appShortcut(key({ key: 'V', code: 'KeyV', ctrlKey: true, shiftKey: true }))).toBeNull();

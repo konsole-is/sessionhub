@@ -1,0 +1,152 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultConfig } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { PromptBar } from './PromptBar.tsx';
+
+const prompts = [
+  { name: 'Ship it', text: 'Review locally, open the PR,\nthen merge.' },
+  { name: 'Half typed', text: '' },
+  { name: 'Review loop', text: 'Run the review loop.' },
+];
+
+const setup = (sent: boolean | Error = true, list = prompts) => {
+  const sendPrompt = vi.fn(async () => {
+    if (sent instanceof Error) throw sent;
+    return sent;
+  });
+  installBridge({ 'config.get': () => defaultConfig(), 'sessions.sendPrompt': sendPrompt });
+  const onClose = vi.fn();
+  const onOpenSettings = vi.fn();
+  renderWithQueries(
+    <PromptBar sessionId="s1" prompts={list} onClose={onClose} onOpenSettings={onOpenSettings} />,
+  );
+  return { sendPrompt, onClose, onOpenSettings, user: userEvent.setup() };
+};
+
+describe('PromptBar', () => {
+  it('takes the focus and shows the prompts that have a name and a text', () => {
+    setup();
+    expect(screen.getByRole('group', { name: 'Saved prompts' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: '1Ship it' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '2Review loop' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Half typed/ })).toBeNull();
+    expect(screen.getByText(/then merge\./)).toBeInTheDocument();
+  });
+
+  it('sends the picked prompt with Enter, and closes with the focus back in the terminal', async () => {
+    const { sendPrompt, onClose, user } = setup();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText('Run the review loop.')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(sendPrompt).toHaveBeenCalledWith({
+      sessionId: 's1',
+      text: 'Run the review loop.',
+      submit: true,
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+  });
+
+  it('only types the prompt into the input box with Shift+Enter', async () => {
+    const { sendPrompt, user } = setup();
+    await user.keyboard('2{Shift>}{Enter}{/Shift}');
+    expect(sendPrompt).toHaveBeenCalledWith({
+      sessionId: 's1',
+      text: 'Run the review loop.',
+      submit: false,
+    });
+  });
+
+  it('sends with a click', async () => {
+    const { sendPrompt, user } = setup();
+    await user.click(screen.getByRole('button', { name: '1Ship it' }));
+    expect(sendPrompt).toHaveBeenCalledWith(expect.objectContaining({ submit: true }));
+  });
+
+  it('only types the prompt into the input box with a Shift+click', async () => {
+    const { sendPrompt, user } = setup();
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('button', { name: '2Review loop' }));
+    expect(sendPrompt).toHaveBeenCalledWith({
+      sessionId: 's1',
+      text: 'Run the review loop.',
+      submit: false,
+    });
+  });
+
+  it('sends once when Enter comes twice', async () => {
+    const { sendPrompt, user } = setup();
+    await user.keyboard('{Enter}{Enter}');
+    expect(sendPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open with a message when the agent does not run', async () => {
+    const { onClose, user } = setup(false);
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The agent does not run.');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('shows the message of a request that fails', async () => {
+    const { user } = setup(new Error('The daemon is not connected.'));
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The daemon is not connected.');
+  });
+
+  it('ignores the answer of a send that comes after the bar closed', async () => {
+    let answer!: (sent: boolean) => void;
+    const sendPrompt = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    installBridge({ 'sessions.sendPrompt': sendPrompt });
+    const onClose = vi.fn();
+    const { unmount } = renderWithQueries(
+      <PromptBar sessionId="s1" prompts={prompts} onClose={onClose} onOpenSettings={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => answer(true));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('still closes after StrictMode runs its mount effect twice', async () => {
+    installBridge({ 'sessions.sendPrompt': () => true });
+    const onClose = vi.fn();
+    // StrictMode runs the mount effect twice only at the root of the tree, as main.tsx has it.
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PromptBar sessionId="s1" prompts={prompts} onClose={onClose} onOpenSettings={vi.fn()} />
+      </QueryClientProvider>,
+      { reactStrictMode: true },
+    );
+    await userEvent.setup().keyboard('{Enter}');
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+  });
+
+  it('closes with Escape and sends nothing', async () => {
+    const { sendPrompt, onClose, user } = setup();
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledWith(true);
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it('closes without taking the focus back when the focus leaves it', async () => {
+    const { onClose } = setup();
+    screen.getByRole('group', { name: 'Saved prompts' }).blur();
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+
+  it('links to Settings when no prompt is saved', async () => {
+    const { onOpenSettings, user } = setup(true, [{ name: '', text: 'no name' }]);
+    expect(screen.getByText(/No saved prompts yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add them in Settings' }));
+    expect(onOpenSettings).toHaveBeenCalled();
+  });
+});

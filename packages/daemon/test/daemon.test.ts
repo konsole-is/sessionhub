@@ -25,6 +25,7 @@ import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { sessionRecord } from './helpers.ts';
+import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
 
@@ -1137,6 +1138,74 @@ describe('daemon over its socket', () => {
     expect(await choose(0)).toBe(false);
   });
 
+  it('types a saved prompt into the agent, and presses Enter only when asked to', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    const send = (text: string, submit: boolean) =>
+      client.request('sessions.sendPrompt', { sessionId: session.id, text, submit });
+
+    daemon.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention: 'What next?',
+      attentionKind: 'question',
+    });
+    expect(await send('draft order', false)).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('draft order'));
+    await new Promise((resolve) => setTimeout(resolve, 3 * SUBMIT_DELAY_MS));
+    expect(daemon.host.buffer(terminal!.id)).not.toContain('got: draft order');
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
+
+    // The Enter submits what the input holds: the draft and the prompt.
+    expect(await send(' and ship it', true)).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('got: draft order and ship it'));
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'working', attention: null });
+
+    await daemon.sessions.stop(session.id);
+    expect(await send('run the review loop', true)).toBe(false);
+  });
+
+  it('answers a saved prompt only after the message queued before it and the prompt are typed', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+
+    const writes: string[] = [];
+    const write = daemon.host.write.bind(daemon.host);
+    vi.spyOn(daemon.host, 'write').mockImplementation((id, data) => {
+      writes.push(data);
+      write(id, data);
+    });
+    // sendToAgent reads the agent state that refreshAgents keeps, as its callers do.
+    await daemon.sessions.refreshAgents();
+    expect(daemon.sessions.sendToAgent(session.id, 'queued comment')).toBe(true);
+    expect(
+      await client.request('sessions.sendPrompt', {
+        sessionId: session.id,
+        text: 'draft order',
+        submit: false,
+      }),
+    ).toBe(true);
+    expect(writes).toEqual(['queued comment', '\r', 'draft order']);
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a question that comes while a submitted saved prompt is still typing', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+
+    const sent = daemon.sessions.sendPrompt(session.id, 'ship it', true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('ship it'));
+    daemon.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention: 'Which branch?',
+      attentionKind: 'question',
+    });
+    expect(await sent).toBe(true);
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
+  });
+
   it('answers a permission prompt whose choices stand inside a box', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
@@ -1242,6 +1311,38 @@ describe('daemon over its socket', () => {
     expect(daemon.host.isAlive(terminal.id)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('types no queued saved prompt into the shell when the agent exits before its turn', async () => {
+    const { session, terminal } = await startSession();
+    const marker = join(home, 'prompt-marker');
+    await daemon.sessions.refreshAgents();
+    expect(daemon.sessions.sendToAgent(session.id, 'quit')).toBe(true);
+    expect(await daemon.sessions.sendPrompt(session.id, `touch ${marker}`, true)).toBe(false);
+    expect(daemon.host.isAlive(terminal.id)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('reports a queued saved prompt as not sent when a reopen replaces the agent terminal', async () => {
+    const { session, terminal } = await startSession();
+    const refresh = daemon.sessions.refreshAgents.bind(daemon.sessions);
+    await refresh();
+    expect(daemon.sessions.sendToAgent(session.id, 'first')).toBe(true);
+    const sent = daemon.sessions.sendPrompt(session.id, 'second', false);
+    // The check before the Enter of the first message finds a new terminal in its place.
+    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+      await daemon.sessions.stop(session.id);
+      await daemon.sessions.reopen(session.id);
+      for (;;) {
+        await refresh();
+        if (daemon.sessions.agentRunning(session.id)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    });
+    expect(await sent).toBe(false);
+    expect(daemon.host.isAlive(terminal.id)).toBe(false);
+    vi.restoreAllMocks();
   });
 
   it('counts an agent that a wrapper script starts as running, and the bare shell not', async () => {

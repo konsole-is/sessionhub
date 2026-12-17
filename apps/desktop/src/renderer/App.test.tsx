@@ -1909,3 +1909,109 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 });
+
+describe('App prompt bar', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const withPrompts = (prompts = [{ name: 'Review loop', text: 'Run the review loop.' }]) =>
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({ ...defaultConfig(), prompts }),
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      'sessions.sendPrompt': () => true,
+    });
+  const openBar = () => press({ code: 'KeyP', key: 'p', altKey: true });
+
+  it('opens on Alt+P from the agent terminal, and Escape gives the focus back to it', async () => {
+    withPrompts();
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    expect(bar).toHaveFocus();
+    fireEvent.keyDown(bar, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(textarea).toHaveFocus();
+  });
+
+  it('keeps the arrows in the bar, and Alt+P in the bar closes it into the terminal', async () => {
+    withPrompts([
+      { name: 'Review loop', text: 'Run the review loop.' },
+      { name: 'Ship it', text: 'Merge when clean.' },
+    ]);
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    await userEvent.keyboard('{ArrowRight}');
+    expect(within(bar).getByRole('button', { name: /Ship it/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(bar).toHaveFocus();
+    openBar();
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(textarea).toHaveFocus();
+  });
+
+  it('is closed when the owner comes back from another session', async () => {
+    setup([session({ state: 'idle' }), session({ id: 's2', title: 'Fix login', state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({
+        ...defaultConfig(),
+        prompts: [{ name: 'Review loop', text: 'Run the review loop.' }],
+      }),
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    await screen.findByRole('group', { name: 'Saved prompts' });
+    press({ code: 'ArrowDown', key: 'ArrowDown', altKey: true });
+    await screen.findByRole('heading', { name: 'Fix login' });
+    press({ code: 'ArrowUp', key: 'ArrowUp', altKey: true });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await agentTextarea();
+    expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull();
+  });
+
+  it('opens from the header button and closes after a send', async () => {
+    const { request } = withPrompts();
+    await agentTextarea();
+    await userEvent.click(screen.getByRole('button', { name: 'Saved prompts' }));
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    fireEvent.keyDown(bar, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(callsOf(request, 'sessions.sendPrompt')).toEqual([
+      ['sessions.sendPrompt', { sessionId: 's1', text: 'Run the review loop.', submit: true }],
+    ]);
+  });
+
+  it('opens the Prompts section of Settings from an empty bar', async () => {
+    withPrompts([]);
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    await userEvent.click(await screen.findByRole('button', { name: 'Add them in Settings' }));
+    expect(await screen.findByRole('tab', { name: 'Prompts' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Ctrl+, later opens Settings at its first section again.
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the session' }));
+    await agentTextarea();
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    expect(await screen.findByRole('tab', { name: 'General' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+});

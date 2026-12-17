@@ -28,6 +28,7 @@ const appActions = new Set<ActionId>([
   'stop',
   'archive',
   'settings',
+  'prompts',
 ]);
 
 /**

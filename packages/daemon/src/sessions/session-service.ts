@@ -164,7 +164,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class SessionService {
   private loggedUnreadableGroups = false;
   /** The message that each agent terminal types now, by terminal id. */
-  private readonly typing = new Map<string, Promise<void>>();
+  private readonly typing = new Map<string, Promise<boolean>>();
   private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
@@ -936,10 +936,15 @@ export class SessionService {
   }
 
   /**
-   * Types a message into the agent's input box. Returns false when the agent does not run.
-   * Await refreshAgents first, so that no text reaches a shell whose agent just exited.
+   * Types a message into the agent's input box and submits it. With `submit` false, the text
+   * stays in the input box. Returns false when the agent does not run. Await refreshAgents
+   * first, so that no text reaches a shell whose agent just exited.
    */
-  sendToAgent(sessionId: string, text: string): boolean {
+  sendToAgent(
+    sessionId: string,
+    text: string,
+    { submit = true }: { submit?: boolean } = {},
+  ): boolean {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -947,22 +952,47 @@ export class SessionService {
     const id = this.agentTerminal(sessionId)!.id;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
-    // before it, so that two messages do not run together.
-    const type = async () => {
-      if (!this.host.isAlive(id)) return;
+    // before it, so that two messages do not run together. The agent can exit during a wait,
+    // and the shell that stays must not get the text, so a write after a wait checks it again.
+    const stillRuns = async () => {
+      await this.refreshAgents();
+      return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
+    };
+    const type = async (waited: boolean): Promise<boolean> => {
+      if (waited && !(await stillRuns())) return false;
       this.host.write(id, toInputText(text));
+      if (!submit) return true;
       await pause(SUBMIT_DELAY_MS);
-      if (this.host.isAlive(id)) this.host.write(id, SUBMIT);
+      if (!(await stillRuns())) return false;
+      this.host.write(id, SUBMIT);
       await pause(SUBMIT_DELAY_MS);
+      return true;
     };
     const before = this.typing.get(id);
-    const typed = before ? before.then(type, type) : type();
+    const afterWait = () => type(true);
+    const typed = before ? before.then(afterWait, afterWait) : type(false);
     this.typing.set(id, typed);
     const done = () => {
       if (this.typing.get(id) === typed) this.typing.delete(id);
     };
     void typed.then(done, done);
     return true;
+  }
+
+  /**
+   * Types a saved prompt into the agent, and submits it when `submit` is true. Returns false
+   * when the agent does not run. It returns after the prompt and each message queued before it
+   * are typed, so that a key that the owner presses next comes after the prompt. A submitted
+   * prompt makes the session count as working, as an answer option does.
+   */
+  async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
+    await this.refreshAgents();
+    if (!this.sendToAgent(sessionId, text, { submit })) return false;
+    if (submit) {
+      this.store.updateSession(sessionId, { state: 'working', attention: null });
+      this.notifier.changed('sessions');
+    }
+    return (await this.typing.get(this.agentTerminal(sessionId)!.id)) === true;
   }
 
   /**

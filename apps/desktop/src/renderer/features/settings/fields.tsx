@@ -43,6 +43,7 @@ export function TextSetting({
   error,
   type = 'text',
   placeholder,
+  readOnly,
 }: {
   label: string;
   value: string;
@@ -51,6 +52,7 @@ export function TextSetting({
   error?: string;
   type?: 'text' | 'number';
   placeholder?: string;
+  readOnly?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -64,7 +66,7 @@ export function TextSetting({
   const saving = useRef<string | null>(null);
   const description = useDescription(hint, error);
   const commit = () => {
-    if (draft === value || draft === saving.current) return;
+    if (readOnly || draft === value || draft === saving.current) return;
     saving.current = draft;
     void onSave(draft).then((outcome) => {
       saving.current = null;
@@ -77,6 +79,7 @@ export function TextSetting({
         {label}
       </label>
       <input
+        readOnly={readOnly}
         id={id}
         className={styles.input}
         type={type}
@@ -114,6 +117,7 @@ export function TextAreaSetting({
   error,
   defaultValue,
   rows = 5,
+  readOnly,
 }: {
   label: string;
   value: string;
@@ -122,6 +126,7 @@ export function TextAreaSetting({
   error?: string;
   defaultValue?: string;
   rows?: number;
+  readOnly?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -132,7 +137,7 @@ export function TextAreaSetting({
   }
   const description = useDescription(hint, error);
   const save = (text: string) => {
-    if (text === value) return;
+    if (readOnly || text === value) return;
     void onSave(text).then((outcome) => {
       if (outcome === 'cancelled') setDraft(value);
     });
@@ -143,6 +148,7 @@ export function TextAreaSetting({
         {label}
       </label>
       <textarea
+        readOnly={readOnly}
         id={id}
         className={`${styles.input} ${styles.instructions}`}
         rows={rows}

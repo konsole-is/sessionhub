@@ -46,6 +46,20 @@ describe('configSchema shortcuts', () => {
   });
 });
 
+describe('configSchema prompts', () => {
+  it('gives a configuration without prompts an empty list', () => {
+    expect(configSchema.parse({}).prompts).toEqual([]);
+  });
+
+  it('keeps the saved prompts in their order, also one that is half typed', () => {
+    const prompts = [
+      { name: 'Review loop', text: 'Run the review loop.' },
+      { name: 'New prompt', text: '' },
+    ];
+    expect(configSchema.parse({ prompts }).prompts).toEqual(prompts);
+  });
+});
+
 describe('configSchema terminal.shellRows', () => {
   it('opens at most two shell rows by default, also when the file sets other terminal settings', () => {
     expect(configSchema.parse({}).terminal.shellRows).toBe(2);

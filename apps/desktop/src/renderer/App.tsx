@@ -11,7 +11,7 @@ import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { isStartKey, useStarts } from './features/launcher/starts.ts';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
-import { SettingsView } from './features/settings/SettingsView.tsx';
+import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { SessionView, type Tab } from './features/session/SessionView.tsx';
 import { StartingView } from './features/session/StartingView.tsx';
@@ -94,6 +94,8 @@ export function App() {
       setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
+  // The section that Settings opens at.
+  const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
   const shortcutMap = shortcuts.map;
   const speech = useSpeechController();
@@ -127,10 +129,18 @@ export function App() {
       ),
     [starts.list, sessions],
   );
+  // The session whose prompt bar is open. Another session shows its bar closed.
+  const [promptsFor, setPromptsFor] = useState<string | null>(null);
   const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
   const selected = selectedStart
     ? null
     : (sessions.find((session) => session.id === selectedId) ?? grouped.active[0]?.session ?? null);
+  // A bar that a switch to another session unmounted stays closed when the session shows again.
+  const [shownSession, setShownSession] = useState(selected?.id ?? null);
+  if ((selected?.id ?? null) !== shownSession) {
+    setShownSession(selected?.id ?? null);
+    setPromptsFor(null);
+  }
   const childCount = selected
     ? sessions.filter((session) => session.parentId === selected.id && session.state !== 'archived')
         .length
@@ -286,8 +296,10 @@ export function App() {
       event.stopPropagation();
       header?.closeMenu();
       if (action === 'launcher') setLauncherOpen(true);
-      else if (action === 'settings') setView('settings');
-      else if (action === 'prevSession' || action === 'nextSession') {
+      else if (action === 'settings') {
+        setSettingsSection('general');
+        setView('settings');
+      } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(navigationOrder(grouped), selected?.id ?? null, step);
         if (next) select(next);
@@ -307,7 +319,12 @@ export function App() {
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
-      else if (action === 'phases' && selected && !selected.outside) {
+      else if (action === 'prompts' && hosted) {
+        const closing = promptsFor === selected.id;
+        setTab('terminal');
+        setPromptsFor(closing ? null : selected.id);
+        if (closing) goToZone(agentZone);
+      } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
         if (from === 'shell' || from === 'phases') goToZone(agentZone);
@@ -343,7 +360,19 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keydown', onEscape);
     };
-  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab, talk]);
+  }, [
+    grouped,
+    selected,
+    openShell,
+    shortcutMap,
+    view,
+    goToZone,
+    moveFocus,
+    zones,
+    tab,
+    talk,
+    promptsFor,
+  ]);
 
   useEffect(() => {
     const onKeyUp = (event: KeyboardEvent) => {
@@ -361,7 +390,21 @@ export function App() {
     };
   }, [shortcutMap, talk]);
 
-  const openSettings = useCallback(() => setView('settings'), []);
+  const openSettings = useCallback(() => {
+    setSettingsSection('general');
+    setView('settings');
+  }, []);
+  const openPromptSettings = useCallback(() => {
+    setSettingsSection('prompts');
+    setView('settings');
+  }, []);
+  const onPrompts = useCallback(
+    (sessionId: string) => (open: boolean, refocus: boolean) => {
+      setPromptsFor(open ? sessionId : null);
+      if (!open && refocus) goToZone(agentZone);
+    },
+    [goToZone],
+  );
   const closeSettings = useCallback(() => setView('session'), []);
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
@@ -393,6 +436,7 @@ export function App() {
             {view === 'settings' ? (
               <SettingsView
                 onClose={closeSettings}
+                initialSection={settingsSection}
                 backLabel={selected ? 'Back to the session' : 'Back'}
               />
             ) : selectedStart ? (
@@ -439,6 +483,9 @@ export function App() {
                 onShellPlacement={placeShellsOf(selected.id)}
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
+                promptsOpen={promptsFor === selected.id}
+                onPrompts={onPrompts(selected.id)}
+                onOpenPromptSettings={openPromptSettings}
               />
             ) : (
               <div className={styles.empty}>

@@ -18,6 +18,7 @@ import {
   type SaveOutcome,
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
+import { PromptsSection } from './PromptsSection.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { ReviewAlertsSection } from './ReviewAlertsSection.tsx';
@@ -33,7 +34,8 @@ export type SectionId =
   | 'github'
   | 'reviews'
   | 'repositories'
-  | 'shortcuts';
+  | 'shortcuts'
+  | 'prompts';
 
 const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'general', label: 'General' },
@@ -45,6 +47,7 @@ const sections: Array<{ id: SectionId; label: string }> = [
   { id: 'reviews', label: 'Review alerts' },
   { id: 'repositories', label: 'Repositories' },
   { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'prompts', label: 'Prompts' },
 ];
 
 /**
@@ -222,6 +225,15 @@ export function SettingsView({
               shortcuts={props.config.shortcuts}
               error={errors.shortcuts}
               onSave={(shortcuts) => save('shortcuts', (current) => ({ ...current, shortcuts }))}
+            />
+          )}
+          {props && section === 'prompts' && (
+            <PromptsSection
+              prompts={props.config.prompts}
+              error={errors.prompts}
+              onSave={(edit) =>
+                save('prompts', (current) => ({ ...current, prompts: edit(current.prompts) }))
+              }
             />
           )}
         </div>

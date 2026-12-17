@@ -10,6 +10,7 @@ import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { phaseLinkContext, Phases } from '../overview/Phases.tsx';
+import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
@@ -193,6 +194,9 @@ export function TerminalView({
   onSide,
   onOpenGitItem,
   onOpenFile,
+  promptsOpen = false,
+  onPrompts,
+  onOpenPromptSettings,
 }: {
   session: Session;
   connectionEpoch: number;
@@ -207,6 +211,15 @@ export function TerminalView({
    * path in a terminal names, at its line.
    */
   onOpenFile?: (path: string, line?: number) => void;
+  /** Whether the prompt bar under the agent terminal is open. */
+  promptsOpen?: boolean;
+  /**
+   * Opens or closes the prompt bar. A close with refocus true gives the focus back to the
+   * agent terminal.
+   */
+  onPrompts?: (open: boolean, refocus: boolean) => void;
+  /** Opens the Prompts section of Settings. */
+  onOpenPromptSettings?: () => void;
 }) {
   const listed = useTerminals(session.id).data;
   const fileLinks = useFileLinks(session.id, onOpenFile);
@@ -326,16 +339,31 @@ export function TerminalView({
         <header className={styles.bar}>
           <span>{session.agent}</span>
           <span className={styles.cwd}>{session.cwd}</span>
-          <SpeechControls sessionId={session.id} microphone={!!agent} />
+          <span className={styles.tools}>
+            {agent && onPrompts && (
+              <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
+            )}
+            <SpeechControls sessionId={session.id} microphone={!!agent} />
+          </span>
         </header>
         {agent ? (
-          <TerminalPane
-            key={agent.id}
-            terminalId={agent.id}
-            zone={{ kind: 'agent' }}
-            autoFocus
-            {...settings}
-          />
+          <>
+            <TerminalPane
+              key={agent.id}
+              terminalId={agent.id}
+              zone={{ kind: 'agent' }}
+              autoFocus
+              {...settings}
+            />
+            {promptsOpen && onPrompts && (
+              <PromptBar
+                sessionId={session.id}
+                prompts={config?.prompts ?? []}
+                onClose={(refocus) => onPrompts(false, refocus)}
+                onOpenSettings={() => onOpenPromptSettings?.()}
+              />
+            )}
+          </>
         ) : (
           <div ref={notice} className={styles.notice}>
             <p>
