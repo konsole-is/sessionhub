@@ -3,8 +3,11 @@ export type AddPunct = (text: string) => string;
 
 const endMarks = /[.,!?;:]+$/;
 const sentenceEnd = /[.!?]$/;
-/** A word: opening quotes or brackets, the core, closing ones, and end marks on either side. */
-const parts = /^(["'“‘([]*)(.*?)([.,!?;:]*)(["'”’)\]]*)([.,!?;:]*)$/u;
+/**
+ * A word: opening quotes, the core, closing quotes, and end marks on either side of them. Brackets
+ * stay in the core, so a mark does not go into `getUserName()` or `items[0]`.
+ */
+const parts = /^(["'“‘]*)(.*?)([.,!?;:]*)(["'”’]*)([.,!?;:]*)$/u;
 /** A word of plain prose, which a capital at the start of a sentence does not change. */
 const plain = /^[\p{Ll}'’-]+$/u;
 /** A word of prose that only a capital at its start makes different. Not I, I'm or I'll. */

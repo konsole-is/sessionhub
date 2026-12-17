@@ -80,6 +80,11 @@ describe('repunctuate', () => {
     );
   });
 
+  it('keeps a mark outside brackets and parentheses', () => {
+    expect(repunctuate('Call getUserName().', model({}))).toBe('Call getUserName().');
+    expect(repunctuate('Read items[0].', model({}))).toBe('Read items[0].');
+  });
+
   it('ends the text with a period when the model gives no end mark', () => {
     expect(repunctuate('fix the tests', model({}))).toBe('Fix the tests.');
     expect(repunctuate('fix the tests please', model({ 3: ',' }))).toBe('Fix the tests please.');
