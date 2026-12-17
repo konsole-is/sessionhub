@@ -1,6 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-import { fetchPullRequest, mergeBase, pinCommit, unpinCommits } from './git.ts';
+import { fetchPullRequest, mergeBase, pinCommit, showFilePrefix, unpinCommits } from './git.ts';
 
 describe('fetchPullRequest', { timeout: 30_000 }, () => {
   it('returns the head of the pull request and the tip of its base branch', async () => {
@@ -49,5 +51,18 @@ describe('pinned commits', { timeout: 30_000 }, () => {
     const refs = repo.git(repo.dir, 'for-each-ref', '--format=%(refname)', 'refs/sessionhub/');
     expect(refs).toBe('refs/sessionhub/reviews/s2/head');
     await expect(unpinCommits(repo.dir, 'refs/sessionhub/reviews/s1/')).resolves.toBeUndefined();
+  });
+});
+
+describe('showFilePrefix', { timeout: 30_000 }, () => {
+  it('gives at most the first bytes of a file at a commit, and null for a missing path', async () => {
+    const repo = testRepoWithPullRequest();
+    writeFileSync(join(repo.dir, 'large.txt'), 'x'.repeat(1_000_000));
+    repo.git(repo.dir, 'add', 'large.txt');
+    repo.git(repo.dir, 'commit', '-q', '-m', 'large');
+    const head = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    expect(await showFilePrefix(repo.dir, head, 'large.txt', 2000)).toBe('x'.repeat(2000));
+    expect(await showFilePrefix(repo.dir, head, 'changed.txt', 2000)).toBe('one\ntwo\nthree\n');
+    expect(await showFilePrefix(repo.dir, head, 'missing.txt', 2000)).toBeNull();
   });
 });

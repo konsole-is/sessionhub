@@ -1239,6 +1239,44 @@ export function mergeBase(root: string, a: string, b: string): Promise<string | 
   return tryGit(root, ['merge-base', a, b]);
 }
 
+/**
+ * At most the first `maxBytes` bytes of the file at `path` in the commit `commit`, as UTF-8,
+ * or null when git cannot read it, such as for a path that the commit does not have. Git
+ * stops once it wrote that many bytes, so a large file costs no more than a small one.
+ */
+export function showFilePrefix(
+  root: string,
+  commit: string,
+  path: string,
+  maxBytes: number,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawnGit(
+      [...NO_REPO_COMMANDS, 'cat-file', 'blob', `${commit}:${path}`],
+      root,
+      gitEnv(),
+    );
+    const chunks: Buffer[] = [];
+    let length = 0;
+    let enough = false;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (enough) return;
+      chunks.push(chunk);
+      length += chunk.length;
+      if (length >= maxBytes) {
+        enough = true;
+        killGroup(child);
+      }
+    });
+    child.on('error', () => resolve(null));
+    child.on('close', (code) =>
+      resolve(
+        enough || code === 0 ? Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8') : null,
+      ),
+    );
+  });
+}
+
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {
   try {
     return await git(root, ['show', `${ref}:${path}`]);
