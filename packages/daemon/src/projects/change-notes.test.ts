@@ -1,0 +1,228 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROJECT_CHANGED_NOTE } from '@sessionhub/protocol';
+import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import type { Notifier } from '../notifier.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import { ChangeNotes, noteDelivery } from './change-notes.ts';
+import type { Identity } from './identity.ts';
+import { ProjectService } from './project-service.ts';
+
+const identity: Identity = { memberId: 'm1', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' };
+const app = { sessionId: null, confirmed: [] };
+
+describe('change notes', () => {
+  let store: Store;
+  let notifier: Notifier;
+  let projects: ProjectService;
+  let notes: ChangeNotes;
+  let projectId: string;
+  let typed: Array<[string, string]>;
+  let tracking: Set<string>;
+
+  let delayTyping: boolean;
+  let pendingTyping: Array<() => void>;
+  const type = (id: string, text: string, ready?: () => boolean) => {
+    if (!ready || ready()) typed.push([id, text]);
+  };
+
+  beforeEach(() => {
+    delayTyping = false;
+    pendingTyping = [];
+    // Only the clock and the timer of a kept note are fake: the change events use setImmediate.
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    store = memoryStore();
+    notifier = quietNotifier();
+    typed = [];
+    tracking = new Set(['a', 'b']);
+    const sessions = {
+      tracksTurns: (id: string) => tracking.has(id),
+      agentRunning: () => true,
+      refreshAgents: async () => {},
+      sendToAgent: (id: string, text: string, options: { ready?: () => boolean } = {}) => {
+        // The typing waits for the text queued before it, then checks `ready`.
+        if (delayTyping) pendingTyping.push(() => type(id, text, options.ready));
+        else type(id, text, options.ready);
+        return true;
+      },
+    } as unknown as SessionService;
+    projects = new ProjectService({
+      store,
+      identity,
+      sessions,
+      notify: (topic) => notifier.changed(topic),
+    });
+    notes = new ChangeNotes({ store, projects, sessions, notifier });
+    for (const [id, title] of [
+      ['a', 'Plan (Ana)'],
+      ['b', 'Export (Sam)'],
+      ['x', 'Elsewhere'],
+    ] as const)
+      store.insertSession(sessionRecord({ id, title, state: 'working' }));
+    projectId = projects.create({ name: 'Export' }).id;
+    for (const sessionId of ['a', 'b'])
+      projects.request(projectId, { kind: 'joinSession', sessionId }, app);
+  });
+
+  afterEach(() => {
+    notes.stop();
+    vi.useRealTimers();
+  });
+
+  /** A plan change that session `a` asks for: it adds a step named `title`. */
+  function changeByA(title = 'Export command') {
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title, after: null, sessionId: null }],
+      sessionId: 'a',
+    });
+  }
+
+  /** Runs the change events and the runs that they start, which wait one tick each. */
+  const flush = async () => {
+    for (let tick = 0; tick < 3; tick += 1) await new Promise((done) => setImmediate(done));
+  };
+
+  const setState = (id: string, patch: Partial<SessionRecord>) => store.updateSession(id, patch);
+
+  describe('takeNote', () => {
+    it('gives the note once to each other session of the project', () => {
+      changeByA();
+      expect(projects.takeNote('b', Date.now())).toBe(PROJECT_CHANGED_NOTE);
+      expect(projects.takeNote('b', Date.now())).toBeNull();
+      expect(projects.takeNote('a', Date.now())).toBeNull();
+      expect(projects.takeNote('x', Date.now())).toBeNull();
+    });
+
+    it('gives one note for two changes within 60 seconds, and the next after them', () => {
+      changeByA('Export command');
+      expect(projects.takeNote('b', Date.now())).toBe(PROJECT_CHANGED_NOTE);
+      changeByA('Import command');
+      expect(projects.takeNote('b', Date.now() + 59_000)).toBeNull();
+      expect(projects.takeNote('b', Date.now() + 60_000)).toBe(PROJECT_CHANGED_NOTE);
+    });
+
+    it('gives no note to a session that left the project after the change', () => {
+      changeByA();
+      projects.request(projectId, { kind: 'leaveSession', sessionId: 'b' }, app);
+      expect(projects.changedSince('b')).toBe(false);
+      expect(projects.takeNote('b', Date.now())).toBeNull();
+    });
+
+    it('holds no text of the change', () => {
+      changeByA('Secret step');
+      expect(projects.takeNote('b', Date.now())).not.toContain('Secret step');
+    });
+
+    it('gives no note after the session read the project', () => {
+      changeByA();
+      projects.markRead('b');
+      expect(projects.takeNote('b', Date.now())).toBeNull();
+    });
+  });
+
+  describe('noteDelivery', () => {
+    const session = (patch: Partial<SessionRecord>) => sessionRecord({ id: 's', ...patch });
+
+    it('sends to an idle or waiting session, and while a review or an overdue wait shows', () => {
+      expect(noteDelivery(session({ state: 'idle' }))).toBe('send');
+      expect(noteDelivery(session({ state: 'waiting' }))).toBe('send');
+      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'review' }))).toBe('send');
+      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'overdue' }))).toBe('send');
+    });
+
+    it('keeps the note while a turn runs, or a question or a permission prompt waits', () => {
+      expect(noteDelivery(session({ state: 'working' }))).toBe('keep');
+      expect(noteDelivery(session({ state: 'starting' }))).toBe('keep');
+      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'question' }))).toBe('keep');
+      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'permission' }))).toBe(
+        'keep',
+      );
+    });
+
+    it('drops the note for an ended or archived session', () => {
+      expect(noteDelivery(session({ state: 'ended' }))).toBe('drop');
+      expect(noteDelivery(session({ state: 'archived' }))).toBe('drop');
+    });
+  });
+
+  describe('typed notes', () => {
+    it('types the note into an idle session when a change lands', async () => {
+      notes.start();
+      setState('b', { state: 'idle' });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
+      expect(projects.changedSince('b')).toBe(false);
+    });
+
+    it('types nothing while a question waits, and the note once the session is idle', async () => {
+      notes.start();
+      setState('b', { state: 'needs_you', attention: 'Merge it?', attentionKind: 'question' });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+      setState('b', { state: 'idle', attention: null });
+      notifier.changed('sessions', 'b');
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
+    });
+
+    it('types a kept note when its 60 seconds end, with no other event', async () => {
+      notes.start();
+      changeByA('Export command');
+      expect(projects.takeNote('b', Date.now())).toBe(PROJECT_CHANGED_NOTE);
+      changeByA('Import command');
+      await vi.advanceTimersByTimeAsync(10_000);
+      setState('b', { state: 'idle' });
+      notifier.changed('sessions', 'b');
+      await flush();
+      expect(typed).toEqual([]);
+      await vi.advanceTimersByTimeAsync(50_000);
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
+    });
+
+    it('types no note into a session whose agent does not report its turns', async () => {
+      notes.start();
+      tracking.delete('b');
+      setState('b', { state: 'idle' });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+      expect(projects.changedSince('b')).toBe(true);
+    });
+
+    it('types nothing into an archived session', async () => {
+      notes.start();
+      setState('b', { state: 'archived' });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+    });
+
+    it('keeps a note whose queued typing comes after a new turn started', async () => {
+      notes.start();
+      delayTyping = true;
+      setState('b', { state: 'idle' });
+      changeByA();
+      await flush();
+      setState('b', { state: 'working' });
+      for (const typing of pendingTyping) typing();
+      expect(typed).toEqual([]);
+      expect(projects.changedSince('b')).toBe(true);
+    });
+
+    it('types nothing into a held session until its release', async () => {
+      notes.start();
+      notes.hold('b');
+      setState('b', { state: 'idle' });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+      notes.release('b');
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
+    });
+  });
+});

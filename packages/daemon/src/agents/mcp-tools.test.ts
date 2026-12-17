@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  PROJECT_CHANGED_NOTE,
+  stopText,
+  type PullRequestStatus,
+} from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -13,6 +18,8 @@ import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
+import type { Identity } from '../projects/identity.ts';
+import { ProjectService } from '../projects/project-service.ts';
 import { McpTools } from './mcp-tools.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
@@ -29,14 +36,21 @@ function setup() {
     hosts: new HostRegistry([new GithubHost(async () => ({}))]),
   });
   const threads = new ThreadService({ store, sessions, reviews, notifier });
+  const identity: Identity = {
+    memberId: 'm1',
+    deviceSeed: Buffer.alloc(32),
+    devicePublicKey: '00',
+  };
+  const projects = new ProjectService({ store, identity, sessions, notify: () => {} });
   const tools = new McpTools({
     store,
     sessions,
     threads,
     changes: new ChangesService(store, () => false),
     notifier,
+    projects,
   });
-  return { store, tools, notifier, sessions };
+  return { store, tools, notifier, sessions, projects };
 }
 
 describe('McpTools.resolveCaller', () => {
@@ -1544,5 +1558,312 @@ describe('propose_review_comments', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('project tools', () => {
+  const app = { sessionId: null, confirmed: [] };
+  const as = (sessionId: string) => ({ sessionEnv: sessionId, parentPid: 0 });
+
+  /** Sessions a and b in a project with one step that b holds, and session x outside it. */
+  function projectSetup() {
+    const env = setup();
+    const { store, projects } = env;
+    for (const [id, title] of [
+      ['a', 'Plan (Ana)'],
+      ['b', 'Export (Sam)'],
+      ['x', 'Elsewhere'],
+    ] as const)
+      store.insertSession(sessionRecord({ id, title }));
+    const projectId = projects.create({ name: 'Export' }).id;
+    for (const sessionId of ['a', 'b'])
+      projects.request(projectId, { kind: 'joinSession', sessionId }, app);
+    projects.changePlan({
+      projectId,
+      changes: [
+        { kind: 'add', title: 'Export command', after: null, sessionId: 'b' },
+        { kind: 'summary', text: 'CSV export' },
+      ],
+    });
+    const stepId = projects.get(projectId).steps[0]!.id;
+    // The setup is no change that a test looks at.
+    for (const sessionId of ['a', 'b']) projects.markRead(sessionId);
+    return { ...env, projectId, stepId };
+  }
+
+  it('refuses read_project and propose_plan_change outside a project', async () => {
+    const { tools } = projectSetup();
+    await expect(tools.call(as('x'), 'read_project', {})).rejects.toThrow(
+      'This session is not in a project.',
+    );
+    await expect(
+      tools.call(as('x'), 'propose_plan_change', {
+        changes: [{ kind: 'summary', text: 'New' }],
+        reason: 'Scope',
+      }),
+    ).rejects.toThrow('This session is not in a project.');
+  });
+
+  it('reads the project with the steps and sessions of the caller marked as its own', async () => {
+    const { tools, stepId } = projectSetup();
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Export',
+      phases: [
+        {
+          title: 'Command',
+          state: 'doing',
+          step_id: stepId,
+          links: ['https://github.com/acme/app/pull/5'],
+        },
+      ],
+    });
+    const read = JSON.parse(await tools.call(as('b'), 'read_project', {}));
+    expect(read).toEqual({
+      project: { name: 'Export', summary: 'CSV export' },
+      steps: [
+        {
+          id: stepId,
+          title: 'Export command',
+          state: 'doing',
+          session: 'Export (Sam)',
+          mine: true,
+          links: ['https://github.com/acme/app/pull/5'],
+        },
+      ],
+      sessions: [
+        { id: 'a', title: 'Plan (Ana)', state: 'idle', mine: false },
+        { id: 'b', title: 'Export (Sam)', state: 'idle', mine: true },
+      ],
+      repositories: [],
+      pending: [],
+    });
+    expect(JSON.parse(await tools.call(as('a'), 'read_project', {})).steps[0].mine).toBe(false);
+  });
+
+  it('keeps the artifact link of a step in read_project after the step goes to another session', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const doc = 'https://docs.example.com/export';
+    await tools.call(as('b'), 'add_artifact', { kind: 'other', title: 'Export doc', url: doc });
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Export',
+      phases: [{ title: 'Command', state: 'doing', step_id: stepId, links: [doc] }],
+    });
+    expect(projects.get(projectId).steps[0]!.links).toEqual([
+      { kind: 'artifact', artifactId: expect.any(Number) },
+    ]);
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'assign', stepId, sessionId: 'a' }],
+      sessionId: 'b',
+    });
+    const read = JSON.parse(await tools.call(as('a'), 'read_project', {}));
+    expect(read.steps[0]).toMatchObject({ session: 'Plan (Ana)', mine: true, links: [doc] });
+  });
+
+  it('keeps the step links of a project made from a session through read_status and report_status', async () => {
+    const { tools, store, projects } = setup();
+    store.insertSession(sessionRecord({ id: 'f', title: 'Export (Sam)' }));
+    store.setStatus(
+      'f',
+      'Export',
+      [
+        {
+          title: 'Parser',
+          state: 'done',
+          links: [{ kind: 'pr', url: 'https://github.com/acme/app/pull/5', number: 5 }],
+        },
+        { title: 'Command', state: 'doing', items: [{ title: 'Flags', state: 'doing' }] },
+      ],
+      null,
+    );
+    const { id: projectId } = projects.create({ name: 'Export', fromSessionId: 'f' });
+    // The change note of the new project would end the JSON of read_status.
+    projects.markRead('f');
+    const steps = () =>
+      projects.get(projectId).steps.map(({ title, state, sessionId }) => [title, state, sessionId]);
+    const before = steps();
+    const { summary, phases } = JSON.parse(await tools.call(as('f'), 'read_status', {}));
+    expect(phases.map((phase: { step_id?: string }) => phase.step_id)).toEqual(
+      projects.get(projectId).steps.map((step) => step.id),
+    );
+
+    expect(await tools.call(as('f'), 'report_status', { summary, phases })).toBe(
+      'Status recorded.',
+    );
+
+    expect(steps()).toEqual(before);
+    expect(steps()).toEqual([
+      ['Parser', 'done', 'f'],
+      ['Command', 'doing', 'f'],
+    ]);
+    expect(store.getStatus('f')!.phases.map((phase) => phase.stepId)).toEqual(
+      projects.get(projectId).steps.map((step) => step.id),
+    );
+  });
+
+  it('lands a plan change that touches no other session', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    expect(
+      await tools.call(as('a'), 'propose_plan_change', {
+        changes: [{ kind: 'add', title: 'Import command', session_id: 'a' }],
+        reason: 'Import comes next',
+      }),
+    ).toBe('The plan changed.');
+    expect(projects.get(projectId).steps.map((step) => [step.title, step.sessionId])).toEqual([
+      ['Export command', 'b'],
+      ['Import command', 'a'],
+    ]);
+  });
+
+  it('puts three adds without after at the end of a plan of two steps, in the order given', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'add', title: 'Import command' }],
+      reason: 'Import',
+    });
+    expect(
+      await tools.call(as('a'), 'propose_plan_change', {
+        changes: ['A', 'B', 'C'].map((title) => ({ kind: 'add', title })),
+        reason: 'Docs',
+      }),
+    ).toBe('The plan changed.');
+    expect(projects.get(projectId).steps.map((step) => step.title)).toEqual([
+      'Export command',
+      'Import command',
+      'A',
+      'B',
+      'C',
+    ]);
+  });
+
+  it("answers a change that touches another session's step with the stop text", async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const answer = await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'remove', step_id: stepId }],
+      reason: 'Scope cut',
+    });
+    const [pending] = projects.get(projectId).pending;
+    expect(pending).toMatchObject({ requestedBy: 'a', reason: 'Scope cut' });
+    expect(answer).toBe(stopText(pending!));
+    expect(answer).toContain('Step "Export command" is held by Export (Sam).');
+    const read = JSON.parse(await tools.call(as('a'), 'read_project', {}));
+    expect(read.pending).toEqual([
+      {
+        id: pending!.id,
+        reason: 'Scope cut',
+        requested_by: 'Plan (Ana)',
+        changes: [{ kind: 'remove', step_id: stepId }],
+        touches: [
+          {
+            step_id: stepId,
+            step: 'Export command',
+            session: 'Export (Sam)',
+            state: 'next',
+            phases_done: 0,
+            phases_total: 0,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses a change to a step that the plan does not hold', async () => {
+    const { tools } = projectSetup();
+    await expect(
+      tools.call(as('a'), 'propose_plan_change', {
+        changes: [{ kind: 'rename', step_id: 'gone', title: 'New' }],
+        reason: 'Rename',
+      }),
+    ).rejects.toMatchObject({ code: 'unknown_step' });
+  });
+
+  it('takes at most 20 changes and a reason of 1 to 500 characters', async () => {
+    const { tools } = projectSetup();
+    const summary = { kind: 'summary', text: 'New' };
+    for (const args of [
+      { changes: [], reason: 'Scope' },
+      { changes: Array.from({ length: 21 }, () => summary), reason: 'Scope' },
+      { changes: [summary], reason: '' },
+      { changes: [summary], reason: 'x'.repeat(501) },
+      { changes: [summary] },
+    ])
+      await expect(tools.call(as('a'), 'propose_plan_change', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
+
+  it('links a phase to a free step, and gives the step id back in read_status', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'add', title: 'Docs' }],
+      reason: 'Docs',
+    });
+    const docs = projects.get(projectId).steps.find((step) => step.title === 'Docs')!;
+    expect(
+      await tools.call(as('a'), 'report_status', {
+        summary: 'Docs',
+        phases: [
+          {
+            title: 'Write docs',
+            state: 'doing',
+            step_id: docs.id,
+            items: [{ title: 'Usage', state: 'doing', step_id: docs.id }],
+          },
+        ],
+      }),
+    ).toBe('Status recorded.');
+    expect(projects.get(projectId).steps.find((step) => step.id === docs.id)).toMatchObject({
+      sessionId: 'a',
+      state: 'doing',
+    });
+    const status = JSON.parse(await tools.call(as('a'), 'read_status', {}));
+    expect(status.phases[0]).toMatchObject({ step_id: docs.id });
+    expect(status.phases[0].items[0]).toMatchObject({ step_id: docs.id });
+  });
+
+  it("adds the refusal of a link to another session's step to the answer", async () => {
+    const { tools, store, stepId } = projectSetup();
+    const answer = await tools.call(as('a'), 'report_status', {
+      summary: 'Help',
+      phases: [{ title: 'Help with export', state: 'doing', step_id: stepId }],
+    });
+    expect(answer).toBe(
+      'Status recorded.\nStep "Export command" belongs to Export (Sam). Ask for it with propose_plan_change.',
+    );
+    expect(store.getStatus('a')!.phases[0]!.stepId).toBeUndefined();
+  });
+
+  it('puts the change note last in the answer of the next tool call, once', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'summary', text: 'CSV and JSON export' }],
+      sessionId: 'a',
+    });
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).toBe(
+      `Named the session "Export".\n${PROJECT_CHANGED_NOTE}`,
+    );
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).toBe(
+      'Named the session "Export".',
+    );
+    expect(await tools.call(as('a'), 'name_session', { title: 'Plan' })).toBe(
+      'Named the session "Plan".',
+    );
+  });
+
+  it('gives no note with read_project, and read_project clears the change', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
+    expect(await tools.call(as('b'), 'read_project', {})).not.toContain(PROJECT_CHANGED_NOTE);
+    expect(await tools.call(as('b'), 'name_session', { title: 'Export' })).not.toContain(
+      PROJECT_CHANGED_NOTE,
+    );
+  });
+
+  it('ends the answer of report_status with the note, for any agent', async () => {
+    const { tools, projects, projectId } = projectSetup();
+    projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
+    const answer = await tools.call(as('b'), 'report_status', { summary: 'Export' });
+    expect(answer.split('\n').at(-1)).toBe(PROJECT_CHANGED_NOTE);
   });
 });
