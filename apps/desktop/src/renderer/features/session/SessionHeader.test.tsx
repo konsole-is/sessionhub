@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { session } from '../../test/fixtures.ts';
+import { reviewComment, reviewView } from '../../test/reviews.ts';
 import { SessionHeader } from './SessionHeader.tsx';
 
 const shell = () => ({ busy: false, error: null, open: vi.fn() });
@@ -15,6 +16,51 @@ const choose = async (user: ReturnType<typeof userEvent.setup>, label: string) =
 };
 
 describe('SessionHeader', () => {
+  const reviewSession = session({
+    state: 'working',
+    review: { slug: 'acme/widgets-api', number: 171, title: 'Retry restores', author: 'dana' },
+  });
+
+  it('warns that archiving a review loses its draft comments', async () => {
+    installBridge({
+      'reviews.get': () =>
+        reviewView({
+          comments: [
+            reviewComment({ id: 1 }),
+            reviewComment({ id: 2 }),
+            reviewComment({ id: 3, state: 'proposed', origin: 'agent' }),
+            reviewComment({ id: 4, state: 'submitted' }),
+          ],
+        }),
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
+    const dialog = await screen.findByRole('dialog', { name: 'Archive this review?' });
+    expect(dialog).toHaveTextContent('Its 2 draft comments are not sent and will be lost.');
+  });
+
+  it('asks as for any session before it archives a review without drafts', async () => {
+    installBridge({ 'reviews.get': () => reviewView() });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
+    const dialog = await screen.findByRole('dialog', { name: 'Archive Add retries?' });
+    expect(dialog).not.toHaveTextContent('draft');
+  });
+
   it('asks before it archives a live session', async () => {
     const { request } = installBridge({ 'sessions.archive': () => null });
     renderWithQueries(

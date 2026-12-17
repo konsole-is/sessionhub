@@ -1,0 +1,411 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { fileContent, thread } from '../../test/changes.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { hostThread, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import { ReviewView } from './ReviewView.tsx';
+
+type Handlers = Parameters<typeof installBridge>[0];
+
+/** Answers reviews.get with `view` and reviews.readFile with retry.go, plus `more`. */
+const bridge = (view: View, more: Handlers = {}) =>
+  installBridge({
+    'reviews.get': () => view,
+    'reviews.readFile': () => ({ content: fileContent }),
+    ...more,
+  });
+
+const show = () => renderWithQueries(<ReviewView sessionId="s1" />);
+
+describe('ReviewView header', () => {
+  it('names the pull request, its author, the short head and the size of the change', async () => {
+    bridge(reviewView());
+    show();
+    const header = await screen.findByRole('region', { name: 'Review' });
+    expect(header).toHaveTextContent('Review #171 Retry restores that fail');
+    expect(header).toHaveTextContent('dana');
+    expect(header).toHaveTextContent('0123456');
+    expect(header).toHaveTextContent('1 change · 1 file');
+  });
+
+  it('counts the drafts that are not outdated on the Submit button', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 1 }),
+          reviewComment({ id: 2, outdated: true }),
+          reviewComment({ id: 3, state: 'proposed', origin: 'agent' }),
+          reviewComment({ id: 4, toLine: 5 }),
+        ],
+      }),
+    );
+    show();
+    expect(
+      await screen.findByRole('button', { name: 'Submit review · 2 comments' }),
+    ).toBeInTheDocument();
+  });
+
+  it('sends the chosen verdict, the review text and the head that the owner reviewed', async () => {
+    const { request } = bridge(reviewView(), { 'reviews.submit': () => ({ submitted: 0 }) });
+    show();
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Verdict' }), 'approve');
+    await user.type(screen.getByRole('textbox', { name: 'Review text' }), 'Looks good');
+    await user.click(screen.getByRole('button', { name: /^Submit review/ }));
+    expect(request).toHaveBeenCalledWith('reviews.submit', {
+      sessionId: 's1',
+      event: 'approve',
+      body: 'Looks good',
+      head: '0123456789abcdef',
+    });
+  });
+
+  it('says that new commits arrived and reads the review again when Submit is outdated', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'reviews.submit': () => {
+        throw new RpcError('The pull request has a new head.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Submit review/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'New commits arrived on the pull request. Look at them, then submit again.',
+    );
+    await waitFor(() => expect(gets).toBe(2));
+  });
+
+  it('shows the message of a pending review on GitHub', async () => {
+    const message =
+      'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+    bridge(reviewView(), {
+      'reviews.submit': () => {
+        throw new RpcError(message, 'pending_review');
+      },
+    });
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^Submit review/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('offers only Comment for the owner’s own pull request', async () => {
+    bridge(reviewView({ pullRequest: reviewPullRequest({ isOwn: true }) }));
+    show();
+    const verdict = await screen.findByRole('combobox', { name: 'Verdict' });
+    expect(
+      within(verdict)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Comment']);
+  });
+
+  it('turns Submit off for a merged pull request and says why', async () => {
+    bridge(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) }));
+    show();
+    expect(await screen.findByRole('button', { name: /^Submit review/ })).toBeDisabled();
+    expect(
+      screen.getByText('This pull request is merged. You cannot submit a review.'),
+    ).toBeVisible();
+  });
+
+  it('asks the review session to propose comments, and to propose again after the first time', async () => {
+    const { request } = bridge(reviewView(), { 'reviews.propose': () => true });
+    const { client } = show();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', { name: 'Propose comments for the whole PR' }),
+    );
+    expect(request).toHaveBeenCalledWith('reviews.propose', { sessionId: 's1' });
+    bridge(reviewView({ proposedOnce: true }));
+    await client.invalidateQueries();
+    expect(await screen.findByRole('button', { name: 'Propose again' })).toBeInTheDocument();
+  });
+});
+
+describe('ReviewView files', () => {
+  it('reads files at the pinned commits with reviews.readFile', async () => {
+    const { request } = bridge(reviewView());
+    show();
+    expect(await screen.findByRole('button', { name: 'Select line 5' })).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('reviews.readFile', {
+      sessionId: 's1',
+      path: 'retry.go',
+      side: 'head',
+    });
+    expect(request).not.toHaveBeenCalledWith('files.read', expect.anything());
+  });
+
+  it('shows how many proposals wait in a file of the file list', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 1, state: 'proposed', origin: 'agent' }),
+          reviewComment({ id: 2, state: 'proposed', origin: 'agent', toLine: 5 }),
+          reviewComment({ id: 3 }),
+        ],
+      }),
+    );
+    show();
+    expect(await screen.findByText('2 proposed')).toBeInTheDocument();
+  });
+
+  it('filters the file list to the files that changed since the owner’s review', async () => {
+    const base = reviewView();
+    const files = ['retry.go', 'clock.go'].map((path) => ({
+      ...base.workspace.changes[0]!.files[0]!,
+      path,
+    }));
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        changedSinceReview: ['clock.go'],
+        workspace: {
+          ...base.workspace,
+          changes: [{ ...base.workspace.changes[0]!, files }],
+        },
+      }),
+    );
+    show();
+    const nav = await screen.findByRole('navigation');
+    expect(within(nav).getByText('retry.go')).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
+    expect(within(nav).queryByText('retry.go')).not.toBeInTheDocument();
+    expect(within(nav).getByText('clock.go')).toBeInTheDocument();
+  });
+});
+
+describe('ReviewView comments', () => {
+  it('accepts a proposal as a draft', async () => {
+    const { request } = bridge(
+      reviewView({ comments: [reviewComment({ id: 7, state: 'proposed', origin: 'agent' })] }),
+      { 'reviews.updateComment': () => reviewComment({ id: 7 }) },
+    );
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 7,
+      action: 'accept',
+    });
+  });
+
+  it('hides a proposal at once when the owner rejects it', async () => {
+    const { request } = bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 7, state: 'proposed', origin: 'agent', body: 'Use a constant.' }),
+        ],
+      }),
+      { 'reviews.updateComment': () => new Promise(() => {}) },
+    );
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(screen.queryByText('Use a constant.')).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 7,
+      action: 'reject',
+    });
+  });
+
+  it('saves an edited proposal and accepts it', async () => {
+    const { request } = bridge(
+      reviewView({
+        comments: [reviewComment({ id: 7, state: 'proposed', origin: 'agent', body: 'Old' })],
+      }),
+      { 'reviews.updateComment': () => reviewComment({ id: 7 }) },
+    );
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const field = screen.getByRole('textbox', { name: 'Comment text' });
+    await user.clear(field);
+    await user.type(field, 'New');
+    await user.click(screen.getByRole('button', { name: 'Save and accept' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 7,
+      action: 'edit',
+      body: 'New',
+    });
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 7,
+      action: 'accept',
+    });
+  });
+
+  it('deletes a draft', async () => {
+    const { request } = bridge(reviewView({ comments: [reviewComment({ id: 3 })] }), {
+      'reviews.updateComment': () => null,
+    });
+    show();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 3,
+      action: 'delete',
+    });
+  });
+
+  it('marks an outdated draft', async () => {
+    bridge(reviewView({ comments: [reviewComment({ outdated: true })] }));
+    show();
+    expect(await screen.findByText('Outdated: the code changed')).toBeInTheDocument();
+  });
+
+  it('names the one line of a draft that has no first line', async () => {
+    bridge(reviewView({ comments: [reviewComment({ fromLine: null, toLine: 20 })] }));
+    show();
+    expect(await screen.findByText('· Line 20')).toBeInTheDocument();
+  });
+
+  it('adds a draft comment on the selected lines at the pinned head', async () => {
+    const { request } = bridge(reviewView(), {
+      'reviews.addDraft': () => reviewComment({ toLine: 5 }),
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short');
+    await user.click(screen.getByRole('button', { name: 'Add draft comment' }));
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+      sessionId: 's1',
+      path: 'retry.go',
+      fromLine: null,
+      toLine: 5,
+      head: '0123456789abcdef',
+      body: 'Too short',
+      origin: 'you',
+    });
+  });
+
+  it('asks the review session about the selected lines in a private thread', async () => {
+    const { request } = bridge(reviewView(), { 'threads.create': () => thread() });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Why?');
+    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    expect(request).toHaveBeenCalledWith('threads.create', {
+      sessionId: 's1',
+      root: '/work/widgets-api',
+      path: 'retry.go',
+      fromLine: 5,
+      toLine: 5,
+      body: 'Why?',
+    });
+  });
+
+  it('labels a private thread and turns its answer into a draft', async () => {
+    const answer = thread({
+      id: 4,
+      fromLine: 20,
+      toLine: 20,
+      messages: [
+        {
+          id: 1,
+          threadId: 4,
+          author: 'you',
+          authorName: 'you',
+          body: 'Is this safe?',
+          at: 0,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+        {
+          id: 2,
+          threadId: 4,
+          author: 'agent',
+          authorName: 'agent',
+          body: 'It retries without a limit.',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    const draft = reviewComment({ id: 9, body: 'It retries without a limit.', origin: 'answer' });
+    const { request } = bridge(reviewView({ threads: [answer] }), {
+      'reviews.addDraft': () => draft,
+    });
+    const { client } = show();
+    expect(await screen.findByText('Private to you')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn into a comment' }));
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+      sessionId: 's1',
+      path: 'retry.go',
+      fromLine: null,
+      toLine: 20,
+      head: '0123456789abcdef',
+      body: 'It retries without a limit.',
+      origin: 'answer',
+    });
+    // The daemon reports the new draft, which opens for editing.
+    bridge(reviewView({ threads: [answer], comments: [draft] }));
+    await client.invalidateQueries();
+    expect(await screen.findByRole('textbox', { name: 'Comment text' })).toHaveValue(
+      'It retries without a limit.',
+    );
+  });
+
+  it('shows a host thread under its line and replies to it with a draft', async () => {
+    const { request } = bridge(reviewView({ hostThreads: [hostThread()] }), {
+      'reviews.addDraft': () => reviewComment({ replyTo: 'PRRT_1' }),
+    });
+    show();
+    expect(await screen.findByText('Why twenty retries?')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Reply' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Reply to lee' }),
+      'It is the default.{Enter}',
+    );
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+      sessionId: 's1',
+      replyTo: 'PRRT_1',
+      body: 'It is the default.',
+      origin: 'you',
+    });
+  });
+
+  it('shows a draft reply inside its host thread', async () => {
+    bridge(
+      reviewView({
+        hostThreads: [hostThread()],
+        comments: [reviewComment({ replyTo: 'PRRT_1', body: 'It is the default.' })],
+      }),
+    );
+    show();
+    const reply = await screen.findByText('It is the default.');
+    expect(reply.closest('[data-host-thread]')).not.toBeNull();
+  });
+
+  it('asks about the whole pull request on the first file, without lines', async () => {
+    const { request } = bridge(reviewView(), { 'threads.create': () => thread() });
+    show();
+    const field = await screen.findByRole('textbox', {
+      name: 'Ask the review session about the whole pull request',
+    });
+    await userEvent.setup().type(field, 'What is the risk?{Enter}');
+    expect(request).toHaveBeenCalledWith('threads.create', {
+      sessionId: 's1',
+      root: '/work/widgets-api',
+      path: 'retry.go',
+      fromLine: null,
+      toLine: null,
+      body: 'What is the risk?',
+    });
+  });
+});

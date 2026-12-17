@@ -6,11 +6,12 @@ import { changesView, fileContent } from '../../test/changes.ts';
 import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { reviewView } from '../../test/reviews.ts';
 import { SessionView, type Tab } from './SessionView.tsx';
 
-const view = (tab: Tab, onTab = vi.fn()) => (
+const view = (tab: Tab, onTab = vi.fn(), current = session()) => (
   <SessionView
-    session={session()}
+    session={current}
     childCount={0}
     tab={tab}
     onTab={onTab}
@@ -127,5 +128,44 @@ describe('SessionView', () => {
     rerender(view('changes'));
     expect(await screen.findByText('The daemon stopped')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: /on line 5/ })).toHaveValue('Name the constant');
+  });
+
+  describe('of a review session', () => {
+    const reviewSession = session({
+      review: { slug: 'acme/widgets-api', number: 171, title: 'Retry restores', author: 'dana' },
+    });
+    const reviewBridge = () =>
+      installBridge({
+        'terminals.list': () => [],
+        'reviews.get': () => reviewView(),
+        'reviews.readFile': () => ({ content: fileContent }),
+      });
+
+    it('shows a Review tab in place of Changes, and no Git tab', () => {
+      reviewBridge();
+      renderWithQueries(view('terminal', vi.fn(), reviewSession));
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        'Terminal',
+        'Overview',
+        'Review',
+      ]);
+    });
+
+    it('opens the review view on a click on Review', async () => {
+      reviewBridge();
+      const onTab = vi.fn();
+      const { rerender } = renderWithQueries(view('terminal', onTab, reviewSession));
+      await userEvent.setup().click(screen.getByRole('tab', { name: 'Review' }));
+      expect(onTab).toHaveBeenLastCalledWith('review');
+      rerender(view('review', onTab, reviewSession));
+      expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
+    });
+
+    it('shows the review view for the Changes and Git tabs, as their shortcuts ask', async () => {
+      reviewBridge();
+      renderWithQueries(view('changes', vi.fn(), reviewSession));
+      expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
+    });
   });
 });

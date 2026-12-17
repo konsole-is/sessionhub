@@ -1,0 +1,399 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  RpcError,
+  type HostReviewThread,
+  type ReviewComment,
+  type ReviewView as View,
+  type Thread,
+  type Workspace,
+} from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { FileSourceContext, keys, reviewFileSource, useReview } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Badge } from '../../components/Badge.tsx';
+import { Button } from '../../components/Button.tsx';
+import { Composer } from '../../components/chat/Composer.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import type { LineRange } from '../changes/CodeView.tsx';
+import { FileNav, type FileRef } from '../changes/FileNav.tsx';
+import { FileView, type ViewMode } from '../changes/FileView.tsx';
+import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
+import {
+  noThreads,
+  ThreadLookContext,
+  ViewerContext,
+  type ThreadLook,
+} from '../changes/threads.ts';
+import changesStyles from '../changes/Changes.module.css';
+import {
+  CommentBlock,
+  HostThreadBlock,
+  lineComments,
+  ReviewContext,
+  type ReviewState,
+} from './ReviewComments.tsx';
+import { ReviewHeader } from './ReviewHeader.tsx';
+import styles from './ReviewView.module.css';
+
+const lineKey = (path: string, line: number) => `${path}:${line}`;
+
+/** A review comment takes one line as `fromLine: null`. */
+const linesOf = (range: { from: number; to: number }) => ({
+  fromLine: range.from === range.to ? null : range.from,
+  toLine: range.to,
+});
+
+const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
+
+/** The workspace with only the files that changed since the owner's last review. */
+function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
+  const changed = new Set(paths);
+  return {
+    ...workspace,
+    changes: workspace.changes
+      .map((change) => ({
+        ...change,
+        files: change.files.filter((file) => changed.has(file.path)),
+      }))
+      .filter((change) => change.files.length > 0),
+  };
+}
+
+/** Adds a draft for lines picked at `view.head`, and refreshes the view when the head moved. */
+function useAddDraft(view: View) {
+  const queryClient = useQueryClient();
+  return async (path: string, range: LineRange, body: string, origin: 'you' | 'answer') => {
+    try {
+      return await request('reviews.addDraft', {
+        sessionId: view.sessionId,
+        path,
+        ...linesOf(range),
+        head: view.head,
+        body,
+        origin,
+      });
+    } catch (failure) {
+      if (failure instanceof RpcError && failure.code === 'outdated') {
+        void queryClient.invalidateQueries({ queryKey: keys.review(view.sessionId) });
+        throw new Error(outdatedMessage, { cause: failure });
+      }
+      throw failure;
+    }
+  };
+}
+
+/** The form under selected lines: a draft comment, or a private question to the review session. */
+function LineForm({
+  view,
+  path,
+  range,
+  close,
+}: {
+  view: View;
+  path: string;
+  range: LineRange;
+  close: () => void;
+}) {
+  const [body, setBody] = useState('');
+  const action = useAction();
+  const addDraft = useAddDraft(view);
+  const empty = body.trim() === '';
+  const run = (perform: () => Promise<unknown>) => {
+    if (empty) return;
+    void action.run(perform).then((ok) => ok && close());
+  };
+  const label = rangeLabel({ fromLine: range.from, toLine: range.to }).toLowerCase();
+  return (
+    <div className={styles.lineForm}>
+      <textarea
+        aria-label={`Comment on ${label}`}
+        placeholder={`Comment on ${label}`}
+        autoFocus
+        rows={2}
+        value={body}
+        onChange={(change) => setBody(change.target.value)}
+        onKeyDown={(key) => {
+          if (key.key === 'Escape' && empty) close();
+        }}
+      />
+      <div className={styles.actions}>
+        <Button
+          size="sm"
+          variant="primary"
+          aria-disabled={action.busy || empty}
+          onClick={() => run(() => addDraft(path, range, body.trim(), 'you'))}
+        >
+          Add draft comment
+        </Button>
+        <Button
+          size="sm"
+          aria-disabled={action.busy || empty}
+          onClick={() =>
+            run(() =>
+              request('threads.create', {
+                sessionId: view.sessionId,
+                root: view.workspace.root,
+                path,
+                fromLine: range.from,
+                toLine: range.to,
+                body: body.trim(),
+              }),
+            )
+          }
+        >
+          Ask the review session
+        </Button>
+        <Button size="sm" variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+      </div>
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
+/** Makes the last answer of the review session in a private thread a draft, open for editing. */
+function TurnIntoComment({
+  view,
+  thread,
+  onDraft,
+}: {
+  view: View;
+  thread: Thread;
+  onDraft: (id: number) => void;
+}) {
+  const action = useAction();
+  const addDraft = useAddDraft(view);
+  const answer = thread.messages.findLast((message) => message.author === 'agent');
+  if (!answer || thread.toLine === null) return null;
+  const range = { from: thread.fromLine ?? thread.toLine, to: thread.toLine };
+  return (
+    <div className={styles.actions}>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-disabled={action.busy}
+        onClick={() =>
+          void action.run(async () => {
+            const draft = await addDraft(thread.path, range, answer.body, 'answer');
+            onDraft(draft.id);
+          })
+        }
+      >
+        Turn into a comment
+      </Button>
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
+/**
+ * The review of a pull request in a review session: the files of the pull request as the
+ * session grouped them, with drafts, proposals, host threads and private threads under their
+ * lines, and Submit of one GitHub review.
+ */
+export function ReviewView({
+  sessionId,
+  visible = true,
+}: {
+  sessionId: string;
+  /** False while the tab is hidden: the view then keeps its state and stops refetching. */
+  visible?: boolean;
+}) {
+  const { data: view, error } = useReview(sessionId, visible);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [mode, setMode] = useState<ViewMode>('diff');
+  const [editing, setEditing] = useState<number | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
+  const [changedOnly, setChangedOnly] = useState(false);
+
+  const firstPath = view?.workspace.changes[0]?.files[0]?.path ?? null;
+  /** A question about the whole pull request is a thread without lines on the first file. */
+  const isAboutAll = (thread: Thread) => thread.path === firstPath && thread.toLine === null;
+
+  const byLine = useMemo(() => {
+    const comments = new Map<string, ReviewComment[]>();
+    const hosts = new Map<string, HostReviewThread[]>();
+    if (!view) return { comments, hosts };
+    for (const comment of lineComments(view, hidden)) {
+      if (comment.toLine === null) continue;
+      const key = lineKey(comment.path, comment.toLine);
+      comments.set(key, [...(comments.get(key) ?? []), comment]);
+    }
+    for (const thread of view.hostThreads) {
+      if (thread.line === null) continue;
+      const key = lineKey(thread.path, thread.line);
+      hosts.set(key, [...(hosts.get(key) ?? []), thread]);
+    }
+    return { comments, hosts };
+  }, [view, hidden]);
+
+  const proposals = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const comment of view ? lineComments(view, hidden) : [])
+      if (comment.state === 'proposed')
+        counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
+    return counts;
+  }, [view, hidden]);
+
+  const state: ReviewState | null = useMemo(
+    () =>
+      view
+        ? {
+            view,
+            editing,
+            setEditing,
+            hidden,
+            hide: (id) => setHidden((current) => new Set([...current, id])),
+          }
+        : null,
+    [view, editing, hidden],
+  );
+
+  const look: ThreadLook | null = useMemo(
+    () =>
+      view
+        ? {
+            label: 'Private to you',
+            footer: (thread) => (
+              <TurnIntoComment view={view} thread={thread} onDraft={setEditing} />
+            ),
+          }
+        : null,
+    [view],
+  );
+
+  if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
+
+  const changed = view.changedSinceReview;
+  const shown = changedOnly && changed ? onlyChanged(view.workspace, changed) : view.workspace;
+  const allFiles = view.workspace.changes.flatMap((change) =>
+    change.files.map((file) => ({ change, file })),
+  );
+  const path = selected ?? shown.changes[0]?.files[0]?.path ?? null;
+  const located = allFiles.find((entry) => entry.file.path === path) ?? null;
+  const threadsOf = (filePath: string) => {
+    const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));
+    return list.length > 0 ? list : noThreads;
+  };
+  const aboutAll = view.threads.filter(isAboutAll);
+  const lineless = view.hostThreads.filter(
+    (thread) => thread.line === null && thread.path === path,
+  );
+
+  const renderLineExtras = (filePath: string, line: number): ReactNode => {
+    const comments = byLine.comments.get(lineKey(filePath, line));
+    const hosts = byLine.hosts.get(lineKey(filePath, line));
+    if (!comments && !hosts) return null;
+    return (
+      <div className={styles.extras}>
+        {hosts?.map((thread) => (
+          <HostThreadBlock key={thread.id} thread={thread} />
+        ))}
+        {comments?.map((comment) => (
+          <CommentBlock key={comment.id} comment={comment} />
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <ReviewContext value={state}>
+      <ViewerContext value={sessionId}>
+        <ThreadLookContext value={look}>
+          <FileSourceContext value={reviewFileSource}>
+            <div className={styles.review}>
+              <ReviewHeader view={view} />
+              <div className={styles.body}>
+                <div className={styles.side}>
+                  {changed !== null && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={changedOnly}
+                      onClick={() => setChangedOnly(!changedOnly)}
+                    >
+                      Changed since your review ({changed.length})
+                    </Button>
+                  )}
+                  {changed === null && view.reviewedHead !== null && (
+                    <p className={changesStyles.muted}>
+                      The commit of your last review is gone from GitHub, so every file shows as not
+                      reviewed.
+                    </p>
+                  )}
+                  <FileNav
+                    workspaces={[shown]}
+                    threads={view.threads}
+                    selected={path ? { root: shown.root, path } : null}
+                    onSelect={(file: FileRef) => setSelected(file.path)}
+                    fileBadge={(file) => {
+                      const count = proposals.get(file.path);
+                      return count ? <Badge tone="attention">{count} proposed</Badge> : null;
+                    }}
+                  />
+                </div>
+                <div className={changesStyles.main} tabIndex={-1} data-main-scroller>
+                  {lineless.length > 0 && (
+                    <div className={styles.lineless}>
+                      <p className={changesStyles.muted}>
+                        Threads on GitHub without a line in this version of the file.
+                      </p>
+                      {lineless.map((thread) => (
+                        <HostThreadBlock key={thread.id} thread={thread} />
+                      ))}
+                    </div>
+                  )}
+                  {located ? (
+                    <FileView
+                      key={located.file.path}
+                      workspace={view.workspace}
+                      change={located.change}
+                      file={located.file}
+                      threads={threadsOf(located.file.path)}
+                      mode={mode}
+                      onModeChange={setMode}
+                      focusedThread={null}
+                      onOpenTest={(testPath) => setSelected(testPath)}
+                      visible={visible}
+                      renderLineExtras={renderLineExtras}
+                      renderLineForm={(filePath, range, close) => (
+                        <LineForm view={view} path={filePath} range={range} close={close} />
+                      )}
+                    />
+                  ) : (
+                    <p className={changesStyles.empty}>The pull request has no changes to show.</p>
+                  )}
+                  {firstPath !== null && (
+                    <section
+                      className={styles.aboutAll}
+                      aria-label="Questions about the pull request"
+                    >
+                      {aboutAll.map((thread) => (
+                        <ThreadBlock key={thread.id} thread={thread} />
+                      ))}
+                      <Composer
+                        placeholder="Ask the review session about the whole pull request"
+                        onSend={(body) =>
+                          request('threads.create', {
+                            sessionId,
+                            root: view.workspace.root,
+                            path: firstPath,
+                            fromLine: null,
+                            toLine: null,
+                            body,
+                          })
+                        }
+                      />
+                    </section>
+                  )}
+                </div>
+              </div>
+            </div>
+          </FileSourceContext>
+        </ThreadLookContext>
+      </ViewerContext>
+    </ReviewContext>
+  );
+}

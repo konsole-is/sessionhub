@@ -1,6 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
@@ -26,6 +27,10 @@ function ArchiveDialog({
 }) {
   const archive = useAction();
   const effectId = useId();
+  // The drafts of a review session are not sent anywhere, so archiving loses them.
+  const review = useReview(session.id, Boolean(session.review));
+  const drafts = review.data?.comments.filter((comment) => comment.state === 'draft').length ?? 0;
+  const title = drafts > 0 ? 'Archive this review?' : `Archive ${session.title}?`;
   // The daemon archives the sessions this one started, and the sessions they started, ended or not.
   const effect =
     active && childCount > 0
@@ -36,15 +41,15 @@ function ArchiveDialog({
           ? 'Archiving also stops and archives every session that this session started.'
           : 'This session ended.';
   return (
-    <Dialog
-      label={`Archive ${session.title}?`}
-      describedBy={effectId}
-      onClose={onClose}
-      busy={archive.busy}
-      width={440}
-    >
+    <Dialog label={title} describedBy={effectId} onClose={onClose} busy={archive.busy} width={440}>
       <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>Archive {session.title}?</h2>
+        <h2 className={styles.confirmTitle}>{title}</h2>
+        {drafts > 0 && (
+          <p>
+            Its {plural(drafts, 'draft comment')} {drafts === 1 ? 'is' : 'are'} not sent and will be
+            lost.
+          </p>
+        )}
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>

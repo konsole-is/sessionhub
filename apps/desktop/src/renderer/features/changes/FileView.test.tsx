@@ -2,7 +2,14 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { change, changeFile, diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
+import {
+  change,
+  changeFile,
+  diffFile,
+  fileContent,
+  thread,
+  workspace,
+} from '../../test/changes.ts';
 import { FileSourceContext, type FileSide, type FileSource } from '../../api/queries.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileView } from './FileView.tsx';

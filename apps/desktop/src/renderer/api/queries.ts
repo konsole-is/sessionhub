@@ -20,6 +20,7 @@ export const keys = {
   launcher: (query: string) => ['launcher', query] as const,
   repositories: ['repositories'] as const,
   speechModels: ['speechModels'] as const,
+  review: (sessionId: string) => ['reviews', sessionId] as const,
 };
 
 export const useSessions = () =>
@@ -104,6 +105,22 @@ export const useFile = (
   });
 };
 
+/** What the review view of a review session shows. `active` works as for useChanges. */
+export const useReview = (sessionId: string, active = true) =>
+  useQuery({
+    queryKey: keys.review(sessionId),
+    queryFn: () => request('reviews.get', { sessionId }),
+    enabled: active,
+  });
+
+/** Reads the files of a review session at its pinned commits. */
+export const reviewFileSource: FileSource = {
+  name: 'reviews',
+  readsBase: true,
+  read: (sessionId, _root, path, side) =>
+    request('reviews.readFile', { sessionId, path, side }).then((result) => result.content),
+};
+
 export const useRestartStatus = () =>
   useQuery({
     queryKey: keys.restart,
@@ -157,6 +174,9 @@ export function invalidateTopic(
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
   if (topic === 'changes') void client.invalidateQueries({ queryKey: keys.allFiles });
+  // A new pinned head changes the files that a review session reads.
+  if (topic === 'reviews')
+    void client.invalidateQueries({ queryKey: sessionId ? ['file', sessionId] : keys.allFiles });
 }
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */
