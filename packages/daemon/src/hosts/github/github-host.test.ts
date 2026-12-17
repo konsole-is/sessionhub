@@ -6,6 +6,7 @@ import { issueNode, prNode } from '../../../test/github-answers.ts';
 import {
   HostUnavailableError,
   RateLimitError,
+  PENDING_LEFT_TEXT,
   type ItemRef,
   type SubmitReviewInput,
 } from '../code-host.ts';
@@ -371,7 +372,7 @@ describe('GithubHost.submitReview', () => {
     await host.submitReview(
       input({ event: 'comment', replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
     );
-    const steps = calls.slice(1);
+    const steps = calls.filter((call) => /^\s*mutation/.test(call.query));
     expect(steps.map((call) => /(\w+)\(\s*input/.exec(call.query)![1])).toEqual([
       'addPullRequestReview',
       'addPullRequestReviewThreadReply',
@@ -472,7 +473,7 @@ describe('GithubHost.submitReview', () => {
     await published.host.submitReview(input({ event: 'comment', replies }));
     const check = published.calls.find((call) => call.query.includes('node(id:'))!;
     expect(check.variables).toEqual({ review: 'PRR_1' });
-    expect(published.calls.some((call) => call.query.includes('reviews('))).toBe(false);
+    expect(published.calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);
     expect(published.calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(
       false,
     );
@@ -504,5 +505,86 @@ describe('GithubHost.submitReview', () => {
     await expect(host.submitReview(input())).rejects.toThrow(
       'GitHub may have published the review. Look at the pull request on GitHub before you submit again.',
     );
+  });
+
+  describe('a lost answer when the pending review of replies is created', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const lostCreate = (query: string) =>
+      query.includes('addPullRequestReview(') ? new Error('gh: context deadline exceeded') : null;
+    const deletes = (calls: Array<{ query: string; variables: Record<string, string> }>) =>
+      calls
+        .filter((call) => call.query.includes('deletePullRequestReview'))
+        .map((call) => call.variables.review);
+
+    it('deletes the new pending review of this Submit, and rejects with the lost error', async () => {
+      const { host, calls } = recordingHost(
+        lostCreate,
+        beforeAndAfter(
+          [review({ id: 'PRR_old', state: 'COMMENTED' })],
+          [review({ id: 'PRR_new', state: 'PENDING' })],
+        ),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
+      expect(deletes(calls)).toEqual(['PRR_new']);
+    });
+
+    it('never deletes a pending review that was there before', async () => {
+      const { host, calls } = recordingHost(lostCreate, () => [
+        review({ id: 'PRR_old', state: 'PENDING' }),
+      ]);
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
+      expect(deletes(calls)).toEqual([]);
+    });
+
+    it('says that GitHub may hold a pending review when the read after the lost answer fails', async () => {
+      let reads = 0;
+      const { host } = recordingHost(
+        (query) =>
+          lostCreate(query) ??
+          (query.includes('reviews(') && reads++ > 0 ? new Error('reset') : null),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('says so too when the delete of the new pending review fails', async () => {
+      const { host } = recordingHost(
+        (query) =>
+          lostCreate(query) ??
+          (query.includes('deletePullRequestReview') ? new Error('reset') : null),
+        beforeAndAfter([], [review({ id: 'PRR_new', state: 'PENDING' })]),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('fails before it sends anything when the reviews before cannot be read', async () => {
+      const { host, calls } = recordingHost((query) =>
+        query.includes('reviews(') ? new Error('gh: connection reset') : null,
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow('connection reset');
+      expect(calls.some((call) => call.query.includes('addPullRequestReview('))).toBe(false);
+    });
+
+    it('reads nothing more after a clear refusal of GitHub', async () => {
+      const { host, calls } = recordingHost((query) =>
+        query.includes('addPullRequestReview(')
+          ? new GraphqlError('Path could not be resolved', null)
+          : null,
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'Path could not be resolved',
+      );
+      expect(calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);
+      expect(deletes(calls)).toEqual([]);
+    });
   });
 });

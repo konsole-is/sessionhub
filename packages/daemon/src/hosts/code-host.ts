@@ -140,6 +140,13 @@ export const PENDING_REVIEW_TEXT =
 export const MAY_HAVE_PUBLISHED_TEXT =
   'GitHub may have published the review. Look at the pull request on GitHub before you submit again.';
 
+/**
+ * The text of the error that `submitReview` rejects with when the host may hold a pending
+ * review that the failed call made.
+ */
+export const PENDING_LEFT_TEXT =
+  'GitHub may hold a pending review from this Submit. Delete it on GitHub before you submit again.';
+
 /** One review of a pull request, as `submitReview` sends it. */
 export interface SubmitReviewInput {
   /** "owner/repo". */
@@ -258,7 +265,9 @@ export interface CodeHost extends HostLinks {
    * Rejects with an `RpcError` of the code `pending_review` and the text `PENDING_REVIEW_TEXT`
    * while the owner has a review on the pull request that is not submitted. It resolves when
    * the answer of the host was lost but the host has the review. It rejects with the code
-   * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out.
+   * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out. It rejects
+   * with `unavailable` and `PENDING_LEFT_TEXT` when the call that starts a review with replies
+   * fails and it cannot check for or remove a pending review that this call may have made.
    */
   submitReview(input: SubmitReviewInput): Promise<void>;
 }
