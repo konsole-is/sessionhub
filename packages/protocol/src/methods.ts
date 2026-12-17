@@ -242,6 +242,8 @@ export interface Methods {
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
    * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
+   * It refuses with the code `invalid` lines that are not all on the new side of one hunk of
+   * the diff, a `replyTo` that is no host thread of the review, and an empty body.
    */
   'reviews.addDraft': {
     params:
@@ -261,7 +263,10 @@ export interface Methods {
    * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
    * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
    * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
-   * when `head` is not the pinned head.
+   * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
+   * `accept` and `reject` take only a proposal, `delete` only a draft, and `edit` a proposal or
+   * a draft, which stays a draft. Any other action, and any action on a `submitted` comment,
+   * fails with the code `invalid`.
    */
   'reviews.updateComment': {
     params: {
@@ -275,13 +280,19 @@ export interface Methods {
     };
     result: ReviewComment | null;
   };
-  /** Asks the review session to propose comments for the whole pull request. */
+  /**
+   * Asks the review session to propose comments for the whole pull request. False when its
+   * agent does not run.
+   */
   'reviews.propose': { params: { sessionId: string }; result: boolean };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
    * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
    * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
+   * It refuses with the code `invalid`, and sends nothing, `approve` and `request_changes` on
+   * the owner's own pull request, a merged or closed pull request, and a Submit while another
+   * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
     params: { sessionId: string; event: ReviewEvent; body: string; head: string };

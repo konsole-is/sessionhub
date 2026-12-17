@@ -56,8 +56,7 @@ export interface ReviewSessionDeps {
 
 /**
  * The review sessions: one session per pull request that the owner reviews. Each method
- * answers one `reviews.*` request. A method that is not built yet fails with the code
- * `unavailable`.
+ * answers one `reviews.*` request.
  */
 export class ReviewSessionService {
   private readonly store: Store;
@@ -66,6 +65,8 @@ export class ReviewSessionService {
   private readonly hosts: HostRegistry;
   private readonly repositories: () => Promise<RepositoryRow[]>;
   private readonly fetchTimeoutMs: number;
+  /** The review sessions whose Submit runs now. */
+  private readonly submitting = new Set<string>();
   /** The starts that run now, by "slug#number". */
   private readonly starting = new Map<string, Promise<Session>>();
 
@@ -457,8 +458,67 @@ export class ReviewSessionService {
     return true;
   }
 
-  submit(_params: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
-    return notBuilt();
+  /**
+   * Sends one review of the pull request with every draft that is not outdated, and marks
+   * those drafts as submitted. Refuses before any call to the host: with `outdated` a `head`
+   * that is not the pinned head, and with `invalid` an `approve` or `request_changes` on the
+   * owner's own pull request, a merged or closed pull request, and a Submit while another
+   * Submit of the review runs. Rejects with `pending_review` while the owner has a pending
+   * review on the host. A failure changes no comment and no field of the review.
+   */
+  async submit({
+    sessionId,
+    event,
+    body,
+    head,
+  }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
+    const review = this.reviewOf(sessionId);
+    if (head !== review.head)
+      throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
+    if (review.isOwn && event !== 'comment')
+      throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
+    if (review.state === 'merged' || review.state === 'closed')
+      throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
+    if (this.submitting.has(sessionId))
+      throw new RpcError('a Submit of this review runs now', 'invalid');
+    const ref = this.hosts.parseUrl(review.url);
+    const host = ref ? this.hosts.get(ref) : null;
+    if (!host)
+      throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+    const drafts = this.store
+      .reviewComments(sessionId)
+      .filter((comment) => comment.state === 'draft' && !comment.outdated);
+    this.submitting.add(sessionId);
+    try {
+      await host.submitReview({
+        slug: review.slug,
+        number: review.number,
+        commit: review.head,
+        event,
+        body: typeof body === 'string' ? body : '',
+        threads: drafts.flatMap((draft) =>
+          draft.replyTo === null && draft.toLine !== null
+            ? [
+                {
+                  path: draft.path,
+                  line: draft.toLine,
+                  startLine: draft.fromLine,
+                  body: draft.body,
+                },
+              ]
+            : [],
+        ),
+        replies: drafts.flatMap((draft) =>
+          draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
+        ),
+      });
+    } finally {
+      this.submitting.delete(sessionId);
+    }
+    for (const draft of drafts) this.store.updateReviewComment(draft.id, { state: 'submitted' });
+    this.store.updateReview(sessionId, { reviewedHead: review.head, pendingReview: false });
+    this.notifier.changed('reviews', sessionId);
+    return { submitted: drafts.length };
   }
 
   /** Refuses lines picked at another `head` than the pinned one, or lines that take no comment. */
@@ -509,8 +569,4 @@ function checkedBody(body: unknown): string {
   if (body.length > MAX_BODY)
     throw new RpcError(`a comment holds at most ${MAX_BODY} characters`, 'invalid');
   return body;
-}
-
-function notBuilt(): Promise<never> {
-  return Promise.reject(new RpcError('reviews are not built yet', 'unavailable'));
 }

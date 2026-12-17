@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { issueNode, prNode } from '../../../test/github-answers.ts';
-import { HostUnavailableError, RateLimitError, type ItemRef } from '../code-host.ts';
+import {
+  HostUnavailableError,
+  RateLimitError,
+  type ItemRef,
+  type SubmitReviewInput,
+} from '../code-host.ts';
 import { GithubHost, ghGraphql, unavailableReason } from './github-host.ts';
 import { GraphqlError } from './pull-requests.ts';
 
@@ -288,5 +293,109 @@ describe('GithubHost.pullRequestForReview', () => {
     expect(await host.pullRequestForReview('acme/widgets', 7)).toBeNull();
     const noRepo = new GithubHost(async () => ({ repository: null }));
     expect(await noRepo.pullRequestForReview('acme/widgets', 7)).toBeNull();
+  });
+});
+
+describe('GithubHost.submitReview', () => {
+  const input = (patch: Partial<SubmitReviewInput> = {}): SubmitReviewInput => ({
+    slug: 'acme/widgets',
+    number: 7,
+    commit: 'c'.repeat(40),
+    event: 'approve',
+    body: 'Looks good.',
+    threads: [
+      { path: 'src/a.ts', line: 3, startLine: null, body: 'One line "quoted" }' },
+      { path: 'src/b.ts', line: 9, startLine: 5, body: 'A range' },
+    ],
+    replies: [],
+    ...patch,
+  });
+
+  /** A host whose GraphQL answers each call by its operation, and records each call. */
+  function recordingHost(fail: (query: string) => Error | null = () => null) {
+    const calls: Array<{ query: string; variables: Record<string, string> }> = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      calls.push({ query, variables });
+      const failure = fail(query);
+      if (failure) throw failure;
+      if (query.includes('pullRequest(number: 7)'))
+        return { repository: { pullRequest: { id: 'PR_7' } } };
+      if (query.includes('addPullRequestReview('))
+        return { addPullRequestReview: { pullRequestReview: { id: 'PRR_1' } } };
+      return {};
+    });
+    return { host, calls };
+  }
+  const flat = (query: string) => query.replace(/\s+/g, ' ');
+
+  it('sends one review with the event, the commit and the threads, side RIGHT', async () => {
+    const { host, calls } = recordingHost();
+    await host.submitReview(input());
+    const mutations = calls.filter((call) => /^\s*mutation/.test(call.query));
+    expect(mutations).toHaveLength(1);
+    const [{ query, variables }] = mutations as [(typeof calls)[number]];
+    expect(flat(query)).toContain('event: APPROVE');
+    expect(variables).toMatchObject({ pr: 'PR_7', commit: 'c'.repeat(40), body: 'Looks good.' });
+    expect(flat(query)).toContain('{ path: $path0, line: 3, side: RIGHT, body: $body0 }');
+    expect(flat(query)).toContain(
+      '{ path: $path1, line: 9, side: RIGHT, startLine: 5, startSide: RIGHT, body: $body1 }',
+    );
+    expect(variables).toMatchObject({ path0: 'src/a.ts', body0: 'One line "quoted" }' });
+  });
+
+  it('gives the event in the enum of GitHub', async () => {
+    for (const [event, name] of [
+      ['approve', 'APPROVE'],
+      ['request_changes', 'REQUEST_CHANGES'],
+      ['comment', 'COMMENT'],
+    ] as const) {
+      const { host, calls } = recordingHost();
+      await host.submitReview(input({ event }));
+      expect(flat(calls.at(-1)!.query)).toContain(`event: ${name}`);
+    }
+  });
+
+  it('adds replies to a pending review, then submits it', async () => {
+    const { host, calls } = recordingHost();
+    await host.submitReview(
+      input({ event: 'comment', replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
+    );
+    const steps = calls.slice(1);
+    expect(steps.map((call) => /(\w+)\(\s*input/.exec(call.query)![1])).toEqual([
+      'addPullRequestReview',
+      'addPullRequestReviewThreadReply',
+      'submitPullRequestReview',
+    ]);
+    expect(flat(steps[0]!.query)).not.toContain('event:');
+    expect(steps[1]!.variables).toEqual({ review: 'PRR_1', thread: 'PRRT_1', body: 'Agreed.' });
+    expect(flat(steps[2]!.query)).toContain('event: COMMENT');
+    expect(steps[2]!.variables).toEqual({ review: 'PRR_1', body: 'Looks good.' });
+  });
+
+  it('deletes the pending review when a reply fails, and rejects', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReviewThreadReply') ? new Error('thread is gone') : null,
+    );
+    await expect(
+      host.submitReview(input({ replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] })),
+    ).rejects.toThrow('thread is gone');
+    expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
+    expect(calls.at(-1)!.variables).toEqual({ review: 'PRR_1' });
+  });
+
+  it('rejects with pending_review while the owner has a pending review, and deletes nothing', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReview(')
+        ? new GraphqlError('User can only have one pending review per pull request', null)
+        : null,
+    );
+    await expect(
+      host.submitReview(input({ replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] })),
+    ).rejects.toMatchObject({
+      code: 'pending_review',
+      message:
+        'You have a pending review on this pull request on GitHub. Submit or discard it there first.',
+    });
+    expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
   });
 });

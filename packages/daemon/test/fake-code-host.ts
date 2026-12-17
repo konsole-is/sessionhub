@@ -8,6 +8,7 @@ import {
   type ItemRead,
   type ItemRef,
   type PullRequestForReview,
+  type SubmitReviewInput,
 } from '../src/hosts/code-host.ts';
 import { toIssueSnapshot, type IssueNode } from '../src/hosts/github/issues.ts';
 import { githubLinks } from '../src/hosts/github/links.ts';
@@ -123,5 +124,16 @@ export class FakeCodeHost implements CodeHost {
   async reviewRequested(): Promise<HostPullRequestRow[]> {
     if (this.requestedFail) throw this.requestedFail;
     return this.requested;
+  }
+  /** The reviews that `submitReview` sent, in order. */
+  readonly submitted: SubmitReviewInput[] = [];
+  /** The error that `submitReview` rejects with, or null. */
+  submitFail: Error | null = null;
+  /** What `submitReview` waits for before it answers, or null. */
+  submitGate: Promise<void> | null = null;
+  async submitReview(input: SubmitReviewInput): Promise<void> {
+    await this.submitGate;
+    if (this.submitFail) throw this.submitFail;
+    this.submitted.push(input);
   }
 }
