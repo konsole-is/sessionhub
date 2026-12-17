@@ -228,7 +228,7 @@ export interface Methods {
    * as the old content of a deleted file. Null when that commit has no such file.
    */
   'reviews.readFile': {
-    params: { sessionId: string; path: string; side?: 'head' | 'base' };
+    params: { sessionId: string; path: string; side?: 'head' | 'base'; at?: string };
     result: { content: string | null };
   };
   /**

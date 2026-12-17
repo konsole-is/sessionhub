@@ -7,6 +7,7 @@ import type { GitTarget } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
+import { ReviewView } from '../reviews/ReviewView.tsx';
 import type { Placement } from '../terminal/placement.ts';
 import type { Side } from '../terminal/side.ts';
 import { TerminalView } from '../terminal/TerminalView.tsx';
@@ -16,7 +17,7 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
 
-export type Tab = 'terminal' | 'overview' | 'changes' | 'git';
+export type Tab = 'terminal' | 'overview' | 'changes' | 'git' | 'review';
 
 export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
@@ -24,6 +25,22 @@ export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'changes', label: 'Changes', shortcut: 'tab3' },
   { id: 'git', label: 'Git', shortcut: 'tab4' },
 ];
+
+/** The tabs of a review session: its review in place of Changes, and no Git tab. */
+export const reviewTabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
+  { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
+  { id: 'overview', label: 'Overview', shortcut: 'tab2' },
+  { id: 'review', label: 'Review', shortcut: 'tab3' },
+];
+
+/**
+ * The tab that a session shows for `tab`. The shortcuts and the links of the app ask for
+ * Changes or Git, which a review session shows as its review, and the reverse for another session.
+ */
+const shownTabOf = (tab: Tab, review: boolean): Tab => {
+  if (review) return tab === 'changes' || tab === 'git' ? 'review' : tab;
+  return tab === 'review' ? 'changes' : tab;
+};
 
 interface SessionViewProps {
   session: Session;
@@ -62,7 +79,7 @@ interface SessionViewProps {
 export function SessionView({
   session,
   childCount,
-  tab,
+  tab: asked,
   onTab,
   focus,
   onFocusHandled,
@@ -83,6 +100,8 @@ export function SessionView({
   onPrompts,
   onOpenPromptSettings,
 }: SessionViewProps) {
+  const isReview = Boolean(session.review);
+  const tab = shownTabOf(asked, isReview);
   const prefix = useId();
   const shortcuts = useShortcuts();
   const tabId = (id: Tab) => `${prefix}-tab-${id}`;
@@ -90,6 +109,8 @@ export function SessionView({
   // Changes loads on its first visit, then stays mounted like the terminal.
   const [changesOpened, setChangesOpened] = useState(tab === 'changes');
   if (tab === 'changes' && !changesOpened) setChangesOpened(true);
+  const [reviewOpened, setReviewOpened] = useState(tab === 'review');
+  if (tab === 'review' && !reviewOpened) setReviewOpened(true);
 
   // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
   const [rovingTab, setRovingTab] = useState(tab);
@@ -135,7 +156,7 @@ export function SessionView({
           if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
         }}
       >
-        {tabs.map((item) => (
+        {(isReview ? reviewTabs : tabs).map((item) => (
           <button
             key={item.id}
             id={tabId(item.id)}
@@ -187,22 +208,42 @@ export function SessionView({
             />
           )}
         </div>
-        {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
-        <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
-          {changesOpened && (
-            <ChangesView
-              sessionId={session.id}
-              focus={focus}
-              onFocusHandled={onFocusHandled}
-              visible={tab === 'changes'}
-            />
-          )}
-        </div>
-        <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
-          {tab === 'git' && (
-            <GitView sessionId={session.id} onOpenInChanges={onOpenThreads} target={gitTarget} />
-          )}
-        </div>
+        {isReview ? (
+          // The review stays mounted, as Changes does, so drafts in progress survive.
+          <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
+            {reviewOpened && (
+              <ReviewView
+                sessionId={session.id}
+                visible={tab === 'review'}
+                focus={focus}
+                onFocusHandled={onFocusHandled}
+              />
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
+            <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
+              {changesOpened && (
+                <ChangesView
+                  sessionId={session.id}
+                  focus={focus}
+                  onFocusHandled={onFocusHandled}
+                  visible={tab === 'changes'}
+                />
+              )}
+            </div>
+            <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
+              {tab === 'git' && (
+                <GitView
+                  sessionId={session.id}
+                  onOpenInChanges={onOpenThreads}
+                  target={gitTarget}
+                />
+              )}
+            </div>
+          </>
+        )}
       </div>
     </main>
   );
