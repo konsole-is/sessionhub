@@ -137,6 +137,34 @@ export const toolSchemas = {
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
+  propose_review_comments: z.object({
+    comments: z
+      .array(
+        z.object({
+          path: z
+            .string()
+            .min(1)
+            .max(1000)
+            .describe('The file, relative to the repository root, as the diff names it.'),
+          from_line: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe('The first line of a range. Leave it out for a comment on one line.'),
+          line: z
+            .number()
+            .int()
+            .positive()
+            .describe(
+              'The last line, on the new side of the file at the head of the pull request.',
+            ),
+          body: z.string().min(1).max(65_536).describe('The comment, in Markdown.'),
+        }),
+      )
+      .min(1)
+      .max(50),
+  }),
   ask_owner: z.object({
     comment_id: z.number().int().positive(),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
@@ -182,9 +210,9 @@ export const toolSchemas = {
   }),
   end_turn: z.object({
     waiting_for: z
-      .enum(['answer', 'nothing', 'external'])
+      .enum(['answer', 'nothing', 'external', 'done'])
       .describe(
-        '"answer" when the turn ends with a question to the owner and you wait for the reply, "external" when you watch work outside the session and wake up when it finishes, such as a CI run, "nothing" otherwise.',
+        '"answer" when the turn ends with a question to the owner and you wait for the reply, "external" when you watch work outside the session and wake up when it finishes, such as a CI run, "done" when you finished all the work that you were asked for, "nothing" otherwise.',
       ),
     question: z
       .string()
@@ -217,6 +245,59 @@ export const toolSchemas = {
       .describe(
         'Optional short answers to the question, such as ["Approve", "Deny"] or ["Merge now", "Wait for CI"]: 2 to 4 different lines of at most 60 characters. The owner picks one with a button, and sessionhub types it to you as the reply. Give them when a short answer is enough. Allowed only with "answer".',
       ),
+    delivered: z
+      .array(
+        z.object({
+          item: z.string().trim().min(1).max(200).describe('What the owner asked for.'),
+          delivered: z.string().trim().min(1).max(1000).describe('What you delivered for it.'),
+          links: z
+            .array(z.string().trim().min(1).max(2048))
+            .max(10)
+            .optional()
+            .describe(
+              'The pull requests, issues, web pages or files, relative to the repository root, that hold it.',
+            ),
+        }),
+      )
+      .min(1)
+      .max(30)
+      .optional()
+      .describe(
+        'Each item that you were asked for, with what you delivered. Required with "done", not allowed otherwise.',
+      ),
+    left_out: z
+      .array(
+        z.object({
+          item: z.string().trim().min(1).max(200).describe('What you did not deliver.'),
+          reason: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .describe('Why, such as "dropped on the owner\'s call" or "moved to issue #180".'),
+          refers_to: z
+            .union([
+              z.string().trim().min(1).max(2048),
+              z.array(z.string().trim().min(1).max(2048)).min(1).max(50),
+            ])
+            .optional()
+            .describe(
+              'The open work that this item accounts for, as the refusal of "done" names it: a phase or step, a pull request URL, or a folder. Give a list when one reason covers several.',
+            ),
+        }),
+      )
+      .max(30)
+      .optional()
+      .describe('Each item that you did not deliver, with why. Allowed only with "done".'),
+    summary: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .optional()
+      .describe(
+        'A short closing summary of the work. Required with "done", not allowed otherwise.',
+      ),
   }),
 } as const;
 
@@ -233,6 +314,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
+  propose_review_comments:
+    'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
@@ -243,7 +326,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
   end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, finished all the work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, "Done" with your report, or "Idle". Use "done" only when you delivered everything that you were asked for: give delivered, left_out and summary, which only "done" takes. sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files, or while a pull request of the session is open or a draft. Finish that work, or list it under left_out with why and with refers_to as the refusal names it. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
 };
 
 export const serverInstructions = [
@@ -254,8 +337,9 @@ export const serverInstructions = [
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
+  '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
-  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, and options when a short answer is enough, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
+  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, and options when a short answer is enough, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',
 ].join('\n');

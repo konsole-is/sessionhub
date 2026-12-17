@@ -9,7 +9,7 @@ import {
   type PullRequestDetail,
 } from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
@@ -186,6 +186,16 @@ describe('AutoFix', () => {
     const sent = typed();
     await autoFix.run();
     expect(typed()).toBe(sent);
+  });
+
+  it('sends nothing to a review session, whose pull request is not its own work', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    store.insertReview(reviewRecord({ sessionId: 'A' }));
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
   });
 
   it('ends its message with the instructions of the owner', async () => {

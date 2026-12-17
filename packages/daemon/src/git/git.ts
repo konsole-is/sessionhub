@@ -10,6 +10,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -102,13 +103,20 @@ function runGit(
     /** Exit codes other than 0 that count as success. */
     alsoSucceeds?: readonly number[];
     signal?: AbortSignal;
+    /**
+     * For NUL-separated output: keeps only the records that pass, as it reads them, so that
+     * `maxBuffer` limits only the records that it keeps. Each kept record ends with a NUL.
+     */
+    keepRecord?: (record: string) => boolean;
   } = {},
 ): Promise<string> {
   const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
+  const keep = options.keepRecord;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
     const child = spawnGit(args, cwd, env, timeout, input !== undefined);
     let stdout = '';
+    let pending = '';
     let stderr = '';
     let failure: Error | undefined;
     const stop = () => {
@@ -119,7 +127,11 @@ function runGit(
     child.on('close', () => signal?.removeEventListener('abort', stop));
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (chunk: string) => {
-      stdout += chunk;
+      if (keep) {
+        const records = (pending + chunk).split('\0');
+        pending = records.pop()!;
+        for (const record of records) if (keep(record)) stdout += `${record}\0`;
+      } else stdout += chunk;
       if (stdout.length > maxBuffer && !failure) {
         failure = new Error('git wrote more output than the limit');
         killGroup(child);
@@ -138,7 +150,7 @@ function runGit(
       else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
       else if (code !== 0 && !options.alsoSucceeds?.includes(code ?? -1))
         reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
-      else resolve(stdout);
+      else resolve(keep && pending && keep(pending) ? `${stdout}${pending}\0` : stdout);
     });
   });
 }
@@ -237,6 +249,24 @@ export async function tryGit(
   }
 }
 
+/**
+ * The NUL-separated records of a `-z` output that `keep` passes, untrimmed, read as git
+ * writes them. Rejects when git fails or after `timeout` ms.
+ */
+export async function gitRecords(
+  cwd: string,
+  args: string[],
+  keep: (record: string) => boolean,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const output = await runGit([...NO_REPO_COMMANDS, ...args], cwd, {
+    env: gitEnv(),
+    timeout,
+    keepRecord: keep,
+  });
+  return output.split('\0').filter(Boolean);
+}
+
 /** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
 async function gitEntries(
   cwd: string,
@@ -251,8 +281,13 @@ async function gitEntries(
 }
 
 /** The top folder of the git repository that holds `dir`, or null outside a repository. */
-export function repoRoot(dir: string): Promise<string | null> {
-  return tryGit(dir, ['rev-parse', '--show-toplevel']);
+export async function repoRoot(dir: string): Promise<string | null> {
+  try {
+    // Only the newline that ends the output: a folder name can end with a space.
+    return (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -385,12 +420,64 @@ const MAX_DIFF = 64 * 1024 * 1024;
  * than 64 Mi characters in all, the text keeps only that file's header lines, and
  * `tooLarge` holds the file's position among the files of the diff.
  */
-export async function diffText(
+export function diffText(
   root: string,
   commit: string,
 ): Promise<{ text: string; tooLarge: number[] }> {
+  return diffRevisions(root, [commit]);
+}
+
+/**
+ * The unified diff from the commit `from` to the commit `to`, as diffText gives it. It reads
+ * no working tree or index, also not their `.gitattributes`, so edits and checkouts in any
+ * worktree do not change it. Where git is 2.41 or later, the `.gitattributes` of `to` apply.
+ * With `options.attrSource` false, the result is as with a git older than 2.41.
+ */
+export async function diffCommitsText(
+  root: string,
+  from: string,
+  to: string,
+  options: { attrSource?: boolean } = {},
+): Promise<{ text: string; tooLarge: number[] }> {
+  if (options.attrSource ?? (await gitTakesAttrSource()))
+    return diffRevisions(root, [from, to], { args: [`--attr-source=${to}`] });
+  const gitDir = await git(root, ['rev-parse', '--absolute-git-dir']);
+  // An empty work tree and index, so that git finds no .gitattributes in either. Git also
+  // reads the .gitattributes of the folder that it runs in.
+  const empty = mkdtempSync(join(tmpdir(), 'sessionhub-no-attributes-'));
+  try {
+    return await diffRevisions(root, [from, to], {
+      args: ['--git-dir', gitDir.trim(), '--work-tree', empty],
+      env: { GIT_INDEX_FILE: join(empty, 'index') },
+      cwd: empty,
+    });
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+}
+
+let attrSource: Promise<boolean> | null = null;
+
+/** True when the git on the PATH takes `--attr-source`. */
+function gitTakesAttrSource(): Promise<boolean> {
+  attrSource ??= tryGit(tmpdir(), ['--version']).then((output) => takesAttrSource(output ?? ''));
+  return attrSource;
+}
+
+/** True when `version`, the output of `git --version`, is git 2.41 or later, which takes `--attr-source`. */
+export function takesAttrSource(version: string): boolean {
+  const [, major = '0', minor = '0'] = /(\d+)\.(\d+)/.exec(version) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 41);
+}
+
+async function diffRevisions(
+  root: string,
+  revisions: string[],
+  context: { args?: string[]; env?: Record<string, string>; cwd?: string } = {},
+): Promise<{ text: string; tooLarge: number[] }> {
   const args = [
     ...NO_REPO_COMMANDS,
+    ...(context.args ?? []),
     '-c',
     'core.quotePath=false',
     '-c',
@@ -405,9 +492,10 @@ export async function diffText(
     '--dst-prefix=b/',
     '--find-renames',
     '-U3',
-    commit,
+    ...revisions,
+    '--',
   ];
-  const env = await withoutRepoFilters(root);
+  const env = { ...(await withoutRepoFilters(root)), ...context.env };
   const parts: string[] = [];
   const tooLarge: number[] = [];
   let total = 0;
@@ -453,7 +541,7 @@ export async function diffText(
     } else body.push(line);
   };
   return new Promise((resolve, reject) => {
-    const child = spawnGit(args, root, env);
+    const child = spawnGit(args, context.cwd ?? root, env);
     const decoder = new StringDecoder('utf8');
     let rest = '';
     // A line longer than one file's limit is dropped up to its end, so memory stays bounded.
@@ -629,8 +717,8 @@ function removeLeftovers(mirror: string): void {
 }
 
 /**
- * Fetches `branch` of the remote `origin` into `refs/remotes/origin/<branch>` of the bare
- * repository `gitDir`, whose configuration sessionhub wrote, with `env` from mirrorEnv.
+ * Fetches the refspecs `refspecs` from the remote `origin` into the bare repository `gitDir`,
+ * whose configuration sessionhub wrote, with `env` from mirrorEnv.
  * Git reads no configuration of another repository, so it runs only the user's own
  * programs. Allows HTTPS and SSH, and local paths with `allowFile`, asks for no password,
  * and starts no gc. Rejects when the fetch fails, and with a GitTimeout after `timeout` ms.
@@ -638,7 +726,7 @@ function removeLeftovers(mirror: string): void {
 async function fetchWithOwnConfig(
   gitDir: string,
   env: NodeJS.ProcessEnv,
-  branch: string,
+  refspecs: string[],
   options: { timeout: number; filter?: string; allowFile?: boolean },
 ): Promise<void> {
   const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
@@ -673,11 +761,16 @@ async function fetchWithOwnConfig(
       '--no-recurse-submodules',
       ...(options.filter ? [`--filter=${options.filter}`] : []),
       'origin',
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+      ...refspecs,
     ],
     gitDir,
     { env, timeout: options.timeout },
   );
+}
+
+/** The refspec that fetches `branch` of origin into `refs/remotes/origin/<branch>`. */
+function branchRefspec(branch: string): string {
+  return `+refs/heads/${branch}:refs/remotes/origin/${branch}`;
 }
 
 async function fetchIntoMirror(
@@ -705,7 +798,7 @@ async function fetchIntoMirror(
     await config('remote.origin.promisor', 'true');
     await config('remote.origin.partialclonefilter', 'blob:none');
     const first = (await mirroredTip(mirror, branch)) === null;
-    await fetchWithOwnConfig(mirror, env, branch, {
+    await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
       timeout: first ? 10 * 60_000 : 60_000,
       filter: 'blob:none',
     });
@@ -737,7 +830,10 @@ export interface LandedCandidate {
  * or, for a deleted file, no file. This finds work that reached the base branch in another
  * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
  * when a first-parent commit of `ref` after `since` had that state, so a later change on
- * `ref` does not hide work that landed. Empty when git cannot read `ref`.
+ * `ref` does not hide work that landed. With `since`, a modified text file at the same path
+ * and with the same mode also counts when `git merge-file` of the working file into the
+ * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
+ * unchanged. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
@@ -752,6 +848,7 @@ export async function filesOnRef(
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
   const onRef = new Map<string, string>();
+  const modeOnRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
     const entries = await gitEntries(
       mirror ?? root,
@@ -761,12 +858,14 @@ export async function filesOnRef(
     if (entries === null) return landed;
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
-      const hash = entry.slice(0, tab).split(' ')[2];
+      const [mode, , hash] = entry.slice(0, tab).split(' ');
       if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
+      if (tab > 0 && mode) modeOnRef.set(entry.slice(tab + 1), mode);
     }
   }
   const working = new Map<string, string>();
   const regular: string[] = [];
+  const modeHere = new Map<string, string>();
   for (const file of files) {
     if (file.status === 'deleted') continue;
     const full = join(root, file.path);
@@ -776,8 +875,10 @@ export async function filesOnRef(
     } catch {
       continue;
     }
-    if (stat.isFile()) regular.push(file.path);
-    else if (stat.isSymbolicLink()) {
+    if (stat.isFile()) {
+      regular.push(file.path);
+      modeHere.set(file.path, stat.mode & 0o100 ? '100755' : '100644');
+    } else if (stat.isSymbolicLink()) {
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
@@ -806,8 +907,79 @@ export async function filesOnRef(
       const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
       if (history.get(file.path)?.has(want)) landed.add(file.path);
     }
+    for (const file of pending) {
+      const hash = onRef.get(file.path);
+      if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
+      if (!modeHere.has(file.path) || modeHere.get(file.path) !== modeOnRef.get(file.path))
+        continue;
+      if (file.oldPath && file.oldPath !== file.path) continue;
+      if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
+    }
   }
   return landed;
+}
+
+/**
+ * True when the blob `hash` holds each change that the working file at `path` made since
+ * `since`, so that a merge of the working file into it changes nothing. A squash merge
+ * gives such a blob when the base branch changed other lines of the file too. False when
+ * the repository does not have the blob, as for a tip that only a mirror holds. `env`
+ * must turn off the filters of the repository, as withoutRepoFilters gives it.
+ */
+async function holdsChange(
+  root: string,
+  since: string,
+  path: string,
+  hash: string,
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<boolean> {
+  // The blobs go through the conversions of a checkout, such as eol=crlf, so that all
+  // three inputs of the merge have the form of the working file.
+  const base = await gitBytes(root, ['cat-file', '--filters', `${since}:${path}`], env);
+  const theirs = await gitBytes(root, ['cat-file', '--filters', `--path=${path}`, hash], env);
+  if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
+  const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
+  try {
+    writeFileSync(join(dir, 'base'), base);
+    writeFileSync(join(dir, 'theirs'), theirs);
+    const merged = await gitBytes(dir, [
+      'merge-file',
+      '-p',
+      '-q',
+      join(dir, 'theirs'),
+      join(dir, 'base'),
+      join(root, path),
+    ]);
+    return merged !== null && merged.equals(theirs);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The output of git as bytes. Null when git fails, exits with a code other than 0, or
+ * writes more than MAX_FILE_DIFF bytes.
+ */
+function gitBytes(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = gitEnv(),
+): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
+    const chunks: Buffer[] = [];
+    let length = 0;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      length += chunk.length;
+      if (length > MAX_FILE_DIFF) killGroup(child);
+      else chunks.push(chunk);
+    });
+    child.stderr!.resume();
+    child.on('error', () => resolve(null));
+    child.on('close', (code) =>
+      resolve(code === 0 && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null),
+    );
+  });
 }
 
 const DELETED = 'deleted';
@@ -994,8 +1166,40 @@ async function isBranchName(name: string): Promise<boolean> {
   }
 }
 
-/** The last fetchFromOrigin of each repository, by the real path of its common git folder. */
-const originFetches = new Map<string, Promise<string | null>>();
+/** The last fetch from origin of each repository, by the real path of its common git folder. */
+const originFetches = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `work` with the time left of `timeoutMs`, after the earlier fetches from origin of the
+ * repository of `root` end. Null when git cannot read the repository, or no time is left.
+ */
+async function inOriginTurn<T>(
+  root: string,
+  timeoutMs: number,
+  work: (left: number) => Promise<T | null>,
+): Promise<T | null> {
+  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!common) return null;
+  let key: string;
+  try {
+    key = realpathSync(common);
+  } catch {
+    return null;
+  }
+  const before = originFetches.get(key) ?? Promise.resolve();
+  const deadline = Date.now() + timeoutMs;
+  const next = async () => {
+    const left = deadline - Date.now();
+    return left > 0 ? work(left) : null;
+  };
+  const run = before.then(next, next);
+  originFetches.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (originFetches.get(key) === run) originFetches.delete(key);
+  }
+}
 
 /**
  * Fetches `branch` from the remote `origin` of `root`, sets `origin/<branch>` of `root` to
@@ -1008,31 +1212,73 @@ export async function fetchFromOrigin(
   branch: string,
   timeoutMs: number,
 ): Promise<string | null> {
-  const common = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!common) return null;
-  let key: string;
-  try {
-    key = realpathSync(common);
-  } catch {
-    return null;
-  }
-  const before = originFetches.get(key) ?? Promise.resolve();
-  const deadline = Date.now() + timeoutMs;
-  const work = async () => {
-    const left = deadline - Date.now();
-    return left > 0 ? fetchOnce(root, branch, left) : null;
-  };
-  const run = before.then(work, work);
-  originFetches.set(key, run);
-  try {
-    return await run;
-  } finally {
-    if (originFetches.get(key) === run) originFetches.delete(key);
-  }
+  if (!(await isBranchName(branch))) return null;
+  return inOriginTurn(root, timeoutMs, async (left) => {
+    const ref = `refs/remotes/origin/${branch}`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
+    const fetched = await fetchIntoScratch(root, [branchRefspec(branch)], [ref], [ref], left);
+    const tip = fetched?.[0];
+    if (!tip) return null;
+    await moveRef(root, ref, tip, published);
+    return tip;
+  });
 }
 
-async function fetchOnce(root: string, branch: string, timeoutMs: number): Promise<string | null> {
-  if (!(await isBranchName(branch))) return null;
+/**
+ * Fetches the head of the pull request `number` and the branch `baseBranch` from the remote
+ * `origin` of `root`, with the safety rules of fetchFromOrigin, and sets `origin/<baseBranch>`
+ * of `root` as fetchFromOrigin does. The head can come from a fork: no branch of origin needs
+ * to hold it. The objects land in `root`, but no ref of `root` names the head: pin it before
+ * git can prune it. Null when the fetch fails, takes longer than `timeoutMs`, or origin has no
+ * such pull request.
+ */
+export async function fetchPullRequest(
+  root: string,
+  number: number,
+  baseBranch: string,
+  timeoutMs: number,
+): Promise<{ head: string; baseTip: string } | null> {
+  if (!Number.isSafeInteger(number) || number <= 0 || !(await isBranchName(baseBranch)))
+    return null;
+  return inOriginTurn(root, timeoutMs, async (left) => {
+    const baseRef = `refs/remotes/origin/${baseBranch}`;
+    const headRef = `refs/pull/${number}/head`;
+    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', baseRef]);
+    const fetched = await fetchIntoScratch(
+      root,
+      [`+${headRef}:${headRef}`, branchRefspec(baseBranch)],
+      [headRef, baseRef],
+      [baseRef],
+      left,
+    );
+    if (!fetched) return null;
+    const [head, baseTip] = fetched as [string, string];
+    await moveRef(root, baseRef, baseTip, published);
+    return { head, baseTip };
+  });
+}
+
+/**
+ * Sets `ref` of `root` to `tip`, only when it still holds `published` (null: no such ref).
+ * Another git that moved the ref in between keeps its value.
+ */
+async function moveRef(root: string, ref: string, tip: string, published: string | null) {
+  await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
+}
+
+/**
+ * Fetches `refspecs` from the first URL of origin of `root` into a new scratch repository
+ * whose configuration sessionhub wrote, and that writes its objects into `root`. Returns the
+ * commit of each ref of `read` in the scratch repository. `haves` are refs of `root` whose
+ * commits the fetch need not send. Null on any failure.
+ */
+async function fetchIntoScratch(
+  root: string,
+  refspecs: string[],
+  read: string[],
+  haves: string[],
+  timeoutMs: number,
+): Promise<string[] | null> {
   // Git fetches from the first URL of a remote, and `config --get` gives the last.
   const raw = (await tryGit(root, ['config', '--get-all', 'remote.origin.url']))?.split('\n')[0];
   const facts = await tryGit(root, [
@@ -1051,19 +1297,16 @@ async function fetchOnce(root: string, branch: string, timeoutMs: number): Promi
     const env = mirrorEnv(scratch, { GIT_TERMINAL_PROMPT: '0' });
     env.GIT_OBJECT_DIRECTORY = join(common, 'objects');
     await git(scratch, ['config', 'remote.origin.url', url], undefined, env);
-    const ref = `refs/remotes/origin/${branch}`;
-    const published = await tryGit(root, ['rev-parse', '--verify', '--quiet', ref]);
     // The commits that root has already, so that the fetch sends only what is new.
-    const haves = [ref, 'HEAD'];
-    for (const [index, have] of haves.entries()) {
+    for (const [index, have] of [...haves, 'HEAD'].entries()) {
       const commit = await tryGit(root, ['rev-parse', '--verify', '--quiet', `${have}^{commit}`]);
       if (commit) await git(scratch, ['update-ref', `refs/haves/${index}`, commit], undefined, env);
     }
-    await fetchWithOwnConfig(scratch, env, branch, { timeout: timeoutMs, allowFile: true });
-    const tip = (await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim();
-    // Fails when another git moved the ref during the fetch, and its value then stays.
-    await tryGit(root, ['update-ref', ref, tip, published || '0'.repeat(tip.length)]);
-    return tip;
+    await fetchWithOwnConfig(scratch, env, refspecs, { timeout: timeoutMs, allowFile: true });
+    const commits: string[] = [];
+    for (const ref of read)
+      commits.push((await git(scratch, ['rev-parse', '--verify', ref], undefined, env)).trim());
+    return commits;
   } catch {
     return null;
   } finally {
@@ -1127,10 +1370,75 @@ export function remoteUrl(root: string): Promise<string | null> {
   return tryGit(root, ['remote', 'get-url', 'origin']);
 }
 
+/** Points `ref` of the repository of `root` at `commit`. */
+export async function pinCommit(root: string, ref: string, commit: string): Promise<void> {
+  await git(root, ['update-ref', ref, commit]);
+}
+
+/** Deletes each ref whose name starts with `prefix`, such as `refs/sessionhub/reviews/<id>/`. */
+export async function unpinCommits(root: string, prefix: string): Promise<void> {
+  const refs = await git(root, ['for-each-ref', '--format=%(refname)', prefix]);
+  for (const ref of refs.split('\n').filter(Boolean)) await git(root, ['update-ref', '-d', ref]);
+}
+
+/** The best common ancestor of the commits `a` and `b`, or null when they have none. */
+export function mergeBase(root: string, a: string, b: string): Promise<string | null> {
+  return tryGit(root, ['merge-base', a, b]);
+}
+
+/**
+ * At most the first `maxBytes` bytes of the file at `path` in the commit `commit`, as UTF-8,
+ * or null when git cannot read it, such as for a path that the commit does not have. Git
+ * stops once it wrote that many bytes, so a large file costs no more than a small one.
+ */
+export function showFilePrefix(
+  root: string,
+  commit: string,
+  path: string,
+  maxBytes: number,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawnGit(
+      [...NO_REPO_COMMANDS, 'cat-file', 'blob', `${commit}:${path}`],
+      root,
+      gitEnv(),
+    );
+    const chunks: Buffer[] = [];
+    let length = 0;
+    let enough = false;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (enough) return;
+      chunks.push(chunk);
+      length += chunk.length;
+      if (length >= maxBytes) {
+        enough = true;
+        killGroup(child);
+      }
+    });
+    child.on('error', () => resolve(null));
+    child.on('close', (code) =>
+      resolve(
+        enough || code === 0 ? Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8') : null,
+      ),
+    );
+  });
+}
+
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {
   try {
     return await git(root, ['show', `${ref}:${path}`]);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
+ * when none does.
+ */
+export function gitEntryAbove(folder: string): string | null {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (dirname(current) === current) return null;
   }
 }

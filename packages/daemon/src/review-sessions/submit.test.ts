@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RpcError, type ParamsOf, type Session } from '@sessionhub/protocol';
+import { reviewDaemon } from '../../test/review-daemon.ts';
+import type { ReviewCommentRecord } from '../store/store.ts';
+
+describe('reviews.submit', { timeout: 30_000 }, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+  });
+
+  afterEach(() => env.close());
+
+  const comment = (patch: Partial<ReviewCommentRecord> = {}) =>
+    env.daemon.store.insertReviewComment(session.id, {
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      replyTo: null,
+      body: 'Keep it lower case.',
+      origin: 'you',
+      state: 'draft',
+      outdated: false,
+      writtenAt: env.repo.head,
+      ...patch,
+    });
+  const submit = (patch: Partial<Omit<ParamsOf<'reviews.submit'>, 'sessionId'>> = {}) =>
+    env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'approve',
+      body: 'Thanks.',
+      head: env.repo.head,
+      ...patch,
+    });
+  const states = () => env.daemon.store.reviewComments(session.id).map((each) => each.state);
+
+  it('sends every draft that is not outdated in one review at the pinned head', async () => {
+    comment();
+    comment({ fromLine: 1, toLine: 3, body: 'A range.' });
+    comment({ replyTo: 'PRRT_1', fromLine: null, toLine: null, body: 'Agreed.' });
+    comment({ outdated: true, body: 'Outdated.' });
+    comment({ state: 'proposed', body: 'Proposed.' });
+    comment({ state: 'rejected', body: 'Rejected.' });
+    env.daemon.store.updateReview(session.id, { pendingReview: true });
+    expect(await submit({ event: 'request_changes' })).toEqual({ submitted: 3 });
+    expect(env.host.submitted).toEqual([
+      {
+        slug: 'acme/widgets',
+        number: 1,
+        commit: env.repo.head,
+        event: 'request_changes',
+        body: 'Thanks.',
+        threads: [
+          { path: 'changed.txt', line: 2, startLine: null, body: 'Keep it lower case.' },
+          { path: 'changed.txt', line: 3, startLine: 1, body: 'A range.' },
+        ],
+        replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }],
+      },
+    ]);
+    expect(states()).toEqual([
+      'submitted',
+      'submitted',
+      'submitted',
+      'draft',
+      'proposed',
+      'rejected',
+    ]);
+    const view = await env.client.request('reviews.get', { sessionId: session.id });
+    expect(view.reviewedHead).toBe(env.repo.head);
+    expect(view.pendingReview).toBe(false);
+  });
+
+  it('refuses a head that is not the pinned head with outdated, before it calls the host', async () => {
+    comment();
+    env.host.submitFail = new Error('the host was called');
+    await expect(submit({ head: env.repo.mergeBase })).rejects.toMatchObject({ code: 'outdated' });
+    expect(states()).toEqual(['draft']);
+  });
+
+  it('takes only a Comment review on the own pull request of the owner', async () => {
+    env.daemon.store.updateReview(session.id, { isOwn: true });
+    for (const event of ['approve', 'request_changes'] as const)
+      await expect(submit({ event })).rejects.toMatchObject({ code: 'invalid' });
+    expect(env.host.submitted).toEqual([]);
+    expect(await submit({ event: 'comment' })).toEqual({ submitted: 0 });
+  });
+
+  it('refuses a merged or a closed pull request', async () => {
+    for (const state of ['merged', 'closed'] as const) {
+      env.daemon.store.updateReview(session.id, { state });
+      await expect(submit()).rejects.toMatchObject({ code: 'invalid' });
+    }
+    expect(env.host.submitted).toEqual([]);
+  });
+
+  it('keeps the drafts and the review when the owner has a pending review', async () => {
+    comment();
+    env.host.submitFail = new RpcError(
+      'You have a pending review on this pull request on GitHub. Submit or discard it there first.',
+      'pending_review',
+    );
+    await expect(submit()).rejects.toMatchObject({ code: 'pending_review' });
+    expect(states()).toEqual(['draft']);
+    expect(env.daemon.store.review(session.id)!.reviewedHead).toBeNull();
+  });
+
+  it('refuses a second Submit while the first runs', async () => {
+    comment();
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const first = submit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect(submit()).rejects.toMatchObject({ code: 'invalid' });
+    open();
+    expect(await first).toEqual({ submitted: 1 });
+    expect(env.host.submitted).toHaveLength(1);
+  });
+
+  it('makes an edit, a delete and a new draft wait for a running Submit', async () => {
+    const sent = comment({ body: 'Sent as written.' });
+    const other = comment({ body: 'Also sent.' });
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const first = submit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const update = (params: Omit<ParamsOf<'reviews.updateComment'>, 'sessionId'>) =>
+      env.client.request('reviews.updateComment', { sessionId: session.id, ...params });
+    const edit = update({ id: sent.id, action: 'edit', body: 'Changed while it went out.' });
+    const remove = update({ id: other.id, action: 'delete' });
+    const added = env.client.request('reviews.addDraft', {
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      head: env.repo.head,
+      body: 'Written while it went out.',
+      origin: 'you',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    expect(await first).toEqual({ submitted: 2 });
+    await expect(edit).rejects.toMatchObject({ code: 'invalid' });
+    await expect(remove).rejects.toMatchObject({ code: 'invalid' });
+    expect(await added).toMatchObject({ state: 'draft' });
+    expect(env.host.submitted[0]!.threads.map((thread) => thread.body)).toEqual([
+      'Sent as written.',
+      'Also sent.',
+    ]);
+    expect(
+      env.daemon.store.reviewComments(session.id).map(({ body, state }) => ({ body, state })),
+    ).toEqual([
+      { body: 'Sent as written.', state: 'submitted' },
+      { body: 'Also sent.', state: 'submitted' },
+      { body: 'Written while it went out.', state: 'draft' },
+    ]);
+  });
+});

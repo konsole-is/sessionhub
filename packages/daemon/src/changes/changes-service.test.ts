@@ -208,6 +208,19 @@ describe('ChangesService.view test files', () => {
       ['Not explained', ['backoff.test.ts', 'backoff.ts', 'retry.ts', 'retry.test.ts']],
     ]);
   });
+
+  it('lists a changed test of a code file that did not change under Not explained', async () => {
+    const { dir, store, link, groups } = testRepo();
+    store.replaceExplanations('s', dir, [
+      { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }, { path: 'backoff.ts' }] },
+    ]);
+    link('retry.ts', 'retry.test.ts');
+    link('README.md', 'backoff.test.ts');
+    expect(await groups()).toEqual([
+      ['Not explained', ['backoff.test.ts']],
+      ['Retries', ['backoff.ts', 'retry.ts', 'retry.test.ts']],
+    ]);
+  });
 });
 
 describe('ChangesService.view import folds', () => {

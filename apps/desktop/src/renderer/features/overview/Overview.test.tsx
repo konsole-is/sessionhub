@@ -115,6 +115,53 @@ describe('Overview', () => {
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
+  it('shows the Done card with what was delivered, what was left out, and the summary', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'idle',
+            done: {
+              delivered: [
+                {
+                  item: 'Retry failed restores',
+                  delivered: 'Restores retry 3 times',
+                  links: [{ kind: 'pr', url: 'https://github.com/acme/w/pull/12', number: 12 }],
+                },
+              ],
+              leftOut: [{ item: 'Docs', reason: 'Moved to issue #180' }],
+              summary: 'Restores retry now.',
+              at: 1,
+              clearedAt: null,
+            },
+          }),
+        }),
+    });
+    show();
+    const card = await screen.findByRole('region', { name: 'Done' });
+    expect(card).toHaveTextContent('Retry failed restores');
+    expect(card).toHaveTextContent('Restores retry 3 times');
+    expect(within(card).getByText('#12')).toBeInTheDocument();
+    expect(card).toHaveTextContent('Docs');
+    expect(card).toHaveTextContent('Moved to issue #180');
+    expect(card).toHaveTextContent('Restores retry now.');
+  });
+
+  it('shows no Done card while the session works on a new turn', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'working',
+            done: { delivered: [], leftOut: [], summary: 'Old.', at: 1, clearedAt: null },
+          }),
+        }),
+    });
+    show();
+    await screen.findByRole('region', { name: 'Summary' });
+    expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
+  });
+
   it('offers Allow and Deny for a permission prompt, whatever its text', async () => {
     installBridge({
       'overview.get': () =>

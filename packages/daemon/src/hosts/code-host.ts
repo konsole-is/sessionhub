@@ -3,6 +3,7 @@ import type {
   PullRequestDetail,
   PullRequestStatus,
   ReviewCandidate,
+  ReviewEvent,
 } from '@sessionhub/protocol';
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
@@ -116,6 +117,51 @@ export const queryKey = (query: BranchQuery) => `${query.slug}\0${query.branch}`
 /** What happened to a remote branch that the daemon asked a host to delete. */
 export type BranchDeletion = 'deleted' | 'missing' | 'moved';
 
+/** A pull request as a review session starts on it. */
+export interface PullRequestForReview {
+  url: string;
+  title: string;
+  author: string;
+  baseRefName: string;
+  headRefName: string;
+  state: PullRequestStatus['state'];
+  /** True when the owner wrote the pull request. */
+  viewerIsAuthor: boolean;
+}
+
+/** The text of the error that `submitReview` rejects with while the owner has a pending review. */
+export const PENDING_REVIEW_TEXT =
+  'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+
+/**
+ * The text of the error that `submitReview` rejects with when it cannot tell whether the host
+ * published the review.
+ */
+export const MAY_HAVE_PUBLISHED_TEXT =
+  'GitHub may have published the review. Look at the pull request on GitHub before you submit again.';
+
+/**
+ * The text of the error that `submitReview` rejects with when the host may hold a pending
+ * review that the failed call made.
+ */
+export const PENDING_LEFT_TEXT =
+  'GitHub may hold a pending review from this Submit. Delete it on GitHub before you submit again.';
+
+/** One review of a pull request, as `submitReview` sends it. */
+export interface SubmitReviewInput {
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  /** The head commit that the lines of `threads` belong to. */
+  commit: string;
+  event: ReviewEvent;
+  body: string;
+  /** New threads, on lines of the new side of the file. `startLine` is null for one line. */
+  threads: Array<{ path: string; line: number; startLine: number | null; body: string }>;
+  /** Replies to host threads, by the id of the thread. */
+  replies: Array<{ threadId: string; body: string }>;
+}
+
 /** The part of a code host that reads links and remotes. It needs no login and no network. */
 export interface HostLinks {
   /** A short name, such as `github`. */
@@ -198,6 +244,11 @@ export interface CodeHost extends HostLinks {
    */
   checkLog(slug: string, logId: string): Promise<string>;
   /**
+   * The pull request `number` of the repository `slug`, for the start of a review session.
+   * Null when the host has no such pull request. Rejects when the read fails.
+   */
+  pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null>;
+  /**
    * The newest open pull requests of each repository `slugs`, by the slug that was asked
    * for. Each entry and each of its rows give the slug of the repository as the host names
    * it. A repository that the host gives no data for gives no entry, as does each repository
@@ -208,4 +259,16 @@ export interface CodeHost extends HostLinks {
   openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>>;
   /** The open pull requests, in any repository, that ask the owner for a review. */
   reviewRequested(): Promise<HostPullRequestRow[]>;
+  /**
+   * Sends one review of the owner, with its threads and replies. Unless it rejects with
+   * `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not publish the review.
+   * Rejects with an `RpcError` of the code `pending_review` and the text `PENDING_REVIEW_TEXT`
+   * while the owner has a review on the pull request that is not submitted. It resolves when
+   * the answer of the host was lost but the host has the review. It rejects with the code
+   * `unavailable` and the text `MAY_HAVE_PUBLISHED_TEXT` when it cannot find out. It rejects
+   * with `unavailable` and `PENDING_LEFT_TEXT` when a review with replies fails and it cannot
+   * check for or remove a pending review that this call may have made, unless it rejects with
+   * `MAY_HAVE_PUBLISHED_TEXT`.
+   */
+  submitReview(input: SubmitReviewInput): Promise<void>;
 }

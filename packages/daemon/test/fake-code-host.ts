@@ -7,6 +7,8 @@ import {
   type HostRepositoryPullRequests,
   type ItemRead,
   type ItemRef,
+  type PullRequestForReview,
+  type SubmitReviewInput,
 } from '../src/hosts/code-host.ts';
 import { toIssueSnapshot, type IssueNode } from '../src/hosts/github/issues.ts';
 import { githubLinks } from '../src/hosts/github/links.ts';
@@ -77,6 +79,17 @@ export class FakeCodeHost implements CodeHost {
     if (log === undefined) throw new Error(`no log ${logId}`);
     return log;
   }
+  /** The pull requests that `pullRequestForReview` finds, by "slug#number". */
+  readonly reviewable = new Map<string, PullRequestForReview>();
+  /** The reads of `pullRequestForReview`, as "slug#number". */
+  readonly reviewReads: string[] = [];
+  /** The error that `pullRequestForReview` rejects with, or null. */
+  reviewFail: Error | null = null;
+  async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
+    this.reviewReads.push(`${slug}#${number}`);
+    if (this.reviewFail) throw this.reviewFail;
+    return this.reviewable.get(`${slug}#${number}`) ?? null;
+  }
   /** The description of each item on the host, by key; the read's when not set. */
   readonly bodies = new Map<string, string>();
   async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
@@ -111,5 +124,16 @@ export class FakeCodeHost implements CodeHost {
   async reviewRequested(): Promise<HostPullRequestRow[]> {
     if (this.requestedFail) throw this.requestedFail;
     return this.requested;
+  }
+  /** The reviews that `submitReview` sent, in order. */
+  readonly submitted: SubmitReviewInput[] = [];
+  /** The error that `submitReview` rejects with, or null. */
+  submitFail: Error | null = null;
+  /** What `submitReview` waits for before it answers, or null. */
+  submitGate: Promise<void> | null = null;
+  async submitReview(input: SubmitReviewInput): Promise<void> {
+    await this.submitGate;
+    if (this.submitFail) throw this.submitFail;
+    this.submitted.push(input);
   }
 }

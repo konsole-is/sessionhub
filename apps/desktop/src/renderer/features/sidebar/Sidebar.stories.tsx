@@ -24,6 +24,15 @@ const sessions: Session[] = [
   }),
   session({ id: 's4', title: 'Update the README', state: 'idle', createdAt: 4 }),
   session({ id: 's5', title: 'Rename the config keys', state: 'ended', endedAt: 5, createdAt: 5 }),
+  session({ id: 's6', title: 'Add a dark theme', state: 'idle', createdAt: 6, done: report() }),
+  session({
+    id: 's7',
+    title: 'Speed up the sync',
+    state: 'ended',
+    endedAt: 7,
+    createdAt: 7,
+    done: report(),
+  }),
   session({
     id: 'r1',
     title: 'Review the lease fix',
@@ -50,6 +59,10 @@ const sessions: Session[] = [
     },
   }),
 ];
+
+function report() {
+  return { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+}
 
 const restart: RestartStatus = {
   safe: true,

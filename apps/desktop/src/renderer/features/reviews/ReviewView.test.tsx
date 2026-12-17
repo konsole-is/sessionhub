@@ -332,6 +332,37 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('offers a draft comment on context lines of a hunk, and no note', async () => {
+    bridge(reviewView());
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 4' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 4' }), 'Context');
+    expect(screen.getByRole('button', { name: 'Add draft comment' })).toBeEnabled();
+    expect(
+      screen.queryByText('GitHub takes review comments only on lines of the diff.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('turns the draft comment off for lines outside the diff, and still asks the review session', async () => {
+    const { request } = bridge(reviewView(), { 'threads.create': () => thread() });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 10' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 10' }), 'Why?');
+    expect(screen.getByRole('button', { name: 'Add draft comment' })).toBeDisabled();
+    expect(
+      screen.getByText('GitHub takes review comments only on lines of the diff.'),
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({ path: 'retry.go', fromLine: 10, toLine: 10 }),
+    );
+    expect(request).not.toHaveBeenCalledWith('reviews.addDraft', expect.anything());
+  });
+
   it('asks the review session about the selected lines in a private thread', async () => {
     const { request } = bridge(reviewView(), { 'threads.create': () => thread() });
     show();

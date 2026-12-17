@@ -47,6 +47,21 @@ const linesOf = (range: { from: number; to: number }) => ({
   toLine: range.to,
 });
 
+/**
+ * True when every line of `range` is on the new side of one hunk of the file `path` in the
+ * diff of the review, as GitHub takes a review comment.
+ */
+function inOneHunk(view: View, path: string, range: LineRange): boolean {
+  const file = view.workspace.diff.find((each) => each.path === path);
+  return (
+    !!file &&
+    !file.binary &&
+    file.hunks.some(
+      (hunk) => hunk.newStart <= range.from && range.to < hunk.newStart + hunk.newLines,
+    )
+  );
+}
+
 const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
 
 /** The workspace with only the files that changed since the owner's last review. */
@@ -107,6 +122,7 @@ function LineForm({
     void action.run(perform).then((ok) => ok && close());
   };
   const label = rangeLabel({ fromLine: range.from, toLine: range.to }).toLowerCase();
+  const draftable = inOneHunk(view, path, range);
   return (
     <div className={styles.lineForm}>
       <textarea
@@ -124,7 +140,8 @@ function LineForm({
         <Button
           size="sm"
           variant="primary"
-          aria-disabled={action.busy || empty}
+          aria-disabled={action.busy || empty || !draftable}
+          disabled={!draftable}
           onClick={() => run(() => addDraft(path, range, body.trim(), 'you'))}
         >
           Add draft comment
@@ -151,6 +168,9 @@ function LineForm({
           Cancel
         </Button>
       </div>
+      {!draftable && (
+        <p className={styles.muted}>GitHub takes review comments only on lines of the diff.</p>
+      )}
       <ErrorText error={action.error} />
     </div>
   );

@@ -1,0 +1,272 @@
+import { RpcError, type ReviewEvent } from '@sessionhub/protocol';
+import {
+  HostUnavailableError,
+  MAY_HAVE_PUBLISHED_TEXT,
+  PENDING_LEFT_TEXT,
+  PENDING_REVIEW_TEXT,
+  RateLimitError,
+  type SubmitReviewInput,
+} from '../code-host.ts';
+import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
+
+const EVENTS: Record<ReviewEvent, string> = {
+  approve: 'APPROVE',
+  request_changes: 'REQUEST_CHANGES',
+  comment: 'COMMENT',
+};
+
+/** The state of a review that GitHub published with each event. */
+const PUBLISHED_STATES: Record<ReviewEvent, string> = {
+  approve: 'APPROVED',
+  request_changes: 'CHANGES_REQUESTED',
+  comment: 'COMMENTED',
+};
+
+/**
+ * Sends one review with `addPullRequestReview`. GitHub's draft threads cannot answer a thread
+ * that exists, so a review with replies starts pending, gets each reply, and is submitted
+ * then. See `CodeHost.submitReview`.
+ */
+export async function submitReview(
+  graphql: GraphqlRunner,
+  input: SubmitReviewInput,
+): Promise<void> {
+  const event = EVENTS[input.event];
+  if (!event) throw new RpcError(`unknown review event ${String(input.event)}`, 'invalid');
+  const state = PUBLISHED_STATES[input.event];
+  const pullRequestId = await pullRequestNodeId(graphql, input.slug, input.number);
+  const pending = input.replies.length > 0;
+  const pendingReview = (error: unknown) => {
+    // GitHub: "User can only have one pending review per pull request".
+    if (error instanceof Error && /pending review/i.test(error.message))
+      throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
+    throw error;
+  };
+  // A call that publishes the review can fail after GitHub published it, such as on a
+  // timeout. A retry of the owner would then publish the drafts again.
+  const publish = async (send: () => Promise<unknown>, published: () => Promise<boolean>) => {
+    try {
+      await send();
+    } catch (error) {
+      if (refused(error)) throw error;
+      const found = await published().catch(() => {
+        throw new RpcError(MAY_HAVE_PUBLISHED_TEXT, 'unavailable');
+      });
+      if (!found) throw error;
+    }
+  };
+  // Only a review that is not here yet can be one that this Submit made.
+  const before = new Set((await ownReviews(graphql, input)).map((review) => review.id));
+  if (!pending) {
+    await publish(
+      () => addReview(graphql, pullRequestId, input, event),
+      async () =>
+        (await ownReviews(graphql, input)).some(
+          (review) =>
+            !before.has(review.id) &&
+            review.state === state &&
+            review.commit?.oid === input.commit &&
+            review.body === input.body &&
+            review.comments.totalCount === input.threads.length,
+        ),
+    ).catch(pendingReview);
+    return;
+  }
+  const reviewId = await addReview(graphql, pullRequestId, input, null).catch(
+    async (error: unknown) => {
+      // GitHub can create the pending review and lose the answer. It would then refuse the
+      // next Submit as a pending review of the owner.
+      if (!refused(error)) await deleteNewPending(graphql, input, before);
+      return pendingReview(error);
+    },
+  );
+  try {
+    for (const reply of input.replies)
+      await graphql(
+        `
+          mutation ($review: ID!, $thread: ID!, $body: String!) {
+            addPullRequestReviewThreadReply(
+              input: {
+                pullRequestReviewId: $review
+                pullRequestReviewThreadId: $thread
+                body: $body
+              }
+            ) {
+              comment {
+                id
+              }
+            }
+          }
+        `,
+        { review: reviewId, thread: reply.threadId, body: reply.body },
+      );
+    await publish(
+      () =>
+        graphql(
+          `mutation($review: ID!, $body: String!) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: ${event}, body: $body }) { pullRequestReview { id } } }`,
+          { review: reviewId, body: input.body },
+        ),
+      async () => {
+        const data = (await graphql(
+          `
+            query ($review: ID!) {
+              node(id: $review) {
+                ... on PullRequestReview {
+                  state
+                }
+              }
+            }
+          `,
+          { review: reviewId },
+        )) as { node: { state: string } | null };
+        return data.node?.state === state;
+      },
+    );
+  } catch (error) {
+    // GitHub deletes only a pending review, so a review that it published stays.
+    const deleted = await deleteReview(graphql, reviewId).then(
+      () => true,
+      () => false,
+    );
+    // After a lost final answer, the review may be published or still pending: the text for
+    // that case tells the owner to look on GitHub, which covers both.
+    const mayHavePublished = error instanceof RpcError && error.message === MAY_HAVE_PUBLISHED_TEXT;
+    if (!deleted && !mayHavePublished) throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
+    throw error;
+  }
+}
+
+/** True for an error that GitHub answered, so that the call did nothing. */
+function refused(error: unknown): boolean {
+  return (
+    error instanceof GraphqlError ||
+    error instanceof RateLimitError ||
+    error instanceof HostUnavailableError
+  );
+}
+
+async function deleteReview(graphql: GraphqlRunner, reviewId: string): Promise<void> {
+  await graphql(
+    `
+      mutation ($review: ID!) {
+        deletePullRequestReview(input: { pullRequestReviewId: $review }) {
+          pullRequestReview {
+            id
+          }
+        }
+      }
+    `,
+    { review: reviewId },
+  );
+}
+
+/**
+ * Deletes each pending review of the owner whose id is not in `before`. Rejects with the code
+ * `unavailable` and the text `PENDING_LEFT_TEXT` when the read or a delete fails.
+ */
+async function deleteNewPending(
+  graphql: GraphqlRunner,
+  input: SubmitReviewInput,
+  before: Set<string>,
+): Promise<void> {
+  try {
+    for (const review of await ownReviews(graphql, input))
+      if (review.state === 'PENDING' && !before.has(review.id))
+        await deleteReview(graphql, review.id);
+  } catch {
+    throw new RpcError(PENDING_LEFT_TEXT, 'unavailable');
+  }
+}
+
+/**
+ * The reviews of the owner among the last 100 reviews of the pull request of `input`. Rejects
+ * when the read fails.
+ */
+async function ownReviews(
+  graphql: GraphqlRunner,
+  input: SubmitReviewInput,
+): Promise<
+  Array<{
+    id: string;
+    state: string;
+    body: string;
+    commit: { oid: string } | null;
+    comments: { totalCount: number };
+  }>
+> {
+  const [owner, name] = input.slug.split('/');
+  const data = (await graphql(
+    `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${input.number}) { reviews(last: 100) { nodes { id state body commit { oid } author { login } comments { totalCount } } } } } }`,
+  )) as {
+    viewer: { login: string };
+    repository: {
+      pullRequest: {
+        reviews: {
+          nodes: Array<{
+            id: string;
+            state: string;
+            body: string;
+            commit: { oid: string } | null;
+            author: { login: string } | null;
+            comments: { totalCount: number };
+          }>;
+        };
+      } | null;
+    } | null;
+  };
+  const reviews = data.repository?.pullRequest?.reviews.nodes;
+  if (!reviews) throw new Error(`GitHub has no pull request #${input.number} of ${input.slug}`);
+  return reviews.filter((review) => review.author?.login === data.viewer.login);
+}
+
+async function pullRequestNodeId(
+  graphql: GraphqlRunner,
+  slug: string,
+  number: number,
+): Promise<string> {
+  const [owner, name] = slug.split('/');
+  if (!Number.isSafeInteger(number) || number <= 0)
+    throw new Error(`${number} is no pull request number`);
+  const data = (await graphql(
+    `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { id } } }`,
+  )) as { repository: { pullRequest: { id: string } | null } | null };
+  const id = data.repository?.pullRequest?.id;
+  if (!id) throw new Error(`GitHub has no pull request #${number} of ${slug}`);
+  return id;
+}
+
+/**
+ * Adds the review with its threads, and resolves with its id. A null `event` leaves it
+ * pending, without its body. Each text goes in a variable, so that no text can change the
+ * query.
+ */
+async function addReview(
+  graphql: GraphqlRunner,
+  pullRequestId: string,
+  input: SubmitReviewInput,
+  event: string | null,
+): Promise<string> {
+  const variables: Record<string, string> = { pr: pullRequestId, commit: input.commit };
+  const declarations = ['$pr: ID!', '$commit: GitObjectID!'];
+  const threads = input.threads.map((thread, index) => {
+    for (const line of [thread.line, thread.startLine ?? 1])
+      if (!Number.isSafeInteger(line) || line < 1) throw new Error(`${line} is no line number`);
+    variables[`path${index}`] = thread.path;
+    variables[`body${index}`] = thread.body;
+    declarations.push(`$path${index}: String!`, `$body${index}: String!`);
+    const start =
+      thread.startLine === null ? '' : `, startLine: ${thread.startLine}, startSide: RIGHT`;
+    return `{ path: $path${index}, line: ${thread.line}, side: RIGHT${start}, body: $body${index} }`;
+  });
+  let verdict = '';
+  if (event) {
+    variables.body = input.body;
+    declarations.push('$body: String!');
+    verdict = `, event: ${event}, body: $body`;
+  }
+  const data = (await graphql(
+    `mutation(${declarations.join(', ')}) { addPullRequestReview(input: { pullRequestId: $pr, commitOID: $commit${verdict}, threads: [${threads.join(', ')}] }) { pullRequestReview { id } } }`,
+    variables,
+  )) as { addPullRequestReview: { pullRequestReview: { id: string } } };
+  return data.addPullRequestReview.pullRequestReview.id;
+}

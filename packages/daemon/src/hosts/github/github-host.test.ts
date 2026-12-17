@@ -3,8 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { issueNode, prNode } from '../../../test/github-answers.ts';
-import { HostUnavailableError, RateLimitError, type ItemRef } from '../code-host.ts';
+import {
+  HostUnavailableError,
+  RateLimitError,
+  MAY_HAVE_PUBLISHED_TEXT,
+  PENDING_LEFT_TEXT,
+  type ItemRef,
+  type SubmitReviewInput,
+} from '../code-host.ts';
 import { GithubHost, ghGraphql, unavailableReason } from './github-host.ts';
+import { GraphqlError } from './pull-requests.ts';
 
 const ref = (number: number, kind: ItemRef['kind']): ItemRef => ({
   host: 'github',
@@ -124,6 +132,7 @@ describe('ghGraphql', () => {
     expect(error).not.toBeInstanceOf(HostUnavailableError);
     expect(error).not.toBeInstanceOf(RateLimitError);
     expect((error as Error).message).toBe('gone');
+    expect((error as GraphqlError).types).toEqual(['NOT_FOUND']);
   });
 });
 
@@ -214,5 +223,402 @@ describe('GithubHost.checkLog', () => {
     await expect(
       withEchoGh(1, () => new GithubHost().checkLog('acme/widgets', '4711')),
     ).rejects.toThrow();
+  });
+});
+
+describe('GithubHost.pullRequestForReview', () => {
+  const answer = (patch: Record<string, unknown> = {}) => ({
+    repository: {
+      pullRequest: {
+        url: 'https://github.com/acme/widgets/pull/7',
+        title: 'Faster export',
+        state: 'OPEN',
+        isDraft: false,
+        baseRefName: 'main',
+        headRefName: 'faster-export',
+        viewerDidAuthor: false,
+        author: { login: 'mona' },
+        ...patch,
+      },
+    },
+  });
+
+  it('reads the pull request with one query, and tells whether the owner wrote it', async () => {
+    const queries: string[] = [];
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      return answer({ viewerDidAuthor: true });
+    });
+    expect(await host.pullRequestForReview('acme/widgets', 7)).toEqual({
+      url: 'https://github.com/acme/widgets/pull/7',
+      title: 'Faster export',
+      author: 'mona',
+      baseRefName: 'main',
+      headRefName: 'faster-export',
+      state: 'open',
+      viewerIsAuthor: true,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('repository(owner: "acme", name: "widgets")');
+    expect(queries[0]).toContain('pullRequest(number: 7)');
+    expect(queries[0]).not.toMatch(/^mutation/);
+  });
+
+  it('gives the state of a draft, a merged and a closed pull request', async () => {
+    const state = async (patch: Record<string, unknown>) =>
+      (await new GithubHost(async () => answer(patch)).pullRequestForReview('acme/widgets', 7))!
+        .state;
+    expect(await state({ isDraft: true })).toBe('draft');
+    expect(await state({ state: 'MERGED' })).toBe('merged');
+    expect(await state({ state: 'CLOSED' })).toBe('closed');
+  });
+
+  it('gives null when GitHub answers NOT_FOUND, and rejects on any other error', async () => {
+    const notFound = new GithubHost(async () => {
+      throw new GraphqlError(
+        'Could not resolve to a PullRequest with the number of 7.',
+        { repository: { pullRequest: null } },
+        ['NOT_FOUND'],
+      );
+    });
+    expect(await notFound.pullRequestForReview('acme/widgets', 7)).toBeNull();
+    const forbidden = new GithubHost(async () => {
+      throw new GraphqlError('Resource not accessible', null, ['FORBIDDEN']);
+    });
+    await expect(forbidden.pullRequestForReview('acme/widgets', 7)).rejects.toThrow(
+      'Resource not accessible',
+    );
+  });
+
+  it('gives null for a pull request that GitHub does not have', async () => {
+    const host = new GithubHost(async () => ({ repository: { pullRequest: null } }));
+    expect(await host.pullRequestForReview('acme/widgets', 7)).toBeNull();
+    const noRepo = new GithubHost(async () => ({ repository: null }));
+    expect(await noRepo.pullRequestForReview('acme/widgets', 7)).toBeNull();
+  });
+});
+
+describe('GithubHost.submitReview', () => {
+  const input = (patch: Partial<SubmitReviewInput> = {}): SubmitReviewInput => ({
+    slug: 'acme/widgets',
+    number: 7,
+    commit: 'c'.repeat(40),
+    event: 'approve',
+    body: 'Looks good.',
+    threads: [
+      { path: 'src/a.ts', line: 3, startLine: null, body: 'One line "quoted" }' },
+      { path: 'src/b.ts', line: 9, startLine: 5, body: 'A range' },
+    ],
+    replies: [],
+    ...patch,
+  });
+
+  /** A host whose GraphQL answers each call by its operation, and records each call. */
+  function recordingHost(
+    fail: (query: string) => Error | null = () => null,
+    reviews: (read: number) => unknown[] = () => [],
+    reviewState = 'PENDING',
+  ) {
+    let reads = 0;
+    const calls: Array<{ query: string; variables: Record<string, string> }> = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      calls.push({ query, variables });
+      const failure = fail(query);
+      if (failure) throw failure;
+      if (query.includes('reviews('))
+        return {
+          viewer: { login: 'owner' },
+          repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
+        };
+      if (query.includes('node(id:')) return { node: { state: reviewState } };
+      if (query.includes('pullRequest(number: 7)'))
+        return { repository: { pullRequest: { id: 'PR_7' } } };
+      if (query.includes('addPullRequestReview('))
+        return { addPullRequestReview: { pullRequestReview: { id: 'PRR_1' } } };
+      return {};
+    });
+    return { host, calls };
+  }
+  const flat = (query: string) => query.replace(/\s+/g, ' ');
+
+  it('sends one review with the event, the commit and the threads, side RIGHT', async () => {
+    const { host, calls } = recordingHost();
+    await host.submitReview(input());
+    const mutations = calls.filter((call) => /^\s*mutation/.test(call.query));
+    expect(mutations).toHaveLength(1);
+    const [{ query, variables }] = mutations as [(typeof calls)[number]];
+    expect(flat(query)).toContain('event: APPROVE');
+    expect(variables).toMatchObject({ pr: 'PR_7', commit: 'c'.repeat(40), body: 'Looks good.' });
+    expect(flat(query)).toContain('{ path: $path0, line: 3, side: RIGHT, body: $body0 }');
+    expect(flat(query)).toContain(
+      '{ path: $path1, line: 9, side: RIGHT, startLine: 5, startSide: RIGHT, body: $body1 }',
+    );
+    expect(variables).toMatchObject({ path0: 'src/a.ts', body0: 'One line "quoted" }' });
+  });
+
+  it('gives the event in the enum of GitHub', async () => {
+    for (const [event, name] of [
+      ['approve', 'APPROVE'],
+      ['request_changes', 'REQUEST_CHANGES'],
+      ['comment', 'COMMENT'],
+    ] as const) {
+      const { host, calls } = recordingHost();
+      await host.submitReview(input({ event }));
+      expect(flat(calls.at(-1)!.query)).toContain(`event: ${name}`);
+    }
+  });
+
+  it('adds replies to a pending review, then submits it', async () => {
+    const { host, calls } = recordingHost();
+    await host.submitReview(
+      input({ event: 'comment', replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
+    );
+    const steps = calls.filter((call) => /^\s*mutation/.test(call.query));
+    expect(steps.map((call) => /(\w+)\(\s*input/.exec(call.query)![1])).toEqual([
+      'addPullRequestReview',
+      'addPullRequestReviewThreadReply',
+      'submitPullRequestReview',
+    ]);
+    expect(flat(steps[0]!.query)).not.toContain('event:');
+    expect(steps[1]!.variables).toEqual({ review: 'PRR_1', thread: 'PRRT_1', body: 'Agreed.' });
+    expect(flat(steps[2]!.query)).toContain('event: COMMENT');
+    expect(steps[2]!.variables).toEqual({ review: 'PRR_1', body: 'Looks good.' });
+  });
+
+  it('deletes the pending review when a reply fails, and rejects', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReviewThreadReply') ? new Error('thread is gone') : null,
+    );
+    await expect(
+      host.submitReview(input({ replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] })),
+    ).rejects.toThrow('thread is gone');
+    expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
+    expect(calls.at(-1)!.variables).toEqual({ review: 'PRR_1' });
+  });
+
+  it('rejects with pending_review while the owner has a pending review, and deletes nothing', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReview(')
+        ? new GraphqlError('User can only have one pending review per pull request', null)
+        : null,
+    );
+    await expect(
+      host.submitReview(input({ replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] })),
+    ).rejects.toMatchObject({
+      code: 'pending_review',
+      message:
+        'You have a pending review on this pull request on GitHub. Submit or discard it there first.',
+    });
+    expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
+  });
+
+  /** A review of the owner on GitHub, as the reads around the publishing call give it. */
+  const review = (patch: Record<string, unknown> = {}) => ({
+    id: 'PRR_new',
+    state: 'APPROVED',
+    body: 'Looks good.',
+    commit: { oid: 'c'.repeat(40) },
+    author: { login: 'owner' },
+    comments: { totalCount: 2 },
+    ...patch,
+  });
+  /** The reviews before the publishing call, then `after` on each later read. */
+  const beforeAndAfter =
+    (before: unknown[], after: unknown[]) =>
+    (read: number): unknown[] =>
+      read === 0 ? before : [...before, ...after];
+  const isCheck = (query: string) => query.includes('reviews(') || query.includes('node(id:');
+  const lost = (match: string) => (query: string) =>
+    query.includes(match) ? new Error('gh: context deadline exceeded') : null;
+
+  it('ends as a success when the answer is lost but GitHub has the new review of this Submit', async () => {
+    const { host, calls } = recordingHost(
+      lost('addPullRequestReview('),
+      beforeAndAfter([review({ id: 'PRR_old', state: 'COMMENTED' })], [review()]),
+    );
+    await host.submitReview(input());
+    expect(calls.filter((call) => call.query.includes('addPullRequestReview('))).toHaveLength(1);
+  });
+
+  it('rejects with the lost error when no review is new with the state, body, head and comment count', async () => {
+    for (const after of [
+      [],
+      [review({ state: 'COMMENTED' })],
+      [review({ body: 'Another text.' })],
+      [review({ commit: { oid: 'd'.repeat(40) } })],
+      [review({ comments: { totalCount: 1 } })],
+      [review({ author: { login: 'mona' } })],
+    ]) {
+      const { host } = recordingHost(lost('addPullRequestReview('), beforeAndAfter([], after));
+      await expect(host.submitReview(input())).rejects.toThrow('context deadline exceeded');
+    }
+  });
+
+  it('does not take an older review with the same body and head for this Submit', async () => {
+    const old = review({ id: 'PRR_old' });
+    const { host } = recordingHost(lost('addPullRequestReview('), () => [old]);
+    await expect(host.submitReview(input())).rejects.toThrow('context deadline exceeded');
+  });
+
+  it('fails before it sends anything when the reviews before the Submit cannot be read', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('reviews(') ? new Error('gh: connection reset') : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow('connection reset');
+    expect(calls.some((call) => call.query.includes('addPullRequestReview('))).toBe(false);
+  });
+
+  it('checks the pending review of this Submit by its id after a lost submitPullRequestReview', async () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const published = recordingHost(lost('submitPullRequestReview'), undefined, 'COMMENTED');
+    await published.host.submitReview(input({ event: 'comment', replies }));
+    const check = published.calls.find((call) => call.query.includes('node(id:'))!;
+    expect(check.variables).toEqual({ review: 'PRR_1' });
+    expect(published.calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);
+    expect(published.calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(
+      false,
+    );
+    for (const state of ['PENDING', 'APPROVED']) {
+      const unsent = recordingHost(lost('submitPullRequestReview'), undefined, state);
+      await expect(unsent.host.submitReview(input({ event: 'comment', replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
+    }
+  });
+
+  it('rejects a clear refusal of GitHub without a check', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('addPullRequestReview(')
+        ? new GraphqlError('Path could not be resolved', null)
+        : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow('Path could not be resolved');
+    expect(calls.filter((call) => isCheck(call.query))).toHaveLength(1);
+  });
+
+  it('says that the review may have been published when the check fails too', async () => {
+    let reads = 0;
+    const { host } = recordingHost((query) =>
+      query.includes('addPullRequestReview(') || (query.includes('reviews(') && reads++ > 0)
+        ? new Error('gh: connection reset')
+        : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow(
+      'GitHub may have published the review. Look at the pull request on GitHub before you submit again.',
+    );
+  });
+
+  describe('a lost answer when the pending review of replies is created', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const lostCreate = (query: string) =>
+      query.includes('addPullRequestReview(') ? new Error('gh: context deadline exceeded') : null;
+    const deletes = (calls: Array<{ query: string; variables: Record<string, string> }>) =>
+      calls
+        .filter((call) => call.query.includes('deletePullRequestReview'))
+        .map((call) => call.variables.review);
+
+    it('deletes the new pending review of this Submit, and rejects with the lost error', async () => {
+      const { host, calls } = recordingHost(
+        lostCreate,
+        beforeAndAfter(
+          [review({ id: 'PRR_old', state: 'COMMENTED' })],
+          [review({ id: 'PRR_new', state: 'PENDING' })],
+        ),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
+      expect(deletes(calls)).toEqual(['PRR_new']);
+    });
+
+    it('never deletes a pending review that was there before', async () => {
+      const { host, calls } = recordingHost(lostCreate, () => [
+        review({ id: 'PRR_old', state: 'PENDING' }),
+      ]);
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
+      expect(deletes(calls)).toEqual([]);
+    });
+
+    it('says that GitHub may hold a pending review when the read after the lost answer fails', async () => {
+      let reads = 0;
+      const { host } = recordingHost(
+        (query) =>
+          lostCreate(query) ??
+          (query.includes('reviews(') && reads++ > 0 ? new Error('reset') : null),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('says so too when the delete of the new pending review fails', async () => {
+      const { host } = recordingHost(
+        (query) =>
+          lostCreate(query) ??
+          (query.includes('deletePullRequestReview') ? new Error('reset') : null),
+        beforeAndAfter([], [review({ id: 'PRR_new', state: 'PENDING' })]),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('fails before it sends anything when the reviews before cannot be read', async () => {
+      const { host, calls } = recordingHost((query) =>
+        query.includes('reviews(') ? new Error('gh: connection reset') : null,
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow('connection reset');
+      expect(calls.some((call) => call.query.includes('addPullRequestReview('))).toBe(false);
+    });
+
+    it('reads nothing more after a clear refusal of GitHub', async () => {
+      const { host, calls } = recordingHost((query) =>
+        query.includes('addPullRequestReview(')
+          ? new GraphqlError('Path could not be resolved', null)
+          : null,
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow(
+        'Path could not be resolved',
+      );
+      expect(calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);
+      expect(deletes(calls)).toEqual([]);
+    });
+  });
+
+  describe('a failed cleanup of the pending review of replies', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const failing =
+      (...matches: string[]) =>
+      (query: string) =>
+        matches.some((match) => query.includes(match)) ? new Error('gh: connection reset') : null;
+
+    it('says that GitHub may hold a pending review when a reply and the delete fail', async () => {
+      const { host } = recordingHost(
+        failing('addPullRequestReviewThreadReply', 'deletePullRequestReview'),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: PENDING_LEFT_TEXT,
+      });
+    });
+
+    it('keeps the error of the reply when the delete works', async () => {
+      const { host } = recordingHost(failing('addPullRequestReviewThreadReply'));
+      await expect(host.submitReview(input({ replies }))).rejects.toThrow('connection reset');
+    });
+
+    it('says that GitHub may have published the review when the final answer, the check and the delete fail', async () => {
+      const { host } = recordingHost(
+        failing('submitPullRequestReview', 'node(id:', 'deletePullRequestReview'),
+      );
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: MAY_HAVE_PUBLISHED_TEXT,
+      });
+    });
   });
 });

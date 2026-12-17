@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { z } from 'zod';
 import type { Artifact, McpCaller, PhaseItem, PhaseState } from '@sessionhub/protocol';
@@ -8,12 +8,20 @@ import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
-import { repoFiles } from '../git/git.ts';
+import { gitEntryAbove, repoFiles } from '../git/git.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { proposeComments } from '../review-sessions/proposals.ts';
 import { keepPhaseHistory } from './phase-history.ts';
+import {
+  type DoneBlocker,
+  endDoneForPullRequest,
+  findDoneBlockers,
+  openStatus,
+  unexcused,
+} from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -23,6 +31,8 @@ export interface McpToolsOptions {
   threads: ThreadService;
   changes: ChangesService;
   notifier: Notifier;
+  /** Drops the "done" choice that the turn of the session recorded. */
+  dropDone?: (sessionId: string) => void;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -100,12 +110,22 @@ function repoPath(root: string, path: string): string {
   return normalized;
 }
 
+/**
+ * How long the check of end_turn "done" may take before it stores nothing. The MCP client
+ * gives up on a call after 120 seconds.
+ */
+const DONE_CHECK_MS = 90_000;
+const TOO_LONG = 'the check of the work took too long. Call end_turn again';
+
 export class McpTools {
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly threads: ThreadService;
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
+  private readonly dropDone: (sessionId: string) => void;
+  /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
+  private readonly endTurns = new Map<string, number>();
 
   constructor(options: McpToolsOptions) {
     this.store = options.store;
@@ -113,6 +133,211 @@ export class McpTools {
     this.threads = options.threads;
     this.changes = options.changes;
     this.notifier = options.notifier;
+    this.dropDone = options.dropDone ?? (() => {});
+  }
+
+  /**
+   * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
+   * the turn ends, because the tools that the agent runs after this call show it as working.
+   * A "done" stores its report on the session at once, and any other value clears it.
+   */
+  private async endTurn(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+  ): Promise<string> {
+    // A late call of an agent that stopped must not change the report of the session.
+    if (session.state === 'ended' || session.state === 'archived')
+      throw new RpcError('the session has stopped', 'invalid');
+    const question = args.question ?? '';
+    const waitingOn = args.waiting_on ?? '';
+    if ((args.waiting_for === 'answer') !== Boolean(question))
+      throw new RpcError(
+        'waiting_for "answer" needs the question, and only it takes one',
+        'invalid',
+      );
+    if ((args.waiting_for === 'external') !== Boolean(waitingOn))
+      throw new RpcError(
+        'waiting_for "external" needs waiting_on, and only it takes one',
+        'invalid',
+      );
+    const options = args.options ?? [];
+    if (options.length > 0 && args.waiting_for !== 'answer')
+      throw new RpcError('only waiting_for "answer" takes options', 'invalid');
+    if (new Set(options).size !== options.length)
+      throw new RpcError('the options must differ from each other', 'invalid');
+    const done = args.waiting_for === 'done';
+    if (done !== Boolean(args.delivered) || done !== Boolean(args.summary))
+      throw new RpcError(
+        'waiting_for "done" needs delivered and summary, and only it takes them',
+        'invalid',
+      );
+    if (args.left_out && !done)
+      throw new RpcError('only waiting_for "done" takes left_out', 'invalid');
+    const call = (this.endTurns.get(session.id) ?? 0) + 1;
+    this.endTurns.set(session.id, call);
+    if (done) return this.markDone(session, args, call);
+    if (session.done) {
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
+    if (args.waiting_for === 'answer')
+      return `When the turn ends, the session waits for the owner: ${question}${
+        options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
+      }`;
+    if (args.waiting_for === 'external')
+      return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
+    return 'When the turn ends, the session is idle.';
+  }
+
+  /**
+   * Makes each end_turn call of the session that still runs stale, for a new prompt: its
+   * check then stores no report and clears none.
+   */
+  newTurn(sessionId: string): void {
+    this.endTurns.set(sessionId, (this.endTurns.get(sessionId) ?? 0) + 1);
+  }
+
+  /** The agent terminal of the session, which a reopen replaces, or null. */
+  private agentRun(sessionId: string): string | null {
+    return (
+      this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent')?.id ?? null
+    );
+  }
+
+  /**
+   * Stores the report of end_turn "done", unless open work that no left_out item refers to
+   * remains. The refusal names each such item with the text that refers_to takes.
+   */
+  private async markDone(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+    call: number,
+  ): Promise<string> {
+    const deadline = Date.now() + DONE_CHECK_MS;
+    const folders = (record: SessionRecord | null) =>
+      record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
+    const run = this.agentRun(session.id);
+    try {
+      return await this.checkDone(session, args, call, deadline, folders, run);
+    } catch (error) {
+      // A failed check of the current call leaves no earlier "done" of the turn standing. A
+      // call that a later one or a new run of the agent replaced leaves their state alone.
+      const now = this.store.getSession(session.id);
+      if (
+        this.endTurns.get(session.id) === call &&
+        this.agentRun(session.id) === run &&
+        now &&
+        now.state !== 'ended' &&
+        now.state !== 'archived'
+      ) {
+        this.dropDone(session.id);
+        if (now.done) {
+          this.store.updateSession(session.id, { done: null });
+          this.notifier.changed('sessions');
+        }
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The open work of the session for end_turn "done", and the session record whose folders
+   * it read.
+   */
+  private async blockersOf(
+    session: SessionRecord,
+  ): Promise<{ blockers: DoneBlocker[]; current: SessionRecord }> {
+    // ownRoots adds the worktrees that the session made to its folders: the check reads the
+    // folders of the record that it returns.
+    const own = await this.changes.ownRoots(session);
+    const current = own.session;
+    // A folder in or below a .git entry that git did not take as a repository is in a
+    // repository whose metadata git cannot read: the check reports that repository.
+    const roots = own.roots.flatMap((ref) => {
+      if (ref.isGit) return [ref.root];
+      const above = gitEntryAbove(ref.root);
+      return above ? [above] : [];
+    });
+    const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
+    return { blockers: await findDoneBlockers(this.store, current, roots, missing), current };
+  }
+
+  private async checkDone(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+    call: number,
+    deadline: number,
+    folders: (record: SessionRecord | null) => string | null,
+    run: string | null,
+  ): Promise<string> {
+    const leftOut = args.left_out ?? [];
+    const check = this.blockersOf(session).then(({ blockers, current }) => ({
+      blockers,
+      checked: folders(current),
+    }));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new RpcError(TOO_LONG, 'invalid')), DONE_CHECK_MS);
+      timer.unref();
+    });
+    // The check can fail after the call gave up on it.
+    check.catch(() => {});
+    const { blockers, checked } = await Promise.race([check, late]).finally(() =>
+      clearTimeout(timer),
+    );
+    const refersTo = (item: (typeof leftOut)[number]) =>
+      item.refers_to === undefined ? [] : [item.refers_to].flat();
+    // Things that changed while git ran make this call stale.
+    if (this.endTurns.get(session.id) !== call)
+      throw new RpcError('a later end_turn call replaced this one', 'invalid');
+    if (Date.now() > deadline) throw new RpcError(TOO_LONG, 'invalid');
+    const now = this.store.getSession(session.id);
+    if (
+      !now ||
+      now.state === 'ended' ||
+      now.state === 'archived' ||
+      this.agentRun(session.id) !== run
+    )
+      throw new RpcError('the session stopped while the check ran', 'invalid');
+    if (folders(now) !== checked)
+      throw new RpcError(
+        'the folders of the session changed while the check ran. Call end_turn again',
+        'invalid',
+      );
+    const open = unexcused(blockers, leftOut.flatMap(refersTo));
+    if (open.length > 0)
+      throw new RpcError(
+        [
+          'The work is not done:',
+          ...open.map(
+            (blocker) =>
+              `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
+          ),
+        ].join('\n'),
+        'invalid',
+      );
+    const artifacts = this.store.artifactsOf([session.id]);
+    this.store.updateSession(session.id, {
+      done: {
+        delivered: (args.delivered ?? []).map(({ item, delivered, links }) => ({
+          item,
+          delivered,
+          ...(links && links.length > 0
+            ? { links: links.map((text) => readPhaseLink(text, artifacts)) }
+            : {}),
+        })),
+        leftOut: leftOut.map((entry) => ({
+          item: entry.item,
+          reason: entry.reason,
+          ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
+        })),
+        summary: args.summary ?? '',
+        at: Date.now(),
+        clearedAt: null,
+      },
+    });
+    this.notifier.changed('sessions');
+    return 'When the turn ends, the session shows as done with your report, until a new prompt starts the next turn.';
   }
 
   /** Finds the caller's session by its environment, or by the agent process that started the MCP server. */
@@ -161,6 +386,13 @@ export class McpTools {
         return this.addArtifact(session, args);
       case 'reply_to_comment':
         return this.replyToComment(session, args);
+      case 'propose_review_comments':
+        return proposeComments(
+          this.store,
+          this.notifier,
+          session,
+          (args as z.infer<typeof toolSchemas.propose_review_comments>).comments,
+        );
       case 'ask_owner':
         return this.askOwner(session, args);
       case 'spawn_session':
@@ -172,7 +404,7 @@ export class McpTools {
       case 'name_session':
         return this.nameSession(session, args);
       case 'end_turn':
-        return endTurn(args);
+        return this.endTurn(session, args);
     }
   }
 
@@ -214,6 +446,23 @@ export class McpTools {
     const { phases, kept } = keepPhaseHistory(previous?.phases ?? [], reported);
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
     overviewChanged(this.notifier, this.store, session.id);
+    // Open work that the done report does not account for ends the done state.
+    const current = this.store.getSession(session.id);
+    const done = current?.done;
+    if (
+      done &&
+      current.state !== 'ended' &&
+      current.state !== 'archived' &&
+      done.clearedAt === null &&
+      unexcused(
+        openStatus(this.store, session),
+        done.leftOut.flatMap((item) => item.refersTo ?? []),
+      ).length > 0
+    ) {
+      this.dropDone(session.id);
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
     const linked = new Set(
       phases
         .flatMap((phase) => [phase, ...(phase.items ?? [])])
@@ -341,6 +590,13 @@ export class McpTools {
       ...(args.path ? { path: resolve(session.cwd, args.path) } : {}),
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
+    if (
+      created &&
+      args.kind === 'pr' &&
+      args.url &&
+      endDoneForPullRequest(this.store, session.id, args.url, (id) => this.dropDone(id))
+    )
+      this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
@@ -481,29 +737,4 @@ function modelStep(
     ...(read.length > 0 ? { links: read } : {}),
     ...(pullRequest === undefined ? {} : { pullRequest }),
   };
-}
-
-/**
- * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
- * the turn ends, because the tools that the agent runs after this call show it as working.
- */
-function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
-  const question = args.question ?? '';
-  const waitingOn = args.waiting_on ?? '';
-  if ((args.waiting_for === 'answer') !== Boolean(question))
-    throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
-  if ((args.waiting_for === 'external') !== Boolean(waitingOn))
-    throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
-  const options = args.options ?? [];
-  if (options.length > 0 && args.waiting_for !== 'answer')
-    throw new RpcError('only waiting_for "answer" takes options', 'invalid');
-  if (new Set(options).size !== options.length)
-    throw new RpcError('the options must differ from each other', 'invalid');
-  if (args.waiting_for === 'answer')
-    return `When the turn ends, the session waits for the owner: ${question}${
-      options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
-    }`;
-  if (args.waiting_for === 'external')
-    return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
-  return 'When the turn ends, the session is idle.';
 }

@@ -1,3 +1,4 @@
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { ciBlock, ciMessages, type AutoFixItem, type Config } from '@sessionhub/protocol';
 import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
@@ -157,9 +158,10 @@ export class CiSender {
       for (const entry of results) {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
-        const action = session
-          ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
-          : 'drop';
+        const action =
+          session && !isReviewSession(store, sessionId)
+            ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
+            : 'drop';
         if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
           store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (viaHook) prepare.push(entry);

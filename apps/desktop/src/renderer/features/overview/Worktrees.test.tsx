@@ -40,6 +40,20 @@ describe('Worktrees', () => {
     expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/12');
   });
 
+  it('shows the label of a worktree in place of its folder name, and removes it by folder', async () => {
+    installBridge({
+      'worktrees.remove': () => ({ movedSessions: [], remoteDeleted: false, message: null }),
+    });
+    show([worktree({ label: 'Review of #7', branch: null, pullRequest: null })]);
+    const item = screen.getByRole('listitem');
+    expect(item).toHaveTextContent(/^Review of #7/);
+    expect(within(item).queryByText('feat-a')).not.toBeInTheDocument();
+    await userEvent.setup().click(within(item).getByRole('button', { name: 'Remove' }));
+    expect(screen.getByRole('dialog', { name: 'Remove feat-a?' })).toHaveTextContent(
+      '/home/test/widgets/.worktrees/feat-a',
+    );
+  });
+
   it('leaves out the age when git did not say when it made the worktree', () => {
     installBridge();
     show([worktree({ createdAt: 0 })]);

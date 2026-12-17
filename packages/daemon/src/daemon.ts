@@ -7,14 +7,16 @@ import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
-import { TurnReports } from './agents/turn-reports.ts';
+import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
+import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
+import { isReviewSession } from './review-sessions/is-review-session.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -85,6 +87,7 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly projects = new ProjectService();
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -140,6 +143,7 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
+      cliCommand: this.cliCommand,
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
@@ -151,10 +155,6 @@ export class Daemon {
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
-    });
-    this.reviewSessions = new ReviewSessionService({
-      hosts,
-      repositories: () => this.launcher.repositories(),
     });
     this.threads = new ThreadService({
       store: this.store,
@@ -192,13 +192,14 @@ export class Daemon {
       hosts: options.hosts ?? (this.pollHosts ? hosts : null),
       env: this.env,
       pollPullRequests: (sessionId) => void this.reviews.poll(true, sessionId),
+      dropDone: (sessionId) => void this.turns.dropDone(sessionId),
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.changes = new ChangesService(
       this.store,
       (id) => this.sessions.agentRunning(id),
       mirrors,
-      (session) => this.worktrees.claim(session),
+      (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
     this.mcp = new McpTools({
       store: this.store,
@@ -206,6 +207,7 @@ export class Daemon {
       threads: this.threads,
       changes: this.changes,
       notifier: this.notifier,
+      dropDone: (sessionId) => this.turns.dropDone(sessionId),
     });
     this.turns = new TurnReports({
       roots: async (sessionId) => {
@@ -233,6 +235,7 @@ export class Daemon {
         ]),
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
+      readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
@@ -249,6 +252,13 @@ export class Daemon {
       startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
+    this.reviewSessions = new ReviewSessionService({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      hosts,
+      repositories: () => this.launcher.repositories(),
+    });
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
@@ -358,6 +368,8 @@ export class Daemon {
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const session = this.handleHook(params);
     const event = params as HookEventParams;
+    // A done check of the turn before must not store its report in the new turn.
+    if (session && event.event === 'UserPromptSubmit') this.mcp.newTurn(session.id);
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     // Taken before the first wait: the end of the turn also wakes the sender, which would
@@ -389,6 +401,9 @@ export class Daemon {
     // The state that the Stop set shows only once the answer is known: a blocked stop goes on
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
+    const agentRun = () =>
+      this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
+    const run = agentRun();
     try {
       const again = event.payload.stop_hook_active === true;
       const [warning, reminder] = await Promise.all([
@@ -398,6 +413,9 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
         ]).catch(() => null),
       ]);
+      // A stop and a reopen of the session while the checks ran started a new run of the
+      // agent: this Stop is about the old one.
+      if (agentRun() !== run) return null;
       if (!reminder && !warning && !ci) {
         this.checkoutWatch.turnEnded(session.id);
         return null;
@@ -405,12 +423,17 @@ export class Daemon {
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
       // The owner can stop or archive the session while the answer is computed.
       const now = this.store.getSession(session.id)?.state;
+      // The agent goes on with its work, so a done report of this turn no longer holds. A
+      // session that stopped meanwhile keeps its report.
+      let redo: string | null = null;
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
-        this.store.updateSession(session.id, { state: 'working', attention: null });
+        if (this.turns.dropDone(session.id))
+          redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
+        this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
       }
-      const reason = [warning, reminder, ci].filter(Boolean).join('\n\n');
+      const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
@@ -466,6 +489,7 @@ export class Daemon {
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
       'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
       'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
+      'sessions.clearDone': ({ sessionIds }) => this.sessions.clearDone(sessionIds),
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),
       'sessions.reopen': ({ sessionId }) => this.sessions.reopen(sessionId),
       'sessions.reopenAll': () => this.sessions.reopenAll(),
@@ -558,12 +582,24 @@ export class Daemon {
       'reviews.candidates': () => this.reviewSessions.candidates(),
       'reviews.start': (params) => this.reviewSessions.start(params),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
-      'reviews.readFile': ({ sessionId, path, side }) =>
-        this.reviewSessions.readFile(sessionId, path, side),
+      'reviews.readFile': ({ sessionId, path, side, at }) =>
+        this.reviewSessions.readFile(sessionId, path, side, at),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'projects.list': () => this.projects.list(),
+      'projects.get': ({ projectId }) => this.projects.get(projectId),
+      'projects.create': (params) => this.projects.create(params),
+      'projects.changePlan': (params) => this.projects.changePlan(params),
+      'projects.confirmChange': ({ changeId, reason }) =>
+        this.projects.confirmChange(changeId, reason),
+      'projects.dropChange': ({ changeId }) => (this.projects.dropChange(changeId), null),
+      'projects.addSession': ({ projectId, sessionId }) => (
+        this.projects.addSession(projectId, sessionId),
+        null
+      ),
+      'projects.removeSession': ({ sessionId }) => (this.projects.removeSession(sessionId), null),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),

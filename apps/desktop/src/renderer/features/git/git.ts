@@ -19,6 +19,52 @@ export function filterItems(items: HostItem[], filter: GitFilter): HostItem[] {
   return items;
 }
 
+/**
+ * The session that the Git tab of the session `sessionId` lists an item under: its owner
+ * session, when that session is in the tree of the tab. The owner can be outside the tree.
+ * The item then goes under the session of the tab when that session lists it, else under
+ * the first session of the tree that lists it.
+ */
+export function sourceSession(item: HostItem, sessionId: string): string {
+  if (item.sessionIds.includes(item.ownerSessionId)) return item.ownerSessionId;
+  if (item.sessionIds.includes(sessionId)) return sessionId;
+  return item.sessionIds[0] ?? item.ownerSessionId;
+}
+
+export interface SessionGroup {
+  sessionId: string;
+  /** "This session" for the session of the tab, else the title of the session. */
+  title: string;
+  items: HostItem[];
+}
+
+/**
+ * The items by their session, for the Git tab of the session `sessionId`. The group of that
+ * session comes first, and the other groups follow in the order of their first item. The
+ * items of a group keep their order. A session with no title in `titles` shows as "Another
+ * session". No group is empty.
+ */
+export function sessionGroups(
+  items: HostItem[],
+  sessionId: string,
+  titles: ReadonlyMap<string, string>,
+): SessionGroup[] {
+  const groups = new Map<string, SessionGroup>();
+  for (const item of items) {
+    const id = sourceSession(item, sessionId);
+    const group = groups.get(id) ?? {
+      sessionId: id,
+      title: id === sessionId ? 'This session' : (titles.get(id) ?? 'Another session'),
+      items: [],
+    };
+    group.items.push(item);
+    groups.set(id, group);
+  }
+  const own = groups.get(sessionId);
+  groups.delete(sessionId);
+  return [...(own ? [own] : []), ...groups.values()];
+}
+
 /** How many entries wait for the owner on all the items. */
 export function waitingCount(items: HostItem[]): number {
   return items.reduce((sum, item) => sum + item.waiting.length, 0);

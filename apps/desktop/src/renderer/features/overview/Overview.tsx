@@ -5,7 +5,7 @@ import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { stateLabel } from '../../components/sessionState.ts';
+import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
@@ -13,6 +13,7 @@ import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
+import { DoneCard } from './DoneCard.tsx';
 import { phaseLinkContext, Phases } from './Phases.tsx';
 import { Worktrees } from './Worktrees.tsx';
 import styles from './Overview.module.css';
@@ -272,6 +273,11 @@ export function Overview({
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts, activity } = overview;
+  const links = phaseLinkContext(artifacts, git?.items ?? [], {
+    onOpenGitItem,
+    onOpenFile,
+    onShowArtifact: showArtifact,
+  });
 
   return (
     <Columns
@@ -284,6 +290,7 @@ export function Overview({
             session={session}
           />
           <Waiting session={session} now={now} />
+          <DoneCard session={session} links={links} />
           <section className={styles.card} aria-label="Summary">
             <h2 className={styles.heading}>
               Summary{' '}
@@ -315,14 +322,7 @@ export function Overview({
           {status && status.phases.length > 0 && (
             <section ref={phasesRef} className={styles.card} aria-label="Phases">
               <h2 className={styles.heading}>Phases</h2>
-              <Phases
-                phases={status.phases}
-                links={phaseLinkContext(artifacts, git?.items ?? [], {
-                  onOpenGitItem,
-                  onOpenFile,
-                  onShowArtifact: showArtifact,
-                })}
-              />
+              <Phases phases={status.phases} links={links} />
             </section>
           )}
           {children.length > 0 && (
@@ -332,9 +332,11 @@ export function Overview({
                 {children.map((child) => (
                   <li key={child.id}>
                     <button type="button" onClick={() => onShowSession(child.id)}>
-                      <StateDot state={child.state} />
+                      <StateDot state={child.state} done={isDone(child)} />
                       <span>{child.title}</span>
-                      <span className={styles.muted}>{stateLabel[child.state]}</span>
+                      <span className={styles.muted}>
+                        {isDone(child) ? 'Done' : stateLabel[child.state]}
+                      </span>
                     </button>
                   </li>
                 ))}
