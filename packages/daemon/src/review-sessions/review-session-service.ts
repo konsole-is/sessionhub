@@ -1,14 +1,32 @@
-import type { ParamsOf, ResultOf } from '@sessionhub/protocol';
+import type { ParamsOf, RepositoryRow, ResultOf } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
+import { remoteUrl } from '../git/git.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import { reviewCandidates } from './candidates.ts';
+
+export interface ReviewSessionDeps {
+  hosts: HostRegistry;
+  /** The main checkouts of `repositories.list`. */
+  repositories: () => Promise<RepositoryRow[]>;
+}
 
 /**
  * The review sessions: one session per pull request that the owner reviews. Each method
- * answers one `reviews.*` request. Until the review sessions are built, each fails with the
- * code `unavailable`.
+ * answers one `reviews.*` request. A method that is not built yet fails with the code
+ * `unavailable`.
  */
 export class ReviewSessionService {
-  candidates(): Promise<ResultOf<'reviews.candidates'>> {
-    return notBuilt();
+  private readonly deps: ReviewSessionDeps;
+
+  constructor(deps: ReviewSessionDeps) {
+    this.deps = deps;
+  }
+
+  async candidates(): Promise<ResultOf<'reviews.candidates'>> {
+    const host = this.deps.hosts.get('github');
+    if (!host)
+      return { repositories: [], pullRequests: [], error: 'sessionhub cannot reach GitHub.' };
+    return reviewCandidates(host, await this.deps.repositories(), remoteUrl);
   }
 
   start(_params: ParamsOf<'reviews.start'>): Promise<ResultOf<'reviews.start'>> {

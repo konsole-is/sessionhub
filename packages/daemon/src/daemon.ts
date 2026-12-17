@@ -84,7 +84,7 @@ export class Daemon {
   private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
-  readonly reviewSessions = new ReviewSessionService();
+  readonly reviewSessions: ReviewSessionService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -151,6 +151,10 @@ export class Daemon {
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+    });
+    this.reviewSessions = new ReviewSessionService({
+      hosts,
+      repositories: () => this.launcher.repositories(),
     });
     this.threads = new ThreadService({
       store: this.store,

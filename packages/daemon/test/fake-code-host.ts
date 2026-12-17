@@ -3,6 +3,7 @@ import {
   DescriptionChangedError,
   itemKey,
   type CodeHost,
+  type HostPullRequestRow,
   type ItemRead,
   type ItemRef,
 } from '../src/hosts/code-host.ts';
@@ -85,5 +86,22 @@ export class FakeCodeHost implements CodeHost {
       (typeof read === 'object' && 'detail' in read ? read.detail.body : '');
     if (now !== expectedBody) throw new DescriptionChangedError(this.displayName);
     this.bodies.set(key, body);
+  }
+  /** The open pull requests of each repository, by slug. */
+  readonly open = new Map<string, HostPullRequestRow[]>();
+  /** The slugs that each `openPullRequests` call asked for. */
+  readonly openReads: string[][] = [];
+  openFail: Error | null = null;
+  async openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>> {
+    this.openReads.push(slugs);
+    if (this.openFail) throw this.openFail;
+    return new Map(slugs.map((slug) => [slug, this.open.get(slug) ?? []]));
+  }
+  /** The open pull requests that ask the owner for a review. */
+  requested: HostPullRequestRow[] = [];
+  requestedFail: Error | null = null;
+  async reviewRequested(): Promise<HostPullRequestRow[]> {
+    if (this.requestedFail) throw this.requestedFail;
+    return this.requested;
   }
 }

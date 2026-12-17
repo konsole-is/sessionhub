@@ -6,6 +6,7 @@ import {
   type BranchDeletion,
   type BranchQuery,
   type CodeHost,
+  type HostPullRequestRow,
   type ItemRead,
   type ItemRef,
   type PullRequestCandidate,
@@ -14,6 +15,7 @@ import {
 } from '../code-host.ts';
 import { findPullRequests } from './find-pull-requests.ts';
 import { toIssueSnapshot, type IssueNode } from './issues.ts';
+import { openPullRequests, reviewRequested } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
 import {
   buildQuery,
@@ -283,5 +285,15 @@ export class GithubHost implements CodeHost {
       timeout: 120_000,
     });
     return stdout;
+  }
+
+  async openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>> {
+    const { rows, viewer } = await openPullRequests(this.graphql, slugs);
+    if (viewer) this.login = viewer;
+    return rows;
+  }
+
+  reviewRequested(): Promise<HostPullRequestRow[]> {
+    return reviewRequested(this.graphql);
   }
 }

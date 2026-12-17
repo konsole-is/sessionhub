@@ -1,4 +1,9 @@
-import type { IssueDetail, PullRequestDetail, PullRequestStatus } from '@sessionhub/protocol';
+import type {
+  IssueDetail,
+  PullRequestDetail,
+  PullRequestStatus,
+  ReviewCandidate,
+} from '@sessionhub/protocol';
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {
@@ -90,6 +95,9 @@ export interface PullRequestCandidate {
   /** The owner of the repository that holds the head branch, lower case. */
   headOwner: string | null;
 }
+
+/** An open pull request that the owner can review, as the host gives it. */
+export type HostPullRequestRow = Omit<ReviewCandidate, 'repoPath'>;
 
 /** A branch to look for in the repository `slug` of a host. */
 export interface BranchQuery {
@@ -183,4 +191,12 @@ export interface CodeHost extends HostLinks {
    * when the host cannot give it, such as for a log that expired.
    */
   checkLog(slug: string, logId: string): Promise<string>;
+  /**
+   * The newest open pull requests of each repository `slugs`, by slug, in one request. A
+   * repository that the host does not find, or does not let the owner read, gives no rows.
+   * Rejects when the request fails as a whole.
+   */
+  openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>>;
+  /** The open pull requests, in any repository, that ask the owner for a review. */
+  reviewRequested(): Promise<HostPullRequestRow[]>;
 }
