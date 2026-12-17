@@ -14,6 +14,8 @@ import {
   hostProblem,
   itemState,
   itemTabs,
+  sessionGroups,
+  sourceSession,
   step,
   waitingCount,
 } from './git.ts';
@@ -38,6 +40,56 @@ describe('filterItems', () => {
         issueItem(7),
       ]),
     ).toBe(2);
+  });
+});
+
+describe('sourceSession', () => {
+  it('is the owner session when the tree of the tab holds it', () => {
+    expect(sourceSession(prItem(5, { ownerSessionId: 'c1', sessionIds: ['s1', 'c1'] }), 's1')).toBe(
+      'c1',
+    );
+  });
+
+  it('is the session of the tab for an item that it lists and a session outside the tree owns', () => {
+    expect(
+      sourceSession(prItem(5, { ownerSessionId: 'far', sessionIds: ['c1', 's1'] }), 's1'),
+    ).toBe('s1');
+  });
+
+  it('is the first session of the tree that lists the item when the tab session does not', () => {
+    expect(
+      sourceSession(prItem(5, { ownerSessionId: 'far', sessionIds: ['c2', 'c1'] }), 's1'),
+    ).toBe('c2');
+  });
+});
+
+describe('sessionGroups', () => {
+  const from = (number: number, id: string) =>
+    prItem(number, { ownerSessionId: id, sessionIds: [id] });
+  const titles = new Map([
+    ['s1', 'Add retries'],
+    ['c1', 'Write the notes'],
+  ]);
+  const shape = (items: ReturnType<typeof from>[]) =>
+    sessionGroups(items, 's1', titles).map((group) => [
+      group.sessionId,
+      group.title,
+      group.items.map((item) => item.number),
+    ]);
+
+  it('puts the session of the tab first and the others in the order of their first item', () => {
+    expect(
+      shape([from(9, 'c2'), from(8, 'c1'), from(7, 's1'), from(6, 'c2'), from(5, 's1')]),
+    ).toEqual([
+      ['s1', 'This session', [7, 5]],
+      ['c2', 'Another session', [9, 6]],
+      ['c1', 'Write the notes', [8]],
+    ]);
+  });
+
+  it('has no group for a session without items', () => {
+    expect(shape([from(8, 'c1')])).toEqual([['c1', 'Write the notes', [8]]]);
+    expect(shape([])).toEqual([]);
   });
 });
 

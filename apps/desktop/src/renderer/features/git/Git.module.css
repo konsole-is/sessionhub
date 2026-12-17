@@ -60,6 +60,39 @@
   font-size: var(--text-sm);
 }
 
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.groupTitle {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCount {
+  flex: none;
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
 .rows {
   margin: 0;
   padding: 0;
@@ -196,6 +229,20 @@
   margin: var(--space-1) 0 0;
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+
+.sessionLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sessionLink:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }
 
 .chips {

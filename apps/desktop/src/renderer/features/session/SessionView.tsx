@@ -238,6 +238,7 @@ export function SessionView({
                 <GitView
                   sessionId={session.id}
                   onOpenInChanges={onOpenThreads}
+                  onShowSession={onShowSession}
                   target={gitTarget}
                 />
               )}
