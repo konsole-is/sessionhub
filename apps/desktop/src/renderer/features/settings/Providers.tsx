@@ -63,12 +63,14 @@ export function Providers({ config, save, errors }: SectionProps) {
               settings={config.agents[agent]!}
               isDefault={agent === config.defaultAgent}
               open={
-                open.has(agent) || Boolean(field('command') ?? field('resume') ?? field('prompt'))
+                open.has(agent) ||
+                Boolean(field('command') ?? field('resume') ?? field('prompt') ?? field('model'))
               }
               errors={{
                 command: field('command'),
                 resume: field('resume'),
                 prompt: field('prompt'),
+                model: field('model'),
               }}
               onToggle={() => toggle(agent)}
               setAgent={(key, change) => setAgent(agent, key, change)}
@@ -115,7 +117,7 @@ function Provider({
   settings: AgentConfig;
   isDefault: boolean;
   open: boolean;
-  errors: { command?: string; resume?: string; prompt?: string };
+  errors: { command?: string; resume?: string; prompt?: string; model?: string };
   onToggle: () => void;
   setAgent: (
     key: string,
@@ -179,6 +181,17 @@ function Provider({
           onSave={(prompt) =>
             setAgent('prompt', ({ prompt: _old, ...value }) =>
               prompt.trim() ? { ...value, prompt } : value,
+            )
+          }
+        />
+        <TextSetting
+          label="Model arguments"
+          hint="Such as --model {model}, for a session that starts with a model. Empty uses those of the built-in agent with the same name and command."
+          value={settings.model ?? ''}
+          error={errors.model}
+          onSave={(model) =>
+            setAgent('model', ({ model: _old, ...value }) =>
+              model.trim() ? { ...value, model } : value,
             )
           }
         />

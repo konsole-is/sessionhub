@@ -281,6 +281,8 @@ const migrations: string[] = [
   // its agent did not take goes out at a later poll.
   `ALTER TABLE reviews ADD COLUMN notified_head TEXT;
   UPDATE reviews SET notified_head = head;`,
+  // The model that the session started with, or null for the default of its agent.
+  `ALTER TABLE sessions ADD COLUMN model TEXT;`,
 ];
 
 export type Database = DatabaseSync;

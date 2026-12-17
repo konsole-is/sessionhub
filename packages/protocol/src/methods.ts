@@ -64,6 +64,12 @@ export interface CreateSessionParams {
   prompt?: string;
   parentId?: string;
   /**
+   * The model of the agent, in the form that the agent takes. Without it, the agent uses the
+   * model that its own configuration chooses. Refused for an agent whose configuration has no
+   * `model` arguments.
+   */
+  model?: string;
+  /**
    * Starts the session in `cwd` also when `cwd` is in a main checkout whose repository
    * starts new sessions in a session worktree. An agent's spawn_session never sets it.
    */

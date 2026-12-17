@@ -906,8 +906,21 @@ describe('daemon over its socket', () => {
   });
 
   it('starts programs without the variables of a parent Claude Code session', async () => {
-    await setConfig({ externalTerminal: 'sh -c "env > {dir}/external.env"' });
-    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix it.' });
+    await setConfig({
+      externalTerminal: 'sh -c "env > {dir}/external.env"',
+      agents: {
+        fake: {
+          command: `${process.execPath} ${fakeAgent}`,
+          resume: null,
+          model: '--model {model}',
+        },
+      },
+    });
+    const session = await client.request('sessions.create', {
+      cwd: repo,
+      prompt: 'Fix it.',
+      model: 'sonnet',
+    });
     await client.request('terminals.openExternal', { sessionId: session.id });
     const shell = await client.request('terminals.openShell', { sessionId: session.id });
     await client.request('terminals.write', {
@@ -926,6 +939,7 @@ describe('daemon over its socket', () => {
       expect(read(file)).toMatch(/^CLAUDE_CODE_USE_BEDROCK=1$/m);
     }
     expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
+    expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_MODEL');
   });
 
   it('opens the folder of a session in the editor, at line 1', async () => {
@@ -1342,6 +1356,100 @@ describe('daemon over its socket', () => {
       `args: ${JSON.stringify(['--resume', id, id])}`,
     );
     expect(existsSync(marker)).toBe(false);
+  });
+
+  describe('the model of a session', () => {
+    const fakeWithModel = (resume: string | null = null) => ({
+      fake: {
+        command: `${process.execPath} ${fakeAgent}`,
+        resume,
+        model: '--model {model}',
+      },
+    });
+    const agentArgs = async (sessionId: string) => {
+      const [terminal] = await client.request('terminals.list', { sessionId });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+      return daemon.host.buffer(terminal!.id);
+    };
+
+    it('starts the child of spawn_session with the model that the parent chose', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const parent = await client.request('sessions.create', { cwd: repo });
+      const { text } = await client.request('mcp.call', {
+        caller: { sessionEnv: parent.id, parentPid: 0 },
+        tool: 'spawn_session',
+        args: { cwd: repo, prompt: 'Build the page.', model: 'sonnet' },
+      });
+      const child = daemon.store.childrenOf(parent.id)[0]!;
+      expect(child.model).toBe('sonnet');
+      expect(text).toContain('sonnet');
+      expect(await agentArgs(child.id)).toContain(
+        `args: ${JSON.stringify(['--model', 'sonnet', 'Build the page.'])}`,
+      );
+    });
+
+    it('starts the child with the default of its agent when the parent chose no model', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const parent = await client.request('sessions.create', { cwd: repo });
+      await client.request('mcp.call', {
+        caller: { sessionEnv: parent.id, parentPid: 0 },
+        tool: 'spawn_session',
+        args: { cwd: repo, prompt: 'Build the page.' },
+      });
+      const child = daemon.store.childrenOf(parent.id)[0]!;
+      expect(child.model).toBeNull();
+      expect(await agentArgs(child.id)).toContain(`args: ${JSON.stringify(['Build the page.'])}`);
+    });
+
+    it('passes the model as one argument that the shell never reads', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const marker = join(home, 'marker');
+      const model = `x; touch ${marker} $HOME'"`;
+      const session = await client.request('sessions.create', { cwd: repo, model });
+      expect(await agentArgs(session.id)).toContain(`args: ${JSON.stringify(['--model', model])}`);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it('keeps the model when the session reopens', async () => {
+      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
+      await client.request('sessions.stop', { sessionId: session.id });
+      daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      expect(await agentArgs(session.id)).toContain(
+        `args: ${JSON.stringify(['--resume', 'abc', '--model', 'opus'])}`,
+      );
+    });
+
+    it('refuses to reopen a session whose model the agent can no longer take', async () => {
+      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
+      await client.request('sessions.stop', { sessionId: session.id });
+      await setConfig({
+        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+      });
+      const before = await client.request('terminals.list', { sessionId: session.id });
+      await expect(
+        client.request('sessions.reopen', { sessionId: session.id }),
+      ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('opus') });
+      expect(await client.request('terminals.list', { sessionId: session.id })).toEqual(before);
+    });
+
+    it('refuses a model for an agent whose configuration takes none', async () => {
+      await expect(
+        client.request('sessions.create', { cwd: repo, model: 'sonnet' }),
+      ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('"model"') });
+      expect(await client.request('sessions.list', {})).toEqual([]);
+    });
+
+    it('refuses a model that the agent could read as an option', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      for (const model of ['--settings=x', '  ', 'a\nb'])
+        await expect(client.request('sessions.create', { cwd: repo, model })).rejects.toMatchObject(
+          { code: 'invalid' },
+        );
+      expect(await client.request('sessions.list', {})).toEqual([]);
+    });
   });
 
   it('leaves no comment thread when the comment cannot reach the agent', async () => {

@@ -203,13 +203,14 @@ describe('the migration of the heads of private threads', () => {
           outdated: false,
         },
       });
-      // Back to the version before the column, and before the column of the next migration.
+      // Back to the version before the column, and before the columns of the next migrations.
       const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
         user_version: number;
       };
       store.db.exec(
         `ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
-        PRAGMA user_version = ${version - 2};`,
+        ALTER TABLE sessions DROP COLUMN model;
+        PRAGMA user_version = ${version - 3};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));

@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
@@ -283,6 +284,15 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    const model = params.model === undefined ? null : checkedModel(params.model);
+    const template = modelTemplate(agent, agentConfig);
+    if (model !== null) {
+      if (template === undefined)
+        throw new RpcError(
+          `the agent ${agent} cannot take a model: its configuration has no "model" arguments, such as "--model {model}"`,
+          'invalid',
+        );
+    }
     if (params.prompt !== undefined)
       rejectUnsafePrompt(
         params.prompt,
@@ -327,7 +337,16 @@ export class SessionService {
             await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
           throw refusal;
         }
-        const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        const inserted = this.insertNewSession(
+          id,
+          folder,
+          title,
+          titleBy,
+          agent,
+          model,
+          parentId,
+          placed,
+        );
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
@@ -356,13 +375,15 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start = agentConfig.command + this.launchArgs(record.id, agentConfig.command);
+      const start =
+        agentConfig.command +
+        (model !== null && template !== undefined ? modelArgs(template) : '') +
+        this.launchArgs(record.id, agentConfig.command);
       const command = params.prompt ? `${start} ${promptArgs}` : start;
-      await this.startAgentTerminal(
-        now,
-        command,
-        params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-      );
+      await this.startAgentTerminal(now, command, {
+        ...(params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {}),
+        ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+      });
       this.notifier.changed('sessions');
       return publicSession(this.get(record.id));
     };
@@ -398,6 +419,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
   ): SessionRecord {
@@ -408,6 +430,7 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      model,
       state: 'starting',
       outside: false,
       parentId,
@@ -429,7 +452,10 @@ export class SessionService {
     if (record.parentId)
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
     for (const note of notes) this.store.addActivity(record.id, note);
-    this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
+    this.store.addActivity(
+      record.id,
+      model ? `Started ${agent} with the model ${model} in ${cwd}` : `Started ${agent} in ${cwd}`,
+    );
     return record;
   }
 
@@ -809,7 +835,8 @@ export class SessionService {
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
    * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived.
+   * is archived or being archived, and, when its agent must start again, for a session
+   * with a model that the configuration of its agent can no longer pass.
    */
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -831,10 +858,18 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
+    // A resumed agent does not keep the model that it started with.
+    const template = agentConfig && modelTemplate(session.agent, agentConfig);
+    const model = session.model ?? null;
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (model !== null && template === undefined)
+        throw new RpcError(
+          `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
+          'invalid',
+        );
       if (agentTerminal) {
         // The shell of an agent that exited stays open.
         this.host.kill(agentTerminal.id);
@@ -849,7 +884,10 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume + this.launchArgs(sessionId, resume),
+        resume +
+          (model !== null && template !== undefined ? modelArgs(template) : '') +
+          this.launchArgs(sessionId, resume),
+        model !== null ? { SESSIONHUB_MODEL: model } : {},
       );
     }
     for (const terminal of terminals) {
