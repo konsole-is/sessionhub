@@ -604,6 +604,8 @@ export class ReviewSessionService {
     const host = ref ? this.hosts.get(ref) : null;
     if (!host)
       throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+    // A new base can take the lines of a draft out of the diff before the poller sees it.
+    if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
     const drafts = this.store
       .reviewComments(sessionId)
       .filter((comment) => comment.state === 'draft' && !comment.outdated);
@@ -660,18 +662,21 @@ export class ReviewSessionService {
       for (const row of rows) this.store.insertReviewComment(sessionId, row);
       const review = this.reviewOf(sessionId);
       if (this.behindHead(review)) await this.moveNow(review);
+      // The agent checked the lines before this turn, against a diff that can be gone.
+      await this.outdateOutsideDiffNow(sessionId);
       this.notifier.changed('reviews', sessionId);
     });
   }
 
   /**
    * Marks outdated each draft and proposal of the review session `sessionId` whose lines are no
-   * longer in one hunk of the pinned diff. Call it only in a turn of the review, after the pins
-   * moved.
+   * longer in one hunk of the pinned diff, and answers how many. Call it only in a turn of the
+   * review, after the pins moved.
    */
-  async outdateOutsideDiffNow(sessionId: string): Promise<void> {
+  async outdateOutsideDiffNow(sessionId: string): Promise<number> {
     const review = this.reviewOf(sessionId);
     const pinned = await pinnedDiff(review.mainCheckout, review.base, review.head);
+    let outdated = 0;
     for (const comment of this.store.reviewComments(sessionId))
       if (
         (comment.state === 'draft' || comment.state === 'proposed') &&
@@ -680,8 +685,11 @@ export class ReviewSessionService {
         comment.toLine !== null &&
         comment.writtenAt === review.head &&
         diffLinesRefusal(pinned, comment.path, comment.fromLine, comment.toLine) !== null
-      )
+      ) {
         this.store.updateReviewComment(comment.id, { outdated: true });
+        outdated += 1;
+      }
+    return outdated;
   }
 
   /** True when a comment or a private thread of the review waits to move to the pinned head. */

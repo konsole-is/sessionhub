@@ -156,6 +156,54 @@ describe('the review poller', { timeout: 30_000 }, () => {
       expect(sends()).toHaveLength(sent);
     });
 
+    it('outdates a proposal whose hunk a new base removed before it was stored', async () => {
+      const { first, head } = await twoCommits();
+      answer(head, { baseRefName: 'develop', baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
+      // The agent checked these lines against the diff before the new base was pinned.
+      await env.daemon.reviewSessions.storeProposals(session.id, [
+        {
+          sessionId: session.id,
+          path: 'changed.txt',
+          fromLine: null,
+          toLine: 3,
+          replyTo: null,
+          body: 'An old hunk.',
+          origin: 'agent',
+          state: 'proposed',
+          outdated: false,
+          writtenAt: head,
+        },
+      ]);
+      expect(comments().find((each) => each.body === 'An old hunk.')).toMatchObject({
+        outdated: true,
+      });
+    });
+
+    it('lets Submit outdate and hold back a draft whose lines left the diff', async () => {
+      const { first, head } = await twoCommits();
+      const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
+      draft({ path: 'fresh.txt', toLine: 1, writtenAt: head, body: 'Sent.' });
+      // A new base that the poller did not see yet.
+      env.repo.git(env.repo.dir, 'update-ref', `refs/sessionhub/reviews/${session.id}/base`, first);
+      env.daemon.store.updateReview(session.id, { base: first });
+      expect(
+        await env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'comment',
+          body: '',
+          head,
+        }),
+      ).toEqual({ submitted: 1 });
+      expect(env.host.submitted[0]!.threads).toEqual([
+        { path: 'fresh.txt', line: 1, startLine: null, body: 'Sent.' },
+      ]);
+      expect(comments().find((each) => each.id === left.id)).toMatchObject({
+        outdated: true,
+        state: 'draft',
+      });
+    });
+
     it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
       const { git } = env.repo;
       const other = join(env.repo.home, 'other');
