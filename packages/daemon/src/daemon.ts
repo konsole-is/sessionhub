@@ -397,8 +397,12 @@ export class Daemon {
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
-      this.store.updateSession(session.id, { state: 'working', attention: null });
-      overviewChanged(this.notifier, this.store, session.id);
+      // The owner can stop or archive the session while the answer is computed.
+      if (this.sessions.agentRunning(session.id)) {
+        this.store.updateSession(session.id, { state: 'working', attention: null });
+        this.notifier.changed('sessions');
+        overviewChanged(this.notifier, this.store, session.id);
+      }
       const reason = [warning, reminder, ci].filter(Boolean).join('\n\n');
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };

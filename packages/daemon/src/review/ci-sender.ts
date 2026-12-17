@@ -147,6 +147,8 @@ export class CiSender {
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const [sessionId, results] of Map.groupBy(due, (entry) => entry.sessionId)) {
+      // The state of a held session is not final yet, so its results stay as they are.
+      if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
       const send: DueCiResult[] = [];
       const prepare: DueCiResult[] = [];
@@ -171,7 +173,7 @@ export class CiSender {
           this.ready.delete(key);
           this.removeLogs(sessionId, ref, null);
         }
-      if (send.length > 0 && !this.held.has(sessionId)) await this.send(session!, send, settings);
+      if (send.length > 0) await this.send(session!, send, settings);
     }
   }
 

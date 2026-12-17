@@ -294,6 +294,38 @@ describe('daemon over its socket', () => {
       expect(asked).toEqual([['stop', false]]);
     });
 
+    it('announces the working state of a blocked Stop to the list of sessions', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      ciNotes('CI failed.');
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+      const seen: string[] = [];
+      const changed = daemon.notifier.changed.bind(daemon.notifier);
+      daemon.notifier.changed = (topic, id) => (seen.push(topic), changed(topic, id));
+      const update = daemon.store.updateSession.bind(daemon.store);
+      daemon.store.updateSession = (id, patch) => (
+        patch.state && seen.push(`state:${patch.state}`),
+        update(id, patch)
+      );
+      await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(seen.slice(seen.lastIndexOf('state:working'))).toContain('sessions');
+    });
+
+    it('does not set a session that stopped during the Stop answer back to working', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const inner = daemon as unknown as {
+        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
+      };
+      inner.ciSender.take = (id) => (
+        daemon.store.updateSession(id, { state: 'ended' }),
+        'CI failed.'
+      );
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+      await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+    });
+
     it('tells the CI sender that the turn ends with a wait on outside work', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };

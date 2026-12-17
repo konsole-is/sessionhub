@@ -455,6 +455,17 @@ describe('CiSender hook notes', () => {
     expect(typed()).toContain('1 of 2 checks failed');
   });
 
+  it('keeps a pass of a held idle session due until it is released', async () => {
+    const { store, sender, settle } = await setup();
+    await settle({ 5: ciRead(passing) });
+    sender.hold('A');
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    sender.release('A');
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
   it('gives nothing to the hook while CI results are off', async () => {
     const { sender, settle, settings } = await working();
     await settle({ 5: ciRead(failing) });
