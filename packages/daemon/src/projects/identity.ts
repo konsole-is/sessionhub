@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePrivateDir } from '../private-dir.ts';
 import type { Store } from '../store/store.ts';
@@ -47,11 +47,16 @@ export function publicKeyOf(seed: Buffer): string {
 function loadSeed(file: string, stateDir: string): Buffer {
   if (!existsSync(file)) {
     makePrivateDir(stateDir);
-    // 'wx' fails when another process made the file first. The read below then takes its seed.
+    // The link publishes a seed that is complete, and fails when another daemon published one
+    // first. A file that is made empty and filled after would show a reader an empty seed.
+    const draft = `${file}.${process.pid}.${randomUUID()}`;
+    writeFileSync(draft, randomBytes(SEED_BYTES), { mode: 0o600, flag: 'wx' });
     try {
-      writeFileSync(file, randomBytes(SEED_BYTES), { mode: 0o600, flag: 'wx' });
+      linkSync(draft, file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    } finally {
+      rmSync(draft, { force: true });
     }
   }
   // A file from a backup or an older copy can have a wider mode.

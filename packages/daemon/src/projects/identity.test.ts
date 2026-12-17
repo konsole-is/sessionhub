@@ -1,4 +1,12 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -43,6 +51,20 @@ describe('loadIdentity', () => {
     const file = join(stateDir, 'device.seed');
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readFileSync(file).equals(identity.deviceSeed)).toBe(true);
+  });
+
+  it('leaves only the seed file in the state folder', () => {
+    loadIdentity(store, stateDir);
+    loadIdentity(store, stateDir);
+    expect(readdirSync(stateDir)).toEqual(['device.seed']);
+  });
+
+  it('keeps a seed file that another daemon made first', () => {
+    const file = join(stateDir, 'device.seed');
+    const seed = Buffer.alloc(32, 7);
+    writeFileSync(file, seed, { mode: 0o600 });
+    expect(loadIdentity(store, stateDir).deviceSeed.equals(seed)).toBe(true);
+    expect(readdirSync(stateDir)).toEqual(['device.seed']);
   });
 
   it('makes the state folder when it is missing', () => {
