@@ -8,7 +8,12 @@ import type {
   Project,
   ProjectView,
 } from '@sessionhub/protocol';
-import { changeAnswerMessage, phaseLinks, RpcError } from '@sessionhub/protocol';
+import {
+  changeAnswerMessage,
+  phaseLinks,
+  PROJECT_CHANGED_NOTE,
+  RpcError,
+} from '@sessionhub/protocol';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 import type { Identity } from './identity.ts';
@@ -23,6 +28,8 @@ import { decide, type Actor, type Decision, type ProjectRequest } from './projec
 import { stepTitles, stillApplying, touchesOf } from './plan-changes.ts';
 
 const MAX_NAME_LENGTH = 200;
+/** A session gets at most one change note in this time. */
+const NOTE_INTERVAL_MS = 60_000;
 
 /** The actor of a change that the owner asks for in the app. */
 const APP: Omit<Actor, 'memberId'> = { sessionId: null, confirmed: [] };
@@ -48,6 +55,8 @@ export class ProjectService {
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
   private readonly changed = new Set<string>();
+  /** The time of the last change note to each session. */
+  private readonly noteAt = new Map<string, number>();
 
   constructor(options: ProjectServiceOptions) {
     this.store = options.store;
@@ -55,6 +64,11 @@ export class ProjectService {
     this.sessions = options.sessions;
     this.notify = options.notify;
     this.now = options.now ?? Date.now;
+  }
+
+  /** The id of the project that the session is in, or null. */
+  projectOf(sessionId: string): string | null {
+    return this.store.projectOfSession(sessionId);
   }
 
   /** Oldest first. */
@@ -165,6 +179,8 @@ export class ProjectService {
     });
     if (decision.kind === 'allow') {
       if (request.kind === 'changePlan') this.markChanged(projectId, actor.sessionId);
+      // A session outside the project cannot read it, and must not carry the mark to another.
+      if (request.kind === 'leaveSession') this.changed.delete(request.sessionId);
       this.notify('projects');
       if (request.kind === 'joinSession' || request.kind === 'leaveSession')
         this.notify('sessions');
@@ -289,6 +305,29 @@ export class ProjectService {
   /** Records that the agent of the session read its project. */
   markRead(sessionId: string): void {
     this.changed.delete(sessionId);
+  }
+
+  /** The sessions whose project changed since their last read. */
+  changedSessions(): string[] {
+    return [...this.changed];
+  }
+
+  /**
+   * The change note for the session at the time `at`, when its project changed since its
+   * last read and no note went to it in the last minute, else null. Taking the note clears the
+   * mark, so that one change gives one note.
+   */
+  takeNote(sessionId: string, at: number): string | null {
+    if (!this.changed.has(sessionId) || at < this.noteDueAt(sessionId)) return null;
+    this.changed.delete(sessionId);
+    this.noteAt.set(sessionId, at);
+    return PROJECT_CHANGED_NOTE;
+  }
+
+  /** The earliest time at which the session can get its next change note. */
+  noteDueAt(sessionId: string): number {
+    const last = this.noteAt.get(sessionId);
+    return last === undefined ? -Infinity : last + NOTE_INTERVAL_MS;
   }
 
   /** The session, if it exists and is not archived. Fails with `not_found` or `invalid`. */

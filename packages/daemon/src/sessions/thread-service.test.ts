@@ -318,6 +318,30 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     }
   });
 
+  it('types a queued message only when its ready check passes at the time of the write', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
+      reopen('A');
+      let ready = true;
+      const checks: string[] = [];
+      expect(sessionService.sendToAgent('A', 'one')).toBe(true);
+      expect(
+        sessionService.sendToAgent('A', 'note', { ready: () => (checks.push('note'), ready) }),
+      ).toBe(true);
+      expect(checks).toEqual([]);
+      ready = false;
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 4);
+      expect(checks).toEqual(['note']);
+      expect(host.written).toEqual([
+        ['term-A', 'one'],
+        ['term-A', '\r'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('presses no Enter when the agent exits before the delay ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     try {

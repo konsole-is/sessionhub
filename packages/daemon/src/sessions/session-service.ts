@@ -1177,15 +1177,17 @@ export class SessionService {
 
   /**
    * Types a message into the agent's input box and submits it. With `submit` false, the text
-   * stays in the input box. Returns false when the agent does not run. Await refreshAgents
-   * first, so that no text reaches a shell whose agent just exited.
+   * stays in the input box. The text can wait behind a message that is typed now: `ready`,
+   * when given, runs just before the text is written, and when it returns false, nothing is
+   * typed. Returns false when the agent does not run. Await refreshAgents first, so that no
+   * text reaches a shell whose agent just exited.
    */
   sendToAgent(
     sessionId: string,
     text: string,
-    { submit = true }: { submit?: boolean } = {},
+    { submit = true, ready }: { submit?: boolean; ready?: () => boolean } = {},
   ): boolean {
-    return this.queueTyping(sessionId, text, submit) !== null;
+    return this.queueTyping(sessionId, text, submit, ready) !== null;
   }
 
   /**
@@ -1198,7 +1200,12 @@ export class SessionService {
   }
 
   /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
-  private queueTyping(sessionId: string, text: string, submit: boolean): Promise<boolean> | null {
+  private queueTyping(
+    sessionId: string,
+    text: string,
+    submit: boolean,
+    ready?: () => boolean,
+  ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return null;
@@ -1214,6 +1221,7 @@ export class SessionService {
     };
     const type = async (waited: boolean): Promise<boolean> => {
       if (waited && !(await stillRuns())) return false;
+      if (ready && !ready()) return false;
       this.host.write(id, toInputText(text));
       if (!submit) return true;
       await pause(SUBMIT_DELAY_MS);
