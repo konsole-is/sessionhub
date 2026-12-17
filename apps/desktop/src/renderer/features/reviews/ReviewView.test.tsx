@@ -381,6 +381,38 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('marks a file reviewed at the pinned head', async () => {
+    const { request } = bridge(reviewView(), { 'files.setReviewed': () => null });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
+    expect(request).toHaveBeenCalledWith('files.setReviewed', {
+      sessionId: 's1',
+      root: '/work/widgets-api',
+      path: 'retry.go',
+      reviewed: true,
+      head: '0123456789abcdef',
+    });
+  });
+
+  it('reads the review again when a Reviewed click comes after a new head', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'files.setReviewed': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
+    await waitFor(() => expect(gets).toBe(2));
+  });
+
   it('reads the review again when a question about lines comes after a new head', async () => {
     let gets = 0;
     installBridge({

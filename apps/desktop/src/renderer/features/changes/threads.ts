@@ -1,5 +1,5 @@
 import { createContext, type ReactNode } from 'react';
-import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
+import type { CreateThreadParams, ParamsOf, Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 
 /** One empty list for every file or line without threads, so props compare equal between renders. */
@@ -32,4 +32,14 @@ export type CreateThread = (params: Omit<CreateThreadParams, 'head'>) => Promise
 
 export const CreateThreadContext = createContext<CreateThread>((params) =>
   request('threads.create', params),
+);
+
+/**
+ * Stores the Reviewed mark of a file of the view. A view whose files are at a pinned commit
+ * adds that commit, so that the daemon refuses a mark from an older diff.
+ */
+export type SetReviewed = (params: Omit<ParamsOf<'files.setReviewed'>, 'head'>) => Promise<null>;
+
+export const SetReviewedContext = createContext<SetReviewed>((params) =>
+  request('files.setReviewed', params),
 );

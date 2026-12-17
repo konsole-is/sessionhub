@@ -596,6 +596,53 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 });
 
+describe('the expected head of a Reviewed mark', { timeout: 30_000 }, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+  });
+
+  afterEach(() => env.close());
+
+  const mark = (head: string) =>
+    env.client.request('files.setReviewed', {
+      sessionId: session.id,
+      root: session.cwd,
+      path: 'changed.txt',
+      reviewed: true,
+      head,
+    });
+  const marks = () => [...env.daemon.store.reviewedOf(session.id, session.cwd)];
+
+  it('stores a mark at the pinned head, and refuses one at another head with outdated', async () => {
+    await expect(mark('0123456789'.repeat(4))).rejects.toMatchObject({ code: 'outdated' });
+    expect(marks()).toEqual([]);
+    await mark(env.repo.head);
+    expect(marks()).toEqual(['changed.txt']);
+  });
+
+  it('stores a mark only after the change of the review that runs', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const marking = mark(env.repo.head);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(marks()).toEqual([]);
+    open();
+    await Promise.all([submitting, marking]);
+    expect(marks()).toEqual(['changed.txt']);
+  });
+});
+
 describe('the expected head of a review question', { timeout: 30_000 }, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;

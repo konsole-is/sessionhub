@@ -23,10 +23,12 @@ import { basename } from '../../components/format.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
 import {
   CreateThreadContext,
+  SetReviewedContext,
   noThreads,
   ThreadLookContext,
   ViewerContext,
   type CreateThread,
+  type SetReviewed,
   type ThreadLook,
 } from '../changes/threads.ts';
 import changesStyles from '../changes/Changes.module.css';
@@ -65,6 +67,7 @@ function inOneHunk(view: View, path: string, range: LineRange): boolean {
 }
 
 const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
+const markOutdatedMessage = 'New commits arrived on the pull request. Read the file again.';
 
 /** The workspace with only the files that changed since the owner's last review. */
 function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
@@ -81,21 +84,21 @@ function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
 }
 
 /**
- * Runs `send`, a request about lines picked at the head of the review of the session
- * `sessionId`. When the daemon answers that the head moved, it reads the review again and
- * rejects with a message for the owner.
+ * Runs `send`, a request made at the head of the review of the session `sessionId`. When the
+ * daemon answers that the head moved, it reads the review again and rejects with `message`.
  */
 async function atHead<T>(
   queryClient: QueryClient,
   sessionId: string,
   send: () => Promise<T>,
+  message = outdatedMessage,
 ): Promise<T> {
   try {
     return await send();
   } catch (failure) {
     if (failure instanceof RpcError && failure.code === 'outdated') {
       void queryClient.invalidateQueries({ queryKey: keys.review(sessionId) });
-      throw new Error(outdatedMessage, { cause: failure });
+      throw new Error(message, { cause: failure });
     }
     throw failure;
   }
@@ -385,6 +388,16 @@ export function ReviewView({
       atHead(queryClient, sessionId, () => request('threads.create', { ...params, head })),
     [head, queryClient, sessionId],
   );
+  const setReviewed: SetReviewed = useMemo(
+    () => (params) =>
+      atHead(
+        queryClient,
+        sessionId,
+        () => request('files.setReviewed', { ...params, head }),
+        markOutdatedMessage,
+      ),
+    [head, queryClient, sessionId],
+  );
 
   if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
@@ -464,138 +477,143 @@ export function ReviewView({
         <ThreadLookContext value={look}>
           <FileSourceContext value={fileSource}>
             <CreateThreadContext value={createThread}>
-              <div className={styles.review}>
-                <ReviewHeader view={view} />
-                <div className={styles.body}>
-                  <div className={styles.side}>
-                    {changed !== null && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-pressed={changedOnly}
-                        onClick={() => setChangedOnly(!changedOnly)}
-                      >
-                        Changed since your review ({changed.length})
-                      </Button>
-                    )}
-                    {changed === null && view.reviewedHead !== null && (
-                      <p className={changesStyles.muted}>
-                        The commit of your last review is gone from GitHub, so every file shows as
-                        not reviewed.
-                      </p>
-                    )}
-                    <FileNav
-                      workspaces={[shown]}
-                      threads={view.threads}
-                      selected={path ? { root: shown.root, path } : null}
-                      onSelect={(file: FileRef) => {
-                        setSelected(file.path);
-                        setTestPath(null);
-                        setFocusedThread(null);
-                      }}
-                      fileBadge={(file) => {
-                        const count = proposals.get(file.path);
-                        return count ? <Badge tone="attention">{count} proposed</Badge> : null;
-                      }}
-                    />
-                  </div>
-                  <div
-                    ref={mainScroller}
-                    className={changesStyles.main}
-                    tabIndex={-1}
-                    data-main-scroller
-                  >
-                    {lineless.length > 0 && (
-                      <div className={styles.lineless}>
+              <SetReviewedContext value={setReviewed}>
+                <div className={styles.review}>
+                  <ReviewHeader view={view} />
+                  <div className={styles.body}>
+                    <div className={styles.side}>
+                      {changed !== null && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-pressed={changedOnly}
+                          onClick={() => setChangedOnly(!changedOnly)}
+                        >
+                          Changed since your review ({changed.length})
+                        </Button>
+                      )}
+                      {changed === null && view.reviewedHead !== null && (
                         <p className={changesStyles.muted}>
-                          Threads on GitHub without a line in this version of the file.
+                          The commit of your last review is gone from GitHub, so every file shows as
+                          not reviewed.
                         </p>
-                        {lineless.map((thread) => (
-                          <HostThreadBlock key={thread.id} thread={thread} />
-                        ))}
-                      </div>
-                    )}
-                    {located && testLink ? (
-                      <TestFileView
-                        key={`${testLink.testPath}@${view.head}`}
-                        workspace={view.workspace}
-                        testPath={testLink.testPath}
-                        notes={testLink.notes}
-                        threads={threadsOf(testLink.testPath)}
-                        backLabel={basename(located.file.path)}
-                        onBack={() => setTestPath(null)}
-                        focusedThread={focusedThread}
-                        visible={visible}
-                      />
-                    ) : located ? (
-                      <FileView
-                        // Lines picked at an older head name other code at the new one.
-                        key={`${located.file.path}@${view.head}`}
-                        workspace={view.workspace}
-                        change={located.change}
-                        file={located.file}
-                        threads={threadsOf(located.file.path)}
-                        mode={mode}
-                        onModeChange={setMode}
-                        focusedThread={focusedThread}
-                        onOpenTest={(path) => {
-                          if (!allFiles.some((entry) => entry.file.path === path))
-                            setTestPath(path);
-                          else {
-                            setSelected(path);
-                            if (!shownPaths.includes(path)) setChangedOnly(false);
-                          }
+                      )}
+                      <FileNav
+                        workspaces={[shown]}
+                        threads={view.threads}
+                        selected={path ? { root: shown.root, path } : null}
+                        onSelect={(file: FileRef) => {
+                          setSelected(file.path);
+                          setTestPath(null);
+                          setFocusedThread(null);
                         }}
-                        visible={visible}
-                        renderLineExtras={renderLineExtras}
-                        renderLineForm={(filePath, range, close) => (
-                          <LineForm view={view} path={filePath} range={range} close={close} />
-                        )}
+                        fileBadge={(file) => {
+                          const count = proposals.get(file.path);
+                          return count ? <Badge tone="attention">{count} proposed</Badge> : null;
+                        }}
                       />
-                    ) : (
-                      <p className={changesStyles.empty}>
-                        The pull request has no changes to show.
-                      </p>
-                    )}
-                    <ChangedCodeComments openPath={located?.file.path ?? null} visible={visible} />
-                    {(firstPath !== null || aboutAll.length > 0) && (
-                      <section
-                        className={styles.aboutAll}
-                        aria-label="Questions about the pull request"
-                      >
-                        {aboutAll.map((thread) => (
-                          <div key={thread.id}>
-                            {!isQuestion(thread) && !openable.has(thread.path) && (
-                              <p className={changesStyles.muted}>
-                                <code>{thread.path}</code>,{' '}
-                                {binary.has(thread.path)
-                                  ? 'now a binary file'
-                                  : 'no longer in the pull request'}
-                              </p>
-                            )}
-                            <ThreadBlock thread={thread} focused={thread.id === focusedThread} />
-                          </div>
-                        ))}
-                        {firstPath !== null && (
-                          <Composer
-                            placeholder="Ask the review session about the whole pull request"
-                            onSend={(body) =>
-                              request('threads.create', {
-                                sessionId,
-                                root: view.workspace.root,
-                                path: firstPath,
-                                fromLine: null,
-                                toLine: null,
-                                body,
-                              })
+                    </div>
+                    <div
+                      ref={mainScroller}
+                      className={changesStyles.main}
+                      tabIndex={-1}
+                      data-main-scroller
+                    >
+                      {lineless.length > 0 && (
+                        <div className={styles.lineless}>
+                          <p className={changesStyles.muted}>
+                            Threads on GitHub without a line in this version of the file.
+                          </p>
+                          {lineless.map((thread) => (
+                            <HostThreadBlock key={thread.id} thread={thread} />
+                          ))}
+                        </div>
+                      )}
+                      {located && testLink ? (
+                        <TestFileView
+                          key={`${testLink.testPath}@${view.head}`}
+                          workspace={view.workspace}
+                          testPath={testLink.testPath}
+                          notes={testLink.notes}
+                          threads={threadsOf(testLink.testPath)}
+                          backLabel={basename(located.file.path)}
+                          onBack={() => setTestPath(null)}
+                          focusedThread={focusedThread}
+                          visible={visible}
+                        />
+                      ) : located ? (
+                        <FileView
+                          // Lines picked at an older head name other code at the new one.
+                          key={`${located.file.path}@${view.head}`}
+                          workspace={view.workspace}
+                          change={located.change}
+                          file={located.file}
+                          threads={threadsOf(located.file.path)}
+                          mode={mode}
+                          onModeChange={setMode}
+                          focusedThread={focusedThread}
+                          onOpenTest={(path) => {
+                            if (!allFiles.some((entry) => entry.file.path === path))
+                              setTestPath(path);
+                            else {
+                              setSelected(path);
+                              if (!shownPaths.includes(path)) setChangedOnly(false);
                             }
-                          />
-                        )}
-                      </section>
-                    )}
+                          }}
+                          visible={visible}
+                          renderLineExtras={renderLineExtras}
+                          renderLineForm={(filePath, range, close) => (
+                            <LineForm view={view} path={filePath} range={range} close={close} />
+                          )}
+                        />
+                      ) : (
+                        <p className={changesStyles.empty}>
+                          The pull request has no changes to show.
+                        </p>
+                      )}
+                      <ChangedCodeComments
+                        openPath={located?.file.path ?? null}
+                        visible={visible}
+                      />
+                      {(firstPath !== null || aboutAll.length > 0) && (
+                        <section
+                          className={styles.aboutAll}
+                          aria-label="Questions about the pull request"
+                        >
+                          {aboutAll.map((thread) => (
+                            <div key={thread.id}>
+                              {!isQuestion(thread) && !openable.has(thread.path) && (
+                                <p className={changesStyles.muted}>
+                                  <code>{thread.path}</code>,{' '}
+                                  {binary.has(thread.path)
+                                    ? 'now a binary file'
+                                    : 'no longer in the pull request'}
+                                </p>
+                              )}
+                              <ThreadBlock thread={thread} focused={thread.id === focusedThread} />
+                            </div>
+                          ))}
+                          {firstPath !== null && (
+                            <Composer
+                              placeholder="Ask the review session about the whole pull request"
+                              onSend={(body) =>
+                                request('threads.create', {
+                                  sessionId,
+                                  root: view.workspace.root,
+                                  path: firstPath,
+                                  fromLine: null,
+                                  toLine: null,
+                                  body,
+                                })
+                              }
+                            />
+                          )}
+                        </section>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              </SetReviewedContext>
             </CreateThreadContext>
           </FileSourceContext>
         </ThreadLookContext>

@@ -653,6 +653,22 @@ export class ReviewSessionService {
   }
 
   /**
+   * Stores the Reviewed mark of a file. In a review session it waits for the changes of the
+   * review that came before it, and rejects with `outdated` when `head` is given and is not the
+   * pinned head.
+   */
+  setReviewed({ sessionId, root, path, reviewed, head }: ParamsOf<'files.setReviewed'>) {
+    const store = () => this.store.setReviewed(sessionId, root, path, reviewed);
+    if (!this.store.review(sessionId)) return Promise.resolve(store());
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      if (head !== undefined && head !== review.head)
+        throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
+      store();
+    });
+  }
+
+  /**
    * Stores the proposals `rows` of the agent of the review session `sessionId` in a turn of the
    * review. A proposal written at an earlier pinned head moves to the pinned head in the same
    * turn, or turns outdated, as `moveToHead` says.

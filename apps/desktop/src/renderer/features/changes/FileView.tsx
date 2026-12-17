@@ -15,7 +15,7 @@ import { useTokens } from './highlight.ts';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
-import { CreateThreadContext } from './threads.ts';
+import { CreateThreadContext, SetReviewedContext } from './threads.ts';
 import styles from './Changes.module.css';
 
 export type ViewMode = 'diff' | 'file';
@@ -181,6 +181,7 @@ function CommentableCode({
  */
 function GroupReview({ workspace, change }: { workspace: Workspace; change: Change }) {
   const review = useAction();
+  const setReviewed = use(SetReviewedContext);
   const [pending, setPending] = useState<boolean | null>(null);
   const count = change.files.filter((file) => file.reviewed).length;
   const all = count === change.files.length;
@@ -194,7 +195,7 @@ function GroupReview({ workspace, change }: { workspace: Workspace; change: Chan
       .run(async () => {
         for (const file of change.files) {
           if (file.reviewed === to) continue;
-          await request('files.setReviewed', {
+          await setReviewed({
             sessionId: workspace.sessionId,
             root: workspace.root,
             path: file.path,
@@ -296,6 +297,7 @@ export function FileView({
   }, [mode, lines, deleted, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
   const review = useAction();
+  const storeReviewed = use(SetReviewedContext);
   // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
   const [pendingReview, setPendingReview] = useState<{ from: boolean; to: boolean } | null>(null);
   const reviewed =
@@ -306,7 +308,7 @@ export function FileView({
     setPendingReview({ from: file.reviewed, to });
     void review
       .run(() =>
-        request('files.setReviewed', {
+        storeReviewed({
           sessionId: workspace.sessionId,
           root: workspace.root,
           path: file.path,

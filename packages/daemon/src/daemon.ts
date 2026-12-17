@@ -582,9 +582,9 @@ export class Daemon {
         await this.openInEditor(sessionId, root, path, line),
         null
       ),
-      'files.setReviewed': ({ sessionId, root, path, reviewed }) => {
-        this.store.setReviewed(sessionId, root, path, reviewed);
-        changesChanged(this.notifier, this.store, sessionId);
+      'files.setReviewed': async (params) => {
+        await this.reviewSessions.setReviewed(params);
+        changesChanged(this.notifier, this.store, params.sessionId);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),
