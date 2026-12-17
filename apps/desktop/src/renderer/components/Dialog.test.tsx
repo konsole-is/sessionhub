@@ -97,6 +97,22 @@ describe('Dialog', () => {
     expect(stop).toHaveFocus();
   });
 
+  it('keeps Shift+Tab inside it when a disabled group holds its first controls', async () => {
+    render(
+      <Dialog label="Archive" onClose={vi.fn()}>
+        <fieldset disabled>
+          <input type="radio" name="running" aria-label="Keep" defaultChecked />
+        </fieldset>
+        <button type="button">Cancel</button>
+      </Dialog>,
+    );
+    const user = userEvent.setup();
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+  });
+
   it('gives the focus back when it closes', () => {
     render(<button type="button">Open</button>);
     const opener = screen.getByRole('button', { name: 'Open' });

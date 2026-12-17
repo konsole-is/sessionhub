@@ -427,7 +427,10 @@ describe('the review poller', { timeout: 30_000 }, () => {
     const head = push({ 'added.txt': 'top\nnew\n' });
     answer(head);
     const polling = env.daemon.reviewPoller.poll();
-    const archiving = env.client.request('sessions.archive', { sessionId: session.id });
+    const archiving = env.client.request('sessions.archive', {
+      sessionId: session.id,
+      running: 'archive',
+    });
     await new Promise((resolve) => setTimeout(resolve, 100));
     open();
     await Promise.all([submitting, polling, archiving]);

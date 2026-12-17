@@ -46,14 +46,16 @@ export function Dialog({
 
   useEffect(() => {
     const dialog = ref.current!;
-    // Tab skips a radio button that is not chosen when its group has a chosen one.
+    // Tab skips a control that a fieldset disables, and a radio button that is not chosen
+    // when its group has a chosen one.
     const skipped = (control: HTMLElement) =>
-      control instanceof HTMLInputElement &&
-      control.type === 'radio' &&
-      !control.checked &&
-      [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')].some(
-        (chosen) => chosen.name === control.name,
-      );
+      control.matches(':disabled') ||
+      (control instanceof HTMLInputElement &&
+        control.type === 'radio' &&
+        !control.checked &&
+        [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')].some(
+          (chosen) => chosen.name === control.name,
+        ));
     const controls = () =>
       [...dialog.querySelectorAll<HTMLElement>(focusable)].filter((control) => !skipped(control));
     const previous = document.activeElement as HTMLElement | null;
