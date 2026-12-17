@@ -734,8 +734,11 @@ export interface ReviewComment {
   path: string;
   /** The first line of a range, or null for a comment on the one line `toLine`. */
   fromLine: number | null;
-  /** Lines are on the new side of the file at the pinned head, from 1. */
-  toLine: number;
+  /**
+   * Lines are on the new side of the file at the pinned head, from 1. Null only for a reply to a
+   * host thread that has no current line.
+   */
+  toLine: number | null;
   /** The id of a host thread that the comment answers; its path and lines then copy the thread's. */
   replyTo: string | null;
   /** Markdown source. */

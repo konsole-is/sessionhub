@@ -83,7 +83,7 @@ export interface ReviewComment {
   id: number;
   path: string;
   fromLine: number | null; // null for one line
-  toLine: number;
+  toLine: number | null; // null only for a reply to a host thread without a current line
   replyTo: string | null; // id of a host thread for a reply; path and lines then copy it
   body: string;
   origin: ReviewCommentOrigin;
@@ -144,12 +144,17 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 'reviews.start': { params: { repo: string; number: number }; result: Session };
 'reviews.get': { params: { sessionId: string }; result: ReviewView };
 'reviews.readFile': { params: { sessionId: string; path: string }; result: { content: string | null } };
+// head: the ReviewView.head that the lines were picked at; the daemon refuses with `outdated`
+// when it is not the pinned head. A reply copies path and lines from the host thread.
 'reviews.addDraft': {
-  params: { sessionId: string; path: string; fromLine: number | null; toLine: number; body: string; origin: 'you' | 'answer'; replyTo?: string };
+  params:
+    | { sessionId: string; path: string; fromLine: number | null; toLine: number; head: string; body: string; origin: 'you' | 'answer' }
+    | { sessionId: string; replyTo: string; body: string; origin: 'you' | 'answer' };
   result: ReviewComment;
 };
+// head is required whenever fromLine or toLine is given; `outdated` as for addDraft.
 'reviews.updateComment': {
-  params: { sessionId: string; id: number; action: 'accept' | 'reject' | 'delete' | 'edit'; body?: string; fromLine?: number | null; toLine?: number };
+  params: { sessionId: string; id: number; action: 'accept' | 'reject' | 'delete' | 'edit'; body?: string; fromLine?: number | null; toLine?: number; head?: string };
   result: ReviewComment | null;
 };
 'reviews.propose': { params: { sessionId: string }; result: boolean };
@@ -293,10 +298,10 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 **Interfaces:**
 
-- Produces: `addDraft(params)` stores a `draft` with `writtenAt` = pinned head; for `replyTo`, it copies path and lines from the host thread and refuses an unknown thread id with `invalid`. `updateComment(params)`: `accept` turns `proposed` into `draft`; `edit` sets the body (and lines, if given) and turns `proposed` into `draft`; `reject` turns `proposed` into `rejected`; `delete` removes a `draft`. A `submitted` comment refuses every action with `invalid`. Each change notifies `reviews`.
+- Produces: `addDraft(params)` stores a `draft` with `writtenAt` = pinned head; for a line comment, it refuses a `head` that is not the pinned head with `outdated`; for `replyTo`, it copies path and lines from the host thread (`toLine` null when the thread has no current line) and refuses an unknown thread id with `invalid`. `updateComment(params)`: `accept` turns `proposed` into `draft`; `edit` sets the body (and lines, if given) and turns `proposed` into `draft`; an edit of the lines refuses a missing `head` with `invalid` and a `head` that is not the pinned head with `outdated`; `reject` turns `proposed` into `rejected`; `delete` removes a `draft`. A `submitted` comment refuses every action with `invalid`. Each change notifies `reviews`.
 - Produces: `reviews.propose`: sends `reviewProposeMessage` with `sendToAgent`, sets `proposedOnce`, returns false when the agent does not run.
 
-- [ ] **Step 1: Failing tests** for each state move above, the refusals, the reply copy of path and lines, and `propose` with a running and a stopped agent (fake terminal host).
+- [ ] **Step 1: Failing tests** for each state move above, the refusals, a draft and a line edit with a stale `head` refused with `outdated`, the reply copy of path and lines (also from a thread without a current line), and `propose` with a running and a stopped agent (fake terminal host).
 - [ ] **Step 2–4: Run, implement, run.**
 - [ ] **Step 5: Commit** `feat(daemon): draft review comments and act on proposals (#175)`.
 
@@ -434,7 +439,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 - Header: `Review #<n> <title>`, author, short head, changes and files count; Propose button (`Propose comments for the whole PR`, then `Propose again` once `proposedOnce`); verdict select (only Comment when `isOwn`); `Submit review · N comments` where N counts drafts that are not outdated; disabled when the pull request is merged or closed, with a line that says so. A `pending_review` error shows its message.
 - File list: `FileNav` over `view.workspace`, with a proposal count per file and a "Changed since your review" filter when `changedSinceReview` is not null.
 - Under a line: private threads via `ThreadBlock`, labelled `Private to you`; drafts (blue border, edit and delete); proposals (dashed orange, Accept, Edit, Reject); host threads (read-only comments with a "Reply" box that calls `reviews.addDraft` with `replyTo`); outdated drafts marked `Outdated: the code changed`.
-- Line form: "Add draft comment" (`reviews.addDraft` with `origin: 'you'`) and "Ask the review session" (`threads.create`). An agent answer in a private thread has "Turn into a comment" (`reviews.addDraft` with `origin: 'answer'` and the answer text, then opens it for editing).
+- Line form: "Add draft comment" (`reviews.addDraft` with `origin: 'you'` and `head` = `view.head`) and "Ask the review session" (`threads.create`). An agent answer in a private thread has "Turn into a comment" (`reviews.addDraft` with `origin: 'answer'` and the answer text, then opens it for editing).
 - Bottom field: asks about the whole pull request with `threads.create` on the first file of the diff, `fromLine: null`.
 - Archive of a review session with drafts asks `Archive this review? Its N draft comments are not sent and will be lost.` first.
 

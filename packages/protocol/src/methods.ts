@@ -228,22 +228,30 @@ export interface Methods {
     params: { sessionId: string; path: string };
     result: { content: string | null };
   };
-  /** Adds a draft. With `replyTo`, it answers that host thread, and its path and lines copy it. */
+  /**
+   * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
+   * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
+   * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
+   */
   'reviews.addDraft': {
-    params: {
-      sessionId: string;
-      path: string;
-      fromLine: number | null;
-      toLine: number;
-      body: string;
-      origin: 'you' | 'answer';
-      replyTo?: string;
-    };
+    params:
+      | {
+          sessionId: string;
+          path: string;
+          fromLine: number | null;
+          toLine: number;
+          head: string;
+          body: string;
+          origin: 'you' | 'answer';
+        }
+      | { sessionId: string; replyTo: string; body: string; origin: 'you' | 'answer' };
     result: ReviewComment;
   };
   /**
    * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
-   * of a comment. Returns null after a delete.
+   * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
+   * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
+   * when `head` is not the pinned head.
    */
   'reviews.updateComment': {
     params: {
@@ -253,6 +261,7 @@ export interface Methods {
       body?: string;
       fromLine?: number | null;
       toLine?: number;
+      head?: string;
     };
     result: ReviewComment | null;
   };

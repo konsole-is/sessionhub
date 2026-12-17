@@ -35,6 +35,7 @@ describe('reviews requests before the review sessions are built', () => {
       path: 'a.ts',
       fromLine: null,
       toLine: 1,
+      head: 'c'.repeat(40),
       body: 'b',
       origin: 'you',
     },
