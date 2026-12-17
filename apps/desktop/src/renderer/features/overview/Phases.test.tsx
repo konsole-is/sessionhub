@@ -252,3 +252,49 @@ describe('Phases with links', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 });
+
+describe('Phases with the steps of a project plan', () => {
+  const stepTitles = new Map([['step-1', 'Export button in the header']]);
+  const linked: Phase = { title: 'Add the button', state: 'doing', stepId: 'step-1' };
+  const loose: Phase = { title: 'Fix a flaky test', state: 'done' };
+  const removed: Phase = { title: 'Old idea', state: 'done', stepId: 'gone' };
+
+  it('labels a phase with the title of its step', () => {
+    render(<Phases phases={[linked]} stepTitles={stepTitles} />);
+    expect(screen.getByText('Add the button').closest('li')).toHaveTextContent(
+      'Export button in the header',
+    );
+  });
+
+  it('labels a phase without a step, or with a step that left the plan, as outside the plan', () => {
+    render(<Phases phases={[loose, removed]} stepTitles={stepTitles} />);
+    expect(screen.getByText('Fix a flaky test').closest('li')).toHaveTextContent(
+      'outside the plan',
+    );
+    expect(screen.getByText('Old idea').closest('li')).toHaveTextContent('outside the plan');
+  });
+
+  it('labels an item with the title of its own step', () => {
+    const phase: Phase = {
+      title: 'Small fixes',
+      state: 'doing',
+      items: [
+        { title: 'Wire the click', state: 'doing', stepId: 'step-1' },
+        { title: 'Rename a file', state: 'done' },
+      ],
+    };
+    render(<Phases phases={[phase]} stepTitles={stepTitles} />);
+    expect(screen.getByText('Wire the click').closest('li')).toHaveTextContent(
+      'Export button in the header',
+    );
+    expect(screen.getByText('Rename a file').closest('li')).not.toHaveTextContent(
+      'Export button in the header',
+    );
+  });
+
+  it('shows no step labels without the map', () => {
+    render(<Phases phases={[linked, loose]} />);
+    expect(screen.queryByText(/outside the plan/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Export button/)).not.toBeInTheDocument();
+  });
+});

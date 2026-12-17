@@ -1,0 +1,298 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { PlanChangeResult, ProjectView as ProjectData } from '@sessionhub/protocol';
+import { invalidateTopic } from '../../api/queries.ts';
+import { installBridge } from '../../test/bridge.ts';
+import { pendingChange, projectStep, projectView, session, touch } from '../../test/fixtures.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { ProjectView } from './ProjectView.tsx';
+
+const sessions = [
+  session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+  session({ id: 's2', title: 'Export (Sam)', projectId: 'p1' }),
+  session({ id: 's3', title: 'Plain work', projectId: null }),
+];
+
+const heldPlan = (patch: Partial<ProjectData> = {}) =>
+  projectView({
+    project: {
+      id: 'p1',
+      name: 'Session export',
+      summary: 'Export a session to one JSON file.',
+      ownerId: 'owner',
+      createdAt: 0,
+      updatedAt: 0,
+    },
+    steps: [
+      projectStep({ id: 'st1', title: 'Export command', state: 'doing', sessionId: 's2' }),
+      projectStep({ id: 'st2', title: 'Export button', state: 'next', sessionId: 's1' }),
+    ],
+    sessionIds: ['s1', 's2'],
+    repositories: [
+      { name: 'sessionhub', path: '/work/sessionhub' },
+      { name: 'sessionhub-site', path: '/work/sessionhub-site' },
+    ],
+    ...patch,
+  });
+
+const show = (handlers: Parameters<typeof installBridge>[0]) => {
+  const onOpenSession = vi.fn();
+  const bridge = installBridge(handlers);
+  const rendered = renderWithQueries(
+    <ProjectView projectId="p1" sessions={sessions} onOpenSession={onOpenSession} />,
+  );
+  return { ...bridge, ...rendered, onOpenSession, user: userEvent.setup() };
+};
+
+const stopped: PlanChangeResult = {
+  applied: false,
+  pending: pendingChange({ id: 'c1', touches: [touch()] }),
+};
+
+describe('ProjectView', () => {
+  it('shows the name, the summary, the plan and the repositories of the project', async () => {
+    show({ 'projects.get': () => heldPlan() });
+    const view = await screen.findByRole('region', { name: 'Session export' });
+    expect(within(view).getByRole('heading', { name: 'Session export' })).toBeInTheDocument();
+    expect(within(view).getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(within(view).getByText('Export a session to one JSON file.')).toBeInTheDocument();
+    const plan = within(view).getByRole('region', { name: 'Plan' });
+    expect(within(plan).getByText('Export command')).toBeInTheDocument();
+    const repositories = within(view).getByRole('region', { name: 'Repositories' });
+    expect(
+      within(repositories)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);
+  });
+
+  it('offers only the sessions of the project in the assign menu', async () => {
+    show({ 'projects.get': () => heldPlan() });
+    const menu = await screen.findByRole('combobox', { name: 'Session of "Export command"' });
+    expect(
+      within(menu)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Nobody', 'Export API', 'Export (Sam)']);
+  });
+
+  it('shows a step that an agent added, after the daemon says that the project changed', async () => {
+    let view = heldPlan();
+    const { client } = show({ 'projects.get': () => view });
+    await screen.findByText('Export command');
+    view = heldPlan({
+      steps: [...view.steps, projectStep({ id: 'st3', title: 'Release notes' })],
+    });
+    act(() => invalidateTopic(client, 'projects'));
+    expect(await screen.findByText('Release notes')).toBeInTheDocument();
+  });
+
+  it('sends an edit of the summary as one summary change', async () => {
+    const changePlan = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
+    const { user } = show({ 'projects.get': () => heldPlan(), 'projects.changePlan': changePlan });
+    await user.click(await screen.findByRole('button', { name: 'Edit the summary' }));
+    const field = screen.getByRole('textbox', { name: 'Summary' });
+    expect(field).toHaveValue('Export a session to one JSON file.');
+    await user.clear(field);
+    await user.type(field, 'Export and import.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(changePlan).toHaveBeenCalledWith({
+      projectId: 'p1',
+      changes: [{ kind: 'summary', text: 'Export and import.' }],
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Summary' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('keeps the summary editor open with the error of a refused save', async () => {
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => {
+        throw new Error('the project is archived');
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit the summary' }));
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const editor = screen.getByRole('textbox', { name: 'Summary' }).closest('form')!;
+    expect(await within(editor).findByRole('alert')).toHaveTextContent('the project is archived');
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue(
+      'Export a session to one JSON file. More.',
+    );
+  });
+
+  it('keeps the summary editor open with edits typed while the save ran', async () => {
+    let finish: () => void = () => {};
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () =>
+        new Promise<PlanChangeResult>(
+          (resolve) => (finish = () => resolve({ applied: true, skipped: [] })),
+        ),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit the summary' }));
+    const field = screen.getByRole('textbox', { name: 'Summary' });
+    await user.type(field, ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.type(field, ' Even more.');
+    await act(async () => finish());
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue(
+      'Export a session to one JSON file. More. Even more.',
+    );
+  });
+
+  it('takes the next plan edit only after the changed plan is read again', async () => {
+    let reads = 0;
+    let finish: () => void = () => {};
+    const { user } = show({
+      'projects.get': () => {
+        reads += 1;
+        if (reads === 1) return heldPlan();
+        return new Promise<ProjectData>((resolve) => (finish = () => resolve(heldPlan())));
+      },
+      'projects.changePlan': (): PlanChangeResult => ({ applied: true, skipped: [] }),
+    });
+    await user.type(await screen.findByRole('textbox', { name: 'New step' }), 'A{Enter}');
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByRole('button', { name: 'Remove "Export command"' })).toBeDisabled();
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Remove "Export command"' })).toBeEnabled(),
+    );
+  });
+
+  it('opens the stop dialog for a change that touches a held step, and confirms it with a reason', async () => {
+    const confirmChange = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => stopped,
+      'projects.confirmChange': confirmChange,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Remove "Export command"' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(
+        'Step "Export command" is held by Export (Sam). It is doing: 2 of 3 phases done.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Remove the step "Export command"')).toBeInTheDocument();
+    await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Scope cut');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(confirmChange).toHaveBeenCalledWith({ changeId: 'c1', reason: 'Scope cut' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('keeps the dialog open with the new holder when a step got another session before the confirm', async () => {
+    const confirmChange = vi.fn((): PlanChangeResult => ({
+      applied: false,
+      pending: pendingChange({
+        id: 'c1',
+        touches: [touch({ sessionId: 's1', sessionTitle: 'Export API', phasesDone: 0 })],
+      }),
+    }));
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => stopped,
+      'projects.confirmChange': confirmChange,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Remove "Export command"' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Scope cut');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(
+      await within(dialog).findByText(
+        'Step "Export command" is held by Export API. It is doing: 0 of 3 phases done.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/is held by Export \(Sam\)/)).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows the lines of a confirm that no longer applied as a notice', async () => {
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => stopped,
+      'projects.confirmChange': () => ({
+        applied: true,
+        skipped: ['The step "Export command" is gone.'],
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Remove "Export command"' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Scope cut');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveTextContent('The step "Export command" is gone.');
+    await user.click(within(notice).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('drops a stopped change from the dialog', async () => {
+    const dropChange = vi.fn(() => null);
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => stopped,
+      'projects.dropChange': dropChange,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Remove "Export command"' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Drop' }),
+    );
+    expect(dropChange).toHaveBeenCalledWith({ changeId: 'c1' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows the error of a change that the daemon refused', async () => {
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () => {
+        throw new Error('the step is gone');
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Remove "Export button"' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('the step is gone');
+  });
+
+  it('lists every pending change, also one that an agent asked, with Confirm and Drop', async () => {
+    const confirmChange = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
+    const { user } = show({
+      'projects.get': () =>
+        heldPlan({
+          pending: [
+            pendingChange({
+              id: 'c2',
+              requestedBy: 's1',
+              reason: 'The command moves to the next release',
+            }),
+          ],
+        }),
+      'projects.confirmChange': confirmChange,
+    });
+    const waiting = await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    expect(within(waiting).getByText('Asked by Export API')).toBeInTheDocument();
+    expect(
+      within(waiting).getByText(
+        'Step "Export command" is held by Export (Sam). It is doing: 2 of 3 phases done.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(waiting).getByRole('button', { name: 'Confirm' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Agreed');
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(confirmChange).toHaveBeenCalledWith({ changeId: 'c2', reason: 'Agreed' });
+  });
+
+  it('says so when the project cannot be read', async () => {
+    show({
+      'projects.get': () => {
+        throw new Error('unknown project');
+      },
+    });
+    expect(await screen.findByText('unknown project')).toBeInTheDocument();
+  });
+});
