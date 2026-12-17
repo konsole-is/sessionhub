@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { fileContent, thread } from '../../test/changes.ts';
+import { diffFile, fileContent, thread } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostThread, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
@@ -452,5 +452,74 @@ describe('ReviewView after a new head', () => {
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'Comment on line 5' })).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe('ReviewView questions about the whole pull request', () => {
+  const twoFiles = () => {
+    const base = reviewView();
+    const files = ['b.go', 'a.go'].map((path) => ({
+      ...base.workspace.changes[0]!.files[0]!,
+      path,
+    }));
+    return {
+      ...base.workspace,
+      diff: [diffFile({ path: 'b.go' }), diffFile({ path: 'a.go' })],
+      changes: [{ ...base.workspace.changes[0]!, files }],
+    };
+  };
+
+  it('asks on the first path of the diff in path order, whatever the grouping', async () => {
+    const { request } = bridge(reviewView({ workspace: twoFiles() }), {
+      'threads.create': () => thread(),
+    });
+    show();
+    const field = await screen.findByRole('textbox', {
+      name: 'Ask the review session about the whole pull request',
+    });
+    await userEvent.setup().type(field, 'What is the risk?{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({ path: 'a.go', fromLine: null, toLine: null }),
+    );
+  });
+
+  it('shows the questions without lines on that path, and the threads of files that left the diff', async () => {
+    const asked = (id: number, path: string, line: number | null, body: string) =>
+      thread({
+        id,
+        path,
+        fromLine: line,
+        toLine: line,
+        messages: [
+          {
+            id,
+            threadId: id,
+            author: 'you',
+            authorName: 'you',
+            body,
+            at: 0,
+            postedToHost: false,
+            fromTranscript: false,
+          },
+        ],
+      });
+    bridge(
+      reviewView({
+        workspace: twoFiles(),
+        threads: [
+          asked(1, 'a.go', null, 'Is this safe to merge?'),
+          asked(2, 'gone.go', 3, 'Why was this file removed?'),
+          asked(3, 'b.go', null, 'What does this file do?'),
+        ],
+      }),
+    );
+    show();
+    const bottom = await screen.findByRole('region', { name: 'Questions about the pull request' });
+    expect(within(bottom).getByText('Is this safe to merge?')).toBeInTheDocument();
+    expect(within(bottom).getByText('Why was this file removed?')).toBeInTheDocument();
+    expect(within(bottom).queryByText('What does this file do?')).not.toBeInTheDocument();
+    // b.go is the open file: its whole-file question shows above its code.
+    expect(screen.getByText('What does this file do?')).toBeInTheDocument();
   });
 });

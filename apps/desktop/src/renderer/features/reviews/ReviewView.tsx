@@ -208,9 +208,19 @@ export function ReviewView({
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [changedOnly, setChangedOnly] = useState(false);
 
-  const firstPath = view?.workspace.changes[0]?.files[0]?.path ?? null;
-  /** A question about the whole pull request is a thread without lines on the first file. */
-  const isAboutAll = (thread: Thread) => thread.path === firstPath && thread.toLine === null;
+  // A new grouping must not move the questions about the whole pull request, so they hang on
+  // the first path of the pinned diff, not on the first file of a group.
+  const firstPath = useMemo(
+    () => view?.workspace.diff.map((diff) => diff.path).sort()[0] ?? null,
+    [view?.workspace.diff],
+  );
+  const inDiff = useMemo(
+    () => new Set(view?.workspace.diff.map((diff) => diff.path)),
+    [view?.workspace.diff],
+  );
+  /** A question about the whole pull request, or a thread whose file left the diff. */
+  const isAboutAll = (thread: Thread) =>
+    (thread.path === firstPath && thread.toLine === null) || !inDiff.has(thread.path);
 
   const byLine = useMemo(() => {
     const comments = new Map<string, ReviewComment[]>();
@@ -376,7 +386,14 @@ export function ReviewView({
                       aria-label="Questions about the pull request"
                     >
                       {aboutAll.map((thread) => (
-                        <ThreadBlock key={thread.id} thread={thread} />
+                        <div key={thread.id}>
+                          {!inDiff.has(thread.path) && (
+                            <p className={changesStyles.muted}>
+                              <code>{thread.path}</code>, no longer in the pull request
+                            </p>
+                          )}
+                          <ThreadBlock thread={thread} />
+                        </div>
                       ))}
                       <Composer
                         placeholder="Ask the review session about the whole pull request"
