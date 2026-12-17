@@ -123,7 +123,7 @@ export class CiSender {
           ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
           : 'drop';
         if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
-          store.setCiResultStatus(entry.key, 'dropped');
+          store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
       }
@@ -178,7 +178,7 @@ export class CiSender {
       blocks: [blocks.get(key)!],
     }));
     // Recorded before the typing, so that a crash in between sends nothing twice.
-    for (const { key } of sent) store.setCiResultStatus(key, 'sent');
+    for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
     for (const text of ciMessages(items, settings.ciInstructions))
       sessions.sendToAgent(session.id, text);
     for (const { ref, result } of sent) {

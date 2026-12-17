@@ -936,17 +936,20 @@ describe('ReviewService CI results', () => {
     // Without a login, no review feedback waits, so only checks can ask for the owner.
     host.login = null;
     const agents = new Set<string>();
-    const reviews = new ReviewService({
-      store,
-      notifier: quietNotifier(),
-      config: () => ({
-        ...defaultConfig(),
-        hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
-        reviews: { ...defaultConfig().reviews, ciResults },
-      }),
-      hosts: new HostRegistry([host]),
-      getsCiResults: (id) => agents.has(id),
-    });
+    /** A review service of a new daemon run on the same store. */
+    const restart = () =>
+      new ReviewService({
+        store,
+        notifier: quietNotifier(),
+        config: () => ({
+          ...defaultConfig(),
+          hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+          reviews: { ...defaultConfig().reviews, ciResults },
+        }),
+        hosts: new HostRegistry([host]),
+        getsCiResults: (id) => agents.has(id),
+      });
+    const reviews = restart();
     store.addArtifact('other', { kind: 'pr', title: '#5', url: PR5 });
     store.db.prepare('UPDATE artifacts SET created_at = 1 WHERE session_id = ?').run('other');
     store.addArtifact('own', { kind: 'pr', title: '#5', url: PR5 });
@@ -955,7 +958,7 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll };
+    return { store, reviews, agents, poll, restart };
   }
 
   it('records a failure as due for the owning session once two reads agree', async () => {
@@ -1017,6 +1020,29 @@ describe('ReviewService CI results', () => {
     expect(reviews.ciDue()).toEqual([]);
     await poll(ciRead(failing));
     expect(reviews.ciDue()).toHaveLength(1);
+  });
+
+  it('holds back a result stored before a restart until a new read finds it again', async () => {
+    const { store, reviews, poll, restart } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toHaveLength(1);
+    const fresh = restart();
+    expect(fresh.ciDue()).toEqual([]);
+    expect(store.ciResult(KEY)?.status).toBe('due');
+  });
+
+  it('asks the owner about a failed check when the host cut the list of checks', async () => {
+    const { store, agents, poll } = ciSetup();
+    agents.add('own');
+    const cut = (checks: Array<ReturnType<typeof run>>) => {
+      const read = ciRead(checks);
+      read.detail.checksTruncated = true;
+      return read;
+    };
+    await poll(cut(running));
+    await poll(cut(failing));
+    expect(store.getSession('own')!.state).toBe('needs_you');
   });
 
   it('says that no checks run on a merged pull request whose last read had running checks', async () => {

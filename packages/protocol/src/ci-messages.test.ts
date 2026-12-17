@@ -13,7 +13,7 @@ describe('ciBlock', () => {
         logs: [
           {
             check: lint,
-            path: '.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log',
+            path: '.sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log',
             bytes: 84 * 1024,
           },
           { check: deploy, path: null, bytes: 0 },
@@ -22,7 +22,7 @@ describe('ciBlock', () => {
     ).toBe(
       [
         '[sessionhub checks · owner/repo #120 · 3f2a9c1] 2 of 7 checks failed:',
-        '  lint  https://ci.example.com/lint  log: .sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log (84 KB)',
+        '  lint  https://ci.example.com/lint  log: .sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log (84 KB)',
         '  deploy  https://deploy.example.com/5  log not available',
       ].join('\n'),
     );

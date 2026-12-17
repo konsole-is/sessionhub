@@ -56,7 +56,7 @@ describe('saveCiLogs', () => {
     expect(saved).toEqual([
       {
         check: check('lint', '7'),
-        path: '.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log',
+        path: '.sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log',
         bytes: 12,
       },
     ]);
@@ -92,7 +92,7 @@ describe('saveCiLogs', () => {
     );
     expect(saved.map((log) => log.path)).toEqual([
       null,
-      '.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/b.log',
+      '.sessionhub/ci-logs/acme/widgets/120-3f2a9c1/b.log',
     ]);
   });
 
@@ -191,7 +191,7 @@ describe('logFileName', () => {
 });
 
 describe('removeOldCiLogs', () => {
-  const logsOf = (dir: string) => join(dir, '.sessionhub', 'ci-logs', 'acme-widgets');
+  const logsOf = (dir: string) => join(dir, '.sessionhub', 'ci-logs', 'acme', 'widgets');
 
   function withLogs(): string {
     const dir = folder();
@@ -221,6 +221,16 @@ describe('removeOldCiLogs', () => {
     const dir = withLogs();
     removeOldCiLogs(dir, 'acme/gadgets', 120, null);
     expect(existsSync(join(logsOf(dir), '120-aaaaaaa'))).toBe(true);
+  });
+
+  it('keeps apart two repositories whose names join to the same text with a dash', async () => {
+    const dir = folder();
+    await saveCiLogs(dir, 'acme/tools-web', 5, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    await saveCiLogs(dir, 'acme-tools/web', 5, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    removeOldCiLogs(dir, 'acme-tools/web', 5, null);
+    expect(existsSync(join(dir, '.sessionhub/ci-logs/acme/tools-web/5-3f2a9c1/lint.log'))).toBe(
+      true,
+    );
   });
 
   it('does nothing in a folder without logs', () => {

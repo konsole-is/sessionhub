@@ -2147,6 +2147,9 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       await argsOf(session.id);
       await client.request('sessions.stop', { sessionId: session.id });
+      await setConfig({
+        hosts: { github: { enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 } },
+      });
       await setReviews({ autoFix: true, autoFixRule: 'No review loops.', ciRule: 'Wait for CI.' });
       daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
       await client.request('sessions.reopen', { sessionId: session.id });
@@ -2160,6 +2163,13 @@ describe('daemon over its socket', () => {
       expect(readFileSync(file, 'utf8')).toBe(
         'Report to the hub.\n\nNo review loops.\n\nWait for CI.\n',
       );
+    });
+
+    it('leaves out the CI rule while sessionhub does not read GitHub', async () => {
+      await setReviews({ autoFix: false, ciResults: true, ciRule: 'Wait for CI.' });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      expect(readFileSync(instructionsFile(session.id), 'utf8')).not.toContain('Wait for CI.');
     });
 
     it('adds nothing when the instructions are empty', async () => {

@@ -825,8 +825,22 @@ export class Store {
     return rows.map(toCiResult);
   }
 
-  setCiResultStatus(key: string, status: 'sent' | 'dropped'): void {
-    this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);
+  /**
+   * Sets the status of the CI result of the pull request `key`. With `of`, only while that
+   * result is still the one recorded, so that a newer result keeps its own status.
+   */
+  setCiResultStatus(
+    key: string,
+    status: 'sent' | 'dropped',
+    of?: { commit: string; outcome: CiResultRecord['outcome'] },
+  ): void {
+    if (!of) {
+      this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);
+      return;
+    }
+    this.db
+      .prepare('UPDATE ci_results SET status = ? WHERE key = ? AND commit_oid = ? AND outcome = ?')
+      .run(status, key, of.commit, of.outcome);
   }
 
   setCiResultConfirmed(key: string, confirmed: boolean): void {

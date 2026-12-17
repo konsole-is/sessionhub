@@ -82,8 +82,8 @@ One message per session and batch, as auto-fix sends. Each result is one block:
 
 ```
 [sessionhub checks · owner/repo #120 · 3f2a9c1] 2 of 7 checks failed:
-  lint  https://...  log: .sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log (84 KB)
-  test  https://...  log: .sessionhub/ci-logs/acme-widgets/120-3f2a9c1/test.log (2.1 MB)
+  lint  https://...  log: .sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log (84 KB)
+  test  https://...  log: .sessionhub/ci-logs/acme/widgets/120-3f2a9c1/test.log (2.1 MB)
 [sessionhub checks · owner/repo #120 · 3f2a9c1] All 7 checks passed.
 ```
 
@@ -124,7 +124,7 @@ The review alerts section in Settings gets "Tell the session about CI results" (
 Before sessionhub sends a failure, it downloads the log of each failed check and saves it as a file. The message gives the path and the size of each file, and never the text of the log. The agent searches the file, for example with grep, and reads only the lines that it needs.
 
 - The code host layer gets a method that returns the log of one check, or null when the host has none. For GitHub, a check run of GitHub Actions has the log of its job (`GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs`). A check from another CI service, or a commit status, has no log there: the message then gives only the link.
-- The file goes in the session's worktree at `.sessionhub/ci-logs/<owner>-<repo>/<pull request number>-<short SHA>/<check name>.log`, so that the agent can read it without a permission prompt for a path outside its folder. The daemon adds `.sessionhub/` to `.git/info/exclude` of the repository, so that git and the Changes tab do not show the files. A session without a worktree uses its working folder in the same way.
+- The file goes in the session's worktree at `.sessionhub/ci-logs/<owner>/<repo>/<pull request number>-<short SHA>/<check name>.log`, so that the agent can read it without a permission prompt for a path outside its folder. The daemon adds `.sessionhub/` to `.git/info/exclude` of the repository, so that git and the Changes tab do not show the files. A session without a worktree uses its working folder in the same way.
 - A download that fails does not stop the message. That check gets the link and the line "log not available".
 - A log over a size limit keeps its last part, because the error is usually near the end, and the file says that sessionhub cut it. (Builder's call: the limit.)
 - When a newer head commit gets a result, or the pull request merges or closes, the daemon deletes the log folders of the older commits.

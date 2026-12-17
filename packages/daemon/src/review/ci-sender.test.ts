@@ -156,11 +156,11 @@ describe('CiSender', () => {
       '[sessionhub checks · acme/widgets #5 · 3f2a9c1] 1 of 2 checks failed:',
     );
     expect(typed()).toContain(
-      '  lint  https://github.com/acme/widgets/actions/runs/1/job/lint  log: .sessionhub/ci-logs/acme-widgets/5-3f2a9c1/lint.log (12 B)',
+      '  lint  https://github.com/acme/widgets/actions/runs/1/job/lint  log: .sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log (12 B)',
     );
     expect(typed()).toMatch(/The owner's instructions:\W+Grep the log\.\W*$/);
     expect(
-      readFileSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1/lint.log'), 'utf8'),
+      readFileSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log'), 'utf8'),
     ).toBe('error: lint\n');
     expect(store.ciResult(key(5))?.status).toBe('sent');
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
@@ -202,7 +202,7 @@ describe('CiSender', () => {
     };
     await sender.run();
     expect(typed()).toBe('');
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'))).toBe(false);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
   });
 
   it('drops a result for a session whose agent does not report its turns', async () => {
@@ -225,19 +225,19 @@ describe('CiSender', () => {
 
   it('removes the saved logs of older commits of the pull request when it saves new ones', async () => {
     const { cwd, sender, settle } = await setup();
-    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-0000000'), { recursive: true });
+    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-0000000'), { recursive: true });
     await settle({ 5: ciRead(failing) });
     await sender.run();
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-0000000'))).toBe(false);
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'))).toBe(true);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-0000000'))).toBe(false);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(true);
   });
 
   it('removes the logs of older commits when it drops a pass on a newer one', async () => {
     const { cwd, sender, settle } = await setup();
-    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-0000000'), { recursive: true });
+    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-0000000'), { recursive: true });
     await settle({ 5: ciRead(passing) });
     await sender.run();
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-0000000'))).toBe(false);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-0000000'))).toBe(false);
   });
 
   it('removes the logs of a pull request that merges while CI results are off', async () => {
@@ -247,7 +247,7 @@ describe('CiSender', () => {
     settings.reviews.ciResults = false;
     await settle({ 5: ciRead(failing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'))).toBe(false);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
   });
 
   it('puts the results of two pull requests of one session in one message', async () => {
@@ -324,9 +324,9 @@ describe('CiSender', () => {
     await sender.run();
     await settle({ 5: ciRead(failing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'))).toBe(false);
-    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'), { recursive: true });
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
+    mkdirSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'), { recursive: true });
     await sender.run();
-    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme-widgets/5-3f2a9c1'))).toBe(true);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(true);
   });
 });

@@ -37,7 +37,10 @@ export function logFileName(checkName: string): string {
 }
 
 /** The folder, relative to the session folder, of the logs of the repository `slug`. */
-const repoDir = (slug: string) => join(LOGS, safeName(slug.replace('/', '-'), 'repo'));
+function repoDir(slug: string): string {
+  const [owner = '', repo = ''] = slug.split('/');
+  return join(LOGS, safeName(owner, 'owner'), safeName(repo, 'repo'));
+}
 
 /** The last CI_LOG_LIMIT bytes of `log`, from a line start, after a line that says it was cut. */
 function limited(log: string): string {

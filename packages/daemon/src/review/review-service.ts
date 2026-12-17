@@ -81,6 +81,8 @@ export class ReviewService {
   private readonly hosts: HostRegistry;
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private readonly getsCiResults: (sessionId: string) => boolean;
+  /** The items that a read of this daemon run found, so that a stored result is not stale. */
+  private readonly readThisRun = new Set<string>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: Array<{ sessionId: string; ref: PullRequestRef }> = [];
   private timer: NodeJS.Timeout | null = null;
@@ -285,6 +287,7 @@ export class ReviewService {
           );
       }
     }
+    this.readThisRun.add(member.key);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
       for (const entry of member.artifacts) this.apply(entry, member, read);
@@ -375,6 +378,7 @@ export class ReviewService {
     const toldByCi =
       tracked.sessionId === member.ownerSessionId &&
       this.config().reviews.ciResults &&
+      !snapshot.detail.checksTruncated &&
       this.getsCiResults(tracked.sessionId);
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
@@ -437,7 +441,8 @@ export class ReviewService {
     );
     const due: DueCiResult[] = [];
     for (const record of this.store.dueCiResults()) {
-      if (!record.confirmed) continue;
+      // A result from before a restart waits for a new read: the head can have moved meanwhile.
+      if (!record.confirmed || !this.readThisRun.has(record.key)) continue;
       const member = members.get(record.key);
       if (!member || member.linkedOnly) {
         this.store.setCiResultStatus(record.key, 'dropped');

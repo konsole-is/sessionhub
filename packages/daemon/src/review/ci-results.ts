@@ -11,11 +11,9 @@ export interface CiResult {
   failed: HostCheck[];
 }
 
-/** All checks of `detail` were read, on its head commit. */
+/** The checks of `detail` were read on its head commit. */
 function onHead(detail: PullRequestDetail): boolean {
-  return (
-    !!detail.checksCommit && detail.checksCommit === detail.headRefOid && !detail.checksTruncated
-  );
+  return !!detail.checksCommit && detail.checksCommit === detail.headRefOid;
 }
 
 const names = (detail: PullRequestDetail) =>
@@ -29,9 +27,11 @@ export function checksRun(detail: PullRequestDetail): boolean {
   return onHead(detail) && detail.checks.some((check) => check.state === 'running');
 }
 
-/** All checks of `detail` are done on its head commit, and it has at least one. */
+/** All checks of `detail` were read and are done on its head commit, and it has at least one. */
 function settled(detail: PullRequestDetail): boolean {
-  return onHead(detail) && detail.checks.length > 0 && !checksRun(detail);
+  return (
+    onHead(detail) && !detail.checksTruncated && detail.checks.length > 0 && !checksRun(detail)
+  );
 }
 
 /**

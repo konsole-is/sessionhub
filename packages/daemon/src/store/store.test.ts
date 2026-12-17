@@ -253,6 +253,15 @@ describe('Store CI results', () => {
     });
   });
 
+  it('sets the status only of the result that the caller names', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c2', 'failed', 'due', 10);
+    store.setCiResultStatus(key, 'dropped', { commit: 'c1', outcome: 'passed' });
+    expect(store.ciResult(key)?.status).toBe('due');
+    store.setCiResultStatus(key, 'dropped', { commit: 'c2', outcome: 'failed' });
+    expect(store.ciResult(key)?.status).toBe('dropped');
+  });
+
   it('marks a result as not confirmed and confirms it again', () => {
     const store = memoryStore();
     store.recordCiResult(key, 'c1', 'failed', 'due', 10);

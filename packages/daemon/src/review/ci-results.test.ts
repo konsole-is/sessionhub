@@ -36,6 +36,12 @@ describe('ciResultOf', () => {
     expect(ciResultOf(cut, cut)).toBeNull();
   });
 
+  it('says that checks run when a read that the host cut holds a running check', () => {
+    expect(checksRun(read([...done, check('e2e', 'running')], { checksTruncated: true }))).toBe(
+      true,
+    );
+  });
+
   it('finds no result for a pull request without checks', () => {
     expect(ciResultOf(read([]), read([]))).toBeNull();
   });

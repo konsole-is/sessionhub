@@ -35,12 +35,14 @@ export const DEFAULT_CI_INSTRUCTIONS = [
 export interface AgentInstructionSettings {
   agentInstructions: string;
   reviews: { autoFix: boolean; autoFixRule: string; ciResults: boolean; ciRule: string };
+  /** Without GitHub reads, no CI result can arrive, so the CI rule is left out. */
+  hosts: { github: { enabled: boolean } };
 }
 
 /**
  * The instructions that an agent session gets when it starts: the owner's general text, the
- * auto-fix rule while auto-fix is on, and the CI rule while CI results are on and the agent
- * tracks turns, each without the blank space around it. An empty string when all are empty.
+ * auto-fix rule while auto-fix is on, and the CI rule while CI results are on, GitHub is read
+ * and the agent tracks turns, each without the blank space around it. An empty string when all are empty.
  */
 export function agentInstructionsText(
   settings: AgentInstructionSettings,
@@ -48,6 +50,7 @@ export function agentInstructionsText(
 ): string {
   const parts = [settings.agentInstructions.trim()];
   if (settings.reviews.autoFix) parts.push(settings.reviews.autoFixRule.trim());
-  if (settings.reviews.ciResults && agent.tracksTurns) parts.push(settings.reviews.ciRule.trim());
+  if (settings.reviews.ciResults && settings.hosts.github.enabled && agent.tracksTurns)
+    parts.push(settings.reviews.ciRule.trim());
   return parts.filter(Boolean).join('\n\n');
 }

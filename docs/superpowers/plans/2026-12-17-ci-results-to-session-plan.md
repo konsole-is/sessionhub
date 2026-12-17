@@ -17,7 +17,7 @@
 - No Claude names or `.claude` paths outside the Claude adapter (`packages/daemon/src/agents/claude-*.ts`). Other code asks an adapter capability.
 - Nothing is posted to GitHub by this feature.
 - Message reference prefix, exact: `[sessionhub checks · <owner/repo> #<number> · <short sha>]`, short sha = first 7 characters.
-- Log path, exact: `<session cwd>/.sessionhub/ci-logs/<owner>-<repo>/<number>-<short sha>/<check file name>.log`.
+- Log path, exact: `<session cwd>/.sessionhub/ci-logs/<owner>/<repo>/<number>-<short sha>/<check file name>.log`.
 - Configuration keys, exact: `reviews.ciResults` (boolean, default `true`), `reviews.ciRule` (string, default `DEFAULT_CI_RULE`), `reviews.ciInstructions` (string, default `DEFAULT_CI_INSTRUCTIONS`).
 - Log size limit: 5 MiB; a longer log keeps its last 5 MiB after the line `[sessionhub cut the start of this log: it was <N> MB]`.
 - No real agent (claude, codex, gemini) runs in tests.
@@ -233,7 +233,7 @@ export function logFileName(checkName: string): string; // safe file name
 ```
 
 - [ ] **Step 1: Failing tests** (temp dirs, `fetchLog` fakes):
-  - a failed check with a `logId` gets `.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log` with the fetched text;
+  - a failed check with a `logId` gets `.sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log` with the fetched text;
   - `logFileName('build / test (ubuntu)')` gives `build-test-ubuntu.log`, with no `/`;
   - a check with `logId: null` gives `path: null` and calls no fetch; a rejecting fetch gives `path: null`;
   - a 6 MiB log keeps its last 5 MiB after the cut line of Global Constraints;
@@ -263,7 +263,7 @@ Block format, exact:
 
 ```
 [sessionhub checks · owner/repo #120 · 3f2a9c1] 2 of 7 checks failed:
-  lint  https://…  log: .sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log (84 KB)
+  lint  https://…  log: .sessionhub/ci-logs/acme/widgets/120-3f2a9c1/lint.log (84 KB)
   deploy  https://…  log not available
 [sessionhub checks · owner/repo #120 · 3f2a9c1] All 7 checks passed.
 ```

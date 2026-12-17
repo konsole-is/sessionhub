@@ -7,9 +7,11 @@ const settings = (
   autoFix: boolean,
   autoFixRule: string,
   ci: { ciResults: boolean; ciRule: string } = { ciResults: false, ciRule: '' },
+  github = true,
 ) => ({
   agentInstructions,
   reviews: { autoFix, autoFixRule, ...ci },
+  hosts: { github: { enabled: github } },
 });
 
 const turns = { tracksTurns: true };
@@ -55,6 +57,13 @@ describe('agentInstructionsText', () => {
     expect(agentInstructionsText(settings('Use the hub.', true, 'No loops.', ci), noTurns)).toBe(
       'Use the hub.\n\nNo loops.',
     );
+  });
+
+  it('leaves out the CI rule while sessionhub does not read GitHub', () => {
+    const ci = { ciResults: true, ciRule: 'Wait for CI.' };
+    expect(
+      agentInstructionsText(settings('Use the hub.', false, 'No loops.', ci, false), turns),
+    ).toBe('Use the hub.');
   });
 
   it('leaves out the CI rule while CI results are off', () => {
