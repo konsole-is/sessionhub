@@ -330,3 +330,147 @@ describe('CiSender', () => {
     expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(true);
   });
 });
+
+describe('CiSender hook notes', () => {
+  /** The session A, whose agent works on a turn. */
+  const working = () => setup([5], { state: 'working' });
+
+  it('types nothing to a working agent, and gives a failure once to the hook after a tool', async () => {
+    const { store, sender, settle, typed, activity, settings } = await working();
+    settings.reviews.ciInstructions = 'Grep the log.';
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    const note = sender.take('A', 'tool', false);
+    expect(note).toContain('[sessionhub checks · acme/widgets #5 · 3f2a9c1] 1 of 2 checks failed:');
+    expect(note).toContain('log: .sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log (12 B)');
+    expect(note).toMatch(/The owner's instructions:\W+Grep the log\.\W*$/);
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(activity()).toContain('Told the agent: 1 check failed on #5');
+    expect(sender.take('A', 'tool', false)).toBeNull();
+  });
+
+  it('gives a failure to the hook and does not type it while the owner wants results at once', async () => {
+    const { sender, settle, typed, settings } = await working();
+    settings.reviews.sendWhen = 'now';
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
+  });
+
+  it('gives a pass only at the end of a turn that waits on outside work', async () => {
+    const { store, sender, settle } = await working();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A', 'stop', false)).toBeNull();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    expect(sender.take('A', 'stop', true)).toContain('All 2 checks passed.');
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it('gives nothing to the hook before the logs of the result are saved', async () => {
+    const { store, sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('gives nothing to the hook for a result that a newer push replaced', async () => {
+    const { sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    await settle({ 5: ciRead(failing, 'beefcafe00') });
+    expect(sender.take('A', 'tool', false)).toBeNull();
+  });
+
+  it('types a failure that no hook took once the turn ends', async () => {
+    const { store, sender, settle, typed } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    store.updateSession('A', { state: 'idle' });
+    await sender.run();
+    expect(typed()).toContain('1 of 2 checks failed');
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(sender.take('A', 'tool', false)).toBeNull();
+  });
+
+  it('removes the logs that a download for the hook saved after the session was archived', async () => {
+    const { store, cwd, code, sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    code.checkLog = async () => {
+      store.updateSession('A', { state: 'archived' });
+      return 'error: lint\n';
+    };
+    await sender.run();
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
+    expect(sender.take('A', 'tool', false)).toBeNull();
+  });
+
+  it('prepares the message again when a rerun on the same commit fails other checks', async () => {
+    const { sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    await settle({ 5: ciRead([run('lint', 'SUCCESS'), run('test', 'FAILURE')]) });
+    expect(sender.take('A', 'tool', false)).toBeNull();
+    await sender.run();
+    const note = sender.take('A', 'tool', false);
+    expect(note).toContain('  test  https://github.com/acme/widgets/actions/runs/1/job/test');
+    expect(note).not.toContain('job/lint');
+  });
+
+  it('keeps a failure for the hooks of a turn that started during its log download', async () => {
+    const { store, code, sender, settle, typed, settings } = await setup();
+    settings.reviews.sendWhen = 'now';
+    await settle({ 5: ciRead(failing) });
+    code.checkLog = async () => {
+      store.updateSession('A', { state: 'working' });
+      return 'error: lint\n';
+    };
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
+  });
+
+  it('gives nothing to a late hook of an agent that stopped, and keeps the result due', async () => {
+    const { store, terminals, sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    terminals.alive.delete('term-A');
+    expect(sender.take('A', 'stop', false)).toBeNull();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('types nothing into a held session until it is released', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    sender.hold('A');
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    sender.release('A');
+    await sender.run();
+    expect(typed()).toContain('1 of 2 checks failed');
+  });
+
+  it('keeps a pass of a held idle session due until it is released', async () => {
+    const { store, sender, settle } = await setup();
+    await settle({ 5: ciRead(passing) });
+    sender.hold('A');
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    sender.release('A');
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('gives nothing to the hook while CI results are off', async () => {
+    const { sender, settle, settings } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    settings.reviews.ciResults = false;
+    expect(sender.take('A', 'tool', false)).toBeNull();
+  });
+});

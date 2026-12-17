@@ -10,6 +10,8 @@ export interface AgentInstructions {
   args(file: string): string[];
   /** The agent reports the start and end of each turn, so sessionhub knows when it waits. */
   readonly tracksTurns: boolean;
+  /** The agent's hooks can hand it a note while it works, without typed input. */
+  readonly hookNotes: boolean;
 }
 
 /** The agents that take instructions, by the name of their program. */
