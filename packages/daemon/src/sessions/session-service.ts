@@ -1412,10 +1412,25 @@ export class SessionService {
    */
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
-    const untrusted = this.get(sessionId).createdWorktree?.untrustedCode
+    const untrusted = this.inUntrustedCode(sessionId)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
     return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
+  }
+
+  /**
+   * True when the folder of the session is in a worktree that a session created for code
+   * that the owner does not trust, also when another session created it.
+   */
+  private inUntrustedCode(sessionId: string): boolean {
+    const cwd = realOrSame(this.get(sessionId).cwd);
+    return this.store
+      .listSessions()
+      .some(
+        (session) =>
+          session.createdWorktree?.untrustedCode &&
+          isWithin(realOrSame(session.createdWorktree.path), cwd),
+      );
   }
 
   private removeInstructions(sessionId: string): void {

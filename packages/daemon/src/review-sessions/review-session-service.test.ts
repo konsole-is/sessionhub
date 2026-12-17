@@ -423,6 +423,52 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(JSON.parse(lines[0]!.slice('args: '.length).trim())).toContain('--strict-mcp-config');
   });
 
+  it('launches each session in a review worktree for untrusted code, on start and on resume', async () => {
+    // A program named claude that is the fake agent, so that the Claude side is used.
+    const claude = join(home, 'bin', 'claude');
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+      mode: 0o755,
+    });
+    const config = await client.request('config.get', {});
+    await client.request('config.set', {
+      config: {
+        ...config,
+        agents: {
+          ...config.agents,
+          claude: { command: claude, resume: `${claude} --resume {id}` },
+        },
+      },
+    });
+    /** The arguments of the newest agent launch of the session. */
+    const lastArgs = async (sessionId: string) => {
+      const agents = (await client.request('terminals.list', { sessionId })).filter(
+        (terminal) => terminal.kind === 'agent',
+      );
+      const terminal = agents.at(-1)!;
+      await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
+      const line = daemon.host
+        .buffer(terminal.id)
+        .split('\n')
+        .findLast((text) => text.startsWith('args: '))!;
+      return JSON.parse(line.slice('args: '.length).trim()) as string[];
+    };
+    const review = await start();
+    mkdirSync(join(review.cwd, 'sub'));
+    for (const cwd of [review.cwd, join(review.cwd, 'sub')]) {
+      const session = await client.request('sessions.create', { cwd, agent: 'claude' });
+      expect(await lastArgs(session.id)).toContain('--strict-mcp-config');
+      await client.request('sessions.stop', { sessionId: session.id });
+      daemon.store.updateSession(session.id, { agentSessionId: `agent-${session.id}` });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      const resumed = await lastArgs(session.id);
+      expect(resumed.slice(0, 2)).toEqual(['--resume', `agent-${session.id}`]);
+      expect(resumed).toContain('--strict-mcp-config');
+    }
+    const elsewhere = await client.request('sessions.create', { cwd: repo.dir, agent: 'claude' });
+    expect(await lastArgs(elsewhere.id)).not.toContain('--strict-mcp-config');
+  });
+
   it('refuses get and readFile for a session that is no review session', async () => {
     const plain = await client.request('sessions.create', { cwd: repo.dir });
     await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({
