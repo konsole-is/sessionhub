@@ -554,7 +554,13 @@ export class McpTools {
     });
     if (created) this.store.addActivity(session.id, `Added ${args.title}`);
     const current = this.store.getSession(session.id);
-    if (args.kind === 'pr' && args.url && current && pullRequestEndsDone(current, args.url)) {
+    if (
+      created &&
+      args.kind === 'pr' &&
+      args.url &&
+      current &&
+      pullRequestEndsDone(current, args.url)
+    ) {
       this.dropDone(session.id);
       this.store.updateSession(session.id, { done: null });
       this.notifier.changed('sessions');

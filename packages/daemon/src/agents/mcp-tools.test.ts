@@ -1217,6 +1217,10 @@ describe('end_turn done', () => {
     await tools.call(caller, 'end_turn', left);
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR', url });
     expect(store.getSession('a')!.done).not.toBeNull();
+    const listed = 'https://github.com/acme/widgets/pull/8';
+    store.addArtifact('a', { kind: 'pr', title: 'Merged', url: listed });
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'Merged', url: listed });
+    expect(store.getSession('a')!.done).not.toBeNull();
     const other = 'https://github.com/acme/widgets/pull/10';
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR 2', url: other });
     expect(store.getSession('a')!.done).toBeNull();

@@ -544,21 +544,23 @@ export class ClaudeAdapter {
     );
     const pullRequests = opened ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
+    const added: string[] = [];
     for (const link of [...pullRequests, ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
         url: link.url,
       });
+      if (created && link.kind === 'pr') added.push(link.url);
       if (created) {
         const label =
           link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
-    // A pull request that the done report does not name ends the done state.
+    // A new pull request that the done report does not name ends the done state.
     const current = this.store.getSession(session.id);
-    if (current && pullRequests.some((link) => pullRequestEndsDone(current, link.url))) {
+    if (current && added.some((url) => pullRequestEndsDone(current, url))) {
       this.store.updateSession(session.id, { done: null });
       this.turns?.dropDone(session.id);
     }
