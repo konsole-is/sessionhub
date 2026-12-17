@@ -26,6 +26,8 @@ interface FileNavProps {
   threads: Thread[];
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
+  /** More marks on the row of a file, after its thread count. */
+  fileBadge?: (file: FileRef) => ReactNode;
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
@@ -52,6 +54,7 @@ function FileRow({
   onSelect,
   test = false,
   hiddenTests = 0,
+  badge,
   children,
 }: {
   /** Names the row for the keyboard: the folder and the path of the file. */
@@ -66,6 +69,7 @@ function FileRow({
   test?: boolean;
   /** How many tests sit under the file while they are hidden. */
   hiddenTests?: number;
+  badge?: ReactNode;
   children?: ReactNode;
 }) {
   const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/') + 1) : '';
@@ -95,6 +99,7 @@ function FileRow({
           </span>
         )}
         {open > 0 && <Badge tone="attention">{open}</Badge>}
+        {badge}
         {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
       </button>
       {children}
@@ -231,6 +236,7 @@ interface GroupProps {
   onSelect: (file: FileRef) => void;
   /** Opens a file and moves the focus to its row. */
   onEnter: (file: FileRef) => void;
+  fileBadge?: (file: FileRef) => ReactNode;
 }
 
 /**
@@ -258,7 +264,7 @@ function testsUnder(files: ChangeFile[]): Map<string, ChangeFile[]> {
  * the code file or one of those tests is open.
  */
 function rowsOf(
-  { workspace, diffs, openThreads, selected, onSelect }: GroupProps,
+  { workspace, diffs, openThreads, selected, onSelect, fileBadge }: GroupProps,
   files: ChangeFile[],
 ) {
   const under = testsUnder(files);
@@ -278,6 +284,7 @@ function rowsOf(
         onSelect={() => onSelect({ root: workspace.root, path: file.path })}
         test={test}
         hiddenTests={showTests ? 0 : tests.length}
+        badge={fileBadge?.({ root: workspace.root, path: file.path })}
       >
         {showTests && tests.length > 0 && (
           <ul className={styles.navTests}>{tests.map((child) => row(child, true))}</ul>
@@ -392,7 +399,7 @@ function MergedGroup(props: GroupProps) {
 }
 
 /** The changes of each folder of the session, each a group with its files. */
-export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProps) {
+export function FileNav({ workspaces, threads, selected, onSelect, fileBadge }: FileNavProps) {
   const openThreads = useMemo(() => {
     const counts = new Map<string, number>();
     for (const thread of threads) {
@@ -478,6 +485,7 @@ export function FileNav({ workspaces, threads, selected, onSelect }: FileNavProp
           selected,
           onSelect,
           onEnter,
+          ...(fileBadge ? { fileBadge } : {}),
         };
         return (
           <section key={workspace.root}>

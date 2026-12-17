@@ -43,6 +43,12 @@ export interface Session {
    * every other state. An older daemon leaves it out.
    */
   waitingSince?: number | null;
+  /**
+   * What the agent delivered when it ended its last turn with end_turn "done". A new turn
+   * clears it. A live session with a report is done while it is idle, and an ended one
+   * stays done. Null when the last turn did not end with "done". An older daemon leaves it out.
+   */
+  done?: DoneReport | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
@@ -55,9 +61,40 @@ export interface Session {
   repository?: { name: string; worktree: string | null } | null;
   /** The pull request of a review session, null for any other session. An older daemon leaves it out. */
   review?: SessionReview | null;
+  /** The project that the session is part of, null outside a project. An older daemon leaves it out. */
+  projectId?: string | null;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
+}
+
+/** One item that the owner asked for, and what the agent delivered for it. */
+export interface DoneItem {
+  item: string;
+  delivered: string;
+  links?: PhaseLink[];
+}
+
+/** One item that the agent did not deliver, and why. */
+export interface LeftOutItem {
+  item: string;
+  reason: string;
+  /** The open phases, steps, pull requests or folders that this item accounts for. */
+  refersTo?: string[];
+}
+
+/** The report of a session whose agent said with end_turn that the work is done. */
+export interface DoneReport {
+  delivered: DoneItem[];
+  leftOut: LeftOutItem[];
+  summary: string;
+  /** When the agent said it, as milliseconds since the epoch. */
+  at: number;
+  /**
+   * When the owner cleared the session from the Done group of the sidebar. The session then
+   * shows in the Ended group, and the report stays. Null until then.
+   */
+  clearedAt: number | null;
 }
 
 export type TerminalKind = 'agent' | 'shell';
@@ -96,6 +133,8 @@ export interface PhaseItem {
    * shows no other link. Read `phaseLinks`, which gives the links of both shapes.
    */
   pullRequest?: string | undefined;
+  /** The id of the project step that this item of the phase works on. */
+  stepId?: string | undefined;
 }
 
 export interface Phase {
@@ -108,7 +147,86 @@ export interface Phase {
   pullRequest?: string | undefined;
   /** The steps of the phase, in order. Missing from reports without steps. */
   items?: PhaseItem[] | undefined;
+  /** The id of the project step that the phase works on. */
+  stepId?: string | undefined;
 }
+
+/** A group of sessions that share one plan. */
+export interface Project {
+  id: string;
+  name: string;
+  summary: string;
+  /** The member id of the project owner. */
+  ownerId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One step of the plan of a project. At most one session holds it. */
+export interface ProjectStep {
+  id: string;
+  title: string;
+  state: PhaseState;
+  sessionId: string | null;
+  links: PhaseLink[];
+}
+
+/** A repository that a session of the project works in. */
+export interface ProjectRepository {
+  /** The folder name of the main checkout. */
+  name: string;
+  /** The real path of the main checkout. */
+  path: string;
+}
+
+/** One change to the plan of a project. */
+export type PlanChange =
+  | { kind: 'summary'; text: string }
+  /** `after` is the id of the step that the new step follows. Null puts it first. */
+  | { kind: 'add'; title: string; after: string | null; sessionId: string | null }
+  | { kind: 'rename'; stepId: string; title: string }
+  | { kind: 'move'; stepId: string; after: string | null }
+  | { kind: 'assign'; stepId: string; sessionId: string | null }
+  | { kind: 'remove'; stepId: string };
+
+/** A step held by another session than the asking one, which a change touches. */
+export interface PlanChangeTouch {
+  stepId: string;
+  stepTitle: string;
+  sessionId: string;
+  sessionTitle: string;
+  state: PhaseState;
+  /** The phases and items of that session, linked to the step, that are done. */
+  phasesDone: number;
+  /** The phases and items of that session that are linked to the step. */
+  phasesTotal: number;
+}
+
+/** A plan change that touches steps of other sessions, and waits for the owner. */
+export interface PendingPlanChange {
+  id: string;
+  projectId: string;
+  changes: PlanChange[];
+  reason: string | null;
+  touches: PlanChangeTouch[];
+  /** The session id of the asking agent, null for a change from the app. */
+  requestedBy: string | null;
+  at: number;
+}
+
+export interface ProjectView {
+  project: Project;
+  /** In plan order. */
+  steps: ProjectStep[];
+  /** The sessions that are not archived, oldest first. */
+  sessionIds: string[];
+  repositories: ProjectRepository[];
+  pending: PendingPlanChange[];
+}
+
+export type PlanChangeResult =
+  /** `skipped` holds one plain line for each change that no longer applied. */
+  { applied: true; skipped: string[] } | { applied: false; pending: PendingPlanChange };
 
 export interface StatusReport {
   summary: string;
@@ -175,6 +293,11 @@ export interface Worktree {
   state: WorktreeState;
   /** Why it has that state, such as "3 uncommitted files". */
   reason: string;
+  /**
+   * What the worktree is for when its name does not say it, such as "Review of #171" for the
+   * worktree of a review session. Null or missing for any other worktree.
+   */
+  label?: string | null;
   pullRequest: { url: string; number: number; state: PullRequestStatus['state'] } | null;
   /** The folder of the repository's main checkout. */
   mainCheckout: string;
@@ -199,6 +322,8 @@ export interface CreatedWorktree {
    * git folder of the main checkout is elsewhere. Missing in records from before it existed.
    */
   mainCheckout?: string;
+  /** True when the worktree holds code that the owner does not trust, such as a pull request to review. */
+  untrustedCode?: boolean;
 }
 
 /** What `worktrees.remove` did besides removing the folder and its local branch. */

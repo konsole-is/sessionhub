@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -16,11 +16,12 @@ import {
   resolveWorktreeSettings,
   WAIT_MS,
 } from '@sessionhub/protocol';
-import { shellQuote } from '@sessionhub/protocol/node';
+import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
-import { isSeparateMainCheckout, repository } from '../git/git.ts';
+import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
   overviewChanged,
@@ -71,6 +72,8 @@ export interface SessionServiceOptions {
    * agent gets instructions.
    */
   instructionsDir?: string;
+  /** The command that runs sessionhub, as the install registers it with each agent. */
+  cliCommand?: CliCommand;
   /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
    * session worktree. The agent starts when the promise settles.
@@ -155,6 +158,28 @@ export function publicSession(record: SessionRecord): Session {
   return session;
 }
 
+/** Options of a session start that only the daemon gives, not a client. */
+export interface InternalCreateOptions {
+  /** The commit at which the new session worktree starts, in place of the default branch. */
+  worktreeAt?: string;
+  /**
+   * The session worktree holds code that the owner does not trust, so no agent trusts the
+   * folder. Use it with `alwaysWorktree`.
+   */
+  untrustedCode?: boolean;
+  /**
+   * Starts the session in a new session worktree, whatever the settings of the repository
+   * say. The start fails with `worktree_failed` for a folder that is not in a main checkout.
+   */
+  alwaysWorktree?: boolean;
+  /**
+   * Runs after the session is stored and before its agent starts, unless the session is
+   * archived by then. An archive of the session waits for it. When it rejects, the session
+   * is archived and the start rejects with its error.
+   */
+  beforeLaunch?: (session: SessionRecord) => Promise<void>;
+}
+
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
@@ -176,6 +201,7 @@ export class SessionService {
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
   private readonly instructionsDir: string | null;
+  private readonly cliCommand: CliCommand;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -184,6 +210,8 @@ export class SessionService {
   private readonly startingChildren = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
+  /** The starts whose session is stored and whose agent is not launched yet, by session. */
+  private readonly starts = new Map<string, Promise<void>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   /**
@@ -213,6 +241,7 @@ export class SessionService {
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.instructionsDir = options.instructionsDir ?? null;
+    this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -239,6 +268,7 @@ export class SessionService {
   async create(
     params: CreateSessionParams,
     titleBy: 'owner' | 'agent' = 'owner',
+    internal: InternalCreateOptions = {},
   ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
@@ -274,7 +304,7 @@ export class SessionService {
       const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
       // From the check of the linked worktree's holders until the insert, one start at a time.
       return this.inAdmission(linked, async () => {
-        const placed = await this.placeSession(id, folder, repo, agent, params);
+        const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         // From the last wait to the insert, nothing awaits, so a cleanup that starts later
         // sees the new session.
         await this.waitForCleanup(realOrSame(placed.cwd));
@@ -296,15 +326,20 @@ export class SessionService {
         return inserted;
       });
     })();
-    // The start stays tracked until its agent launched, so that a stop waits for it.
-    const starting = (async () => {
-      let record: SessionRecord;
-      try {
-        record = await placing;
-      } finally {
-        releasePlace();
-      }
+    const launch = async (record: SessionRecord): Promise<Session> => {
       await firstSnapshot;
+      const { beforeLaunch } = internal;
+      if (beforeLaunch) {
+        try {
+          await this.inTurn(record.id, async () => {
+            if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
+            await beforeLaunch(this.get(record.id));
+          });
+        } catch (error) {
+          await this.archive(record.id, 'archive');
+          throw error;
+        }
+      }
       const now = this.get(record.id);
       // The parent can be archived, or the daemon stopped, while the start waited.
       if (!this.mayLaunch(record.id)) return publicSession(now);
@@ -314,7 +349,7 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start = agentConfig.command + this.instructionArgs(record.id, agentConfig.command);
+      const start = agentConfig.command + this.launchArgs(record.id, agentConfig.command);
       const command = params.prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(
         now,
@@ -323,6 +358,23 @@ export class SessionService {
       );
       this.notifier.changed('sessions');
       return publicSession(this.get(record.id));
+    };
+    // The start stays tracked until its agent launched, so that a stop waits for it.
+    const starting = (async () => {
+      let record: SessionRecord;
+      try {
+        record = await placing;
+      } finally {
+        releasePlace();
+      }
+      let started!: () => void;
+      this.starts.set(record.id, new Promise<void>((resolve) => (started = resolve)));
+      try {
+        return await launch(record);
+      } finally {
+        this.starts.delete(record.id);
+        started();
+      }
     })();
     this.placings.add(starting);
     try {
@@ -489,6 +541,7 @@ export class SessionService {
     if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
     for (const id of archived) this.removeCiLogs(id);
+    for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
   }
@@ -520,6 +573,19 @@ export class SessionService {
     } catch (error) {
       process.stderr.write(
         `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}\n`,
+      );
+    }
+  }
+
+  /** Deletes the refs that pin the commits of the review of a review session. */
+  private async unpinReview(sessionId: string): Promise<void> {
+    const review = this.store.review(sessionId);
+    if (!review) return;
+    try {
+      await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+    } catch (error) {
+      process.stderr.write(
+        `cannot delete the pinned commits of review session ${sessionId}: ${(error as Error).message}\n`,
       );
     }
   }
@@ -671,6 +737,24 @@ export class SessionService {
   }
 
   /**
+   * Marks the done report of each ended session as cleared, so that the sidebar lists the
+   * session under Ended and no longer under Done. The report stays. Returns how many it
+   * marked.
+   */
+  clearDone(sessionIds: string[]): number {
+    const now = Date.now();
+    let cleared = 0;
+    for (const id of new Set(sessionIds)) {
+      const session = this.store.getSession(id);
+      if (session?.state !== 'ended' || !session.done || session.done.clearedAt !== null) continue;
+      this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
+      cleared++;
+    }
+    if (cleared > 0) this.notifier.changed('sessions');
+    return cleared;
+  }
+
+  /**
    * Archives each of the sessions that is known and still ended when its turn comes, and
    * returns how many it archived. Unlike archive, it leaves the sessions that they started
    * alone, so a session that still runs stays open. Like archive, it then removes the worktree
@@ -698,6 +782,7 @@ export class SessionService {
     }
     this.notifier.changed('sessions');
     for (const id of archived) this.removeCiLogs(id);
+    for (const id of archived) await this.unpinReview(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
     return archived.length;
   }
@@ -725,6 +810,9 @@ export class SessionService {
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
+    const starting = this.starts.get(sessionId);
+    // The start launches the agent, and the reopen then finds it running.
+    if (starting) await starting;
     return this.inTurn(sessionId, () => this.reopenNow(sessionId));
   }
 
@@ -757,7 +845,7 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume + this.instructionArgs(sessionId, resume),
+        resume + this.launchArgs(sessionId, resume),
       );
     }
     for (const terminal of terminals) {
@@ -1216,8 +1304,14 @@ export class SessionService {
     repo: { main: string; worktree: string | null } | null,
     agent: string,
     params: CreateSessionParams,
+    internal: InternalCreateOptions = {},
   ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
+    if (internal.alwaysWorktree && (!repo || repo.worktree))
+      throw new RpcError(
+        `could not create a worktree for the session: ${folder} is not in a main checkout`,
+        'worktree_failed',
+      );
     if (!repo) {
       if (params.inMainCheckout === true) return inPlace;
       // Git fails, for example on a broken configuration, in a folder of a repository.
@@ -1240,11 +1334,13 @@ export class SessionService {
       if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
       return inPlace;
     }
-    if (params.inMainCheckout === true) return inPlace;
+    if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
     const mainCheckout = realpathSync(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
-    if (!settings.startSessionsInWorktree) return inPlace;
+    if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const made = await createSessionWorktree({
+      ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
+      ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,
       startFolder: folder,
       mainCheckout,
@@ -1341,6 +1437,34 @@ export class SessionService {
       return '';
     }
     return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
+  }
+
+  /**
+   * The words, with a space before them, that the start or resume command `command` of the
+   * session gets: its instructions, and for a worktree of untrusted code the words that keep
+   * its agent from running a command that the code configures.
+   */
+  private launchArgs(sessionId: string, command: string): string {
+    const instructions = this.instructionArgs(sessionId, command);
+    const untrusted = this.inUntrustedCode(sessionId)
+      ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
+      : [];
+    return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
+  }
+
+  /**
+   * True when the folder of the session is in a worktree that a session created for code
+   * that the owner does not trust, also when another session created it.
+   */
+  private inUntrustedCode(sessionId: string): boolean {
+    const cwd = realOrSame(this.get(sessionId).cwd);
+    return this.store
+      .listSessions()
+      .some(
+        (session) =>
+          session.createdWorktree?.untrustedCode &&
+          isWithin(realOrSame(session.createdWorktree.path), cwd),
+      );
   }
 
   private removeInstructions(sessionId: string): void {
@@ -1440,16 +1564,5 @@ export class SessionService {
       changesChanged(this.notifier, this.store, terminal.sessionId);
     }
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
-  }
-}
-
-/**
- * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
- * when none does.
- */
-function gitEntryAbove(folder: string): string | null {
-  for (let current = folder; ; current = dirname(current)) {
-    if (existsSync(join(current, '.git'))) return current;
-    if (dirname(current) === current) return null;
   }
 }

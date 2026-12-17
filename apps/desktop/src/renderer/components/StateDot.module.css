@@ -33,6 +33,15 @@
   border: 1px solid var(--text-faint);
 }
 
+/* A done session: the idle dot with a ring around it, and an ended one keeps the ring. */
+.idle.done {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--done) 40%, transparent);
+}
+
+.ended.done {
+  border-color: var(--done);
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.35;

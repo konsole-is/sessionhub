@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { Fragment, use, useMemo, useState, type ReactNode } from 'react';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useFile } from '../../api/queries.ts';
+import { FileSourceContext, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -12,7 +12,7 @@ import { basename } from '../../components/format.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { useTokens } from './highlight.ts';
-import { diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
+import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
 import styles from './Changes.module.css';
@@ -46,6 +46,8 @@ interface CommentableCodeProps {
   onShowWholeFile?: () => void;
   selection: LineRange | null;
   onSelectionChange: (range: LineRange | null) => void;
+  renderLineExtras?: FileViewProps['renderLineExtras'];
+  renderLineForm?: FileViewProps['renderLineForm'];
 }
 
 /** Code that the owner can comment on: whole-file comments on top, line comments under their lines. */
@@ -63,6 +65,8 @@ function CommentableCode({
   onShowWholeFile,
   selection,
   onSelectionChange: setSelection,
+  renderLineExtras,
+  renderLineForm,
 }: CommentableCodeProps) {
   const [commentOnFile, setCommentOnFile] = useState(false);
   const openInEditor = useAction();
@@ -142,8 +146,16 @@ function CommentableCode({
         {...(notes ? { notes } : {})}
         {...(uncovered !== undefined ? { uncovered } : {})}
         {...(onExpandGap ? { onExpandGap } : {})}
+        {...(renderLineExtras
+          ? { lineExtras: (line: number) => renderLineExtras(path, line) }
+          : {})}
         composer={
-          selection && (
+          selection &&
+          (renderLineForm ? (
+            <Fragment key={`${selection.from}-${selection.to}`}>
+              {renderLineForm(path, selection, () => setSelection(null))}
+            </Fragment>
+          ) : (
             <Composer
               key={`${selection.from}-${selection.to}`}
               autoFocus
@@ -154,7 +166,7 @@ function CommentableCode({
                 setSelection(null);
               }}
             />
-          )
+          ))
         }
       />
     </>
@@ -230,6 +242,13 @@ interface FileViewProps {
   visible?: boolean;
   /** Set when the file is a test of a changed code file: the agent's notes and the way back. */
   testOf?: { codePath: string; notes: LineNote[]; onBack: () => void };
+  /**
+   * More blocks under a line of the new file, after its threads. Return null for a line
+   * without any, so that the line keeps its render.
+   */
+  renderLineExtras?: (path: string, line: number) => ReactNode;
+  /** The form under selected lines, in place of the comment field. `close` clears the selection. */
+  renderLineForm?: (path: string, range: LineRange, close: () => void) => ReactNode;
 }
 
 const roleLabel = {
@@ -251,23 +270,28 @@ export function FileView({
   onOpenTest,
   visible = true,
   testOf,
+  renderLineExtras,
+  renderLineForm,
 }: FileViewProps) {
   const diff = workspace.diff.find((candidate) => candidate.path === file.path);
   const deleted = diff?.status === 'deleted';
+  const source = use(FileSourceContext);
+  // For a deleted file, `content` is the old content, which only the whole-file view shows.
   const { data: content = null } = useFile(
     workspace.sessionId,
     workspace.root,
-    deleted ? null : file.path,
+    deleted && !source.readsBase ? null : file.path,
     visible,
+    deleted ? 'base' : 'head',
   );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
   const [selection, setSelection] = useState<LineRange | null>(null);
   const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
   const rows = useMemo(() => {
-    if (mode === 'file' && lines) return fileRows(lines);
-    return diffRows(diff?.hunks ?? [], lines, expanded, selection?.to ?? null);
-  }, [mode, lines, diff, expanded, selection?.to]);
+    if (mode === 'file' && lines) return deleted ? deletedFileRows(lines) : fileRows(lines);
+    return diffRows(diff?.hunks ?? [], deleted ? null : lines, expanded, selection?.to ?? null);
+  }, [mode, lines, deleted, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
   const review = useAction();
   // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
@@ -325,7 +349,7 @@ export function FileView({
           <button
             type="button"
             aria-pressed={mode === 'file'}
-            disabled={deleted}
+            disabled={deleted && lines === null}
             onClick={() => onModeChange('file')}
           >
             Whole file
@@ -354,15 +378,17 @@ export function FileView({
           root={workspace.root}
           path={file.path}
           rows={rows}
-          content={content}
+          content={deleted ? null : content}
           threads={threads}
           focusedThread={focusedThread}
           selection={selection}
           onSelectionChange={setSelection}
           uncovered={file.uncovered}
+          {...(renderLineExtras ? { renderLineExtras } : {})}
+          {...(renderLineForm ? { renderLineForm } : {})}
           {...(testOf ? { notes: testOf.notes } : {})}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
-          {...(deleted ? {} : { onShowWholeFile: () => onModeChange('file') })}
+          {...(deleted && lines === null ? {} : { onShowWholeFile: () => onModeChange('file') })}
         />
       )}
       <TestsDrawer workspace={workspace} file={file} onOpenTest={onOpenTest} />

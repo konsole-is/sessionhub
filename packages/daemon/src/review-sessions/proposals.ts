@@ -1,0 +1,65 @@
+import { RpcError } from '@sessionhub/protocol';
+import { tryGit } from '../git/git.ts';
+import type { Notifier } from '../notifier.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import { diffLinesRefusal, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
+
+/** A comment that the review session proposes, as propose_review_comments takes it. */
+export interface ProposedComment {
+  path: string;
+  from_line?: number;
+  line: number;
+  body: string;
+}
+
+/**
+ * Stores each comment of `comments` whose lines are in one hunk of the diff at the commit of
+ * the worktree of the review session `session`, as a proposal of the agent. Answers with the
+ * count and with one line for each comment that it refused. Rejects with `invalid` for a
+ * session without a review, and for a worktree whose HEAD is no pinned head of the review.
+ */
+export async function proposeComments(
+  store: Store,
+  notifier: Notifier,
+  session: SessionRecord,
+  comments: ProposedComment[],
+): Promise<string> {
+  const review = store.review(session.id);
+  if (!review) throw new RpcError('This tool works only in a review session.', 'invalid');
+  // The agent can move HEAD; its lines then belong to a commit whose diff the review lacks.
+  const commit = await tryGit(session.cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (!commit || !pinnedHeads(review).includes(commit))
+    throw new RpcError(
+      `Your worktree is at ${commit ?? 'no commit'}, not at the head of the pull request. Run git checkout --detach ${review.head}, then call propose_review_comments again.`,
+      'invalid',
+    );
+  const files = await pinnedDiff(review.mainCheckout, review.base, commit);
+  const refused: string[] = [];
+  let recorded = 0;
+  comments.forEach((comment, index) => {
+    const fromLine = comment.from_line ?? null;
+    const refusal =
+      comment.body.trim() === ''
+        ? 'the body is empty'
+        : diffLinesRefusal(files, comment.path, fromLine, comment.line);
+    if (refusal) {
+      refused.push(`Comment ${index + 1} refused: ${refusal}.`);
+      return;
+    }
+    store.insertReviewComment(session.id, {
+      sessionId: session.id,
+      path: comment.path,
+      fromLine,
+      toLine: comment.line,
+      replyTo: null,
+      body: comment.body,
+      origin: 'agent',
+      state: 'proposed',
+      outdated: false,
+      writtenAt: commit,
+    });
+    recorded += 1;
+  });
+  if (recorded > 0) notifier.changed('reviews', session.id);
+  return [`Recorded ${recorded} proposals.`, ...refused].join('\n');
+}

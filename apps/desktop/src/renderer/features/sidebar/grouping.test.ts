@@ -86,7 +86,21 @@ describe('groupSessions', () => {
 
   it('leaves archived sessions out', () => {
     const grouped = groupSessions([session('gone', { state: 'archived' })]);
-    expect(grouped).toEqual({ active: [], ended: [], reviews: [] });
+    expect(grouped).toEqual({ active: [], done: [], ended: [], reviews: [] });
+  });
+
+  it('lists ended sessions with a done report under done until the owner clears them', () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1 };
+    const grouped = groupSessions([
+      session('stopped', { state: 'ended', endedAt: 4 }),
+      session('older', { state: 'ended', endedAt: 1, done: { ...report, clearedAt: null } }),
+      session('newer', { state: 'ended', endedAt: 3, done: { ...report, clearedAt: null } }),
+      session('cleared', { state: 'ended', endedAt: 2, done: { ...report, clearedAt: 9 } }),
+      session('live', { done: { ...report, clearedAt: null } }),
+    ]);
+    expect(grouped.done.map((item) => item.id)).toEqual(['newer', 'older']);
+    expect(grouped.ended.map((item) => item.id)).toEqual(['stopped', 'cleared']);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['live']);
   });
 });
 

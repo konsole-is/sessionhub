@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { session } from '../test/fixtures.ts';
-import { liveBelow, statusText } from './sessionState.ts';
+import { isDone, liveBelow, statusText } from './sessionState.ts';
 
 describe('statusText', () => {
   it('shows what a session waits for when it needs the owner', () => {
@@ -49,5 +49,24 @@ describe('liveBelow', () => {
       session({ id: 'b', parentId: 'a', state: 'idle' }),
     ];
     expect(liveBelow(sessions, 'a')).toBe(1);
+  });
+});
+
+describe('isDone', () => {
+  const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+
+  it('shows a session as done while it is idle or ended with a done report', () => {
+    expect(isDone({ state: 'idle', done })).toBe(true);
+    expect(isDone({ state: 'ended', done })).toBe(true);
+    expect(statusText({ state: 'idle', attention: null, done })).toBe('Done');
+    expect(statusText({ state: 'ended', attention: null, done })).toBe('Done');
+  });
+
+  it('shows the state of a session that works again, or waits for the owner', () => {
+    expect(isDone({ state: 'working', done })).toBe(false);
+    expect(isDone({ state: 'idle', done: null })).toBe(false);
+    expect(isDone({ state: 'idle' })).toBe(false);
+    expect(statusText({ state: 'working', attention: null, done })).toBe('Working');
+    expect(statusText({ state: 'needs_you', attention: 'New review', done })).toBe('New review');
   });
 });

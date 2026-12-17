@@ -124,6 +124,23 @@ describe('createSessionWorktree', () => {
     expect(result.baseNote).toMatch(/\bmain\b/);
   });
 
+  it('starts at the given commit without a fetch, also one that no branch holds', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'remote', 'add', 'origin', join(repo.home, 'nowhere.git'));
+    repo.git(repo.dir, 'checkout', '-q', '--detach');
+    commit(repo, { 'review.txt': 'review\n' });
+    const head = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    repo.git(repo.dir, 'checkout', '-q', 'main');
+    const result = await create(repo, { startAt: head });
+    expect(result.created).toMatchObject({
+      branch: 'session/3f9a2c1d',
+      baseCommit: head,
+      baseRef: head,
+    });
+    expect(repo.git(result.created.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(result.created.path, 'review.txt'), 'utf8')).toBe('review\n');
+  });
+
   it('falls back to HEAD of the main checkout without origin and without main', async () => {
     const repo = testRepo();
     repo.git(repo.dir, 'branch', '-m', 'main', 'trunk');
@@ -327,6 +344,20 @@ describe('createSessionWorktree', () => {
     });
     expect(result.copied).toEqual(['.tool/settings.local.json']);
     expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
+  });
+
+  it('lets no preparer trust a worktree for untrusted code', async () => {
+    const repo = testRepo();
+    const calls: unknown[][] = [];
+    const preparer: WorktreePreparer = {
+      extraCopyFiles: [],
+      trust: async (...args) => void calls.push(args),
+    };
+    const result = await create(repo, { untrustedCode: true, preparerFor: () => preparer });
+    expect(calls).toEqual([]);
+    expect(result.trustError).toBeNull();
+    expect(result.created.untrustedCode).toBe(true);
+    expect((await create(testRepo())).created.untrustedCode).toBeUndefined();
   });
 
   // root reads a file of mode 000.

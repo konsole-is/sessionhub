@@ -1,6 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { Feature, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
+import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
@@ -48,12 +49,18 @@ function ArchiveDialog({
   }, []);
   const asks = runningBelow > 0 && keeps === true;
   const waits = runningBelow > 0 && keeps === null;
-  const blocked = archive.busy || waits;
   const count =
     runningBelow === 1
       ? '1 session that this session started still runs.'
       : `${runningBelow} sessions that this session started still run.`;
   const own = active ? 'Archiving stops this session and archives it.' : 'This session ended.';
+  // The drafts of a review session are not sent anywhere, so archiving loses them.
+  const review = useReview(session.id, Boolean(session.review));
+  const drafts = review.data?.comments.filter((comment) => comment.state === 'draft').length ?? 0;
+  // Until the review answers, the dialog cannot tell whether drafts would be lost.
+  const loading = Boolean(session.review) && review.isPending && !review.isError;
+  const title = drafts > 0 ? 'Archive this review?' : `Archive ${session.title}?`;
+  const blocked = archive.busy || waits || loading;
   const effect =
     runningBelow > 0 || childCount === 0
       ? own
@@ -63,15 +70,24 @@ function ArchiveDialog({
     ['archive', 'Stop and archive them too.'],
   ] as const;
   return (
-    <Dialog
-      label={`Archive ${session.title}?`}
-      describedBy={effectId}
-      onClose={onClose}
-      busy={archive.busy}
-      width={440}
-    >
+    <Dialog label={title} describedBy={effectId} onClose={onClose} busy={archive.busy} width={440}>
       <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>Archive {session.title}?</h2>
+        <h2 className={styles.confirmTitle}>{title}</h2>
+        {drafts > 0 && (
+          <p>
+            Its {plural(drafts, 'draft comment')} {drafts === 1 ? 'is' : 'are'} not sent and will be
+            lost.
+          </p>
+        )}
+        {session.review && review.isError && (
+          <>
+            <ErrorText error={review.error.message} />
+            <p>
+              sessionhub could not read the review. Its draft comments, if it has any, are not sent
+              and will be lost.
+            </p>
+          </>
+        )}
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>

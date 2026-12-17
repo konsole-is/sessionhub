@@ -11,6 +11,8 @@ import {
   type ItemRead,
   type ItemRef,
   type PullRequestCandidate,
+  type PullRequestForReview,
+  type SubmitReviewInput,
   DescriptionChangedError,
   slugOf,
 } from '../code-host.ts';
@@ -18,6 +20,7 @@ import { findPullRequests } from './find-pull-requests.ts';
 import { toIssueSnapshot, type IssueNode } from './issues.ts';
 import { openPullRequests, reviewRequested } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
+import { submitReview } from './submit-review.ts';
 import {
   buildQuery,
   fetchRemainingPages,
@@ -105,7 +108,11 @@ export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
     throw new RateLimitError(message, await rateLimitReset());
   }
   if (parsed.errors?.length) {
-    throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
+    throw new GraphqlError(
+      parsed.errors.map((error) => error.message).join('; '),
+      parsed.data,
+      parsed.errors.flatMap((error) => (error.type ? [error.type] : [])),
+    );
   }
   if (parsed.data) return parsed.data;
   throw failure ?? new Error('gh returned no data');
@@ -280,6 +287,56 @@ export class GithubHost implements CodeHost {
     return 'deleted';
   }
 
+  async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
+    const [owner, name] = slug.split('/');
+    if (!Number.isSafeInteger(number) || number <= 0) return null;
+    const answer = await this.graphql(
+      `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } } } }`,
+    ).catch((error: unknown) => {
+      // GitHub answers a missing repository or pull request with a NOT_FOUND error.
+      if (
+        error instanceof GraphqlError &&
+        error.types.length > 0 &&
+        error.types.every((type) => type === 'NOT_FOUND')
+      )
+        return null;
+      throw error;
+    });
+    const data = answer as {
+      repository: {
+        pullRequest: {
+          url: string;
+          title: string;
+          state: 'OPEN' | 'CLOSED' | 'MERGED';
+          isDraft: boolean;
+          baseRefName: string;
+          headRefName: string;
+          viewerDidAuthor: boolean;
+          author: { login: string } | null;
+        } | null;
+      } | null;
+    } | null;
+    const pr = data?.repository?.pullRequest;
+    if (!pr) return null;
+    return {
+      url: pr.url,
+      title: pr.title,
+      // GitHub gives no author for a deleted account.
+      author: pr.author?.login ?? 'ghost',
+      baseRefName: pr.baseRefName,
+      headRefName: pr.headRefName,
+      state:
+        pr.state === 'MERGED'
+          ? 'merged'
+          : pr.state === 'CLOSED'
+            ? 'closed'
+            : pr.isDraft
+              ? 'draft'
+              : 'open',
+      viewerIsAuthor: pr.viewerDidAuthor,
+    };
+  }
+
   async checkLog(slug: string, logId: string): Promise<string> {
     const { stdout } = await run('gh', ['api', `repos/${slug}/actions/jobs/${logId}/logs`], {
       maxBuffer: 64 * 1024 * 1024,
@@ -296,5 +353,9 @@ export class GithubHost implements CodeHost {
 
   reviewRequested(): Promise<HostPullRequestRow[]> {
     return reviewRequested(this.graphql);
+  }
+
+  submitReview(input: SubmitReviewInput): Promise<void> {
+    return submitReview(this.graphql, input);
   }
 }

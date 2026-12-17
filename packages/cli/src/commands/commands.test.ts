@@ -229,6 +229,7 @@ describe('sessionhub mcp', () => {
         'explain_changes',
         'link_tests',
         'name_session',
+        'propose_review_comments',
         'read_status',
         'reply_to_comment',
         'report_coverage',

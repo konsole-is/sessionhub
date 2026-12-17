@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -95,6 +95,15 @@ Review feedback from a pull request or issue comes the same way. When such feedb
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
 id N and your question. The owner answers in the Git tab.
 
+## propose_review_comments
+
+It works only in a review session, whose worktree is at the head of a pull request of
+someone else. When the owner asks for review comments, call it with one entry per
+comment: the path, the last line, an optional first line, and the body. Each line must be
+in one hunk of the diff of the pull request, on the new side. sessionhub names each
+comment that it refuses, and why. If your worktree is not at the head of the pull
+request, it refuses all of them and tells you which commit to check out.
+
 ## add_artifact, spawn_session, send_to_session and declare_workspace
 
 - \`add_artifact\`: call it when you open a pull request or an issue, or write a
@@ -155,4 +164,15 @@ again before the hour ends, for example from the wakeup that checks the work. If
 runs out, the session shows that it needs the owner. When your instructions say that
 sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI. If a turn
 ends without the call, sessionhub reminds you once.
+
+When you finished all the work that you were asked for, end the turn with
+\`waiting_for: "done"\`. Give \`delivered\`: each item that you were asked for, with what
+you delivered and optional \`links\` to pull requests, issues or files. Give \`left_out\`:
+each item that you did not deliver, with the \`reason\`, such as "dropped on the owner's
+call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.
+sessionhub refuses "done" while a phase or step of your last report_status is not done,
+while a folder of the session has uncommitted files, or while a pull request of the
+session is open or a draft. The refusal names each item. Finish it, or list it under
+\`left_out\` with \`refers_to\` set to the text that the refusal gives. The session then
+shows "Done" with your report until a new prompt starts the next turn.
 `;

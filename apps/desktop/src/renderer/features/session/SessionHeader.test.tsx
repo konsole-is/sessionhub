@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { session } from '../../test/fixtures.ts';
+import { reviewComment, reviewView } from '../../test/reviews.ts';
 import { SessionHeader } from './SessionHeader.tsx';
 
 const shell = () => ({ busy: false, error: null, open: vi.fn() });
@@ -15,6 +16,105 @@ const choose = async (user: ReturnType<typeof userEvent.setup>, label: string) =
 };
 
 describe('SessionHeader', () => {
+  const reviewSession = session({
+    state: 'working',
+    review: { slug: 'acme/widgets-api', number: 171, title: 'Retry restores', author: 'dana' },
+  });
+
+  it('warns that archiving a review loses its draft comments', async () => {
+    installBridge({
+      'reviews.get': () =>
+        reviewView({
+          comments: [
+            reviewComment({ id: 1 }),
+            reviewComment({ id: 2 }),
+            reviewComment({ id: 3, state: 'proposed', origin: 'agent' }),
+            reviewComment({ id: 4, state: 'submitted' }),
+          ],
+        }),
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        runningBelow={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
+    const dialog = await screen.findByRole('dialog', { name: 'Archive this review?' });
+    expect(dialog).toHaveTextContent('Its 2 draft comments are not sent and will be lost.');
+  });
+
+  it('keeps Archive off until the review loads', async () => {
+    const { request } = installBridge({
+      'reviews.get': () => new Promise(() => {}),
+      'sessions.archive': () => null,
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        runningBelow={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Archive');
+    const archive = within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' });
+    expect(archive).toHaveAttribute('aria-disabled', 'true');
+    await user.click(archive);
+    expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
+  });
+
+  it('warns that drafts may be lost when the review fails to load, and still archives', async () => {
+    const { request } = installBridge({
+      'reviews.get': () => {
+        throw new Error('The daemon stopped');
+      },
+      'sessions.archive': () => null,
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        runningBelow={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Archive');
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('The daemon stopped')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      'sessionhub could not read the review. Its draft comments, if it has any, are not sent and will be lost.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    expect(request).toHaveBeenCalledWith('sessions.archive', {
+      sessionId: 's1',
+      running: 'archive',
+    });
+  });
+
+  it('asks as for any session before it archives a review without drafts', async () => {
+    installBridge({ 'reviews.get': () => reviewView() });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        runningBelow={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(userEvent.setup(), 'Archive');
+    const dialog = await screen.findByRole('dialog', { name: 'Archive Add retries?' });
+    expect(dialog).not.toHaveTextContent('draft');
+  });
+
   it('asks before it archives a live session', async () => {
     const { request } = installBridge({ 'sessions.archive': () => null });
     renderWithQueries(

@@ -163,10 +163,19 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
     );
   });
   const server = registeredServer(configDir);
-  const wanted = [cli.command, ...cli.args, 'mcp'];
+  const wanted = [cli.command, ...sessionhubMcpServer(cli).args];
   const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
   const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
   return { configDir, hooks, mcp };
+}
+
+/** The sessionhub MCP server that the command `cli` runs, as Claude Code takes it. */
+export function sessionhubMcpServer(cli: CliCommand): {
+  type: 'stdio';
+  command: string;
+  args: string[];
+} {
+  return { type: 'stdio', command: cli.command, args: [...cli.args, 'mcp'] };
 }
 
 function registeredServer(configDir: string): McpServer | undefined {
@@ -306,11 +315,12 @@ function claudeEnv(configDir: string): NodeJS.ProcessEnv {
 async function registerMcpServer(configDir: string, cli: CliCommand): Promise<void> {
   const env = claudeEnv(configDir);
   const previous = registeredServer(configDir);
+  const server = sessionhubMcpServer(cli);
   // `claude mcp add` refuses a name that is registered already.
   await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], env).catch(() => {});
   try {
     await runClaude(
-      ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', cli.command, ...cli.args, 'mcp'],
+      ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', server.command, ...server.args],
       env,
     );
   } catch (error) {

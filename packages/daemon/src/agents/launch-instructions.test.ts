@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { instructionsFor, programName } from './launch-instructions.ts';
 
 describe('programName', () => {
@@ -27,5 +29,26 @@ describe('instructionsFor', () => {
     expect(instructionsFor('gemini')).toBeNull();
     expect(instructionsFor('node fake-agent.mjs')).toBeNull();
     expect(instructionsFor('')).toBeNull();
+  });
+});
+
+describe('untrustedCodeArgs', () => {
+  it('keeps Claude Code to user settings and to the sessionhub MCP server alone', () => {
+    // No Claude configuration is read: the server comes from the sessionhub command.
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(tmpdir(), 'sessionhub-no-such-claude-config'));
+    expect(
+      instructionsFor('claude')?.untrustedCodeArgs({ command: '/bin/sessionhub', args: ['--dev'] }),
+    ).toEqual([
+      '--setting-sources',
+      'user',
+      '--mcp-config',
+      JSON.stringify({
+        mcpServers: {
+          sessionhub: { type: 'stdio', command: '/bin/sessionhub', args: ['--dev', 'mcp'] },
+        },
+      }),
+      '--strict-mcp-config',
+    ]);
+    vi.unstubAllEnvs();
   });
 });

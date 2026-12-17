@@ -7,6 +7,10 @@ import type {
   InstallStatus,
   LauncherEntry,
   Overview,
+  PlanChange,
+  PlanChangeResult,
+  Project,
+  ProjectView,
   RepositoryRow,
   RestartStatus,
   ReviewCandidates,
@@ -69,6 +73,8 @@ export interface CreateSessionParams {
    * worktree that a live session works in, so that the caller can ask the owner first.
    */
   warnIfWorktreeInUse?: boolean;
+  /** The project that the new session joins. */
+  projectId?: string;
 }
 
 export interface CreateThreadParams {
@@ -111,6 +117,11 @@ export interface Methods {
   };
   /** Archives each of the sessions that still ended, and returns how many it archived. */
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
+  /**
+   * Moves each of the sessions that ended with a done report from the Done group of the
+   * sidebar to the Ended group, and returns how many it moved.
+   */
+  'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
   'sessions.stop': { params: { sessionId: string }; result: null };
   'sessions.reopen': { params: { sessionId: string }; result: Session };
   'sessions.reopenAll': { params: Record<string, never>; result: number };
@@ -238,16 +249,20 @@ export interface Methods {
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
   /**
    * The file at `path` at the pinned head, or with `side: 'base'` at the pinned merge base, such
-   * as the old content of a deleted file. Null when that commit has no such file.
+   * as the old content of a deleted file. Null when that commit has no such file. `at` is the
+   * pinned commit of that side that the view expects. The daemon refuses the read with the code
+   * `outdated` when `at` is not the current pin of that side.
    */
   'reviews.readFile': {
-    params: { sessionId: string; path: string; side?: 'head' | 'base' };
+    params: { sessionId: string; path: string; side?: 'head' | 'base'; at?: string };
     result: { content: string | null };
   };
   /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
    * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
+   * It refuses with the code `invalid` lines that are not all on the new side of one hunk of
+   * the diff, a `replyTo` that is no host thread of the review, and an empty body.
    */
   'reviews.addDraft': {
     params:
@@ -267,7 +282,10 @@ export interface Methods {
    * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
    * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
    * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
-   * when `head` is not the pinned head.
+   * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
+   * `accept` and `reject` take only a proposal, `delete` only a draft, and `edit` a proposal or
+   * a draft, which stays a draft. Any other action, and any action on a `submitted` comment,
+   * fails with the code `invalid`.
    */
   'reviews.updateComment': {
     params: {
@@ -281,18 +299,40 @@ export interface Methods {
     };
     result: ReviewComment | null;
   };
-  /** Asks the review session to propose comments for the whole pull request. */
+  /**
+   * Asks the review session to propose comments for the whole pull request. False when its
+   * agent does not run.
+   */
   'reviews.propose': { params: { sessionId: string }; result: boolean };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
    * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
    * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
+   * It refuses with the code `invalid`, and sends nothing, `approve` and `request_changes` on
+   * the owner's own pull request, a merged or closed pull request, and a Submit while another
+   * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
     params: { sessionId: string; event: ReviewEvent; body: string; head: string };
     result: { submitted: number };
   };
+  'projects.list': { params: Record<string, never>; result: Project[] };
+  'projects.get': { params: { projectId: string }; result: ProjectView };
+  /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
+  'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
+  /** `sessionId` is the asking session, absent for the app. */
+  'projects.changePlan': {
+    params: { projectId: string; changes: PlanChange[]; reason?: string; sessionId?: string };
+    result: PlanChangeResult;
+  };
+  'projects.confirmChange': {
+    params: { changeId: string; reason: string };
+    result: PlanChangeResult;
+  };
+  'projects.dropChange': { params: { changeId: string }; result: null };
+  'projects.addSession': { params: { projectId: string; sessionId: string }; result: null };
+  'projects.removeSession': { params: { sessionId: string }; result: null };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
   /**
@@ -315,7 +355,7 @@ export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
 export type Topic =
-  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews';
+  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews' | 'projects';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
