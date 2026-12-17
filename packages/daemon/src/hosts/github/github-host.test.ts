@@ -78,6 +78,18 @@ describe('GithubHost.fetchItems', () => {
     expect(calls[1]!.query).not.toContain('mona');
   });
 
+  it('passes no login with a batch of issues alone, also after a read gave it', async () => {
+    const calls: Array<{ query: string; variables: Record<string, string> | undefined }> = [];
+    const host = new GithubHost(async (query, variables) => {
+      calls.push({ query, variables });
+      return { viewer: { login: 'mona' }, pr0: { issue: issueNode() } };
+    });
+    await host.fetchItems([ref(7, 'issue')]);
+    await host.fetchItems([ref(7, 'issue')]);
+    expect(calls[1]!.variables).toBeUndefined();
+    expect(calls[1]!.query).not.toContain('$viewer');
+  });
+
   it('reads a mention that GitHub says is a pull request as a pull request', async () => {
     const host = new GithubHost(async () => ({ pr0: { item: prNode() } }));
     const read = (await host.fetchItems([ref(8, null)])).get('github:acme/widgets#8');

@@ -99,16 +99,36 @@ function itemField(ref: ItemRef, own: boolean): string {
 }
 
 /**
- * One GraphQL query for several pull requests and issues, one alias each. When `own` is true,
- * it also reads the newest submitted review of the owner and whether the owner has a pending
- * review, and it takes the login of the owner in the variable `viewer`.
+ * One GraphQL query for several pull requests and issues, one alias each. When `own` is true
+ * and an item can be a pull request, it also reads the newest submitted review of the owner and
+ * whether the owner has a pending review, and it takes the owner's login in the variable `viewer`.
  */
 export function buildQuery(refs: ItemRef[], own = false): string {
+  const reads = own && readsOwnReviews(refs);
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref, own)} }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref, reads)} }`,
   );
-  return `query${own ? '($viewer: String!)' : ''} { viewer { login }\n${parts.join('\n')} }`;
+  return `query${reads ? '($viewer: String!)' : ''} { viewer { login }\n${parts.join('\n')} }`;
+}
+
+// GitHub refuses a query that declares a variable that no field uses, and only the field of a
+// pull request uses the login.
+const readsOwnReviews = (refs: ItemRef[]) => refs.some((ref) => ref.kind !== 'issue');
+
+/**
+ * The query of `buildQuery` for the items `refs`, with the variables that it uses. With the
+ * login `viewer` of the owner, it reads the reviews of the owner on each item that can be a
+ * pull request.
+ */
+export function itemsQuery(
+  refs: ItemRef[],
+  viewer: string | null,
+): { query: string; variables?: Record<string, string> } {
+  const own = viewer !== null && readsOwnReviews(refs);
+  return own
+    ? { query: buildQuery(refs, true), variables: { viewer } }
+    : { query: buildQuery(refs) };
 }
 
 interface CheckNode {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { prNode } from '../../../test/github-answers.ts';
+import type { ItemRef } from '../code-host.ts';
 import {
   buildQuery,
+  itemsQuery,
   parsePullRequestUrl,
   summarizeChecks,
   toSnapshot,
@@ -277,6 +279,38 @@ describe('toSnapshot detail', () => {
     );
     expect(query).toContain('ownPending: reviews(first: 1, author: $viewer, states: [PENDING])');
     expect(buildQuery(refs)).not.toContain('$viewer');
+  });
+
+  describe('itemsQuery', () => {
+    const item = (number: number, kind: ItemRef['kind']): ItemRef => ({
+      host: 'github',
+      owner: 'a',
+      repo: 'b',
+      number,
+      kind,
+    });
+
+    it('declares and passes the login only when a pull request can be in the batch', () => {
+      for (const refs of [[item(1, 'pr')], [item(1, 'issue'), item(2, 'pr')], [item(3, null)]]) {
+        const { query, variables } = itemsQuery(refs, 'mona');
+        expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
+        expect(query).toContain('author: $viewer');
+        expect(variables).toEqual({ viewer: 'mona' });
+      }
+    });
+
+    it('declares no login for a batch of issues alone, which no field of it would use', () => {
+      const { query, variables } = itemsQuery([item(1, 'issue'), item(2, 'issue')], 'mona');
+      expect(query).not.toContain('$viewer');
+      expect(variables).toBeUndefined();
+      expect(buildQuery([item(1, 'issue')], true)).not.toContain('$viewer');
+    });
+
+    it('declares no login before a read gave it', () => {
+      const { query, variables } = itemsQuery([item(1, 'pr')], null);
+      expect(query).not.toContain('$viewer');
+      expect(variables).toBeUndefined();
+    });
   });
 
   it('asks GitHub for the commit and the author of each review, and the base tip', () => {

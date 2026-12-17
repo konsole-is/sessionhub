@@ -22,7 +22,7 @@ import { openPullRequests, reviewRequested } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
 import { submitReview } from './submit-review.ts';
 import {
-  buildQuery,
+  itemsQuery,
   fetchRemainingPages,
   GraphqlError,
   toSnapshot,
@@ -141,10 +141,10 @@ export class GithubHost implements CodeHost {
       let data: QueryResult;
       try {
         // The login of an earlier read; the first read has none and gives it.
-        const viewer = this.login;
-        data = (await (viewer
-          ? this.graphql(buildQuery(batch, true), { viewer })
-          : this.graphql(buildQuery(batch)))) as QueryResult;
+        const { query, variables } = itemsQuery(batch, this.login);
+        data = (await (variables
+          ? this.graphql(query, variables)
+          : this.graphql(query))) as QueryResult;
       } catch (error) {
         if (error instanceof GraphqlError && error.data) {
           data = error.data as QueryResult;
