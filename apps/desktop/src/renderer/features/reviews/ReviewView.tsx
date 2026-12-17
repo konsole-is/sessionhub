@@ -376,8 +376,10 @@ export function ReviewView({
     return list.length > 0 ? list : noThreads;
   };
   const aboutAll = view.threads.filter(isAboutAll);
+  // A thread on a binary file shows in the list of comments on code that changed.
+  const openBinary = view.workspace.diff.some((diff) => diff.path === path && diff.binary);
   const lineless = view.hostThreads.filter(
-    (thread) => thread.line === null && thread.path === path,
+    (thread) => thread.line === null && thread.path === path && !openBinary,
   );
 
   const renderLineExtras = (filePath: string, line: number): ReactNode => {

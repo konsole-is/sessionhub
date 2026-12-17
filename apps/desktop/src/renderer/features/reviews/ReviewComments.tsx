@@ -258,8 +258,8 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
 
 /**
  * The drafts and proposals that no line shows: their file left the diff, was deleted or became
- * binary, their line is past the end of the open file, or their thread on GitHub is gone or on
- * such a file. Renders nothing
+ * binary, their line is past the end of the open file, or their thread on GitHub is gone. Also
+ * the threads on GitHub on such a file, with their draft replies. Renders nothing
  * when there are none. Needs the FileSourceContext of the review, to count the lines of the
  * file at `openPath`.
  */
@@ -291,9 +291,9 @@ export function ChangedCodeComments({
     const diff = diffs.get(path);
     return diff !== undefined && !diff.binary;
   };
-  const hostIds = new Set(
-    view.hostThreads.filter((thread) => showsLines(thread.path)).map((thread) => thread.id),
-  );
+  // Such a thread shows here, with its draft replies inside it.
+  const lostThreads = view.hostThreads.filter((thread) => !showsLines(thread.path));
+  const hostIds = new Set(view.hostThreads.map((thread) => thread.id));
   const lost = view.comments.filter((comment) => {
     if (comment.state !== 'draft' && comment.state !== 'proposed') return false;
     if (hidden.has(comment.id)) return false;
@@ -302,12 +302,21 @@ export function ChangedCodeComments({
     if (diffs.get(comment.path)?.status === 'deleted') return true;
     return comment.path === openPath && lineCount !== null && comment.toLine > lineCount;
   });
-  if (lost.length === 0) return null;
+  if (lost.length === 0 && lostThreads.length === 0) return null;
   return (
     <section className={styles.lost} aria-label="Comments on code that changed">
       <p className={styles.muted}>
         Comments on code that changed. Their file or line is gone, so no line shows them.
       </p>
+      {lostThreads.map((thread) => (
+        <div key={thread.id}>
+          <p className={styles.muted}>
+            <code>{thread.path}</code>,{' '}
+            {diffs.has(thread.path) ? 'now a binary file' : 'no longer in the pull request'}
+          </p>
+          <HostThreadBlock thread={thread} />
+        </div>
+      ))}
       {lost.map((comment) => (
         <div key={comment.id}>
           <code className={styles.muted}>{comment.path}</code>

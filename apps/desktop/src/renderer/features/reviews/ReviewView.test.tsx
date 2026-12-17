@@ -644,15 +644,43 @@ describe('ReviewView comments on code that changed', () => {
     expect(within(await region()).getByText('Agreed.')).toBeInTheDocument();
   });
 
-  it('lists a draft reply whose thread on GitHub is on a file that left the diff', async () => {
-    bridge(
+  it('shows a thread on GitHub whose file left the diff, with its draft reply and Reply', async () => {
+    const { request } = bridge(
       reviewView({
         hostThreads: [hostThread({ id: 'PRRT_2', path: 'gone.go' })],
         comments: [reviewComment({ replyTo: 'PRRT_2', path: 'gone.go', body: 'Still true.' })],
       }),
+      { 'reviews.addDraft': () => reviewComment({ replyTo: 'PRRT_2' }) },
     );
     show();
-    expect(within(await region()).getByText('Still true.')).toBeInTheDocument();
+    const list = await region();
+    const block = within(list).getByText('Why twenty retries?').closest('[data-host-thread]')!;
+    expect(block).not.toBeNull();
+    expect(within(list).getByText(/no longer in the pull request/)).toBeInTheDocument();
+    expect(within(block as HTMLElement).getByText('Still true.')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(within(block as HTMLElement).getByRole('button', { name: 'Reply' }));
+    await user.type(screen.getByRole('textbox', { name: 'Reply to lee' }), 'More.{Enter}');
+    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+      sessionId: 's1',
+      replyTo: 'PRRT_2',
+      body: 'More.',
+      origin: 'you',
+    });
+  });
+
+  it('shows a thread on GitHub on a file that became binary', async () => {
+    bridge(
+      reviewView({
+        workspace: workspace({ diff: [diffFile({ binary: true, hunks: [] })] }),
+        hostThreads: [hostThread({ line: null })],
+      }),
+    );
+    show();
+    const list = await region();
+    expect(within(list).getByText('Why twenty retries?')).toBeInTheDocument();
+    expect(screen.getAllByText('Why twenty retries?')).toHaveLength(1);
+    expect(within(list).getByText(/now a binary file/)).toBeInTheDocument();
   });
 
   it('lists a proposal on a file that became binary', async () => {
