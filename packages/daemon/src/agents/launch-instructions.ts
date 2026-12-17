@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import type { CliCommand } from '@sessionhub/protocol/node';
 import { ClaudeInstructions } from './claude-instructions.ts';
 
 /**
@@ -15,8 +16,9 @@ export interface AgentInstructions {
   /**
    * The command-line words that keep the agent from running a command that the files of
    * the folder configure, such as a hook or an MCP server, for a folder of untrusted code.
+   * `sessionhub` is the command that runs sessionhub, for its own MCP server.
    */
-  untrustedCodeArgs(): string[];
+  untrustedCodeArgs(sessionhub: CliCommand): string[];
 }
 
 /** The agents that take instructions, by the name of their program. */

@@ -330,14 +330,12 @@ describe('review sessions', { timeout: 30_000 }, () => {
     writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
       mode: 0o755,
     });
-    const claudeConfig = join(home, 'claude-config');
-    mkdirSync(claudeConfig);
-    const server = { type: 'stdio', command: '/bin/sessionhub', args: ['mcp'], env: {} };
-    writeFileSync(
-      join(claudeConfig, '.claude.json'),
-      JSON.stringify({ mcpServers: { sessionhub: server } }),
-    );
-    vi.stubEnv('CLAUDE_CONFIG_DIR', claudeConfig);
+    // No Claude configuration exists: the server comes from the sessionhub command.
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, 'no-claude-config'));
+    client.close();
+    await daemon.stop();
+    await startDaemon({ cliCommand: { command: '/bin/sessionhub', args: ['--dev'] } });
+    const server = { type: 'stdio', command: '/bin/sessionhub', args: ['--dev', 'mcp'] };
     const config = await client.request('config.get', {});
     await client.request('config.set', {
       config: {

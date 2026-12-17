@@ -16,7 +16,7 @@ import {
   resolveWorktreeSettings,
   WAIT_MS,
 } from '@sessionhub/protocol';
-import { shellQuote } from '@sessionhub/protocol/node';
+import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
@@ -73,6 +73,8 @@ export interface SessionServiceOptions {
    * agent gets instructions.
    */
   instructionsDir?: string;
+  /** The command that runs sessionhub, as the install registers it with each agent. */
+  cliCommand?: CliCommand;
   /**
    * Takes the first snapshot of the main checkout of a session that starts in a new
    * session worktree. The agent starts when the promise settles.
@@ -200,6 +202,7 @@ export class SessionService {
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
   private readonly instructionsDir: string | null;
+  private readonly cliCommand: CliCommand;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -237,6 +240,7 @@ export class SessionService {
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.instructionsDir = options.instructionsDir ?? null;
+    this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
@@ -1395,7 +1399,7 @@ export class SessionService {
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
     const untrusted = isReviewSession(this.store, sessionId)
-      ? (instructionsFor(command)?.untrustedCodeArgs() ?? [])
+      ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
     return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
   }

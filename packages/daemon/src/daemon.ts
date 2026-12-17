@@ -141,6 +141,7 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
+      cliCommand: this.cliCommand,
     });
     // The base branches that the poll fetches, one bare repository per code host repository.
     const mirrors = join(this.paths.stateDir, 'mirrors');
