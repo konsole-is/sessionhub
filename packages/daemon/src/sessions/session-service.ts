@@ -944,12 +944,14 @@ export class SessionService {
 
   /**
    * Types a saved prompt into the agent, and submits it when `submit` is true. Returns false
-   * when the agent does not run. A submitted prompt makes the session count as working, as an
-   * answer option does.
+   * when the agent does not run. It returns after the prompt and each message queued before it
+   * are typed, so that a key that the owner presses next comes after the prompt. A submitted
+   * prompt makes the session count as working, as an answer option does.
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     await this.refreshAgents();
     if (!this.sendToAgent(sessionId, text, { submit })) return false;
+    await this.typing.get(this.agentTerminal(sessionId)!.id);
     if (submit) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');

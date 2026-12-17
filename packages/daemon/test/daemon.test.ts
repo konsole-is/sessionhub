@@ -1136,6 +1136,29 @@ describe('daemon over its socket', () => {
     expect(await send('run the review loop', true)).toBe(false);
   });
 
+  it('answers a saved prompt only after the message queued before it and the prompt are typed', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+
+    const writes: string[] = [];
+    const write = daemon.host.write.bind(daemon.host);
+    vi.spyOn(daemon.host, 'write').mockImplementation((id, data) => {
+      writes.push(data);
+      write(id, data);
+    });
+    expect(daemon.sessions.sendToAgent(session.id, 'queued comment')).toBe(true);
+    expect(
+      await client.request('sessions.sendPrompt', {
+        sessionId: session.id,
+        text: 'draft order',
+        submit: false,
+      }),
+    ).toBe(true);
+    expect(writes).toEqual(['queued comment', '\r', 'draft order']);
+    vi.restoreAllMocks();
+  });
+
   it('answers a permission prompt whose choices stand inside a box', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
