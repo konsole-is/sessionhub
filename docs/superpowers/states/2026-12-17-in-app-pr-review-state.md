@@ -24,7 +24,7 @@ status: wave-2
 | Issue | Branch                      | Worktree path                                                    | PR (to base) | Status                          |
 | ----- | --------------------------- | ---------------------------------------------------------------- | ------------ | ------------------------------- |
 | #172  | feat/review-protocol        | /home/aegir/Documents/konsole-is/sessionhub-review-protocol      | #180 → main  | self-merged                     |
-| #173  | feat/review-session-start   | /home/aegir/Documents/konsole-is/sessionhub-review-session-start |              | pushed, PR blocked by auto mode |
+| #173 | feat/review-session-start | /home/aegir/Documents/konsole-is/sessionhub-review-session-start | #203 → main | draft |
 | #174  | feat/review-candidates      | /home/aegir/Documents/konsole-is/sessionhub-review-candidates    | #183 → main  | self-merged                     |
 | #175  | feat/review-comments-submit |                                                                  |              | not-started                     |
 | #176  | feat/review-new-commits     |                                                                  |              | not-started                     |
