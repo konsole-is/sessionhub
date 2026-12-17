@@ -7,6 +7,7 @@ import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { GitTarget } from './target.ts';
+import { useParts } from '../../keys/useParts.ts';
 import {
   filterItems,
   filterLabels,
@@ -65,6 +66,10 @@ export function GitView({
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
+  // Shift and an arrow move between the filters, the Session menu and the rows, and across to
+  // the parts of the open item.
+  const layout = useRef<HTMLDivElement>(null);
+  useParts(layout);
 
   const titles = new Map((sessions ?? []).map((session) => [session.id, session.title]));
   const states = new Map((sessions ?? []).map((session) => [session.id, session.state]));
@@ -132,11 +137,18 @@ export function GitView({
 
   return (
     <div
+      ref={layout}
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
-      <nav className={styles.list} aria-label="Pull requests and issues">
-        <div ref={filterRow} className={styles.filters} role="radiogroup" aria-label="Show">
+      <nav className={styles.list} aria-label="Pull requests and issues" data-part-column>
+        <div
+          ref={filterRow}
+          className={styles.filters}
+          role="radiogroup"
+          aria-label="Show"
+          data-part
+        >
           {gitFilters.map((item, index) => (
             <button
               key={item}
@@ -169,7 +181,7 @@ export function GitView({
               : 'Nothing here for this filter.'}
           </p>
         ) : (
-          <div ref={rows} className={styles.groups}>
+          <div ref={rows} className={styles.groups} data-part data-part-start>
             {groups.map((group) => (
               <section key={group.sessionId} aria-label={grouped ? group.title : undefined}>
                 {grouped && (
@@ -205,7 +217,14 @@ export function GitView({
         )}
       </nav>
       <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
-      <div className={styles.main} tabIndex={-1} data-main-scroller>
+      <div
+        className={styles.main}
+        tabIndex={-1}
+        data-main-scroller
+        data-part-column
+        data-part
+        data-part-self
+      >
         {selected ? (
           <GitItem
             key={selected.key}

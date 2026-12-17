@@ -55,7 +55,13 @@ export function Conversation({
 
   return (
     <div className={styles.panel}>
-      <div ref={filterRow} className={styles.filters} role="radiogroup" aria-label="Show entries">
+      <div
+        ref={filterRow}
+        className={styles.filters}
+        role="radiogroup"
+        aria-label="Show entries"
+        data-part
+      >
         {filters.map((id, index) => (
           <button
             key={id}
@@ -89,7 +95,9 @@ export function Conversation({
           ))}
         </ol>
       )}
-      <Reply item={item} target={{ kind: 'item' }} label="Comment" />
+      <div data-part>
+        <Reply item={item} target={{ kind: 'item' }} label="Comment" />
+      </div>
     </div>
   );
 }
@@ -139,6 +147,8 @@ function Entry({
     <article
       className={styles.entry}
       data-entry={entry.id}
+      data-part
+      data-part-self
       tabIndex={-1}
       aria-label={entryHeading(entry)}
     >

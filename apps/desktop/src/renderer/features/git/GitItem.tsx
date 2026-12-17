@@ -6,6 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
 import { Conversation } from './Conversation.tsx';
@@ -108,7 +109,7 @@ export function GitItem({
           {notice.text}
         </p>
       )}
-      <header className={styles.header}>
+      <header className={styles.header} data-part>
         <h2>
           <a
             href={item.url}
@@ -165,7 +166,7 @@ export function GitItem({
         )}
         <ErrorText error={item.error} />
       </header>
-      <div className={styles.itemTabs} role="tablist" aria-label="Item views">
+      <div className={styles.itemTabs} role="tablist" aria-label="Item views" data-part>
         {tabs.map((id, index) => (
           <button
             key={id}
@@ -182,7 +183,13 @@ export function GitItem({
           </button>
         ))}
       </div>
-      <section id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${tab}`}>
+      {/* The Conversation marks parts of its own, so the panel is a part only in other tabs. */}
+      <section
+        id={`${prefix}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${prefix}-${tab}`}
+        data-part
+      >
         {tab === 'summary' && <Summary item={item} onTab={openTab} />}
         {tab === 'conversation' && (
           <Conversation
@@ -210,18 +217,21 @@ function Summary({
   item: HostItem;
   onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: '[data-git-action]:not(:disabled)' });
   const run = (row: ActionRow) => {
     if (row.action?.kind === 'browser') void bridge().openUrl(row.action.url);
     else if (row.action?.kind === 'tab') onTab(row.action.tab, row.action.filter);
   };
   return (
     <>
-      <ul className={styles.actions}>
+      <ul ref={list} className={styles.actions}>
         {actionRows(item).map((row) => (
           <li key={row.id}>
             <button
               type="button"
               className={styles.action}
+              data-git-action
               data-tone={row.tone}
               disabled={!row.action}
               onClick={() => run(row)}
@@ -346,6 +356,8 @@ function Conflicts({
 }
 
 function Commits({ item }: { item: HostItem }) {
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: '[data-commit]' });
   const pr = item.pullRequest;
   if (!pr) return null;
   return (
@@ -353,9 +365,9 @@ function Commits({ item }: { item: HostItem }) {
       {pr.commits.length === 0 ? (
         <p className={styles.muted}>No commits.</p>
       ) : (
-        <ul className={styles.commits}>
+        <ul ref={list} className={styles.commits}>
           {pr.commits.map((commit) => (
-            <li key={commit.oid}>
+            <li key={commit.oid} data-commit>
               <span className={styles.oid}>{commit.oid.slice(0, 7)}</span>
               <span className={styles.commitMessage}>{commit.message}</span>
               <span className={styles.muted}>
@@ -377,6 +389,8 @@ function Commits({ item }: { item: HostItem }) {
 const checkLabels = { passed: 'Passed', failed: 'Failed', running: 'Running' } as const;
 
 function Checks({ item }: { item: HostItem }) {
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: '[data-check]' });
   const checks = item.pullRequest?.checks ?? [];
   const order = { failed: 0, running: 1, passed: 2 };
   return (
@@ -384,7 +398,7 @@ function Checks({ item }: { item: HostItem }) {
       {checks.length === 0 ? (
         <p className={styles.muted}>No checks.</p>
       ) : (
-        <ul className={styles.checks}>
+        <ul ref={list} className={styles.checks}>
           {[...checks]
             .sort((a, b) => order[a.state] - order[b.state])
             .map((check, index) => (
@@ -395,6 +409,7 @@ function Checks({ item }: { item: HostItem }) {
                 {check.url ? (
                   <a
                     href={check.url}
+                    data-check
                     onClick={(event) => {
                       event.preventDefault();
                       void bridge().openUrl(check.url!);
@@ -403,7 +418,7 @@ function Checks({ item }: { item: HostItem }) {
                     {check.name} <Icon name="external" size={12} />
                   </a>
                 ) : (
-                  <span>{check.name}</span>
+                  <span data-check>{check.name}</span>
                 )}
               </li>
             ))}
@@ -422,19 +437,22 @@ function PullRequests({
   items: HostItem[];
   onOpenItem: (key: string) => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: '[data-pull]' });
   const links = item.issue?.pullRequests ?? [];
   return (
     <div className={styles.panel}>
       {links.length === 0 ? (
         <p className={styles.muted}>No pull request closes or mentions this issue.</p>
       ) : (
-        <ul className={styles.links}>
+        <ul ref={list} className={styles.links}>
           {links.map((link) => {
             const listed = items.find((other) => other.url === link.url);
             return (
               <li key={link.url}>
                 <a
                   href={link.url}
+                  data-pull
                   onClick={(event) => {
                     event.preventDefault();
                     if (listed && !event.shiftKey) onOpenItem(listed.key);
