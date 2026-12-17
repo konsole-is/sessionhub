@@ -1,0 +1,137 @@
+import { act, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
+import { describe, expect, it } from 'vitest';
+import type { Move } from './focus-map.ts';
+import { claimMove } from './FocusZones.tsx';
+import { useParts } from './useParts.ts';
+
+function View() {
+  const ref = useRef<HTMLDivElement>(null);
+  useParts(ref);
+  return (
+    <div ref={ref}>
+      <div data-part-column>
+        <div data-part role="radiogroup" aria-label="Filters">
+          <button type="button" role="radio" aria-checked="false">
+            All
+          </button>
+          <button type="button" role="radio" aria-checked="true">
+            Open
+          </button>
+        </div>
+        <ul data-part data-part-start aria-label="Rows">
+          <li>
+            <button type="button">Row 1</button>
+          </li>
+          <li>
+            <button type="button" aria-current="true">
+              Row 2
+            </button>
+          </li>
+          <li>
+            <button type="button">Row 3</button>
+          </li>
+        </ul>
+      </div>
+      <div data-part-column>
+        <header data-part>
+          <a href="#item">Item</a>
+        </header>
+        <div hidden>
+          <div data-part>
+            <button type="button">Hidden</button>
+          </div>
+        </div>
+        <p data-part>Nothing to focus</p>
+        <div data-part aria-label="Conversation">
+          <article data-part data-part-self tabIndex={-1} aria-label="Entry">
+            <button type="button">Reply</button>
+          </article>
+        </div>
+        <div data-part>
+          <textarea aria-label="Comment" />
+        </div>
+        <div data-part data-part-self tabIndex={-1} aria-label="Scroller">
+          <button type="button">Inside the scroller</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const move = (step: Move) => {
+  let claimed = false;
+  act(() => {
+    claimed = claimMove(document.activeElement!, step);
+  });
+  return claimed;
+};
+const focus = (element: HTMLElement) => act(() => element.focus());
+const button = (name: string) => screen.getByRole('button', { name });
+
+describe('useParts', () => {
+  it('moves down from a filter to the current row of the next part', () => {
+    render(<View />);
+    focus(screen.getByRole('radio', { name: 'All' }));
+    expect(move('down')).toBe(true);
+    expect(button('Row 2')).toHaveFocus();
+  });
+
+  it('moves right from a row to the start of the next column', () => {
+    render(<View />);
+    focus(button('Row 3'));
+    expect(move('right')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Item' })).toHaveFocus();
+  });
+
+  it('moves left back to the start part of the column before, at its current item', () => {
+    render(<View />);
+    focus(button('Reply'));
+    expect(move('left')).toBe(true);
+    expect(button('Row 2')).toHaveFocus();
+  });
+
+  it('skips a hidden part and a part with nothing to focus', () => {
+    render(<View />);
+    focus(screen.getByRole('link', { name: 'Item' }));
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('article', { name: 'Entry' })).toHaveFocus();
+  });
+
+  it('focuses a part marked to take the focus itself, not its first control', () => {
+    render(<View />);
+    focus(screen.getByRole('textbox', { name: 'Comment' }));
+    expect(move('down')).toBe(true);
+    expect(screen.getByLabelText('Scroller')).toHaveFocus();
+  });
+
+  it('walks the parts inside a part one at a time', () => {
+    render(<View />);
+    focus(button('Reply'));
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(screen.getByRole('article', { name: 'Entry' })).toHaveFocus();
+  });
+
+  it('leaves a move past the edge to the zones of the window', () => {
+    render(<View />);
+    focus(screen.getByRole('radio', { name: 'Open' }));
+    expect(move('up')).toBe(false);
+    expect(move('left')).toBe(false);
+    focus(screen.getByLabelText('Scroller'));
+    expect(move('down')).toBe(false);
+    expect(move('right')).toBe(false);
+  });
+
+  it('takes no move from outside its parts', () => {
+    render(
+      <>
+        <View />
+        <button type="button">Outside</button>
+      </>,
+    );
+    focus(button('Outside'));
+    expect(move('down')).toBe(false);
+  });
+});
