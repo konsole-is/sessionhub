@@ -506,17 +506,12 @@ export class SessionService {
    * that still runs is not changed, and its activity names the parent that was archived.
    */
   async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
-    const below = this.store.descendantsOf(sessionId);
-    const ids = [
-      sessionId,
-      ...below
-        .filter((session) => running !== 'keep' || session.state === 'ended')
-        .map((session) => session.id),
-    ];
-    // With 'keep', a reopen that was sent before the archive can make an ended session below
-    // live again. The mark would stop the agent of that reopen, so such a session gets it
-    // only in its turn, when it is still ended.
-    for (const id of running === 'keep' ? [sessionId] : ids) this.archiving.add(id);
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
+    // With 'keep', a stop or a reopen that was sent before the archive can still change
+    // whether a session below is ended. So each of them gets the mark only in its turn, when
+    // it is ended then. The mark would also stop the agent of such a reopen.
+    const marked = running === 'keep' ? [sessionId] : [...ids];
+    for (const id of marked) this.archiving.add(id);
     const archived: string[] = [];
     const parents: string[] = [];
     try {
@@ -525,6 +520,7 @@ export class SessionService {
           this.inTurn(id, async () => {
             const before = this.get(id).state;
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
+            if (!this.archiving.has(id)) marked.push(id);
             this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
@@ -536,7 +532,7 @@ export class SessionService {
         ),
       );
     } finally {
-      for (const id of ids) this.archiving.delete(id);
+      for (const id of marked) this.archiving.delete(id);
     }
     if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');

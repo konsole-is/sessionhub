@@ -1120,6 +1120,14 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
     });
 
+    it('archives a session below that a stop sent first ended', async () => {
+      const { parent, live } = await family();
+      const stop = daemon.sessions.stop(live.id);
+      const archive = daemon.sessions.archive(parent.id, 'keep');
+      await Promise.all([stop, archive]);
+      expect(daemon.sessions.get(live.id).state).toBe('archived');
+    });
+
     it('refuses to reopen an ended session below while the archive runs', async () => {
       const { parent, ended } = await family();
       const archive = daemon.sessions.archive(parent.id, 'keep');
