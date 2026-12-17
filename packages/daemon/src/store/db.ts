@@ -231,6 +231,8 @@ const migrations: string[] = [
     -- 0 while the last read did not find this result again, such as during a rerun.
     confirmed INTEGER NOT NULL DEFAULT 1
   );`,
+  // The report of an agent that ended its turn with end_turn "done", as JSON.
+  `ALTER TABLE sessions ADD COLUMN done TEXT;`,
 ];
 
 export type Database = DatabaseSync;

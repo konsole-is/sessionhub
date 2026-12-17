@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,6 +45,7 @@ function setup(
   store.insertSession(sessionRecord({ id: 's', cwd: dir }));
   const graphql = vi.fn(options.graphql ?? (async () => ({})));
   const pollPullRequests = vi.fn();
+  const dropDone = vi.fn();
   const config = defaultConfig();
   const notifier = quietNotifier();
   const service = new WorktreeService({
@@ -54,6 +55,7 @@ function setup(
     hosts: new HostRegistry([new GithubHost(graphql)]),
     env: process.env,
     pollPullRequests,
+    dropDone,
     processFolders: async () => options.folders?.(worktree) ?? [],
   });
   const session = () => store.getSession('s')!;
@@ -70,6 +72,7 @@ function setup(
     store.setPullRequest(id, 'Add a', status(pr));
   };
   return {
+    dropDone,
     home,
     dir,
     git,
@@ -118,6 +121,19 @@ describe('WorktreeService.list', () => {
       ['declared', 's'],
       ['feat-a', 's'],
     ]);
+  });
+
+  it('claims only the worktrees of the session itself when asked for its own', async () => {
+    const { store, service, session } = setup();
+    const other = testRepo();
+    const made = join(other.home, 'by-child');
+    other.git(other.dir, 'worktree', 'add', '-q', made, '-b', 'by-child');
+    writeFileSync(join(other.dir, '.git/worktrees/by-child', MARKER_FILE), 'child\n');
+    store.insertSession(sessionRecord({ id: 'child', cwd: other.dir, parentId: 's' }));
+    await service.claim(session(), true);
+    expect(store.getSession('child')!.workspaces).toEqual([]);
+    await service.claim(session());
+    expect(store.getSession('child')!.workspaces).toEqual([realpathSync(made)]);
   });
 
   it('does not list a worktree whose marker names a session outside this tree', async () => {
@@ -213,6 +229,39 @@ describe('WorktreeService.list', () => {
     store.updateSession('s', { workspaces: [] });
     await service.list(session());
     expect(graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the done state for a found open pull request that left_out does not name, not a merged one', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+    for (const [state, kept] of [
+      ['MERGED', true],
+      ['OPEN', false],
+    ] as const) {
+      let head = '';
+      const { pushCommit, service, session, store, dropDone } = setup({
+        graphql: async () => ({
+          r0: {
+            b0: {
+              nodes: [
+                {
+                  url: PR_URL,
+                  number: 12,
+                  state,
+                  isDraft: false,
+                  headRefOid: head,
+                  headRepositoryOwner: { login: 'acme' },
+                },
+              ],
+            },
+          },
+        }),
+      });
+      store.updateSession('s', { state: 'idle', done });
+      head = pushCommit();
+      await service.list(session());
+      expect(store.getSession('s')!.done).toEqual(kept ? done : null);
+      expect(dropDone).toHaveBeenCalledTimes(kept ? 0 : 1);
+    }
   });
 
   it('asks GitHub nothing when GitHub is turned off', async () => {

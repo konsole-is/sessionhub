@@ -15,6 +15,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isWithin, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
@@ -30,6 +31,8 @@ export interface WorktreeServiceOptions {
   pollPullRequests: (sessionId: string) => void;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
+  /** Drops the done choice of the turn of a session whose done report a new pull request ended. */
+  dropDone?: (sessionId: string) => void;
 }
 
 /** A pull request as the Worktrees tab matches it to a worktree. */
@@ -60,6 +63,7 @@ export class WorktreeService {
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollPullRequests: (sessionId: string) => void;
   private readonly processFolders: () => Promise<string[]>;
+  private readonly dropDone: (sessionId: string) => void;
   /** When a code host was last asked for the pull requests of a branch, by host and queryKey. */
   private readonly askedAt = new Map<string, number>();
 
@@ -71,6 +75,7 @@ export class WorktreeService {
     this.env = options.env;
     this.pollPullRequests = options.pollPullRequests;
     this.processFolders = options.processFolders ?? processFolders;
+    this.dropDone = options.dropDone ?? (() => {});
   }
 
   async list(session: SessionRecord): Promise<Worktree[]> {
@@ -83,10 +88,11 @@ export class WorktreeService {
   /**
    * Adds each worktree that a marker says the session or a session it started made to the
    * declared folders of that session, so that the Changes tab and the end-of-turn reminder
-   * see it without the Worktrees tab.
+   * see it without the Worktrees tab. With `ownOnly`, it adds only the worktrees that the
+   * session itself made.
    */
-  async claim(session: SessionRecord): Promise<void> {
-    await this.claimed(session);
+  async claim(session: SessionRecord, ownOnly = false): Promise<void> {
+    await this.claimed(session, ownOnly);
   }
 
   async openInEditor(session: SessionRecord, path: string): Promise<void> {
@@ -176,8 +182,8 @@ export class WorktreeService {
    * that one of them made (its marker), runs in (its folder) or declared. A worktree that
    * a marker claims also becomes a declared folder of that session.
    */
-  private async claimed(session: SessionRecord): Promise<Claimed[]> {
-    const sessions = [session, ...this.store.descendantsOf(session.id)];
+  private async claimed(session: SessionRecord, ownOnly = false): Promise<Claimed[]> {
+    const sessions = ownOnly ? [session] : [session, ...this.store.descendantsOf(session.id)];
     const ids = new Set(sessions.map((owner) => owner.id));
     const folders = sessions.flatMap((owner) =>
       [owner.cwd, ...owner.workspaces].flatMap((dir) => {
@@ -373,6 +379,11 @@ export class WorktreeService {
           entry.sessionId,
           `Found pull request #${pick.number} of ${entry.worktree.branch}`,
         );
+        if (
+          (pick.state === 'open' || pick.state === 'draft') &&
+          endDoneForPullRequest(this.store, entry.sessionId, pick.url, this.dropDone)
+        )
+          this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, entry.sessionId);
         this.pollPullRequests(entry.sessionId);
       }

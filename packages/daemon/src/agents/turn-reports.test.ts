@@ -56,6 +56,28 @@ describe('TurnReports', () => {
     expect(reminder.indexOf('report_status')).toBeLessThan(reminder.indexOf('end_turn'));
   });
 
+  it('drops a done choice for a blocked Stop, and no other choice', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+    expect(turns.dropDone('s1')).toBe(false);
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'external' });
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(turns.dropDone('s1')).toBe(true);
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
+  it('keeps done through a reminder, for the daemon to drop', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(await turns.end('s1', false)).toContain('report_status');
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
+  });
+
   it('keeps the choice of a call after the turn ended, until the next turn starts', async () => {
     const { dir } = repo();
     const turns = setup(dir);
@@ -93,6 +115,12 @@ describe('TurnReports', () => {
       waitingOn: 'CI on #120',
       options: null,
     });
+  });
+
+  it('keeps a turn that ended as done', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
   });
 
   it('keeps the answer options of a question', () => {

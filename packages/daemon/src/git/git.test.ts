@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,6 +21,7 @@ import {
   fetchBranch,
   fetchFromOrigin,
   filesCommittedSince,
+  gitRecords,
   GitTimeout,
   headCommit,
   headCommitOrFail,
@@ -28,6 +30,7 @@ import {
   filesOnRef,
   generatedByAttributes,
   repoFiles,
+  repoRoot,
   repository,
   resolveBase,
   showFile,
@@ -79,6 +82,27 @@ describe('repository', () => {
 
   it('finds no repository outside one', async () => {
     expect(await repository(mkdtempSync(join(tmpdir(), 'sessionhub-plain-')))).toBeNull();
+  });
+});
+
+describe('gitRecords', () => {
+  it('keeps only the records that pass, with their spaces', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, ' keep me '), 'a\n');
+    writeFileSync(join(dir, 'drop.txt'), 'b\n');
+    const records = await gitRecords(dir, ['ls-files', '--others', '-z'], (record) =>
+      record.includes('keep'),
+    );
+    expect(records).toEqual([' keep me ']);
+  });
+});
+
+describe('repoRoot', () => {
+  it('keeps a space at the end of the folder name', async () => {
+    const { dir } = repo();
+    const spaced = `${dir} `;
+    renameSync(dir, spaced);
+    expect(await repoRoot(spaced)).toBe(realpathSync(spaced));
   });
 });
 

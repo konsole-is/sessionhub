@@ -4,7 +4,7 @@ import { bridge } from '../../api/bridge.ts';
 import { useSessions } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
-import { isLive, statusText } from '../../components/sessionState.ts';
+import { isDone, isLive, statusText } from '../../components/sessionState.ts';
 import { groupSessions } from '../sidebar/grouping.ts';
 import styles from './Panel.module.css';
 
@@ -55,7 +55,7 @@ export function Panel() {
         {active.map((session) => (
           <li key={session.id}>
             <button type="button" onClick={() => void bridge().showSession(session.id)}>
-              <StateDot state={session.state} />
+              <StateDot state={session.state} done={isDone(session)} />
               <span className={styles.text}>
                 <span className={styles.title}>{session.title}</span>
                 <span className={styles.meta}>{statusText(session)}</span>

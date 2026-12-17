@@ -12,6 +12,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
+import { endDoneForPullRequest } from './done-check.ts';
 
 const payloadSchema = z
   .object({
@@ -269,6 +270,14 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
+        // A new turn ends the done state: the report was about the turn before. A replayed
+        // prompt from before the report does not.
+        if (
+          session.done &&
+          (!spooled || event.at > session.done.at) &&
+          session.state !== 'archived'
+        )
+          this.store.updateSession(session.id, { done: null });
         if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
@@ -535,18 +544,23 @@ export class ClaudeAdapter {
     );
     const pullRequests = opened ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
+    const added: string[] = [];
     for (const link of [...pullRequests, ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
         url: link.url,
       });
+      if (created && link.kind === 'pr') added.push(link.url);
       if (created) {
         const label =
           link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
+    // A new pull request that the done report does not name ends the done state.
+    for (const url of added)
+      endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }
 

@@ -103,13 +103,20 @@ function runGit(
     /** Exit codes other than 0 that count as success. */
     alsoSucceeds?: readonly number[];
     signal?: AbortSignal;
+    /**
+     * For NUL-separated output: keeps only the records that pass, as it reads them, so that
+     * `maxBuffer` limits only the records that it keeps. Each kept record ends with a NUL.
+     */
+    keepRecord?: (record: string) => boolean;
   } = {},
 ): Promise<string> {
   const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
+  const keep = options.keepRecord;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
     const child = spawnGit(args, cwd, env, timeout, input !== undefined);
     let stdout = '';
+    let pending = '';
     let stderr = '';
     let failure: Error | undefined;
     const stop = () => {
@@ -120,7 +127,11 @@ function runGit(
     child.on('close', () => signal?.removeEventListener('abort', stop));
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (chunk: string) => {
-      stdout += chunk;
+      if (keep) {
+        const records = (pending + chunk).split('\0');
+        pending = records.pop()!;
+        for (const record of records) if (keep(record)) stdout += `${record}\0`;
+      } else stdout += chunk;
       if (stdout.length > maxBuffer && !failure) {
         failure = new Error('git wrote more output than the limit');
         killGroup(child);
@@ -139,7 +150,7 @@ function runGit(
       else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
       else if (code !== 0 && !options.alsoSucceeds?.includes(code ?? -1))
         reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
-      else resolve(stdout);
+      else resolve(keep && pending && keep(pending) ? `${stdout}${pending}\0` : stdout);
     });
   });
 }
@@ -238,6 +249,24 @@ export async function tryGit(
   }
 }
 
+/**
+ * The NUL-separated records of a `-z` output that `keep` passes, untrimmed, read as git
+ * writes them. Rejects when git fails or after `timeout` ms.
+ */
+export async function gitRecords(
+  cwd: string,
+  args: string[],
+  keep: (record: string) => boolean,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const output = await runGit([...NO_REPO_COMMANDS, ...args], cwd, {
+    env: gitEnv(),
+    timeout,
+    keepRecord: keep,
+  });
+  return output.split('\0').filter(Boolean);
+}
+
 /** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
 async function gitEntries(
   cwd: string,
@@ -252,8 +281,13 @@ async function gitEntries(
 }
 
 /** The top folder of the git repository that holds `dir`, or null outside a repository. */
-export function repoRoot(dir: string): Promise<string | null> {
-  return tryGit(dir, ['rev-parse', '--show-toplevel']);
+export async function repoRoot(dir: string): Promise<string | null> {
+  try {
+    // Only the newline that ends the output: a folder name can end with a space.
+    return (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1212,5 +1246,16 @@ export async function showFile(root: string, ref: string, path: string): Promise
     return await git(root, ['show', `${ref}:${path}`]);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
+ * when none does.
+ */
+export function gitEntryAbove(folder: string): string | null {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (dirname(current) === current) return null;
   }
 }
