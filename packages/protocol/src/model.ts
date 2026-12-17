@@ -286,6 +286,11 @@ export interface HostCheck {
   state: 'passed' | 'failed' | 'running';
   /** The page of the check on the host, or null when it has none. */
   url: string | null;
+  /**
+   * What the code host's `checkLog` takes to give the log of this check, or null when the host
+   * has no log of it. Missing in older stored data.
+   */
+  logId?: string | null;
 }
 
 /** A pull request or an issue that another item names. */
@@ -321,7 +326,14 @@ export interface PullRequestDetail {
   /** Newest first, at most 100. */
   commits: HostCommit[];
   commitCount: number;
+  /**
+   * The commit whose checks `checks` holds, or null when the host does not say. It can differ
+   * from `headRefOid` just after a push. Missing in older stored data.
+   */
+  checksCommit?: string | null;
   checks: HostCheck[];
+  /** True when the host has more checks than `checks` holds. Missing in older stored data. */
+  checksTruncated?: boolean;
   /** Comments on the pull request as a whole, oldest first, at most the last 100. */
   comments: HostComment[];
   commentCount: number;

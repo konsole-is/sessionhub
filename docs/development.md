@@ -24,6 +24,7 @@ make dev         # run the desktop app with hot reload (installs the dependencie
 make dev-sandbox # once, on Ubuntu 24.04 and later: let Electron use its sandbox (asks for sudo)
 make dev-launcher # show the sessionhub icon for a source run in the dock (make dev and make start keep it current on Linux)
 make dist        # package the app for this system into apps/desktop/dist
+make punctuation-model # download the punctuation model that the app ships (make dev, make start and make dist run it)
 ```
 
 A pull request that changes the packaging, the launcher or the bundled CLI also runs `.github/workflows/package.yml`, which packages the app for Linux and runs the smoke test.

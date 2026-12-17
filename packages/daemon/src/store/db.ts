@@ -219,6 +219,18 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN created_worktree TEXT;`,
   // The short answers to a question of the agent, as JSON.
   `ALTER TABLE sessions ADD COLUMN attention_options TEXT;`,
+  // The last CI result of each pull request, by item key, so that a restart sends none twice.
+  // status is 'due' until the owning session gets it, then 'sent', or 'dropped' when it is no
+  // longer worth sending.
+  `CREATE TABLE ci_results (
+    key TEXT PRIMARY KEY,
+    commit_oid TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    status TEXT NOT NULL,
+    found_at INTEGER NOT NULL,
+    -- 0 while the last read did not find this result again, such as during a rerun.
+    confirmed INTEGER NOT NULL DEFAULT 1
+  );`,
 ];
 
 export type Database = DatabaseSync;

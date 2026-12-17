@@ -4,7 +4,8 @@ import type { ensureModel } from './download.ts';
 
 /** A message from the main process to the speech process. */
 export type ToSpeech =
-  | { type: 'load'; dir: string; model: SpeechModelId }
+  /** `punctuation` is the folder of the punctuation model. Its files can be missing. */
+  | { type: 'load'; dir: string; model: SpeechModelId; punctuation: string }
   /** Comes with the port of the run, which carries the audio in and the text out. */
   | { type: 'run'; id: number }
   | { type: 'stop' }
@@ -35,6 +36,8 @@ export interface SpeechSender {
 
 export interface SpeechServiceDeps {
   userData: string;
+  /** The folder of the punctuation model that ships with the app. */
+  punctuation: string;
   fork: () => SpeechChild;
   ensureModel: typeof ensureModel;
   /** A new pair of connected ports: one for the speech process and one for the page. */
@@ -171,7 +174,7 @@ export class SpeechService {
     });
     this.loading = { model, done, settle };
     this.loaded = null;
-    child.postMessage({ type: 'load', dir, model });
+    child.postMessage({ type: 'load', dir, model, punctuation: this.deps.punctuation });
     return done;
   }
 

@@ -847,6 +847,35 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
+  it('deletes the saved CI logs of each session that it archives', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const plain = join(home, 'plain');
+    mkdirSync(plain);
+    const child = await daemon.sessions.create({ cwd: plain, prompt: 'A', parentId: parent.id });
+    for (const dir of [repo, realpathSync(plain)])
+      mkdirSync(join(dir, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.archive(parent.id);
+    expect(existsSync(join(repo, '.sessionhub'))).toBe(false);
+    expect(existsSync(join(daemon.sessions.get(child.id).cwd, '.sessionhub'))).toBe(false);
+  });
+
+  it('keeps the saved CI logs that a live session in the same folder needs', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+    expect(daemon.sessions.get(child.id).cwd).toBe(daemon.sessions.get(parent.id).cwd);
+    mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.archive(child.id);
+    expect(existsSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'))).toBe(true);
+  });
+
+  it('deletes the saved CI logs of an ended session that it clears', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.stop(session.id);
+    await client.request('sessions.archiveEnded', { sessionIds: [session.id] });
+    expect(existsSync(join(repo, '.sessionhub'))).toBe(false);
+  });
+
   it('clears only the sessions that still ended, and keeps a live session that one of them started', async () => {
     const ended = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: ended.id });
@@ -2092,7 +2121,7 @@ describe('daemon over its socket', () => {
     });
 
     it('hands Claude a file with the general text, and leaves the auto-fix rule out while auto-fix is off', async () => {
-      await setReviews({ autoFix: false, autoFixRule: 'No review loops.' });
+      await setReviews({ autoFix: false, autoFixRule: 'No review loops.', ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       const file = instructionsFile(session.id);
       expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
@@ -2118,7 +2147,10 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       await argsOf(session.id);
       await client.request('sessions.stop', { sessionId: session.id });
-      await setReviews({ autoFix: true, autoFixRule: 'No review loops.' });
+      await setConfig({
+        hosts: { github: { enabled: true, liveIntervalMinutes: 2, idleIntervalMinutes: 15 } },
+      });
+      await setReviews({ autoFix: true, autoFixRule: 'No review loops.', ciRule: 'Wait for CI.' });
       daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
       await client.request('sessions.reopen', { sessionId: session.id });
       const file = instructionsFile(session.id);
@@ -2128,12 +2160,21 @@ describe('daemon over its socket', () => {
         '--append-system-prompt-file',
         file,
       ]);
-      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n\nNo review loops.\n');
+      expect(readFileSync(file, 'utf8')).toBe(
+        'Report to the hub.\n\nNo review loops.\n\nWait for CI.\n',
+      );
+    });
+
+    it('leaves out the CI rule while sessionhub does not read GitHub', async () => {
+      await setReviews({ autoFix: false, ciResults: true, ciRule: 'Wait for CI.' });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
+      await argsOf(session.id);
+      expect(readFileSync(instructionsFile(session.id), 'utf8')).not.toContain('Wait for CI.');
     });
 
     it('adds nothing when the instructions are empty', async () => {
       await setConfig({ agentInstructions: '  ' });
-      await setReviews({ autoFix: false });
+      await setReviews({ autoFix: false, ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       expect(await argsOf(session.id)).toEqual([]);
       expect(existsSync(instructionsFile(session.id))).toBe(false);

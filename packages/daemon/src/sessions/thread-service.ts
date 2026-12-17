@@ -276,8 +276,7 @@ export class ThreadService {
   /**
    * Sends what auto-fix found on the items of the session `sessionId` as Send to fix does, in
    * as few messages as fit, with the owner's instructions at the end of each. A review thread
-   * that the session has no copy of stays waiting. A review goes in one block with its threads,
-   * as groupReviewBlocks puts them. Records what it sent, and resolves with
+   * that the session has no copy of stays waiting. Records what it sent, and resolves with
    * the ids it sent by item key. Sends nothing, and records nothing, when the agent does not
    * take the messages.
    */

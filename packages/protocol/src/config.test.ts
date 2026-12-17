@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.ts';
 import { configSchema } from './config.ts';
+
+describe('configSchema reviews CI results', () => {
+  it('turns CI results on with the default rule and instructions', () => {
+    const { reviews } = configSchema.parse({});
+    expect(reviews.ciResults).toBe(true);
+    expect(reviews.ciRule).toBe(DEFAULT_CI_RULE);
+    expect(reviews.ciInstructions).toBe(DEFAULT_CI_INSTRUCTIONS);
+  });
+
+  it('gives the CI defaults also when the file sets other review settings', () => {
+    const { reviews } = configSchema.parse({ reviews: { autoFix: true } });
+    expect(reviews.ciResults).toBe(true);
+    expect(reviews.ciRule).toBe(DEFAULT_CI_RULE);
+  });
+
+  it('keeps the CI values that the file gives', () => {
+    const { reviews } = configSchema.parse({
+      reviews: { ciResults: false, ciRule: 'Rule.', ciInstructions: 'Fix it.' },
+    });
+    expect(reviews).toMatchObject({ ciResults: false, ciRule: 'Rule.', ciInstructions: 'Fix it.' });
+  });
+});
 
 describe('configSchema shortcuts', () => {
   it('gives a configuration without shortcuts an empty entry', () => {

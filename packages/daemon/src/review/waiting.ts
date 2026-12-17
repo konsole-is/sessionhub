@@ -62,8 +62,9 @@ export interface WaitingOptions {
  * - A review thread that is not resolved waits when its last comment is someone else's
  *   and the owner did not read it, whatever its author, so that a review bot's thread does.
  * - A comment or a review text by someone else waits until the owner reads it, and again
- *   when its author changes it after that. A review text by a bot waits too, but a plain
- *   comment by a bot waits only when its author is on `waitingBots`.
+ *   when its author changes it after that. A review text by a bot waits too, unless it
+ *   was submitted before `botReviewsFrom`, but a plain comment by a bot waits only when
+ *   its author is on `waitingBots`.
  * - A merge conflict of an open pull request waits.
  * - An entry that auto-fix sent waits for the session instead, unless the session asked a
  *   question about it. A question makes its entry wait whatever its kind.

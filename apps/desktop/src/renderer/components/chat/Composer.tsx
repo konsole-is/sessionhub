@@ -9,7 +9,10 @@ interface ComposerProps {
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
   autoFocus?: boolean;
-  /** Runs on Escape while the field is empty. With text, Escape leaves the field and keeps it. */
+  /**
+   * Closes the field. A Close button calls it, and so does Escape while the field is empty. With
+   * text, Escape leaves the field and keeps it.
+   */
   onCancel?: () => void;
 }
 
@@ -71,6 +74,17 @@ export function Composer({
         >
           <Icon name="send" size={14} />
         </button>
+        {onCancel && (
+          <button
+            type="button"
+            className={styles.close}
+            aria-label="Close"
+            title="Close (Esc)"
+            onClick={onCancel}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        )}
       </div>
       <div className={styles.hint}>
         {error ? (

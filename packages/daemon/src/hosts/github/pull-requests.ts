@@ -66,9 +66,9 @@ const fields = `
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
   latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
-    ... on CheckRun { name status conclusion detailsUrl }
+    ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { slug } } }
     ... on StatusContext { context state targetUrl }
   } } } } } }
   history: commits(last: 100) { totalCount nodes { commit {
@@ -103,6 +103,8 @@ interface CheckNode {
   status?: string;
   conclusion?: string | null;
   detailsUrl?: string | null;
+  databaseId?: number | null;
+  checkSuite?: { app: { slug: string } | null } | null;
   context?: string;
   state?: string;
   targetUrl?: string | null;
@@ -168,7 +170,14 @@ export interface PullRequestNode {
   headRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
-    nodes: Array<{ commit: { statusCheckRollup: { contexts: { nodes: CheckNode[] } } | null } }>;
+    nodes: Array<{
+      commit: {
+        oid?: string;
+        statusCheckRollup: {
+          contexts: { pageInfo?: { hasNextPage: boolean }; nodes: CheckNode[] };
+        } | null;
+      };
+    }>;
   };
   reviewThreads: { pageInfo?: PageInfo; nodes: ThreadNode[] };
 }
@@ -274,7 +283,14 @@ function toCheck(node: CheckNode): HostCheck {
         : node.conclusion && failing.has(node.conclusion)
           ? 'failed'
           : 'passed';
-    return { name: node.name ?? 'check', state, url: node.detailsUrl ?? null };
+    // Only a job of GitHub Actions has a log that the jobs API gives.
+    const actionsJob = node.checkSuite?.app?.slug === 'github-actions' && node.databaseId != null;
+    return {
+      name: node.name ?? 'check',
+      state,
+      url: node.detailsUrl ?? null,
+      logId: actionsJob ? String(node.databaseId) : null,
+    };
   }
   const state =
     node.state === 'PENDING' || node.state === 'EXPECTED'
@@ -282,7 +298,7 @@ function toCheck(node: CheckNode): HostCheck {
       : node.state && failing.has(node.state)
         ? 'failed'
         : 'passed';
-  return { name: node.context ?? 'status', state, url: node.targetUrl ?? null };
+  return { name: node.context ?? 'status', state, url: node.targetUrl ?? null, logId: null };
 }
 
 /** The approvals that the base branch requires: the most that a protection rule or a ruleset asks. */
@@ -310,7 +326,8 @@ export function toSnapshot(
         : node.isDraft
           ? 'draft'
           : 'open';
-  const contexts = node.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+  const checksCommit = node.commits.nodes[0]?.commit;
+  const contexts = checksCommit?.statusCheckRollup?.contexts.nodes ?? [];
   const checks = summarizeChecks(contexts);
   const threads: HostReviewThread[] = node.reviewThreads.nodes.map((thread) => ({
     id: thread.id,
@@ -367,6 +384,8 @@ export function toSnapshot(
         }))
         .reverse(),
       commitCount: node.history?.totalCount ?? history.length,
+      checksCommit: checksCommit?.oid ?? null,
+      checksTruncated: checksCommit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
       checks: contexts.map(toCheck),
       ...toConversation(node.comments),
       reviews: (node.reviews?.nodes ?? [])

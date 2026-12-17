@@ -8,6 +8,8 @@ import { ClaudeInstructions } from './claude-instructions.ts';
 export interface AgentInstructions {
   /** The command-line words that hand the instructions in `file` to the agent. */
   args(file: string): string[];
+  /** The agent reports the start and end of each turn, so sessionhub knows when it waits. */
+  readonly tracksTurns: boolean;
 }
 
 /** The agents that take instructions, by the name of their program. */

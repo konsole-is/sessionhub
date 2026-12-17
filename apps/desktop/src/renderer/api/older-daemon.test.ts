@@ -96,6 +96,16 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
   });
 
+  it('gives Review alerts without the CI results settings their defaults', () => {
+    const {
+      ciResults: _results,
+      ciRule: _rule,
+      ciInstructions: _instructions,
+      ...reviews
+    } = defaultConfig().reviews;
+    expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
+  });
+
   it('keeps the Review alerts that the daemon sends', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;

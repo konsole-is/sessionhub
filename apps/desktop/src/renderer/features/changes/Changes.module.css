@@ -587,6 +587,19 @@ section > .navBranch {
   cursor: pointer;
 }
 
+/* Only the excerpt shrinks, so the kind, the line range and the badges stay on one line. */
+.threadHeader > span,
+.threadToggle > span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.threadHeader > span.threadExcerpt,
+.threadToggle > span.threadExcerpt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .threadExcerpt {
   overflow: hidden;
   color: var(--text-dim);

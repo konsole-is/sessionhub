@@ -189,3 +189,30 @@ describe('GithubHost.addComment', () => {
     expect(calls[1]!.variables).toEqual({ subject: 'I_7', body: 'Thanks.' });
   });
 });
+
+describe('GithubHost.checkLog', () => {
+  /** Puts a gh first on PATH that prints its arguments, or fails with `status`. */
+  async function withEchoGh<T>(status: number, body: () => Promise<T>): Promise<T> {
+    const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "gh $*"\necho "end of log"\nexit ${status}\n`);
+    chmodSync(join(bin, 'gh'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      return await body();
+    } finally {
+      process.env.PATH = path;
+    }
+  }
+
+  it('gives the log of the Actions job that the log id names', async () => {
+    const log = await withEchoGh(0, () => new GithubHost().checkLog('acme/widgets', '4711'));
+    expect(log).toBe('gh api repos/acme/widgets/actions/jobs/4711/logs\nend of log\n');
+  });
+
+  it('rejects when gh cannot download the log', async () => {
+    await expect(
+      withEchoGh(1, () => new GithubHost().checkLog('acme/widgets', '4711')),
+    ).rejects.toThrow();
+  });
+});

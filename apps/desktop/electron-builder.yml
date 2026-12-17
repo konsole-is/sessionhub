@@ -27,6 +27,9 @@ electronFuses:
 extraResources:
   - from: build/bin
     to: bin
+  # make dist downloads it first, with scripts/fetch-punctuation-model.sh.
+  - from: resources/punctuation
+    to: punctuation
 mac:
   category: public.app-category.developer-tools
   target:

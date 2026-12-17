@@ -23,11 +23,12 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
+import { checksRun, ciResultOf, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
-import type { HostFix, HostItemRecord, Store } from '../store/store.ts';
+import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
 const FETCH_CONCURRENCY = 3;
@@ -53,6 +54,20 @@ export interface ReviewServiceOptions {
   hosts: HostRegistry;
   /** Fetches the base branch `branch` of `slug`, with the origin URL of the folder `root`. Without it, the poll fetches nothing. */
   fetchBase?: (root: string, branch: string, slug: string) => Promise<FetchResult>;
+  /**
+   * True when the agent of the session runs and gets CI results. A check that starts to fail
+   * then does not show the owning session as wanting the owner. Without it, none gets them.
+   */
+  getsCiResults?: (sessionId: string) => boolean;
+}
+
+/** A CI result that waits to be sent to the session that owns its pull request. */
+export interface DueCiResult {
+  sessionId: string;
+  key: string;
+  ref: PullRequestRef;
+  record: CiResultRecord;
+  result: CiResult;
 }
 
 /**
@@ -66,6 +81,11 @@ export class ReviewService {
   private readonly config: () => Config;
   private readonly hosts: HostRegistry;
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
+  private readonly getsCiResults: (sessionId: string) => boolean;
+  /** The items that a read of this daemon run found, so that a stored result is not stale. */
+  private readonly readThisRun = new Set<string>();
+  /** The pull requests that merged or closed since the last takeEndedCi. */
+  private endedCi: Array<{ sessionId: string; ref: PullRequestRef }> = [];
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   /** The base fetches that wait for a free slot. */
@@ -97,6 +117,7 @@ export class ReviewService {
     // would send them all.
     if (this.store.value('botReviewsFrom') === null)
       this.store.setValue('botReviewsFrom', String(Date.now()));
+    this.getsCiResults = options.getsCiResults ?? (() => false);
   }
 
   start(): void {
@@ -283,8 +304,10 @@ export class ReviewService {
           );
       }
     }
+    this.readThisRun.add(member.key);
+    if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
-      for (const entry of member.artifacts) this.apply(entry, member.ref, read);
+      for (const entry of member.artifacts) this.apply(entry, member, read);
       await this.mirror(
         member.artifacts.map((entry) => entry.sessionId),
         member.ref,
@@ -365,16 +388,150 @@ export class ReviewService {
     while (this.fetching.size > 0) await Promise.all(this.fetching);
   }
 
-  private apply(tracked: TrackedItem, ref: PullRequestRef, snapshot: PullRequestSnapshot): void {
+  private apply(tracked: TrackedItem, member: ItemMember, snapshot: PullRequestSnapshot): void {
+    const { ref } = member;
     const name = `${ref.repo} #${ref.number}`;
+    // The owning session hears of failed checks from the CI result, so the owner need not.
+    const toldByCi =
+      tracked.sessionId === member.ownerSessionId &&
+      this.config().reviews.ciResults &&
+      !snapshot.detail.checksTruncated &&
+      this.getsCiResults(tracked.sessionId);
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
-      if (event.attention) this.askOwner(tracked.sessionId, event.text);
+      if (event.attention && !(event.checks && toldByCi))
+        this.askOwner(tracked.sessionId, event.text);
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
     overviewChanged(this.notifier, this.store, tracked.sessionId);
     changesChanged(this.notifier, this.store, tracked.sessionId);
     this.notifier.changed('sessions');
+  }
+
+  /**
+   * Records the CI result that the read `detail` of a pull request finds, as due, and drops a
+   * due result that is no longer worth sending: the pull request merged or closed, or its head
+   * moved to another commit. The end of the checks starts the wait of a waiting owning
+   * session again.
+   */
+  private keepCiResult(
+    member: ItemMember,
+    previous: HostItemRecord | undefined,
+    detail: PullRequestDetail,
+  ): void {
+    const before = previous?.kind === 'pr' ? (previous.detail as PullRequestDetail | null) : null;
+    const known = this.store.ciResult(member.key);
+    if (isFinal(detail)) {
+      if (known?.status === 'due') this.store.setCiResultStatus(member.key, 'dropped');
+      // Logs saved before the setting was turned off are deleted too.
+      if (!isFinal(before))
+        this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
+      return;
+    }
+    if (!this.config().reviews.ciResults) return;
+    if (known?.status === 'due' && known.commit !== detail.headRefOid)
+      this.store.setCiResultStatus(member.key, 'dropped');
+    const result = ciResultOf(before, detail);
+    if (result)
+      this.store.recordCiResult(member.key, result.commit, result.outcome, 'due', Date.now());
+    const now = this.store.ciResult(member.key);
+    if (now?.status === 'due')
+      this.store.setCiResultConfirmed(
+        member.key,
+        result?.commit === now.commit && result.outcome === now.outcome,
+      );
+    const owner = this.store.getSession(member.ownerSessionId);
+    if (before && checksRun(before) && !checksRun(detail) && owner?.state === 'waiting')
+      this.store.updateSession(owner.id, { waitingSince: Date.now() });
+  }
+
+  /**
+   * The due CI results whose pull request a session still owns, each with its owning session
+   * and the result as the last read gives it. A result that the last read no longer gives,
+   * such as during a rerun of a check, is left out and stays due. A result whose pull request
+   * no session owns any more, such as after an archive, is dropped.
+   */
+  ciDue(): DueCiResult[] {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const due: DueCiResult[] = [];
+    for (const record of this.store.dueCiResults()) {
+      // A result from before a restart waits for a new read: the head can have moved meanwhile.
+      if (!record.confirmed || !this.readThisRun.has(record.key)) continue;
+      const member = members.get(record.key);
+      if (!member || member.linkedOnly) {
+        this.store.setCiResultStatus(record.key, 'dropped');
+        continue;
+      }
+      const detail = rows.get(record.key)?.detail as PullRequestDetail | null | undefined;
+      if (!detail) continue;
+      const result = ciResultOf(detail, detail);
+      if (result?.commit !== record.commit || result.outcome !== record.outcome) continue;
+      due.push({
+        sessionId: member.ownerSessionId,
+        key: record.key,
+        ref: member.ref,
+        record,
+        result,
+      });
+    }
+    return due;
+  }
+
+  /**
+   * Records the current CI result of each pull request that a session owns as sent, so that
+   * only later results are sent. A stored read that does not name the commit of its checks
+   * counts as a read of its head commit.
+   */
+  baselineCi(): void {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      if (member.linkedOnly || row?.kind !== 'pr' || !row.detail) continue;
+      const stored = row.detail as PullRequestDetail;
+      const detail = { ...stored, checksCommit: stored.checksCommit ?? stored.headRefOid };
+      const result = ciResultOf(detail, detail);
+      if (!result) continue;
+      const fresh = this.store.recordCiResult(
+        member.key,
+        result.commit,
+        result.outcome,
+        'sent',
+        Date.now(),
+      );
+      if (!fresh && this.store.ciResult(member.key)?.status === 'due')
+        this.store.setCiResultStatus(member.key, 'sent');
+    }
+  }
+
+  /** True while a check runs on the head commit of a pull request that the session works on. */
+  ciRunning(sessionId: string): boolean {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    for (const member of members.values()) {
+      const row = rows.get(member.key);
+      if (member.linkedOnly || !member.sessions.has(sessionId) || row?.kind !== 'pr') continue;
+      const detail = row.detail as PullRequestDetail | null;
+      if (detail && !isFinal(detail) && checksRun(detail)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The pull requests that reads found merged or closed since the last call, each once, with
+   * the session that owned it then. Forgotten when the daemon stops.
+   */
+  takeEndedCi(): Array<{ sessionId: string; ref: PullRequestRef }> {
+    const ended = this.endedCi;
+    this.endedCi = [];
+    return ended;
   }
 
   /**

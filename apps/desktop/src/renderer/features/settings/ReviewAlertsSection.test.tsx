@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
   DEFAULT_AUTO_FIX_RULE,
+  DEFAULT_CI_INSTRUCTIONS,
   DEFAULT_REVIEW_INSTRUCTIONS,
   type Config,
 } from '@sessionhub/protocol';
@@ -101,6 +102,36 @@ describe('The auto-fix rule for sessions', () => {
     );
     expect(saved().autoFixRule).toBe(DEFAULT_AUTO_FIX_RULE);
     expect(saved().instructions).toBe('Only fix typos.');
+  });
+});
+
+describe('The CI results settings', () => {
+  it('turns CI results off and on', async () => {
+    const { user, saved } = await setup();
+    const toggle = screen.getByRole('checkbox', { name: 'Tell the session about CI results' });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(saved().ciResults).toBe(false);
+  });
+
+  it('saves the CI instructions when the field loses the focus', async () => {
+    const { user, saved } = await setup();
+    const field = screen.getByRole('textbox', { name: 'Your instructions for CI results' });
+    expect(field).toHaveValue(DEFAULT_CI_INSTRUCTIONS);
+    await user.clear(field);
+    await user.type(field, 'Fix the tests only.');
+    await user.tab();
+    expect(saved().ciInstructions).toBe('Fix the tests only.');
+  });
+
+  it('offers the default CI instructions back when they changed', async () => {
+    const { user, saved } = await setup({ ciInstructions: 'Fix the tests only.' });
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Reset your instructions for ci results to the default',
+      }),
+    );
+    expect(saved().ciInstructions).toBe(DEFAULT_CI_INSTRUCTIONS);
   });
 });
 

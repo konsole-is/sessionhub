@@ -4,17 +4,20 @@ import type { MessagePortMain } from 'electron';
 import type { SpeechModelId } from '@sessionhub/protocol';
 import type { SpeechEvent } from '../shared/bridge.ts';
 import type { FromSpeech, ToSpeech } from '../main/speech/speech-service.ts';
-import { loadRecognizer } from './sherpa.ts';
+import { repunctuate, type AddPunct } from './punctuate.ts';
+import { loadPunctuation, loadRecognizer } from './sherpa.ts';
 import { Transcriber, type Recognizer } from './transcriber.ts';
 
 interface Engine {
   recognizer: Recognizer;
+  addPunct: AddPunct | null;
 }
 
 interface Run {
   id: number;
   port: MessagePortMain;
   transcriber: Transcriber;
+  addPunct: AddPunct | null;
   stopping: boolean;
 }
 
@@ -36,10 +39,30 @@ function oneAtATime(recognizer: Recognizer): Recognizer {
   };
 }
 
-async function load(dir: string, model: SpeechModelId): Promise<void> {
+/** The punctuation model, or null when it cannot load: dictation then works without it. */
+function tryPunctuation(dir: string): AddPunct | null {
+  try {
+    return loadPunctuation(dir);
+  } catch {
+    return null;
+  }
+}
+
+/** The text with the punctuation of the model, or the text as it is when the model fails. */
+function punctuate(text: string, addPunct: AddPunct | null): string {
+  if (!addPunct) return text;
+  try {
+    return repunctuate(text, addPunct);
+  } catch {
+    return text;
+  }
+}
+
+async function load(dir: string, model: SpeechModelId, punctuation: string): Promise<void> {
   engine = null;
   try {
-    engine = { recognizer: oneAtATime(await loadRecognizer(dir, model)) };
+    const recognizer = oneAtATime(await loadRecognizer(dir, model));
+    engine = { recognizer, addPunct: tryPunctuation(punctuation) };
     tell({ type: 'loaded' });
   } catch (error) {
     tell({ type: 'error', message: (error as Error).message });
@@ -54,7 +77,7 @@ function open(id: number, port: MessagePortMain): void {
     return;
   }
   const transcriber = new Transcriber({ recognizer: engine.recognizer });
-  const run: Run = { id, port, transcriber, stopping: false };
+  const run: Run = { id, port, transcriber, addPunct: engine.addPunct, stopping: false };
   current = run;
   port.on('message', (event) => {
     if (current === run && !run.stopping && event.data instanceof Float32Array)
@@ -68,7 +91,7 @@ function stop(): void {
   if (!run || run.stopping) return;
   run.stopping = true;
   run.transcriber.stop().then(
-    (text) => end(run, { type: 'final', text }),
+    (text) => end(run, { type: 'final', text: punctuate(text, run.addPunct) }),
     (error: unknown) =>
       end(run, { type: 'error', reason: 'engine', message: (error as Error).message }),
   );
@@ -89,7 +112,7 @@ function cancel(): void {
 
 parent.on('message', (event) => {
   const message = event.data as ToSpeech;
-  if (message.type === 'load') void load(message.dir, message.model);
+  if (message.type === 'load') void load(message.dir, message.model, message.punctuation);
   else if (message.type === 'run') {
     const port = event.ports[0];
     cancel();

@@ -65,6 +65,16 @@ export class FakeCodeHost implements CodeHost {
     this.writes.push(`comment ${itemKey(ref)}: ${body}`);
     return 'IC_posted';
   }
+  /** The log of each check, by log id. A missing id rejects as a failed download. */
+  readonly logs = new Map<string, string>();
+  /** The log ids that `checkLog` was asked for, in order. */
+  readonly logReads: string[] = [];
+  async checkLog(_slug: string, logId: string): Promise<string> {
+    this.logReads.push(logId);
+    const log = this.logs.get(logId);
+    if (log === undefined) throw new Error(`no log ${logId}`);
+    return log;
+  }
   /** The description of each item on the host, by key; the read's when not set. */
   readonly bodies = new Map<string, string>();
   async updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void> {
