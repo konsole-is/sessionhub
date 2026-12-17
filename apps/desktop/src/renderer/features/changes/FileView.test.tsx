@@ -2,7 +2,8 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { change, changeFile, diffFile, fileContent, workspace } from '../../test/changes.ts';
+import { change, changeFile, diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
+import { FileSourceContext, type FileSide, type FileSource } from '../../api/queries.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { FileView } from './FileView.tsx';
 
@@ -231,5 +232,119 @@ describe('FileView', () => {
     await user.keyboard('{/Shift}');
     expect(screen.getByRole('textbox', { name: /lines 5/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Select line 12' })).not.toBeInTheDocument();
+  });
+});
+
+describe('FileView with another file source', () => {
+  const reviewSource = (contents: Record<string, string | null>) => {
+    const reads: Array<{ path: string; side: FileSide }> = [];
+    const source: FileSource = {
+      name: 'test',
+      readsBase: true,
+      read: (_sessionId, _root, path, side) => {
+        reads.push({ path, side });
+        return Promise.resolve(contents[`${side}:${path}`] ?? null);
+      },
+    };
+    return { source, reads };
+  };
+
+  it('reads the file from the source and not with files.read', async () => {
+    const { request } = installBridge({});
+    const { source, reads } = reviewSource({ 'head:retry.go': fileContent });
+    renderWithQueries(<FileSourceContext value={source}>{view(false, 'file')}</FileSourceContext>);
+    expect(await screen.findByRole('button', { name: 'Select line 30' })).toBeInTheDocument();
+    expect(reads).toEqual([{ path: 'retry.go', side: 'head' }]);
+    expect(request).not.toHaveBeenCalledWith('files.read', expect.anything());
+  });
+
+  it('shows the old content of a deleted file in the whole-file view', async () => {
+    installBridge({});
+    const { source, reads } = reviewSource({ 'base:retry.go': 'gone 1\ngone 2' });
+    renderWithQueries(
+      <FileSourceContext value={source}>
+        <FileView
+          workspace={workspace({
+            diff: [diffFile({ status: 'deleted', tooLarge: true, hunks: [] })],
+          })}
+          change={change()}
+          file={changeFile()}
+          threads={[]}
+          mode="file"
+          onModeChange={vi.fn()}
+          focusedThread={null}
+          onOpenTest={vi.fn()}
+        />
+      </FileSourceContext>,
+    );
+    expect(await screen.findByText('gone 2')).toBeInTheDocument();
+    expect(reads).toEqual([{ path: 'retry.go', side: 'base' }]);
+  });
+
+  it('reads nothing for a deleted file from a source without the old side', () => {
+    const { request } = installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      <FileView
+        workspace={workspace({ diff: [diffFile({ status: 'deleted' })] })}
+        change={change()}
+        file={changeFile()}
+        threads={[]}
+        mode="diff"
+        onModeChange={vi.fn()}
+        focusedThread={null}
+        onOpenTest={vi.fn()}
+      />,
+    );
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Whole file' })).toBeDisabled();
+  });
+});
+
+describe('FileView slots', () => {
+  const slotted = (props: Partial<Parameters<typeof FileView>[0]>) => (
+    <FileView
+      workspace={workspace()}
+      change={change()}
+      file={changeFile()}
+      threads={[thread({ fromLine: 20, toLine: 20, messages: [] })]}
+      mode="diff"
+      onModeChange={vi.fn()}
+      focusedThread={null}
+      onOpenTest={vi.fn()}
+      {...props}
+    />
+  );
+
+  it('draws the extras of a line under its threads, and none under other lines', async () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      slotted({
+        renderLineExtras: (path, line) =>
+          line === 20 ? <p>{`extra on ${path}:${line}`}</p> : null,
+      }),
+    );
+    const extra = await screen.findByText('extra on retry.go:20');
+    const threadRow = document.getElementById('thread-1')!.closest('tr')!;
+    const extraRow = extra.closest('tr')!;
+    expect(threadRow.compareDocumentPosition(extraRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getAllByText(/^extra on/)).toHaveLength(1);
+  });
+
+  it('shows the line form of the slot in place of the comment field', async () => {
+    installBridge({ 'files.read': () => ({ content: fileContent }) });
+    renderWithQueries(
+      slotted({
+        renderLineForm: (path, range, close) => (
+          <button type="button" onClick={close}>
+            {`form on ${path} ${range.from}-${range.to}`}
+          </button>
+        ),
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    expect(screen.queryByRole('textbox', { name: /on line 5/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'form on retry.go 5-5' }));
+    expect(screen.queryByRole('button', { name: /form on/ })).not.toBeInTheDocument();
   });
 });

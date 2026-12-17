@@ -92,3 +92,14 @@ export function splitLines(content: string): string[] {
   if (lines.at(-1) === '') lines.pop();
   return lines;
 }
+
+/** Every line of a deleted file as a deleted row, for the whole-file view of its old content. */
+export function deletedFileRows(fileLines: string[]): Row[] {
+  return fileLines.map((text, index) => ({
+    kind: 'line',
+    type: 'del',
+    oldNo: index + 1,
+    newNo: null,
+    text,
+  }));
+}

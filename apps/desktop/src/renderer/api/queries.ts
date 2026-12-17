@@ -1,3 +1,4 @@
+import { createContext, use } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { LauncherEntry, Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
@@ -10,7 +11,8 @@ export const keys = {
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
   git: (sessionId: string) => ['git', sessionId] as const,
-  file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
+  file: (sessionId: string, root: string, path: string, side: FileSide, source: string) =>
+    ['file', sessionId, root, path, side, source] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
@@ -60,14 +62,47 @@ export const useTerminals = (sessionId: string) =>
     queryFn: () => request('terminals.list', { sessionId }),
   });
 
-/** The current content of a file. Null while it loads or when `path` is null. `active` works as for useChanges. */
-export const useFile = (sessionId: string, root: string, path: string | null, active = true) =>
-  useQuery({
-    queryKey: keys.file(sessionId, root, path ?? ''),
-    queryFn: () =>
-      request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
+/** The new side of a file, or its old side at the base, as for a file that the diff deletes. */
+export type FileSide = 'head' | 'base';
+
+/** Where the file view of the Changes parts reads the content of a file. */
+export interface FileSource {
+  /** Part of the query key, so that two sources never share the cache entry of a file. */
+  name: string;
+  /** False when `read` cannot give the base side. The file view then reads nothing for a deleted file. */
+  readsBase: boolean;
+  /** Null when the file does not exist on that side. */
+  read: (sessionId: string, root: string, path: string, side: FileSide) => Promise<string | null>;
+}
+
+/** Reads the session's folder on disk, as the Changes tab does. */
+export const filesSource: FileSource = {
+  name: 'files',
+  readsBase: false,
+  read: (sessionId, root, path) =>
+    request('files.read', { sessionId, root, path }).then((result) => result.content),
+};
+
+export const FileSourceContext = createContext<FileSource>(filesSource);
+
+/**
+ * The content of a file from the FileSourceContext. Null while it loads or when `path` is null.
+ * `active` works as for useChanges.
+ */
+export const useFile = (
+  sessionId: string,
+  root: string,
+  path: string | null,
+  active = true,
+  side: FileSide = 'head',
+) => {
+  const source = use(FileSourceContext);
+  return useQuery({
+    queryKey: keys.file(sessionId, root, path ?? '', side, source.name),
+    queryFn: () => source.read(sessionId, root, path!, side),
     enabled: path !== null && active,
   });
+};
 
 export const useRestartStatus = () =>
   useQuery({
