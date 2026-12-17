@@ -93,13 +93,14 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
   });
   const mutations: Array<Record<string, string>> = [];
   const queries: string[] = [];
-  const gitHub = { refuse: false };
+  const gitHub = { refuse: false, hold: null as Promise<void> | null };
   const github = new ReviewService({
     store,
     notifier,
     config,
     hosts: new HostRegistry([
       new GithubHost(async (query, variables = {}) => {
+        if (gitHub.hold) await gitHub.hold;
         if (gitHub.refuse) throw new Error('GitHub refused');
         queries.push(query);
         mutations.push(variables);
@@ -582,6 +583,32 @@ describe('ThreadService.ask from the Git tab', () => {
     });
     expect(typed()).toContain('Make the change and push it');
     expect(typed()).not.toContain('This answers your question');
+  });
+
+  it('keeps fix mode for a request that the owner sent while the last answer was posting', async () => {
+    const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Rename it.',
+      fix: true,
+    });
+    let post = () => {};
+    github.hold = new Promise((resolve) => (post = resolve));
+    const answered = threads.agentReply('A', thread.id, 'Renamed.', true);
+    await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Also rename the test.',
+      fix: true,
+    });
+    github.hold = null;
+    post();
+    await answered;
+    expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
   });
 
   it('tells the session when the code host refuses the reply, and keeps it to post later', async () => {

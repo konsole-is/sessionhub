@@ -513,13 +513,16 @@ export class ThreadService {
       const reply = this.get(threadId)
         .messages.filter((m) => m.author === 'agent')
         .at(-1)!;
+      // A request that the owner sends while the answer posts starts a fix of its own.
+      const newer = () =>
+        this.get(threadId).messages.some((m) => m.author === 'you' && m.id > reply.id);
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);
-        if (resolve && !entry) await this.resolve(threadId, true);
+        if (resolve && !entry && !newer()) await this.resolve(threadId, true);
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
-      if (resolve && key) {
+      if (resolve && key && !newer()) {
         this.reviews.recordFix(
           key,
           entry === 'conflict' ? 'conflict' : host.threadId,
