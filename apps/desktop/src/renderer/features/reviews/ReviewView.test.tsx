@@ -219,7 +219,7 @@ describe('ReviewView comments', () => {
     });
   });
 
-  it('saves an edited proposal and accepts it', async () => {
+  it('saves an edited proposal with one edit, which the daemon makes a draft', async () => {
     const { request } = bridge(
       reviewView({
         comments: [reviewComment({ id: 7, state: 'proposed', origin: 'agent', body: 'Old' })],
@@ -233,17 +233,10 @@ describe('ReviewView comments', () => {
     await user.clear(field);
     await user.type(field, 'New');
     await user.click(screen.getByRole('button', { name: 'Save and accept' }));
-    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
-      sessionId: 's1',
-      id: 7,
-      action: 'edit',
-      body: 'New',
-    });
-    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
-      sessionId: 's1',
-      id: 7,
-      action: 'accept',
-    });
+    const updates = request.mock.calls.filter(([method]) => method === 'reviews.updateComment');
+    expect(updates).toEqual([
+      ['reviews.updateComment', { sessionId: 's1', id: 7, action: 'edit', body: 'New' }],
+    ]);
   });
 
   it('deletes a draft', async () => {

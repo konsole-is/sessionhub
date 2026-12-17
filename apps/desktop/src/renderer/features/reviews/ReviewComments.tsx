@@ -154,10 +154,8 @@ function ProposalBlock({ comment }: { comment: ReviewComment }) {
         <EditField
           comment={comment}
           saveLabel="Save and accept"
-          onSave={async (body) => {
-            await update(view.sessionId, comment.id, 'edit', body);
-            await update(view.sessionId, comment.id, 'accept');
-          }}
+          // An edit also turns the proposal into a draft.
+          onSave={(body) => update(view.sessionId, comment.id, 'edit', body)}
         />
       ) : (
         <>
