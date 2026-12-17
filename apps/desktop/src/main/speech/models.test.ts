@@ -2,17 +2,12 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { speechModelIds } from '@sessionhub/protocol';
-import { modelDir, modelFiles, recognizerConfig, VAD_FILE } from './models.ts';
-
-const VAD_URL =
-  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx';
+import { modelDir, modelFiles, recognizerConfig } from './models.ts';
 
 describe('modelFiles', () => {
   it.each(speechModelIds)('pins every file of %s to a known host', (model) => {
     for (const file of modelFiles(model)) {
-      expect(
-        file.url.startsWith('https://huggingface.co/csukuangfj/') || file.url === VAD_URL,
-      ).toBe(true);
+      expect(file.url.startsWith('https://huggingface.co/csukuangfj/')).toBe(true);
     }
   });
 
@@ -23,8 +18,8 @@ describe('modelFiles', () => {
     }
   });
 
-  it.each(speechModelIds)('ends the files of %s with the VAD model', (model) => {
-    expect(modelFiles(model).at(-1)).toBe(VAD_FILE);
+  it.each(speechModelIds)('downloads no voice activity model with %s', (model) => {
+    expect(modelFiles(model).map((file) => file.name)).not.toContain('silero_vad.onnx');
   });
 
   it.each(speechModelIds)('gives the files of %s distinct names', (model) => {

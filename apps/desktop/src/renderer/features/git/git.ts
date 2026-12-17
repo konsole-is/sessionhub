@@ -24,11 +24,19 @@ export function waitingCount(items: HostItem[]): number {
   return items.reduce((sum, item) => sum + item.waiting.length, 0);
 }
 
-export type ItemState = 'open' | 'draft' | 'merged' | 'closed' | 'unknown';
+export type ItemState =
+  'open' | 'draft' | 'merged' | 'closed' | 'completed' | 'not_planned' | 'unknown';
 
-/** The state of an item, or "unknown" before its first read. */
+/**
+ * The state of an item, or "unknown" before its first read. A closed issue is completed
+ * unless its host says that it closed as not planned, so a host with no close reason
+ * shows its closed issues as completed.
+ */
 export function itemState(item: HostItem): ItemState {
-  return item.pullRequest?.state ?? item.issue?.state ?? 'unknown';
+  if (item.pullRequest) return item.pullRequest.state;
+  if (!item.issue) return 'unknown';
+  if (item.issue.state === 'open') return 'open';
+  return item.issue.stateReason === 'not_planned' ? 'not_planned' : 'completed';
 }
 
 export const stateLabels: Record<ItemState, string> = {
@@ -36,17 +44,24 @@ export const stateLabels: Record<ItemState, string> = {
   draft: 'Draft',
   merged: 'Merged',
   closed: 'Closed',
+  completed: 'Closed as completed',
+  not_planned: 'Closed as not planned',
   unknown: 'Not read yet',
 };
 
-/** The banner over an item: a merge conflict, a merged or a closed pull request or issue. */
+/**
+ * The banner over an item: a merge conflict, a merged or a closed pull request, or a closed
+ * issue. A completed issue has the tone of a merged pull request.
+ */
 export function banner(
   item: HostItem,
-): { tone: 'conflict' | 'merged' | 'closed'; text: string } | null {
+): { tone: 'conflict' | 'merged' | 'closed' | 'not_planned'; text: string } | null {
   const state = itemState(item);
-  const noun = item.kind === 'pr' ? 'pull request' : 'issue';
-  if (state === 'merged') return { tone: 'merged', text: `This ${noun} is merged.` };
-  if (state === 'closed') return { tone: 'closed', text: `This ${noun} is closed.` };
+  if (state === 'merged') return { tone: 'merged', text: 'This pull request is merged.' };
+  if (state === 'closed') return { tone: 'closed', text: 'This pull request is closed.' };
+  if (state === 'completed') return { tone: 'merged', text: 'This issue is closed as completed.' };
+  if (state === 'not_planned')
+    return { tone: 'not_planned', text: 'This issue is closed as not planned.' };
   if (item.pullRequest?.mergeable === 'conflicting')
     return {
       tone: 'conflict',

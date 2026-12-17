@@ -9,7 +9,7 @@ export interface Recorder {
 }
 
 /**
- * Records the microphone as 16 kHz mono samples, about 100 ms in each call of onSamples, and
+ * Records the microphone as 16 kHz mono samples, about 50 ms in each call of onSamples, and
  * gives the level of each call to onLevel. An error of getUserMedia, such as a `NotFoundError`
  * or a `NotAllowedError`, rejects unchanged.
  */

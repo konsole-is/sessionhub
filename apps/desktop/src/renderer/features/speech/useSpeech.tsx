@@ -18,14 +18,22 @@ import { NOT_SENT_MESSAGE, NO_AGENT_MESSAGE, speechErrorMessage } from './errors
 import { nextTalk, type Holding, type TalkInput } from './push-to-talk.ts';
 import { openRecorder, type Recorder } from './recorder.ts';
 
-/** What the owner sees of speech to text. */
+/** The number of levels that the waveform shows. */
+export const WAVE_BARS = 48;
+
+const SAMPLE_RATE = 16000;
+
+/**
+ * What the owner sees of speech to text. `levels` holds the loudness, from 0 to 1, of the last
+ * `WAVE_BARS` blocks of audio, oldest first. `seconds` counts the audio that came, rounded down.
+ */
 export type SpeechView =
   | { phase: 'idle' }
-  /** Before the engine takes audio, when no download runs. */
+  /** Before the first audio from the microphone, when no download runs. */
   | { phase: 'starting' }
   | { phase: 'downloading'; received: number; total: number }
-  | { phase: 'listening'; text: string; level: number }
-  | { phase: 'transcribing'; text: string }
+  | { phase: 'listening'; levels: number[]; seconds: number }
+  | { phase: 'transcribing'; levels: number[] }
   | { phase: 'error'; message: string };
 
 export interface SpeechController {
@@ -51,7 +59,11 @@ interface Run {
   terminalId: string | null;
   stage: 'starting' | 'listening' | 'transcribing' | 'typing';
   recorder: Recorder | null;
-  text: string;
+  /** Whether audio came from the microphone. */
+  heard: boolean;
+  levels: number[];
+  /** The samples that came from the microphone. */
+  samples: number;
   ended: boolean;
 }
 
@@ -64,7 +76,7 @@ async function agentTerminal(sessionId: string): Promise<string | null> {
 
 /**
  * Runs speech to text for the window: one run at a time. A run records the microphone, shows
- * the live text, and types the cleaned final text, without Enter, into the agent terminal of
+ * its loudness, and types the cleaned final text, without Enter, into the agent terminal of
  * the session where it started. That session gets the text also when the owner moved to
  * another one. When its agent no longer runs, nothing is typed, and the view says so.
  */
@@ -92,6 +104,17 @@ export function useSpeechController(): SpeechController {
     setState({ view, sessionId: view.phase === 'error' ? run.sessionId : null });
   }, []);
 
+  /** Shows the levels of a run whose microphone is open and has given audio. */
+  const showListening = useCallback(
+    (run: Run) => {
+      if (run.stage === 'starting') run.stage = 'listening';
+      if (run.stage !== 'listening') return;
+      const seconds = Math.floor(run.samples / SAMPLE_RATE);
+      show(run, { phase: 'listening', levels: run.levels, seconds });
+    },
+    [show],
+  );
+
   const fail = useCallback(
     (run: Run, error: unknown) =>
       end(run, { phase: 'error', message: speechErrorMessage(error, platform) }),
@@ -114,9 +137,14 @@ export function useSpeechController(): SpeechController {
         // A release that came just before the engine took audio left a run open there.
         if (run.ended) return void speech.cancel().catch(ignore);
         const recorder = await openRecorder(
-          (samples) => speech.pushAudio(samples),
+          (samples) => {
+            speech.pushAudio(samples);
+            run.samples += samples.length;
+          },
           (level) => {
-            if (run.stage === 'listening') show(run, { phase: 'listening', text: run.text, level });
+            run.heard = true;
+            run.levels = [...run.levels, level].slice(-WAVE_BARS);
+            if (run.recorder) showListening(run);
           },
         );
         if (run.ended) {
@@ -124,15 +152,14 @@ export function useSpeechController(): SpeechController {
           return void speech.cancel().catch(ignore);
         }
         run.recorder = recorder;
-        run.stage = 'listening';
-        show(run, { phase: 'listening', text: run.text, level: 0 });
+        if (run.heard) showListening(run);
       } catch (error) {
         if (run.ended) return;
         void speech.cancel().catch(ignore);
         fail(run, error);
       }
     },
-    [client, end, fail, show],
+    [client, end, fail, showListening],
   );
 
   const type = useCallback(
@@ -162,7 +189,9 @@ export function useSpeechController(): SpeechController {
         terminalId: null,
         stage: 'starting',
         recorder: null,
-        text: '',
+        heard: false,
+        levels: [],
+        samples: 0,
         ended: false,
       };
       current.current = run;
@@ -183,7 +212,7 @@ export function useSpeechController(): SpeechController {
       run.recorder?.close();
       run.recorder = null;
       run.stage = 'transcribing';
-      show(run, { phase: 'transcribing', text: run.text });
+      show(run, { phase: 'transcribing', levels: run.levels });
       speech.stop().catch((error: unknown) => fail(run, error));
     }
   }, [end, fail, show]);
@@ -207,14 +236,6 @@ export function useSpeechController(): SpeechController {
         if (!run) return;
         if (event.type === 'downloading') {
           if (run.stage === 'starting') show(run, { phase: 'downloading', ...pick(event) });
-        } else if (event.type === 'partial') {
-          if (run.stage !== 'listening' && run.stage !== 'transcribing') return;
-          run.text = event.text;
-          setState((shown) =>
-            shown.view.phase === 'listening' || shown.view.phase === 'transcribing'
-              ? { ...shown, view: { ...shown.view, text: event.text } }
-              : shown,
-          );
         } else if (event.type === 'final') {
           if (run.stage === 'transcribing') void type(run, event.text);
         } else fail(run, event);

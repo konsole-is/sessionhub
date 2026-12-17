@@ -3,117 +3,93 @@ export interface Recognizer {
   decode(samples: Float32Array): Promise<string>;
 }
 
-/** Cuts audio into pieces of speech at pauses. */
-export interface Segmenter {
-  /** Takes new samples and returns the pieces that closed. */
-  accept(samples: Float32Array): Float32Array[];
-  /** The samples of the piece that is open, or none when no speech is open. */
-  open(): Float32Array;
-  /** Closes what is left and returns it as pieces. */
-  flush(): Float32Array[];
-  reset(): void;
-}
-
 export interface TranscriberDeps {
   recognizer: Recognizer;
-  segmenter: Segmenter;
-  /** Milliseconds. */
-  now: () => number;
-  /** The text so far of the run. Not called once `stop` was called. */
-  onPartial: (text: string) => void;
 }
 
 const SAMPLE_RATE = 16000;
-/** The least time between the starts of two partial decodes. */
-const PARTIAL_INTERVAL_MS = 1000;
-/** The least new audio before a partial decode: 0.5 s. */
-const PARTIAL_NEW_SAMPLES = SAMPLE_RATE / 2;
+/** The most audio that one decode gets: 30 s. */
+export const MAX_DECODE_SAMPLES = 30 * SAMPLE_RATE;
+/** How far back from the limit a cut may fall: 15 s. */
+const CUT_RANGE = 15 * SAMPLE_RATE;
+/** The length of the quiet stretch that a cut looks for: 100 ms. */
+const CUT_WINDOW = SAMPLE_RATE / 10;
+/** The step between the windows that a cut compares: 10 ms. */
+const CUT_STEP = SAMPLE_RATE / 100;
 
 /**
- * Turns the audio of one run into text. Each closed piece is decoded once, in order. The open
- * piece is decoded again for partial text, at most once a second. One decode runs at a time, so
- * on a slow computer the partial text comes less often but does not fall behind.
+ * Splits a recording into pieces of at most `max` samples, in order, without losing a sample.
+ * A recording of `max` samples or fewer stays whole. Each cut falls in the middle of the quietest
+ * 100 ms of the last 15 seconds before the limit, so that it lands in a pause.
+ */
+export function splitForDecode(samples: Float32Array, max = MAX_DECODE_SAMPLES): Float32Array[] {
+  const pieces: Float32Array[] = [];
+  let start = 0;
+  while (samples.length - start > max) {
+    const cut = quietestPoint(samples, start + Math.max(0, max - CUT_RANGE), start + max);
+    pieces.push(samples.subarray(start, cut));
+    start = cut;
+  }
+  if (samples.length > start) pieces.push(samples.subarray(start));
+  return pieces;
+}
+
+/** The middle of the quietest window that lies between from and to. */
+function quietestPoint(samples: Float32Array, from: number, to: number): number {
+  const window = Math.min(CUT_WINDOW, to - from);
+  let best = to - Math.floor(window / 2);
+  let bestEnergy = Infinity;
+  for (let at = from; at + window <= to; at += CUT_STEP) {
+    let energy = 0;
+    for (let i = at; i < at + window; i++) energy += samples[i]! * samples[i]!;
+    if (energy < bestEnergy) {
+      bestEnergy = energy;
+      best = at + Math.floor(window / 2);
+    }
+  }
+  return Math.max(from + 1, best);
+}
+
+/**
+ * Turns the audio of one run into text. It keeps the audio, and decodes all of it at `stop`, so
+ * the model hears each sentence whole. A recording over 30 seconds is decoded in pieces, one
+ * after another.
  */
 export class Transcriber {
   private readonly deps: TranscriberDeps;
-  private readonly closed: Float32Array[] = [];
-  private readonly texts: string[] = [];
-  private running: Promise<void> | null = null;
+  private readonly blocks: Float32Array[] = [];
   private received = 0;
-  private partialStartedAt: number;
-  private receivedAtPartial = 0;
   private stopped = false;
-  private error: unknown = null;
 
   constructor(deps: TranscriberDeps) {
     this.deps = deps;
-    this.partialStartedAt = deps.now();
   }
 
-  /** Takes 16 kHz mono samples. Ignored after `stop`, or after a decode failed. */
+  /** Takes 16 kHz mono samples. Ignored after `stop`. */
   push(samples: Float32Array): void {
-    if (this.stopped || this.error) return;
+    if (this.stopped) return;
+    this.blocks.push(samples);
     this.received += samples.length;
-    this.closed.push(...this.deps.segmenter.accept(samples));
-    this.next();
   }
 
   /**
-   * Decodes the rest and resolves with the final text: the texts of all pieces, joined by
-   * spaces. Rejects with the error of a decode that failed during the run.
+   * Decodes the recording and resolves with its text: the trimmed texts of its pieces, joined by
+   * spaces. Rejects with the error of a decode that failed.
    */
   async stop(): Promise<string> {
     this.stopped = true;
-    await this.running;
-    if (this.error) throw this.error;
-    this.closed.push(...this.deps.segmenter.flush());
-    for (let piece = this.closed.shift(); piece; piece = this.closed.shift())
-      this.texts.push(await this.deps.recognizer.decode(piece));
-    return this.join([]);
-  }
-
-  private join(extra: string[]): string {
-    return [...this.texts, ...extra]
+    const audio = new Float32Array(this.received);
+    let at = 0;
+    for (const block of this.blocks) {
+      audio.set(block, at);
+      at += block.length;
+    }
+    this.blocks.length = 0;
+    const texts: string[] = [];
+    for (const piece of splitForDecode(audio)) texts.push(await this.deps.recognizer.decode(piece));
+    return texts
       .map((text) => text.trim())
       .filter(Boolean)
       .join(' ');
-  }
-
-  private next(): void {
-    if (this.running || this.stopped || this.error) return;
-    const piece = this.closed.shift();
-    if (piece) {
-      this.run(async () => {
-        this.texts.push(await this.deps.recognizer.decode(piece));
-        return this.join([]);
-      });
-      return;
-    }
-    const now = this.deps.now();
-    if (now - this.partialStartedAt < PARTIAL_INTERVAL_MS) return;
-    if (this.received - this.receivedAtPartial < PARTIAL_NEW_SAMPLES) return;
-    const open = this.deps.segmenter.open();
-    if (open.length === 0) return;
-    this.partialStartedAt = now;
-    this.receivedAtPartial = this.received;
-    this.run(async () => {
-      const text = await this.deps.recognizer.decode(open);
-      // A piece that closed during the decode holds the same audio, so its text comes next.
-      return this.closed.length > 0 ? null : this.join([text]);
-    });
-  }
-
-  private run(decode: () => Promise<string | null>): void {
-    this.running = decode().then(
-      (text) => {
-        this.running = null;
-        if (text !== null && !this.stopped) this.deps.onPartial(text);
-        this.next();
-      },
-      (error: unknown) => {
-        this.running = null;
-        this.error = error;
-      },
-    );
   }
 }

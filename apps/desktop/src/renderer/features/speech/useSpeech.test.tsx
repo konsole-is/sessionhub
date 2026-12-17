@@ -8,7 +8,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { NOT_SENT_MESSAGE, NO_AGENT_MESSAGE } from './errors.ts';
 import { openRecorder } from './recorder.ts';
-import { useSpeechController } from './useSpeech.tsx';
+import { useSpeechController, WAVE_BARS } from './useSpeech.tsx';
 
 vi.mock('./recorder.ts', () => ({ openRecorder: vi.fn() }));
 
@@ -73,11 +73,25 @@ const hold = (s: Setup, sessionId = 's1') =>
   act(() => void s.hook.result.current.talk({ kind: 'keydown', repeat: false }, sessionId));
 const release = (s: Setup) => act(() => void s.hook.result.current.talk({ kind: 'keyup' }, null));
 
-/** Holds the key until the recorder is open. */
-const listen = async (s: Setup, sessionId = 's1') => {
+/** A block of 50 ms of audio from the recorder, with its level. */
+const block = (level = 0) =>
+  act(() => {
+    recorder!.onSamples(new Float32Array(800));
+    recorder!.onLevel(level);
+  });
+
+/** Holds the key until the recorder is open, before any audio came. */
+const openMicrophone = async (s: Setup, sessionId = 's1') => {
   hold(s, sessionId);
   await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
   await act(async () => s.speech.ready());
+  await waitFor(() => expect(recorder).not.toBeNull());
+};
+
+/** Holds the key until the first audio came. */
+const listen = async (s: Setup, sessionId = 's1') => {
+  await openMicrophone(s, sessionId);
+  block();
   await waitFor(() => expect(s.hook.result.current.view.phase).toBe('listening'));
 };
 
@@ -86,27 +100,82 @@ describe('useSpeechController', () => {
     const s = setup();
     await listen(s);
     expect(s.speech.speech.start).toHaveBeenCalledWith('parakeet-tdt-0.6b');
-    act(() => s.speech.emit({ type: 'partial', text: 'hel' }));
-    expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', text: 'hel' });
     release(s);
     expect(recorder!.close).toHaveBeenCalled();
     expect(s.speech.speech.stop).toHaveBeenCalled();
-    expect(s.hook.result.current.view).toMatchObject({ phase: 'transcribing', text: 'hel' });
+    expect(s.hook.result.current.view.phase).toBe('transcribing');
     act(() => s.speech.emit({ type: 'final', text: 'hello\n' }));
     await waitFor(() => expect(s.hook.result.current.view.phase).toBe('idle'));
     expect(s.writes()).toEqual([{ terminalId: 't1', data: 'hello ' }]);
   });
 
-  it('sends the audio of the recorder to the engine and shows its level', async () => {
+  it('sends the audio of the recorder to the engine', async () => {
     const s = setup();
     await listen(s);
     const samples = new Float32Array(4);
-    act(() => {
-      recorder!.onSamples(samples);
-      recorder!.onLevel(0.5);
-    });
+    act(() => recorder!.onSamples(samples));
     expect(s.speech.speech.pushAudio).toHaveBeenCalledWith(samples);
-    expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', level: 0.5 });
+  });
+
+  it('shows starting while the microphone is open and no audio came yet', async () => {
+    const s = setup();
+    await openMicrophone(s);
+    expect(s.hook.result.current.view.phase).toBe('starting');
+    block(0.25);
+    expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', levels: [0.25] });
+  });
+
+  it('shows listening at once when audio came before the recorder was handed over', async () => {
+    vi.mocked(openRecorder).mockImplementationOnce(async (onSamples, onLevel) => {
+      onSamples(new Float32Array(800));
+      onLevel(0.5);
+      recorder = { close: vi.fn<() => void>(), onSamples, onLevel };
+      return recorder;
+    });
+    const s = setup();
+    hold(s);
+    await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
+    await act(async () => s.speech.ready());
+    await waitFor(() =>
+      expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', levels: [0.5] }),
+    );
+  });
+
+  it('keeps the levels of the last 48 blocks, oldest first', async () => {
+    const s = setup();
+    await listen(s);
+    for (let i = 1; i <= 49; i++) block(i / 100);
+    const view = s.hook.result.current.view;
+    if (view.phase !== 'listening') throw new Error(view.phase);
+    expect(view.levels).toHaveLength(WAVE_BARS);
+    expect(WAVE_BARS).toBe(48);
+    expect(view.levels.at(0)).toBe(0.02);
+    expect(view.levels.slice(-2)).toEqual([0.48, 0.49]);
+  });
+
+  it('counts the seconds of audio that came', async () => {
+    const s = setup();
+    await listen(s);
+    for (let i = 0; i < 39; i++) block();
+    expect(s.hook.result.current.view).toMatchObject({ phase: 'listening', seconds: 2 });
+  });
+
+  it('keeps the levels of the moment of stop while transcribing', async () => {
+    const s = setup();
+    await listen(s);
+    block(0.7);
+    release(s);
+    expect(s.hook.result.current.view).toEqual({ phase: 'transcribing', levels: [0, 0.7] });
+  });
+
+  it('cancels and types nothing on a stop before the first audio', async () => {
+    const s = setup();
+    await openMicrophone(s);
+    release(s);
+    expect(recorder!.close).toHaveBeenCalled();
+    expect(s.speech.speech.cancel).toHaveBeenCalled();
+    expect(s.speech.speech.stop).not.toHaveBeenCalled();
+    expect(s.hook.result.current.view.phase).toBe('idle');
   });
 
   it('types into the session where listening started after the owner moved to another', async () => {
@@ -114,7 +183,9 @@ describe('useSpeechController', () => {
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's1'));
     await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
     await act(async () => s.speech.ready());
-    await waitFor(() => expect(s.hook.result.current.view.phase).toBe('listening'));
+    await waitFor(() => expect(recorder).not.toBeNull());
+    block();
+    expect(s.hook.result.current.view.phase).toBe('listening');
     expect(s.hook.result.current.sessionId).toBe('s1');
     // The owner shows s2 and clicks its button, which stops the run.
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's2'));
