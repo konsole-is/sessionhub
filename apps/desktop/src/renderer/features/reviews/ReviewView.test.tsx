@@ -564,6 +564,50 @@ describe('ReviewView questions about the whole pull request', () => {
     );
   });
 
+  it('shows the private threads of a file that became binary, with its path', async () => {
+    bridge(
+      reviewView({
+        workspace: workspace({ diff: [diffFile({ binary: true, hunks: [] })] }),
+        threads: [
+          thread({
+            id: 3,
+            fromLine: 20,
+            toLine: 20,
+            messages: [
+              {
+                id: 1,
+                threadId: 3,
+                author: 'you',
+                authorName: 'you',
+                body: 'Why the loop?',
+                at: 0,
+                postedToHost: false,
+                fromTranscript: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+    show();
+    const bottom = await screen.findByRole('region', { name: 'Questions about the pull request' });
+    expect(within(bottom).getByText('Why the loop?')).toBeInTheDocument();
+    expect(within(bottom).getByText(/now a binary file/)).toBeInTheDocument();
+  });
+
+  it('shows no path for a question about the whole pull request when the first file is binary', async () => {
+    bridge(
+      reviewView({
+        workspace: workspace({ diff: [diffFile({ binary: true, hunks: [] })] }),
+        threads: [thread({ id: 3, fromLine: null, toLine: null })],
+      }),
+    );
+    show();
+    const bottom = await screen.findByRole('region', { name: 'Questions about the pull request' });
+    expect(bottom.querySelector('#thread-3')).not.toBeNull();
+    expect(within(bottom).queryByText(/now a binary file/)).not.toBeInTheDocument();
+  });
+
   it('shows the questions without lines on that path, and the threads of files that left the diff', async () => {
     const asked = (id: number, path: string, line: number | null, body: string) =>
       thread({

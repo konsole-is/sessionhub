@@ -262,15 +262,21 @@ export function ReviewView({
     () => view?.workspace.diff.map((diff) => diff.path).sort()[0] ?? null,
     [view?.workspace.diff],
   );
+  const binary = useMemo(
+    () => new Set(view?.workspace.diff.filter((diff) => diff.binary).map((diff) => diff.path)),
+    [view?.workspace.diff],
+  );
   const openable = useMemo(() => {
     const paths = new Set(view?.workspace.diff.map((diff) => diff.path));
     for (const change of view?.workspace.changes ?? [])
       for (const file of change.files) for (const test of file.tests) paths.add(test.testPath);
+    // A binary file shows no lines to hold a thread.
+    for (const path of binary) paths.delete(path);
     return paths;
-  }, [view?.workspace]);
-  /** A question about the whole pull request, or a thread on a file that the view cannot open. */
-  const isAboutAll = (thread: Thread) =>
-    (thread.path === firstPath && thread.toLine === null) || !openable.has(thread.path);
+  }, [view?.workspace, binary]);
+  const isQuestion = (thread: Thread) => thread.path === firstPath && thread.toLine === null;
+  /** A question about the whole pull request, or a thread on a file that shows no lines. */
+  const isAboutAll = (thread: Thread) => isQuestion(thread) || !openable.has(thread.path);
 
   const byLine = useMemo(() => {
     const comments = new Map<string, ReviewComment[]>();
@@ -509,9 +515,12 @@ export function ReviewView({
                     >
                       {aboutAll.map((thread) => (
                         <div key={thread.id}>
-                          {!openable.has(thread.path) && (
+                          {!isQuestion(thread) && !openable.has(thread.path) && (
                             <p className={changesStyles.muted}>
-                              <code>{thread.path}</code>, no longer in the pull request
+                              <code>{thread.path}</code>,{' '}
+                              {binary.has(thread.path)
+                                ? 'now a binary file'
+                                : 'no longer in the pull request'}
                             </p>
                           )}
                           <ThreadBlock thread={thread} />
