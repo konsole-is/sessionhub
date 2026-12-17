@@ -9,6 +9,10 @@ import type {
   Overview,
   RepositoryRow,
   RestartStatus,
+  ReviewCandidates,
+  ReviewComment,
+  ReviewEvent,
+  ReviewView,
   Session,
   Terminal,
   Thread,
@@ -210,6 +214,59 @@ export interface Methods {
   'threads.postToHost': { params: { messageId: number }; result: Thread };
   /** The name of `threads.postToHost` before the rename, for an app of the older release. */
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
+  /** The repositories and the open pull requests that the owner can start a review of. */
+  'reviews.candidates': { params: Record<string, never>; result: ReviewCandidates };
+  /**
+   * Starts a review session for the pull request `number` of the main checkout `repo`, or
+   * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
+   */
+  'reviews.start': { params: { repo: string; number: number }; result: Session };
+  /** Fails with the code `invalid` for a session that is not a review session. */
+  'reviews.get': { params: { sessionId: string }; result: ReviewView };
+  /** The file `path` at the pinned head, or null when it has none there. */
+  'reviews.readFile': {
+    params: { sessionId: string; path: string };
+    result: { content: string | null };
+  };
+  /** Adds a draft. With `replyTo`, it answers that host thread, and its path and lines copy it. */
+  'reviews.addDraft': {
+    params: {
+      sessionId: string;
+      path: string;
+      fromLine: number | null;
+      toLine: number;
+      body: string;
+      origin: 'you' | 'answer';
+      replyTo?: string;
+    };
+    result: ReviewComment;
+  };
+  /**
+   * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
+   * of a comment. Returns null after a delete.
+   */
+  'reviews.updateComment': {
+    params: {
+      sessionId: string;
+      id: number;
+      action: 'accept' | 'reject' | 'delete' | 'edit';
+      body?: string;
+      fromLine?: number | null;
+      toLine?: number;
+    };
+    result: ReviewComment | null;
+  };
+  /** Asks the review session to propose comments for the whole pull request. */
+  'reviews.propose': { params: { sessionId: string }; result: boolean };
+  /**
+   * Sends one GitHub review with every draft that is not outdated, and returns how many went
+   * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
+   * not submitted.
+   */
+  'reviews.submit': {
+    params: { sessionId: string; event: ReviewEvent; body: string };
+    result: { submitted: number };
+  };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
   /**
@@ -231,7 +288,8 @@ export type ParamsOf<M extends MethodName> = Methods[M]['params'];
 export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
-export type Topic = 'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git';
+export type Topic =
+  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
