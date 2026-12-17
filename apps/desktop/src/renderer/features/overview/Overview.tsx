@@ -13,6 +13,7 @@ import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
+import { SessionPendingChanges } from '../projects/PendingChanges.tsx';
 import { DoneCard } from './DoneCard.tsx';
 import { phaseLinkContext, Phases } from './Phases.tsx';
 import { Worktrees } from './Worktrees.tsx';
@@ -284,6 +285,9 @@ export function Overview({
       main={
         /* A click in a column focuses it, so the keys that scroll start there. */
         <div className={styles.main} tabIndex={-1} data-main-scroller>
+          {session.projectId && (
+            <SessionPendingChanges projectId={session.projectId} sessionId={session.id} />
+          )}
           {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
           <Attention
             key={session.state === 'needs_you' ? (session.attention ?? '') : ''}

@@ -5,6 +5,7 @@ import {
   PROJECT_CHANGED_NOTE,
   PROJECT_RULE,
   stopText,
+  touchLine,
 } from './project-messages.ts';
 
 const touch: PlanChangeTouch = {
@@ -74,6 +75,14 @@ describe('stopText', () => {
       'The change waits for the owner. Do not send it again. End this turn with end_turn, ' +
         'waiting_for "answer", and ask the owner to confirm or drop the change.',
     ]);
+  });
+});
+
+describe('touchLine', () => {
+  it('names the step, its session, its state and its phases', () => {
+    expect(touchLine(touch)).toBe(
+      'Step "Export command" is held by Export (Sam). It is doing: 2 of 3 phases done.',
+    );
   });
 });
 

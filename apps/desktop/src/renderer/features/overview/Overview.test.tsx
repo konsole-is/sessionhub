@@ -5,7 +5,7 @@ import type { Overview as OverviewData } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
-import { session } from '../../test/fixtures.ts';
+import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { Overview } from './Overview.tsx';
 
@@ -453,5 +453,60 @@ describe('Overview', () => {
       expect(screen.getByText('No pull request has this branch.')).toBeInTheDocument();
       expect(screen.queryByText('Fix the restore')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('Overview of a project session', () => {
+  const own = pendingChange({ id: 'c1', requestedBy: 's1', reason: 'Scope cut' });
+  const other = pendingChange({
+    id: 'c2',
+    requestedBy: 's9',
+    touches: [touch({ stepTitle: 'Import', sessionTitle: 'Import (Ana)' })],
+  });
+
+  it('shows the plan changes that this session asked, with Confirm and Drop', async () => {
+    const dropChange = vi.fn(() => null);
+    installBridge({
+      'overview.get': () => overview({ session: session({ projectId: 'p1' }) }),
+      'projects.get': () => projectView({ pending: [own, other] }),
+      'projects.dropChange': dropChange,
+    });
+    show();
+    const waiting = await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    expect(
+      within(waiting).getByText(
+        'Step "Export command" is held by Export (Sam). It is doing: 2 of 3 phases done.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(waiting).queryByText(/Import \(Ana\)/)).not.toBeInTheDocument();
+    expect(within(waiting).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+    await userEvent.setup().click(within(waiting).getByRole('button', { name: 'Drop' }));
+    expect(dropChange).toHaveBeenCalledWith({ changeId: 'c1' });
+  });
+
+  it('shows no plan change that another session asked', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ projectId: 'p1' }),
+          status: { summary: 'Working on it', phases: [], diagram: null, at: 0 },
+        }),
+      'projects.get': () => projectView({ pending: [other] }),
+    });
+    show();
+    await screen.findByText('Working on it');
+    expect(
+      screen.queryByRole('region', { name: 'Plan changes that wait for you' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('reads no project for a session outside a project', async () => {
+    const { request } = installBridge({
+      'overview.get': () =>
+        overview({ status: { summary: 'Working on it', phases: [], diagram: null, at: 0 } }),
+    });
+    show();
+    await screen.findByText('Working on it');
+    expect(request.mock.calls.map(([method]) => method)).not.toContain('projects.get');
   });
 });

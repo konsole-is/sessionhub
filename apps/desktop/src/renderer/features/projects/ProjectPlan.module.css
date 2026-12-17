@@ -1,0 +1,78 @@
+.step {
+  align-items: flex-start;
+  border-radius: var(--radius);
+}
+
+.step:hover,
+.step:focus-within {
+  background: var(--surface-hover);
+}
+
+.holder {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.holder:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* The edit controls show on hover and focus, so the plan reads as a list. */
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  opacity: 0;
+}
+
+.step:hover .actions,
+.step:focus-within .actions {
+  opacity: 1;
+}
+
+.actions select,
+.add input,
+.rename {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.actions select {
+  max-width: 160px;
+}
+
+.rename {
+  width: 100%;
+}
+
+.actions select:focus-visible,
+.add input:focus-visible,
+.rename:focus-visible {
+  border-color: var(--accent-line);
+  outline: none;
+}
+
+.add {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.add input {
+  flex: 1;
+  min-width: 0;
+}

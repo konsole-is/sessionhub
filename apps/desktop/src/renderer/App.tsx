@@ -10,6 +10,7 @@ import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { isStartKey, useStarts } from './features/launcher/starts.ts';
+import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
@@ -169,7 +170,6 @@ export function App() {
     setProjectId(id);
     setView('project');
   };
-  const openProjectName = projects.find((project) => project.id === projectId)?.name ?? 'Project';
   useEffect(() => {
     if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
   }, [selectedId]);
@@ -463,10 +463,13 @@ export function App() {
                 initialSection={settingsSection}
                 backLabel={selected ? 'Back to the session' : 'Back'}
               />
-            ) : view === 'project' ? (
-              <section className={styles.empty} aria-label={openProjectName}>
-                <p>{openProjectName}</p>
-              </section>
+            ) : view === 'project' && projectId ? (
+              <ProjectView
+                key={projectId}
+                projectId={projectId}
+                sessions={sessions}
+                onOpenSession={select}
+              />
             ) : selectedStart ? (
               <StartingView
                 key={selectedStart.key}
