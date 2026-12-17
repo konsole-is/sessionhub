@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
+import { PROJECT_SKILL_NAME } from './project-skill.ts';
 
 /**
  * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
@@ -426,6 +428,7 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
+  `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
   '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, and options when a short answer is enough, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',

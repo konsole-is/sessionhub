@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
   PROJECT_CHANGED_NOTE,
+  PROJECT_RULE,
   stopText,
   type PullRequestStatus,
 } from '@sessionhub/protocol';
@@ -21,6 +22,7 @@ import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools } from './mcp-tools.ts';
+import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
@@ -1590,6 +1592,28 @@ describe('project tools', () => {
     for (const sessionId of ['a', 'b']) projects.markRead(sessionId);
     return { ...env, projectId, stepId };
   }
+
+  it('names the project in read_status of a project session, and not outside a project', async () => {
+    const { tools, projectId } = projectSetup();
+    expect(await tools.call(as('a'), 'read_status', {})).toBe(
+      'No status yet. report_status writes the first one.\n' +
+        JSON.stringify({ project: { id: projectId, name: 'Export' } }, null, 2),
+    );
+    await tools.call(as('a'), 'report_status', { summary: 'Planning.' });
+    expect(JSON.parse(await tools.call(as('a'), 'read_status', {})).project).toEqual({
+      id: projectId,
+      name: 'Export',
+    });
+    await tools.call(as('x'), 'report_status', { summary: 'Elsewhere.' });
+    expect(JSON.parse(await tools.call(as('x'), 'read_status', {}))).not.toHaveProperty('project');
+  });
+
+  it('gives every session the project rule as a rule that holds only in a project', () => {
+    const lines = serverInstructions.split('\n').filter((line) => line.includes('project'));
+    expect(lines).toEqual([
+      `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
+    ]);
+  });
 
   it('refuses read_project and propose_plan_change outside a project', async () => {
     const { tools } = projectSetup();
