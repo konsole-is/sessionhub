@@ -273,7 +273,7 @@ describe('AutoFix', () => {
     const sends = () =>
       store
         .getThread(store.findHostThread('A', `conflict:${KEY}`)!)!
-        .messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+        .messages.filter((m) => m.authorName === 'Auto-fix');
     for (let round = 1; round <= 2; round += 1) {
       code.answer = clean;
       await reviews.poll(true);
@@ -626,8 +626,8 @@ describe('AutoFix', () => {
     await autoFix.run();
     const threadId = store.findHostThread('A', 'IC_ask')!;
     const sends = () =>
-      store.getThread(threadId)!.messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
-    expect(sends()).toHaveLength(1);
+      store.getThread(threadId)!.messages.filter((m) => m.authorName === 'Auto-fix');
+    expect(sends()).toMatchObject([{ author: 'you', body: 'Auto-fix sent this to Claude.' }]);
     await threads.agentReply('A', threadId, 'Renamed.', true);
     await autoFix.run();
     expect(sends()).toHaveLength(2);
