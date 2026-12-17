@@ -120,6 +120,12 @@ describe('GitView', () => {
       '#7',
     ]);
     expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
+    // Each heading has the state dot of its session, as a session has in the sidebar.
+    expect(
+      within(within(list()).getByRole('region', { name: 'Fix import' })).getByRole('img', {
+        name: 'Idle',
+      }),
+    ).toBeInTheDocument();
     // The first row on the screen opens, not the newest item.
     expect(rowOf(/#5/)).toHaveAttribute('aria-current', 'true');
   });

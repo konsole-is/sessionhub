@@ -94,6 +94,18 @@ describe('FilterMenu', () => {
     expect(button()).toHaveTextContent('Session: Write the notes');
   });
 
+  it('closes on Escape when Shift and Tab moved the focus back to its button', async () => {
+    const user = userEvent.setup();
+    render(<Menu />);
+    await user.click(button());
+    await user.tab({ shift: true });
+    expect(button()).toHaveFocus();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button()).toHaveFocus();
+  });
+
   it('closes on a click outside and on a second click on its button', async () => {
     const user = userEvent.setup();
     render(<Menu />);

@@ -66,17 +66,31 @@
   gap: var(--space-3);
 }
 
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
 .groupTitle {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  padding: 0 var(--space-2) var(--space-1);
   overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCount {
+  flex: none;
   color: var(--text-dim);
   font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
 }
 
 .rows {

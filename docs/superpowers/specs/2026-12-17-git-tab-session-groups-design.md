@@ -9,7 +9,8 @@ the session of each item, and let the owner narrow the list to one session.
 
 ## Goals
 
-- The list is grouped by session. Each group has a heading with the title of its session.
+- The list is grouped by session. Each group has a heading with the state dot and the title
+  of its session, as a session shows in the sidebar, and the number of its items.
   The group of the session that owns the tab comes first, with the heading "This session".
   The other groups follow in the order of their newest item.
 - A Session menu under the quick filters narrows the list to one session. It has the design

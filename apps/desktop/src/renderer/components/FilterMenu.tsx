@@ -56,6 +56,7 @@ export function FilterMenu({
     button.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!open) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -86,7 +87,7 @@ export function FilterMenu({
   };
 
   return (
-    <div ref={root} className={styles.root} onBlur={onBlur}>
+    <div ref={root} className={styles.root} onBlur={onBlur} onKeyDown={onKeyDown}>
       <button
         ref={button}
         type="button"
@@ -103,14 +104,7 @@ export function FilterMenu({
         </span>
       </button>
       {open && (
-        <div
-          ref={menu}
-          id={menuId}
-          role="menu"
-          aria-label={title}
-          className={styles.menu}
-          onKeyDown={onKeyDown}
-        >
+        <div ref={menu} id={menuId} role="menu" aria-label={title} className={styles.menu}>
           <span className={styles.title} aria-hidden="true">
             {title}
           </span>

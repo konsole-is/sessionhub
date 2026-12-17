@@ -18,7 +18,7 @@ const view = (items: HostItem[]): GitViewData => ({
 
 const sessions = [
   session({ id: 's1', title: 'Session export' }),
-  session({ id: 'c1', title: 'Fix the sidebar order', parentId: 's1' }),
+  session({ id: 'c1', title: 'Fix the sidebar order', parentId: 's1', state: 'working' }),
   session({ id: 'c2', title: 'Write the release notes', parentId: 's1' }),
 ];
 

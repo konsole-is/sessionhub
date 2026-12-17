@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import type { HostItem } from '@sessionhub/protocol';
 import { useGit, useSessions } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { StateDot } from '../../components/StateDot.tsx';
 import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
@@ -65,6 +66,7 @@ export function GitView({
   const filterRow = useRef<HTMLDivElement>(null);
 
   const titles = new Map((sessions ?? []).map((session) => [session.id, session.title]));
+  const states = new Map((sessions ?? []).map((session) => [session.id, session.state]));
   const sources = sessionGroups(items, sessionId, titles);
   const grouped = sources.some((group) => group.sessionId !== sessionId);
   // A chosen session that lost its last item filters nothing.
@@ -90,6 +92,7 @@ export function GitView({
   );
   // The rows in the order on the screen, which the arrow keys follow.
   const shown = groups.flatMap((group) => group.items);
+  const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected = items.find((item) => item.key === selectedKey) ?? shown[0] ?? null;
   // The row that Tab reaches: the selected one, else the first, when a filter hides it.
   const focusIndex = Math.max(
@@ -168,10 +171,20 @@ export function GitView({
           <div ref={rows} className={styles.groups}>
             {groups.map((group) => (
               <section key={group.sessionId} aria-label={grouped ? group.title : undefined}>
-                {grouped && <h3 className={styles.groupTitle}>{group.title}</h3>}
+                {grouped && (
+                  <div className={styles.groupHead}>
+                    {states.has(group.sessionId) && (
+                      <StateDot state={states.get(group.sessionId)!} />
+                    )}
+                    <h3 className={styles.groupTitle}>{group.title}</h3>
+                    <span className={styles.groupCount} aria-hidden="true">
+                      {group.items.length}
+                    </span>
+                  </div>
+                )}
                 <ul className={styles.rows}>
                   {group.items.map((item) => {
-                    const index = shown.indexOf(item);
+                    const index = indexOf.get(item.key)!;
                     return (
                       <li key={item.key}>
                         <ItemRow
