@@ -14,9 +14,9 @@ status: review
 
 ## PRs / worktrees
 
-| Issue | Branch                      | Worktree path                                        | PR (to base) | Status      |
-| ----- | --------------------------- | ---------------------------------------------------- | ------------ | ----------- |
-| #188  | feat/archive-keeps-children | /home/aegir/Documents/konsole-is/sessionhub-7786893b |              | in-progress |
+| Issue | Branch                      | Worktree path                                        | PR (to base) | Status |
+| ----- | --------------------------- | ---------------------------------------------------- | ------------ | ------ |
+| #188  | feat/archive-keeps-children | /home/aegir/Documents/konsole-is/sessionhub-7786893b | #204 → main  | ready  |
 
 ## Contracts
 
@@ -29,7 +29,7 @@ None. The work is sequential.
 ## Pending snapshot
 
 - Tasks 1 to 3 of the plan are done. Task 3 changed nothing: no doc describes what an archive does to the sessions below.
-- Open the PR to `main` with `Closes #188` (`feature-dev-workflow:opening-a-pull-request`).
+- PR #204 is open and ready. sessionhub sends its CI results and review comments to the session.
 - After CI is green on the PR, delete the plan and this file in the last commit. The spec stays: the repository has no `docs/adrs/`.
 - The merge to `main` is the owner's.
 
