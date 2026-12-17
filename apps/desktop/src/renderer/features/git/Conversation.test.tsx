@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GitView as GitViewData, HostItem, Thread } from '@sessionhub/protocol';
@@ -431,6 +431,27 @@ describe('The private chat with the session', () => {
     await user.type(field, '{Enter}');
     expect(asks).toEqual([expect.objectContaining({ body: 'Rename it.', fix: true })]);
     expect(field).toHaveValue('Rename it.');
+  });
+
+  it('keeps text typed while Send to fix still runs', async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    show(item(), {
+      'git.ask': () =>
+        new Promise((resolve) => {
+          answer = () => resolve(asked('T1', { fix: true }));
+        }),
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await user.type(field, ' Also X.');
+    await act(async () => answer());
+    expect(within(box).getByRole('textbox', { name: /^Message|^Add to/ })).toHaveValue(
+      'Rename it. Also X.',
+    );
   });
 
   it('keeps the draft and shows the error once when a message fails', async () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { HostItem, Message, Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -60,6 +60,12 @@ export function SessionChat({
   // The daemon clears fix after it posted the answer of the fix, which comes after resolved.
   const fixing = thread?.fix === true;
   const [draft, setDraft] = useState('');
+  // The draft as typed last, read when Send to fix ends.
+  const latestDraft = useRef(draft);
+  const changeDraft = (next: string) => {
+    latestDraft.current = next;
+    setDraft(next);
+  };
   const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
   const send = (body: string, fix: boolean) =>
     request('git.ask', { key: item.key, sessionId, entry, body, fix });
@@ -124,8 +130,9 @@ export function SessionChat({
               disabled={action.busy}
               onClick={() =>
                 run(async () => {
-                  await send(draft.trim(), true);
-                  setDraft('');
+                  const sent = draft;
+                  await send(sent.trim(), true);
+                  if (latestDraft.current === sent) changeDraft('');
                 })
               }
             >
@@ -146,7 +153,7 @@ export function SessionChat({
                 : `Message ${name}`
         }
         value={draft}
-        onChange={setDraft}
+        onChange={changeDraft}
         // A conflict can only be sent to fix, so a message about it is a note for the fix.
         onSend={async (body) => {
           const fix = Boolean(question) || fixing || entry.kind === 'conflict';

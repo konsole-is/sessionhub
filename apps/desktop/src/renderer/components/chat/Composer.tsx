@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../Icon.tsx';
 import styles from './Chat.module.css';
 
@@ -35,7 +35,12 @@ export function Composer({
 }: ComposerProps) {
   const [own, setOwn] = useState('');
   const text = value ?? own;
-  const setText = onChange ?? setOwn;
+  // The text as typed last, read when a send that started with older text ends.
+  const latest = useRef(text);
+  const setText = (next: string) => {
+    latest.current = next;
+    (onChange ?? setOwn)(next);
+  };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = !sending && (allowEmpty || text.trim().length > 0);
@@ -45,8 +50,9 @@ export function Composer({
     setSending(true);
     setError(null);
     try {
-      await onSend(text.trim());
-      setText('');
+      const sent = text;
+      await onSend(sent.trim());
+      if (latest.current === sent) setText('');
     } catch (failure) {
       setError((failure as Error).message || null);
     } finally {
