@@ -128,6 +128,21 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).agents.claude!.resume).toBeNull();
   });
 
+  it('saves the model arguments of an agent, and drops them when the field is cleared', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    await user.click(screen.getByRole('button', { name: 'claude' }));
+    const claude = screen.getByRole('group', { name: 'claude' });
+    const model = within(claude).getByRole('textbox', { name: 'Model arguments' });
+    await user.clear(model);
+    await user.type(model, '-m {{model}');
+    await user.tab();
+    expect(savedConfig(saveConfig).agents.claude!.model).toBe('-m {model}');
+    await user.clear(model);
+    await user.tab();
+    expect(savedConfig(saveConfig).agents.claude).not.toHaveProperty('model');
+  });
+
   it('saves the instructions for each session, and offers the default back once they changed', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');

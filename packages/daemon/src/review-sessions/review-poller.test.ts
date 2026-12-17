@@ -1,0 +1,733 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '@sessionhub/protocol';
+import { prNode } from '../../test/github-answers.ts';
+import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
+import { RateLimitError } from '../hosts/code-host.ts';
+import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
+import type { ReviewCommentRecord } from '../store/store.ts';
+import { proposeComments } from './proposals.ts';
+
+const NEW_HEAD_TEXT = 'New commits arrived';
+
+describe('the review poller', { timeout: 30_000 }, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+    vi.spyOn(env.daemon.sessions, 'typeToAgent');
+  });
+
+  afterEach(() => env.close());
+
+  /** Pushes a commit with the files `files` to the pull request, and returns it. */
+  const push = (files: Record<string, string>) => {
+    const { fork, git } = env.repo;
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(fork, path), text);
+    git(fork, 'add', '.');
+    git(fork, 'commit', '-q', '-m', 'push');
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    return git(fork, 'rev-parse', 'HEAD');
+  };
+  /** Makes GitHub answer with the pull request at the head `head`, with `patch` on its node. */
+  const answer = (head: string, patch: Record<string, unknown> = {}) => {
+    env.host.answer = () =>
+      toSnapshot(
+        {
+          ...prNode(),
+          title: 'Faster export',
+          headRefOid: head,
+          baseRefOid: env.repo.baseTip,
+          reviewThreads: { nodes: [] },
+          ...patch,
+        } as PullRequestNode,
+        Date.now(),
+        { owner: 'acme', repo: 'widgets' },
+      );
+  };
+  /** A review of the owner at the commit `oid`. */
+  const ownReview = (oid: string, state = 'APPROVED') => ({
+    reviews: {
+      nodes: [
+        {
+          id: 'R_1',
+          state,
+          body: '',
+          submittedAt: state === 'PENDING' ? null : '2026-12-17T10:00:00Z',
+          createdAt: '2026-12-17T10:00:00Z',
+          commit: { oid },
+          viewerDidAuthor: true,
+          author: { login: 'owner', __typename: 'User' },
+        },
+      ],
+    },
+  });
+  const get = () => env.client.request('reviews.get', { sessionId: session.id });
+
+  /** The texts that the daemon typed into the agent of the review session. */
+  const sends = () =>
+    vi
+      .mocked(env.daemon.sessions.typeToAgent)
+      .mock.calls.filter(([id]) => id === session.id)
+      .map(([, text]) => String(text));
+  const draft = (patch: Partial<ReviewCommentRecord> = {}) =>
+    env.daemon.store.insertReviewComment(session.id, {
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      replyTo: null,
+      body: 'Keep it lower case.',
+      origin: 'you',
+      state: 'draft',
+      outdated: false,
+      writtenAt: env.repo.head,
+      ...patch,
+    });
+  const comments = () => env.daemon.store.reviewComments(session.id);
+
+  it('pins a new head, clears the marks of the changed files only, and tells the session once', async () => {
+    for (const path of ['changed.txt', 'added.txt'])
+      env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(head);
+    expect(view.base).toBe(env.repo.mergeBase);
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['changed.txt']);
+    expect(
+      env.repo.git(
+        env.repo.dir,
+        'rev-parse',
+        `refs/sessionhub/reviews/${session.id}/seen/${env.repo.head}`,
+      ),
+    ).toBe(env.repo.head);
+    expect(
+      env.repo.git(env.repo.dir, 'rev-parse', `refs/sessionhub/reviews/${session.id}/head`),
+    ).toBe(head);
+    await env.daemon.reviewPoller.poll();
+    const sent = sends().filter((text) => text.includes(NEW_HEAD_TEXT));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(`git checkout --detach ${head}`);
+  });
+
+  describe('a new base branch', () => {
+    const baseRef = () =>
+      env.repo.git(env.repo.dir, 'rev-parse', `refs/sessionhub/reviews/${session.id}/base`);
+    /**
+     * Pushes a pull request of two commits: the first changes line 3 of changed.txt, the
+     * second adds the file fresh.txt. Pins it, and pushes the first commit as the branch
+     * develop. Returns both commits.
+     */
+    const twoCommits = async () => {
+      const { fork, git } = env.repo;
+      writeFileSync(join(fork, 'changed.txt'), 'one\nTWO\nTHREE\n');
+      git(fork, 'commit', '-q', '-am', 'first');
+      const first = git(fork, 'rev-parse', 'HEAD');
+      git(fork, 'push', '-q', 'origin', 'HEAD:refs/heads/develop');
+      const head = push({ 'fresh.txt': 'fresh\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      return { first, head };
+    };
+
+    it('pins the new merge base of the same head, outdates the drafts that left the diff, and sends no message', async () => {
+      const { first, head } = await twoCommits();
+      const sent = sends().length;
+      const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
+      const kept = draft({ path: 'fresh.txt', toLine: 1, writtenAt: head });
+      for (const path of ['changed.txt', 'fresh.txt'])
+        env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+      answer(head, { baseRefName: 'develop', baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
+      const view = await get();
+      expect(view).toMatchObject({ head, base: first });
+      expect(env.daemon.store.review(session.id)?.baseRefName).toBe('develop');
+      expect(baseRef()).toBe(first);
+      expect(view.workspace.diff.map((file) => file.path)).toEqual(['fresh.txt']);
+      const byId = new Map(comments().map((each) => [each.id, each]));
+      expect(byId.get(left.id)).toMatchObject({ outdated: true, toLine: 3 });
+      expect(byId.get(kept.id)).toMatchObject({ outdated: false, toLine: 1 });
+      expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['fresh.txt']);
+      expect(sends()).toHaveLength(sent);
+    });
+
+    it('outdates a proposal whose hunk a new base removed before it was stored', async () => {
+      const { first, head } = await twoCommits();
+      answer(head, { baseRefName: 'develop', baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
+      // The agent checked these lines against the diff before the new base was pinned.
+      await env.daemon.reviewSessions.storeProposals(session.id, [
+        {
+          sessionId: session.id,
+          path: 'changed.txt',
+          fromLine: null,
+          toLine: 3,
+          replyTo: null,
+          body: 'An old hunk.',
+          origin: 'agent',
+          state: 'proposed',
+          outdated: false,
+          writtenAt: head,
+        },
+      ]);
+      expect(comments().find((each) => each.body === 'An old hunk.')).toMatchObject({
+        outdated: true,
+      });
+    });
+
+    it('lets Submit outdate and hold back a draft whose lines left the diff', async () => {
+      const { first, head } = await twoCommits();
+      const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
+      draft({ path: 'fresh.txt', toLine: 1, writtenAt: head, body: 'Sent.' });
+      // A new base that the poller did not see yet.
+      env.repo.git(env.repo.dir, 'update-ref', `refs/sessionhub/reviews/${session.id}/base`, first);
+      env.daemon.store.updateReview(session.id, { base: first });
+      expect(
+        await env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'comment',
+          body: '',
+          head,
+        }),
+      ).toEqual({ submitted: 1 });
+      expect(env.host.submitted[0]!.threads).toEqual([
+        { path: 'fresh.txt', line: 1, startLine: null, body: 'Sent.' },
+      ]);
+      expect(comments().find((each) => each.id === left.id)).toMatchObject({
+        outdated: true,
+        state: 'draft',
+      });
+    });
+
+    it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
+      const { git } = env.repo;
+      const other = join(env.repo.home, 'other');
+      writeFileSync(join(other, 'later.txt'), 'even later\n');
+      git(other, 'commit', '-q', '-am', 'even later on main');
+      git(other, 'push', '-q', 'origin', 'main');
+      answer(env.repo.head, { baseRefOid: git(other, 'rev-parse', 'HEAD') });
+      const changed = vi.spyOn(env.daemon.notifier, 'changed');
+      await env.daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(env.repo.mergeBase);
+      expect(env.daemon.store.review(session.id)).toMatchObject({
+        base: env.repo.mergeBase,
+        baseRefName: 'main',
+      });
+      expect(changed).not.toHaveBeenCalledWith('reviews', session.id);
+    });
+
+    it('keeps the old base when the new base cannot be fetched', async () => {
+      answer(env.repo.head, { baseRefName: 'develop', baseRefOid: '0123456789'.repeat(4) });
+      await env.daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(env.repo.mergeBase);
+      expect(env.daemon.store.review(session.id)).toMatchObject({
+        base: env.repo.mergeBase,
+        baseRefName: 'main',
+      });
+    });
+  });
+
+  it('clears the marks of the files whose diff a new head and a new base changed together', async () => {
+    const { fork, git, home } = env.repo;
+    // main takes the change of changed.txt, so it leaves the diff, and the head merges main.
+    const other = join(home, 'other');
+    writeFileSync(join(other, 'changed.txt'), 'one\nTWO\nthree\n');
+    git(other, 'commit', '-q', '-am', 'the same change on main');
+    git(other, 'push', '-q', 'origin', 'main');
+    const tip = git(other, 'rev-parse', 'HEAD');
+    git(fork, 'fetch', '-q', 'origin', 'main');
+    git(fork, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    const head = git(fork, 'rev-parse', 'HEAD');
+    for (const path of ['changed.txt', 'added.txt'])
+      env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+    answer(head, { baseRefOid: tip });
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).base).toBe(tip);
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
+  });
+
+  it('clears the mark of a binary file that changed again', async () => {
+    writeFileSync(join(env.repo.fork, 'image.bin'), Buffer.from([9, 0, 8, 0, 7]));
+    const head = push({});
+    for (const path of ['image.bin', 'added.txt'])
+      env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
+  });
+
+  it('keeps the pending review that a Submit cleared after the read of the poll', async () => {
+    answer(env.repo.head, ownReview(env.repo.head, 'PENDING'));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const read = env.host.fetchItems.bind(env.host);
+    let held = 0;
+    env.host.fetchItems = async (refs) => {
+      const answered = await read(refs);
+      held += 1;
+      if (held === 1) await gate;
+      return answered;
+    };
+    const polling = env.daemon.reviewPoller.poll();
+    await waitFor(() => held === 1);
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: 'Done.',
+      head: env.repo.head,
+    });
+    open();
+    await polling;
+    expect(env.daemon.store.review(session.id)?.pendingReview).toBe(false);
+    await env.daemon.reviewPoller.poll();
+    expect(env.daemon.store.review(session.id)?.pendingReview).toBe(true);
+  });
+
+  it('lists the old path of a file rewritten before the review and renamed after it', async () => {
+    const reviewed = push({ 'changed.txt': 'a whole new text\n'.repeat(5) });
+    answer(reviewed, ownReview(reviewed));
+    await env.daemon.reviewPoller.poll();
+    const { fork, git } = env.repo;
+    git(fork, 'mv', 'changed.txt', 'moved.txt');
+    const head = push({});
+    answer(head, ownReview(reviewed));
+    await env.daemon.reviewPoller.poll();
+    expect([...((await get()).changedSinceReview ?? [])].sort()).toEqual([
+      'changed.txt',
+      'moved.txt',
+    ]);
+  });
+
+  it('keeps the old head when the new head cannot be fetched, and tries again at the next poll', async () => {
+    answer('0123456789'.repeat(4));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).head).toBe(env.repo.head);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).head).toBe(head);
+  });
+
+  it('sets the state of a merged pull request, and neither pins nor sends anything', async () => {
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, { state: 'MERGED' });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.pullRequest.state).toBe('merged');
+    expect(view.head).toBe(env.repo.head);
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toEqual([]);
+  });
+
+  it('follows the title, the host threads and the pending review of the owner', async () => {
+    const thread = {
+      id: 'PRRT_1',
+      isResolved: false,
+      isOutdated: false,
+      path: 'changed.txt',
+      line: 2,
+      startLine: null,
+      comments: { nodes: [] },
+    };
+    answer(env.repo.head, {
+      title: 'Faster export, take two',
+      reviewThreads: { nodes: [thread] },
+      ...ownReview(env.repo.head, 'PENDING'),
+    });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.pullRequest.title).toBe('Faster export, take two');
+    expect(view.hostThreads.map((each) => each.id)).toEqual(['PRRT_1']);
+    expect(view.pendingReview).toBe(true);
+    expect(view.reviewedHead).toBeNull();
+  });
+
+  it('takes the commit of the newest review of the owner, and lists the files changed since', async () => {
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head, ownReview(env.repo.head));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.reviewedHead).toBe(env.repo.head);
+    expect(view.changedSinceReview).toEqual(['added.txt']);
+  });
+
+  it('keeps a newer review of sessionhub over an older one in a late read', async () => {
+    env.daemon.store.updateReview(session.id, { reviewedHead: env.repo.head });
+    answer(env.repo.head, ownReview(env.repo.mergeBase));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(env.repo.head);
+  });
+
+  it('gives no files changed since the review when its commit cannot be fetched', async () => {
+    const gone = '0123456789'.repeat(4);
+    answer(env.repo.head, ownReview(gone));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.reviewedHead).toBe(gone);
+    expect(view.changedSinceReview).toBeNull();
+  });
+
+  it('goes on after a failed read of GitHub', async () => {
+    env.host.fail = new Error('GitHub is down');
+    await env.daemon.reviewPoller.poll();
+    env.host.fail = null;
+    env.host.answer = () => new Error('NOT_FOUND');
+    await env.daemon.reviewPoller.poll();
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).head).toBe(head);
+  });
+
+  it('asks GitHub nothing more until the time that a rate limit of one pull request gives', async () => {
+    env.host.answer = () => new RateLimitError('rate limited', Date.now() + 60_000);
+    await env.daemon.reviewPoller.poll();
+    const reads = env.host.reads.length;
+    await env.daemon.reviewPoller.poll();
+    expect(env.host.reads).toHaveLength(reads);
+  });
+
+  it('keeps the host threads of the pinned head until the new head is pinned', async () => {
+    const thread = {
+      id: 'PRRT_1',
+      isResolved: false,
+      isOutdated: false,
+      path: 'added.txt',
+      line: 2,
+      startLine: null,
+      comments: { nodes: [] },
+    };
+    answer('0123456789'.repeat(4), { reviewThreads: { nodes: [thread] } });
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).hostThreads).toEqual([]);
+    const head = push({ 'added.txt': 'top\nnew\n' });
+    answer(head, { reviewThreads: { nodes: [thread] } });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(head);
+    expect(view.hostThreads.map((each) => each.id)).toEqual(['PRRT_1']);
+  });
+
+  it('pins nothing for a review session archived during a poll', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    // The Submit holds the queue of the review while the poll and the archive come in.
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const head = push({ 'added.txt': 'top\nnew\n' });
+    answer(head);
+    const polling = env.daemon.reviewPoller.poll();
+    const archiving = env.client.request('sessions.archive', {
+      sessionId: session.id,
+      running: 'archive',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    open();
+    await Promise.all([submitting, polling, archiving]);
+    expect(
+      env.repo.git(env.repo.dir, 'for-each-ref', `refs/sessionhub/reviews/${session.id}/`),
+    ).toBe('');
+  });
+
+  it('tells the session of a new head at a later poll when its agent did not take the message', async () => {
+    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    await env.daemon.reviewPoller.poll();
+    await env.daemon.reviewPoller.poll();
+    const sent = sends().filter((text) => text.includes(NEW_HEAD_TEXT));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain(`from ${env.repo.head} to ${head}`);
+  });
+
+  it('keeps the head that the agent heard of when the queued typing fails later, and sends again', async () => {
+    vi.mocked(env.daemon.sessions.typeToAgent).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(false), 100)),
+    );
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(env.repo.head);
+    await env.daemon.reviewPoller.poll();
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(2);
+    expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head);
+  });
+
+  it('sends no new-head message once the pull request merged', async () => {
+    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    answer(head, { state: 'MERGED' });
+    await env.daemon.reviewPoller.poll();
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(1);
+  });
+
+  it('shows every file as not reviewed when the commit of the review cannot be read, and keeps the marks', async () => {
+    env.daemon.store.setReviewed(session.id, session.cwd, 'changed.txt', true);
+    answer(env.repo.head, ownReview('0123456789'.repeat(4)));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.changedSinceReview).toBeNull();
+    const files = view.workspace.changes.flatMap((change) => change.files);
+    expect(files.filter((file) => file.reviewed)).toEqual([]);
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['changed.txt']);
+  });
+
+  it('gives the review view only after a change of the review that runs now', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let read = false;
+    const reading = get().then((view) => ((read = true), view));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(read).toBe(false);
+    open();
+    await submitting;
+    expect((await reading).reviewedHead).toBe(env.repo.head);
+  });
+
+  describe('comments on a new head', () => {
+    it('moves a draft with its code, and makes a draft on changed lines outdated', async () => {
+      const kept = draft({ path: 'added.txt', toLine: 1 });
+      const changed = draft({ path: 'changed.txt', toLine: 2, body: 'On the changed line.' });
+      const head = push({ 'added.txt': 'top\nnew\n', 'changed.txt': 'one\nTwo\nthree\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      const byId = new Map(comments().map((each) => [each.id, each]));
+      expect(byId.get(kept.id)).toMatchObject({ toLine: 2, outdated: false, writtenAt: head });
+      expect(byId.get(changed.id)).toMatchObject({ toLine: 2, outdated: true });
+      expect(
+        await env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'comment',
+          body: '',
+          head,
+        }),
+      ).toEqual({ submitted: 1 });
+      expect(env.host.submitted[0]!.threads).toEqual([
+        { path: 'added.txt', line: 2, startLine: null, body: 'Keep it lower case.' },
+      ]);
+    });
+
+    it('makes a draft outdated when its lines left the diff of the pull request', async () => {
+      const reverted = draft({ path: 'changed.txt', toLine: 1 });
+      const head = push({ 'changed.txt': 'one\ntwo\nthree\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      expect(comments().find((each) => each.id === reverted.id)).toMatchObject({ outdated: true });
+    });
+
+    it('moves a private thread with its code, and keeps the old lines of one whose code changed', async () => {
+      const ask = (path: string, line: number) =>
+        env.client.request('threads.create', {
+          sessionId: session.id,
+          root: session.cwd,
+          path,
+          fromLine: null,
+          toLine: line,
+          body: 'Why?',
+          head: env.repo.head,
+        });
+      const moves = await ask('added.txt', 1);
+      const stays = await ask('changed.txt', 2);
+      const head = push({ 'added.txt': 'top\nnew\n', 'changed.txt': 'one\nTwo\nthree\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      expect(env.daemon.store.getThread(moves.id)).toMatchObject({ toLine: 2 });
+      expect(env.daemon.store.getThread(stays.id)).toMatchObject({ toLine: 2 });
+      const heads = env.daemon.store.threadsWrittenAt(session.id);
+      expect(heads.get(moves.id)).toBe(head);
+      expect(heads.has(stays.id)).toBe(false);
+      const threads = new Map((await get()).threads.map((each) => [each.id, each]));
+      expect(threads.get(moves.id)!.outdated ?? false).toBe(false);
+      expect(threads.get(stays.id)!.outdated).toBe(true);
+    });
+
+    it('lets a running poll end before the daemon closes its database, and polls no more after stop', async () => {
+      const head = push({ 'added.txt': 'top\nnew\n' });
+      answer(head);
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const read = env.host.fetchItems.bind(env.host);
+      let held = 0;
+      env.host.fetchItems = async (refs) => {
+        held += 1;
+        await gate;
+        return read(refs);
+      };
+      const errors = vi.spyOn(process.stderr, 'write');
+      const order: string[] = [];
+      const polling = env.daemon.reviewPoller.poll().then(() => order.push('poll'));
+      await waitFor(() => held === 1);
+      const stopping = env.daemon.stop().then(() => order.push('stop'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(order).toEqual([]);
+      open();
+      await Promise.all([polling, stopping]);
+      expect(order).toEqual(['poll', 'stop']);
+      expect(errors.mock.calls.map(([line]) => String(line)).join('')).not.toMatch(/review poll/);
+      await env.daemon.reviewPoller.poll();
+      expect(held).toBe(1);
+    });
+
+    it('stores a proposal of an earlier head only after the change of the review that runs, at the pinned head', async () => {
+      const head = push({ 'added.txt': 'top\nnew\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      let open!: () => void;
+      env.host.submitGate = new Promise((resolve) => (open = resolve));
+      const submitting = env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'comment',
+        body: '',
+        head,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The worktree of the review session is still at the old head.
+      const proposing = env.daemon.mcp.call(
+        { sessionEnv: session.id, parentPid: 0 },
+        'propose_review_comments',
+        { comments: [{ path: 'added.txt', line: 1, body: 'An old view.' }] },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(comments().filter((each) => each.body === 'An old view.')).toEqual([]);
+      open();
+      await submitting;
+      expect(await proposing).toContain('Recorded 1 proposals.');
+      const [stored] = comments().filter((each) => each.body === 'An old view.');
+      expect(stored).toMatchObject({ toLine: 2, outdated: false, writtenAt: head });
+      expect((await get()).comments.find((each) => each.body === 'An old view.')).toMatchObject({
+        toLine: 2,
+        outdated: false,
+      });
+    });
+
+    it('takes a proposal written at an earlier pinned head, and moves it to the new head', async () => {
+      const head = push({ 'added.txt': 'top\nnew\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      // The worktree of the review session is still at the old head.
+      const answerText = await proposeComments(
+        env.daemon.store,
+        env.daemon.notifier,
+        env.daemon.store.getSession(session.id)!,
+        [{ path: 'added.txt', line: 1, body: 'An old view.' }],
+      );
+      expect(answerText).toContain('Recorded 1 proposals.');
+      const view = await get();
+      expect(view.comments.find((each) => each.body === 'An old view.')).toMatchObject({
+        toLine: 2,
+        outdated: false,
+      });
+    });
+  });
+});
+
+describe('the expected head of a Reviewed mark', { timeout: 30_000 }, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+  });
+
+  afterEach(() => env.close());
+
+  const mark = (head: string) =>
+    env.client.request('files.setReviewed', {
+      sessionId: session.id,
+      root: session.cwd,
+      path: 'changed.txt',
+      reviewed: true,
+      head,
+      base: env.repo.mergeBase,
+    });
+  const marks = () => [...env.daemon.store.reviewedOf(session.id, session.cwd)];
+
+  it('refuses a mark at the pinned head with another base with outdated', async () => {
+    await expect(
+      env.client.request('files.setReviewed', {
+        sessionId: session.id,
+        root: session.cwd,
+        path: 'changed.txt',
+        reviewed: true,
+        head: env.repo.head,
+        base: env.repo.baseTip,
+      }),
+    ).rejects.toMatchObject({ code: 'outdated' });
+    expect(marks()).toEqual([]);
+  });
+
+  it('stores a mark at the pinned head, and refuses one at another head with outdated', async () => {
+    await expect(mark('0123456789'.repeat(4))).rejects.toMatchObject({ code: 'outdated' });
+    expect(marks()).toEqual([]);
+    await mark(env.repo.head);
+    expect(marks()).toEqual(['changed.txt']);
+  });
+
+  it('stores a mark only after the change of the review that runs', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const marking = mark(env.repo.head);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(marks()).toEqual([]);
+    open();
+    await Promise.all([submitting, marking]);
+    expect(marks()).toEqual(['changed.txt']);
+  });
+});
+
+describe('the expected head of a review question', { timeout: 30_000 }, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+  });
+
+  afterEach(() => env.close());
+
+  const ask = (head: string) =>
+    env.client.request('threads.create', {
+      sessionId: session.id,
+      root: session.cwd,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: 'Why?',
+      head,
+    });
+
+  it('takes the pinned head, and refuses another head with outdated', async () => {
+    expect((await ask(env.repo.head)).toLine).toBe(2);
+    await expect(ask(env.repo.mergeBase)).rejects.toMatchObject({ code: 'outdated' });
+    expect(env.daemon.store.threadsOf(session.id)).toHaveLength(1);
+  });
+});

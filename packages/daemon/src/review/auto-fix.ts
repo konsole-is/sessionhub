@@ -7,12 +7,16 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import type { ReviewService } from './review-service.ts';
 
 /**
- * Whether typed text reaches the agent of `session` as a message now. A prompt for a
- * permission would take the text as its answer, so it never does.
+ * Whether typed text reaches the agent of `session` as a message now. It does when the
+ * session is idle, waits on outside work, waits for the owner on review feedback, or ran
+ * out of its wait: in each of those the agent's prompt is idle. It does while the agent
+ * works only when `sendWhen` is 'now'. A prompt for a permission or a question to the
+ * owner would take the text as its answer, so it never does.
  */
 function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): boolean {
-  if (session.state === 'idle') return true;
-  if (session.state === 'needs_you') return session.attentionKind === 'review';
+  if (session.state === 'idle' || session.state === 'waiting') return true;
+  if (session.state === 'needs_you')
+    return session.attentionKind === 'review' || session.attentionKind === 'overdue';
   return sendWhen === 'now' && session.state === 'working';
 }
 

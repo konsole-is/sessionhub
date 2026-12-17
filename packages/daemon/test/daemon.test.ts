@@ -865,6 +865,11 @@ describe('daemon over its socket', () => {
       });
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
+  it('names in its hello that an archive can keep the sessions that still run', async () => {
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({
+      features: ['archive-keeps-running'],
+    });
+  });
   it('survives frames that are not requests and only calls its own methods', async () => {
     const socket = connect(paths.socket);
     socket.setEncoding('utf8');
@@ -901,8 +906,21 @@ describe('daemon over its socket', () => {
   });
 
   it('starts programs without the variables of a parent Claude Code session', async () => {
-    await setConfig({ externalTerminal: 'sh -c "env > {dir}/external.env"' });
-    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix it.' });
+    await setConfig({
+      externalTerminal: 'sh -c "env > {dir}/external.env"',
+      agents: {
+        fake: {
+          command: `${process.execPath} ${fakeAgent}`,
+          resume: null,
+          model: '--model {model}',
+        },
+      },
+    });
+    const session = await client.request('sessions.create', {
+      cwd: repo,
+      prompt: 'Fix it.',
+      model: 'sonnet',
+    });
     await client.request('terminals.openExternal', { sessionId: session.id });
     const shell = await client.request('terminals.openShell', { sessionId: session.id });
     await client.request('terminals.write', {
@@ -921,6 +939,7 @@ describe('daemon over its socket', () => {
       expect(read(file)).toMatch(/^CLAUDE_CODE_USE_BEDROCK=1$/m);
     }
     expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_PROMPT');
+    expect(read(join(home, 'shell.env'))).not.toContain('SESSIONHUB_MODEL');
   });
 
   it('opens the folder of a session in the editor, at line 1', async () => {
@@ -1031,9 +1050,129 @@ describe('daemon over its socket', () => {
     const overview = await client.request('overview.get', { sessionId: parent.id });
     expect(overview.children.map((session) => session.id)).toEqual([child.id]);
     expect(overview.artifacts.map((artifact) => artifact.title)).toEqual(['app #3']);
-    await daemon.sessions.archive(parent.id);
+    await daemon.sessions.archive(parent.id, 'archive');
     for (const session of [parent, child, grandchild])
       expect(daemon.sessions.get(session.id).state).toBe('archived');
+  });
+
+  describe('an archive that keeps the sessions that still run', () => {
+    const activity = (sessionId: string) =>
+      daemon.store.activityOf([sessionId]).map((entry) => entry.text);
+    const isLive = (sessionId: string) =>
+      !['ended', 'archived'].includes(daemon.sessions.get(sessionId).state);
+
+    /** A parent with a live child, an ended child, and a live session below the ended child. */
+    const family = async () => {
+      const parent = await client.request('sessions.create', { cwd: repo });
+      const live = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+      const ended = await daemon.sessions.create({ cwd: '.', prompt: 'B', parentId: parent.id });
+      const below = await daemon.sessions.create({ cwd: '.', prompt: 'C', parentId: ended.id });
+      await daemon.sessions.stop(ended.id);
+      return { parent, live, ended, below };
+    };
+
+    it('archives the session and the ended sessions below it, and leaves the live ones', async () => {
+      const { parent, live, ended, below } = await family();
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'keep',
+      });
+      expect(daemon.sessions.get(parent.id).state).toBe('archived');
+      expect(daemon.sessions.get(ended.id).state).toBe('archived');
+      expect(isLive(live.id)).toBe(true);
+      expect(isLive(below.id)).toBe(true);
+      for (const kept of [live, below])
+        expect(daemon.sessions.terminals(kept.id).filter((terminal) => terminal.alive)).not.toEqual(
+          [],
+        );
+    });
+
+    it('tells each kept session which parent was archived', async () => {
+      const { parent, live, ended, below } = await family();
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'keep',
+      });
+      const line = (title: string) => `The parent session "${title}" was archived`;
+      expect(activity(live.id)).toContain(line(daemon.sessions.get(parent.id).title));
+      expect(activity(below.id)).toContain(line(daemon.sessions.get(ended.id).title));
+      for (const archived of [parent, ended])
+        expect(
+          activity(archived.id).filter((text) => text.startsWith('The parent session')),
+        ).toEqual([]);
+    });
+
+    it('tells a kept session one time when its parent is archived two times', async () => {
+      const { parent, live } = await family();
+      await daemon.sessions.archive(parent.id, 'keep');
+      await daemon.sessions.archive(parent.id, 'keep');
+      expect(
+        activity(live.id).filter((text) => text.startsWith('The parent session')),
+      ).toHaveLength(1);
+    });
+
+    it('lets a kept session start a session', async () => {
+      const { parent, live } = await family();
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'keep',
+      });
+      const started = await daemon.sessions.create({ cwd: '.', prompt: 'D', parentId: live.id });
+      expect(isLive(started.id)).toBe(true);
+    });
+
+    it('leaves an ended session below that a reopen sent first made live again', async () => {
+      const { parent, ended } = await family();
+      const reopen = daemon.sessions.reopen(ended.id);
+      const archive = daemon.sessions.archive(parent.id, 'keep');
+      await Promise.all([reopen, archive]);
+      expect(daemon.sessions.get(parent.id).state).toBe('archived');
+      expect(isLive(ended.id)).toBe(true);
+      const agent = daemon.sessions
+        .terminals(ended.id)
+        .find((terminal) => terminal.kind === 'agent')!;
+      await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
+    });
+
+    it('archives a session below that a stop sent first ended', async () => {
+      const { parent, live } = await family();
+      const stop = daemon.sessions.stop(live.id);
+      const archive = daemon.sessions.archive(parent.id, 'keep');
+      await Promise.all([stop, archive]);
+      expect(daemon.sessions.get(live.id).state).toBe('archived');
+    });
+
+    it('refuses to reopen an ended session below while the archive runs', async () => {
+      const { parent, ended } = await family();
+      const archive = daemon.sessions.archive(parent.id, 'keep');
+      await expect(
+        client.request('sessions.reopen', { sessionId: ended.id }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+      await archive;
+      expect(daemon.sessions.get(ended.id).state).toBe('archived');
+    });
+
+    it('stops every session below for a client that does not send the choice', async () => {
+      const { parent, live, below } = await family();
+      const old = { sessionId: parent.id } as { sessionId: string; running: 'archive' };
+      await client.request('sessions.archive', old);
+      for (const session of [parent, live, below])
+        expect(daemon.sessions.get(session.id).state).toBe('archived');
+    });
+
+    it('writes no line about the parent when the archive stops every session below', async () => {
+      const { parent, live, below } = await family();
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'archive',
+      });
+      for (const session of [live, below]) {
+        expect(daemon.sessions.get(session.id).state).toBe('archived');
+        expect(
+          activity(session.id).filter((text) => text.startsWith('The parent session')),
+        ).toEqual([]);
+      }
+    });
   });
 
   it('deletes the saved CI logs of each session that it archives', async () => {
@@ -1043,7 +1182,7 @@ describe('daemon over its socket', () => {
     const child = await daemon.sessions.create({ cwd: plain, prompt: 'A', parentId: parent.id });
     for (const dir of [repo, realpathSync(plain)])
       mkdirSync(join(dir, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
-    await daemon.sessions.archive(parent.id);
+    await daemon.sessions.archive(parent.id, 'archive');
     expect(existsSync(join(repo, '.sessionhub'))).toBe(false);
     expect(existsSync(join(daemon.sessions.get(child.id).cwd, '.sessionhub'))).toBe(false);
   });
@@ -1053,7 +1192,7 @@ describe('daemon over its socket', () => {
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
     expect(daemon.sessions.get(child.id).cwd).toBe(daemon.sessions.get(parent.id).cwd);
     mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
-    await daemon.sessions.archive(child.id);
+    await daemon.sessions.archive(child.id, 'archive');
     expect(existsSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'))).toBe(true);
   });
 
@@ -1125,7 +1264,10 @@ describe('daemon over its socket', () => {
 
   it('refuses to reopen a session while it is being archived', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    const archived = client.request('sessions.archive', { sessionId: session.id });
+    const archived = client.request('sessions.archive', {
+      sessionId: session.id,
+      running: 'archive',
+    });
     await expect(
       client.request('sessions.reopen', { sessionId: session.id }),
     ).rejects.toMatchObject({ code: 'invalid' });
@@ -1138,7 +1280,7 @@ describe('daemon over its socket', () => {
     await daemon.sessions.openShell(session.id);
     const stop = daemon.sessions.stop(session.id);
     const reopen = daemon.sessions.reopen(session.id);
-    const archive = daemon.sessions.archive(session.id);
+    const archive = daemon.sessions.archive(session.id, 'archive');
     await Promise.all([stop, reopen, archive]);
     expect(daemon.sessions.get(session.id).state).toBe('archived');
     expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
@@ -1146,8 +1288,8 @@ describe('daemon over its socket', () => {
 
   it('refuses to reopen an archived session, also between two archives', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
-    const first = daemon.sessions.archive(session.id);
-    const second = daemon.sessions.archive(session.id);
+    const first = daemon.sessions.archive(session.id, 'archive');
+    const second = daemon.sessions.archive(session.id, 'archive');
     await first;
     const reopen = daemon.sessions.reopen(session.id);
     await second;
@@ -1214,6 +1356,100 @@ describe('daemon over its socket', () => {
       `args: ${JSON.stringify(['--resume', id, id])}`,
     );
     expect(existsSync(marker)).toBe(false);
+  });
+
+  describe('the model of a session', () => {
+    const fakeWithModel = (resume: string | null = null) => ({
+      fake: {
+        command: `${process.execPath} ${fakeAgent}`,
+        resume,
+        model: '--model {model}',
+      },
+    });
+    const agentArgs = async (sessionId: string) => {
+      const [terminal] = await client.request('terminals.list', { sessionId });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+      return daemon.host.buffer(terminal!.id);
+    };
+
+    it('starts the child of spawn_session with the model that the parent chose', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const parent = await client.request('sessions.create', { cwd: repo });
+      const { text } = await client.request('mcp.call', {
+        caller: { sessionEnv: parent.id, parentPid: 0 },
+        tool: 'spawn_session',
+        args: { cwd: repo, prompt: 'Build the page.', model: 'sonnet' },
+      });
+      const child = daemon.store.childrenOf(parent.id)[0]!;
+      expect(child.model).toBe('sonnet');
+      expect(text).toContain('sonnet');
+      expect(await agentArgs(child.id)).toContain(
+        `args: ${JSON.stringify(['--model', 'sonnet', 'Build the page.'])}`,
+      );
+    });
+
+    it('starts the child with the default of its agent when the parent chose no model', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const parent = await client.request('sessions.create', { cwd: repo });
+      await client.request('mcp.call', {
+        caller: { sessionEnv: parent.id, parentPid: 0 },
+        tool: 'spawn_session',
+        args: { cwd: repo, prompt: 'Build the page.' },
+      });
+      const child = daemon.store.childrenOf(parent.id)[0]!;
+      expect(child.model).toBeNull();
+      expect(await agentArgs(child.id)).toContain(`args: ${JSON.stringify(['Build the page.'])}`);
+    });
+
+    it('passes the model as one argument that the shell never reads', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      const marker = join(home, 'marker');
+      const model = `x; touch ${marker} $HOME'"`;
+      const session = await client.request('sessions.create', { cwd: repo, model });
+      expect(await agentArgs(session.id)).toContain(`args: ${JSON.stringify(['--model', model])}`);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it('keeps the model when the session reopens', async () => {
+      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
+      await client.request('sessions.stop', { sessionId: session.id });
+      daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      expect(await agentArgs(session.id)).toContain(
+        `args: ${JSON.stringify(['--resume', 'abc', '--model', 'opus'])}`,
+      );
+    });
+
+    it('refuses to reopen a session whose model the agent can no longer take', async () => {
+      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
+      await client.request('sessions.stop', { sessionId: session.id });
+      await setConfig({
+        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+      });
+      const before = await client.request('terminals.list', { sessionId: session.id });
+      await expect(
+        client.request('sessions.reopen', { sessionId: session.id }),
+      ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('opus') });
+      expect(await client.request('terminals.list', { sessionId: session.id })).toEqual(before);
+    });
+
+    it('refuses a model for an agent whose configuration takes none', async () => {
+      await expect(
+        client.request('sessions.create', { cwd: repo, model: 'sonnet' }),
+      ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('"model"') });
+      expect(await client.request('sessions.list', {})).toEqual([]);
+    });
+
+    it('refuses a model that the agent could read as an option', async () => {
+      await setConfig({ agents: fakeWithModel() });
+      for (const model of ['--settings=x', '  ', 'a\nb'])
+        await expect(client.request('sessions.create', { cwd: repo, model })).rejects.toMatchObject(
+          { code: 'invalid' },
+        );
+      expect(await client.request('sessions.list', {})).toEqual([]);
+    });
   });
 
   it('leaves no comment thread when the comment cannot reach the agent', async () => {
@@ -1655,7 +1891,10 @@ describe('daemon over its socket', () => {
       });
       daemon.store.updateSession(parent.id, { createdWorktree: parentWorktree });
       daemon.store.updateSession(child.id, { createdWorktree: childWorktree });
-      await client.request('sessions.archive', { sessionId: parent.id });
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'archive',
+      });
       for (const [session, created] of [
         [parent, parentWorktree],
         [child, childWorktree],
@@ -1706,7 +1945,10 @@ describe('daemon over its socket', () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         folderWhenChildStopped = existsSync(created.path);
       });
-      await client.request('sessions.archive', { sessionId: parent.id });
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'archive',
+      });
       expect(folderWhenChildStopped).toBe(true);
       expect(existsSync(created.path)).toBe(false);
     });
@@ -1725,7 +1967,10 @@ describe('daemon over its socket', () => {
         if (tries > 200) throw new Error('the shell did not change its folder');
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      await client.request('sessions.archive', { sessionId: archived.id });
+      await client.request('sessions.archive', {
+        sessionId: archived.id,
+        running: 'archive',
+      });
       expect(existsSync(created.path)).toBe(true);
       expect(activity(archived.id)).toContain(
         `Kept the worktree ${created.path} and its branch ${created.branch}, because a process works in it`,
@@ -1762,7 +2007,7 @@ describe('daemon over its socket', () => {
         line: 1,
       });
       await waitFor(() => lookingUp);
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await waitFor(() => scanning);
       lookup.release();
       await opened;
@@ -1783,7 +2028,10 @@ describe('daemon over its socket', () => {
       gitIn(repo, 'worktree', 'add', '-q', '-b', 'feat/sibling', sibling, 'main');
       writeFileSync(join(repo, '.git', 'worktrees', 'sibling0r', MARKER_FILE), `${session.id}\n`);
       writeFileSync(join(sibling, 'work.txt'), 'work\n');
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(existsSync(created.path)).toBe(false);
       const listed = await client.request('worktrees.list', { sessionId: session.id });
       expect(listed.map((worktree) => worktree.path)).toEqual([realpathSync(sibling)]);
@@ -1796,7 +2044,10 @@ describe('daemon over its socket', () => {
       const created = sessionWorktree('noscan0s');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(existsSync(created.path)).toBe(true);
       expect(branchExists(created.branch)).toBe(true);
       expect(activity(session.id)).toContain(
@@ -1818,7 +2069,7 @@ describe('daemon over its socket', () => {
       const created = sessionWorktree('late0j0j');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await waitFor(() => asked);
       let settled = false;
       const late = daemon.sessions.create({ cwd: created.path });
@@ -1839,7 +2090,10 @@ describe('daemon over its socket', () => {
       const archived = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archived.id, { createdWorktree: created });
-      await client.request('sessions.archive', { sessionId: archived.id });
+      await client.request('sessions.archive', {
+        sessionId: archived.id,
+        running: 'archive',
+      });
       expect(existsSync(created.path)).toBe(true);
       expect(branchExists(created.branch)).toBe(true);
       expect(daemon.sessions.get(other.id).state).not.toBe('archived');
@@ -1848,12 +2102,30 @@ describe('daemon over its socket', () => {
       );
     });
 
+    it('keeps the worktree of an archived session that a kept session works in', async () => {
+      const created = sessionWorktree('kept0d00');
+      const parent = await client.request('sessions.create', { cwd: created.path });
+      const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+      daemon.store.updateSession(parent.id, { createdWorktree: created });
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'keep',
+      });
+      expect(daemon.sessions.get(parent.id).state).toBe('archived');
+      expect(daemon.sessions.get(child.id).state).not.toBe('archived');
+      expect(existsSync(created.path)).toBe(true);
+      expect(branchExists(created.branch)).toBe(true);
+    });
+
     it('keeps the worktree of an archived session that holds work, and logs it', async () => {
       const created = sessionWorktree('work0d0d');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(existsSync(join(created.path, 'draft.txt'))).toBe(true);
       expect(activity(session.id)).toContain(
         `Kept the worktree ${created.path} and its branch ${created.branch}, because it may hold work since main, or git refused a step`,
@@ -1874,7 +2146,7 @@ describe('daemon over its socket', () => {
       const created = sessionWorktree('shell0l0');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await waitFor(() => asked);
       await expect(daemon.sessions.openShell(session.id)).rejects.toThrow(
         'the session is archived',
@@ -1901,7 +2173,7 @@ describe('daemon over its socket', () => {
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(archivedSession.id);
+      const archived = daemon.sessions.archive(archivedSession.id, 'archive');
       await waitFor(() => asked);
       let settled = false;
       const shell = daemon.sessions.openShell(other.id);
@@ -1939,7 +2211,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await cleanup.started();
       await expect(daemon.sessions.openExternal(session.id)).rejects.toThrow(
         'the session is archived',
@@ -1960,7 +2232,7 @@ describe('daemon over its socket', () => {
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(archivedSession.id);
+      const archived = daemon.sessions.archive(archivedSession.id, 'archive');
       await cleanup.started();
       let settled = false;
       const opened = daemon.sessions.openExternal(other.id);
@@ -1983,7 +2255,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await cleanup.started();
       await expect(daemon.sessions.openInEditor(session.id)).rejects.toThrow(
         'the session is archived',
@@ -2004,7 +2276,7 @@ describe('daemon over its socket', () => {
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(archivedSession.id);
+      const archived = daemon.sessions.archive(archivedSession.id, 'archive');
       await cleanup.started();
       let settled = false;
       const opened = daemon.sessions.openInEditor(other.id);
@@ -2027,7 +2299,7 @@ describe('daemon over its socket', () => {
       const other = await client.request('sessions.create', { cwd: created.path });
       await daemon.sessions.stop(other.id);
       daemon.store.updateSession(archivedSession.id, { createdWorktree: created });
-      const archived = daemon.sessions.archive(archivedSession.id);
+      const archived = daemon.sessions.archive(archivedSession.id, 'archive');
       await cleanup.started();
       let settled = false;
       const reopened = daemon.sessions.reopen(other.id);
@@ -2056,7 +2328,7 @@ describe('daemon over its socket', () => {
       });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       if (holdsWork) writeFileSync(join(created.path, 'draft.txt'), 'draft\n');
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await cleanup.started();
       return { created, other, archived, release: cleanup.release };
     };
@@ -2176,7 +2448,7 @@ describe('daemon over its socket', () => {
         line: 1,
       });
       await waitFor(() => lookingUp);
-      await daemon.sessions.archive(session.id);
+      await daemon.sessions.archive(session.id, 'archive');
       expect(existsSync(created.path)).toBe(true);
       expect(activity(session.id)).toContain(
         `Kept the worktree ${created.path} and its branch ${created.branch}, because sessionhub was opening it`,
@@ -2206,7 +2478,7 @@ describe('daemon over its socket', () => {
         path: created.path,
       });
       await waitFor(() => lookingUp);
-      await daemon.sessions.archive(session.id);
+      await daemon.sessions.archive(session.id, 'archive');
       expect(existsSync(created.path)).toBe(true);
       lookup.release();
       await opened;
@@ -2224,7 +2496,7 @@ describe('daemon over its socket', () => {
         await waitForExit(id, timeoutMs);
         await stopped.held;
       });
-      const archived = daemon.sessions.archive(session.id);
+      const archived = daemon.sessions.archive(session.id, 'archive');
       await new Promise((resolve) => setTimeout(resolve, 100));
       stopped.release();
       const declared = daemon.mcp.call(
@@ -2255,7 +2527,10 @@ describe('daemon over its socket', () => {
         if (activity(child.id).includes(line)) seen.push(`${topic} ${id}`);
         changed(topic, id);
       });
-      await client.request('sessions.archive', { sessionId: parent.id });
+      await client.request('sessions.archive', {
+        sessionId: parent.id,
+        running: 'archive',
+      });
       expect(seen).toEqual(
         expect.arrayContaining([
           `overview ${child.id}`,
@@ -2273,7 +2548,10 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(activity(session.id)).toContain(
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
@@ -2287,12 +2565,18 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
       writeFileSync(join(repo, '.git', 'refs', 'heads', `${created.branch}.lock`), '');
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       const before = activity(session.id);
       expect(before).toContain(
         `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(activity(session.id)).toEqual(before);
     });
 
@@ -2385,7 +2669,10 @@ describe('daemon over its socket', () => {
       /at most 10 child sessions/,
     );
 
-    await client.request('sessions.archive', { sessionId: top.id });
+    await client.request('sessions.archive', {
+      sessionId: top.id,
+      running: 'archive',
+    });
     await expect(daemon.sessions.create({ cwd: repo, parentId: top.id })).rejects.toThrow(
       /archived/,
     );
@@ -2497,7 +2784,10 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       await argsOf(session.id);
       expect(existsSync(instructionsFile(session.id))).toBe(true);
-      await client.request('sessions.archive', { sessionId: session.id });
+      await client.request('sessions.archive', {
+        sessionId: session.id,
+        running: 'archive',
+      });
       expect(existsSync(instructionsFile(session.id))).toBe(false);
     });
   });
@@ -2804,7 +3094,7 @@ describe('daemon over its socket', () => {
         { cwd: repo, prompt: 'Build the page.', parentId: parent.id },
         'agent',
       );
-      await daemon.sessions.archive(parent.id);
+      await daemon.sessions.archive(parent.id, 'archive');
       await expect(child).rejects.toThrow(/archived/);
       expect(daemon.store.childrenOf(parent.id)).toEqual([]);
       expect(
@@ -3007,7 +3297,7 @@ describe('daemon over its socket', () => {
         'agent',
       );
       await reading;
-      await daemon.sessions.archive(parent.id);
+      await daemon.sessions.archive(parent.id, 'archive');
       release();
       const started = await child;
       expect(launches).not.toHaveBeenCalled();

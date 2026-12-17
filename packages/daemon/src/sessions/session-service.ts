@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
@@ -85,6 +86,11 @@ export interface SessionServiceOptions {
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
+  /**
+   * Deletes the refs that pin the commits of the review of an archived review session, in
+   * order with the other changes of the review. Without it, the archive deletes them at once.
+   */
+  unpinReview?: (sessionId: string) => Promise<void>;
 }
 
 /**
@@ -223,6 +229,7 @@ export class SessionService {
   private readonly reserved = new Map<string, number>();
   private readonly processFolders: () => Promise<string[]>;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
+  private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
@@ -240,6 +247,7 @@ export class SessionService {
     this.forgetMainCheckout = options.forgetMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
+    this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
@@ -276,6 +284,15 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    const model = params.model === undefined ? null : checkedModel(params.model);
+    const template = modelTemplate(agent, agentConfig);
+    if (model !== null) {
+      if (template === undefined)
+        throw new RpcError(
+          `the agent ${agent} cannot take a model: its configuration has no "model" arguments, such as "--model {model}"`,
+          'invalid',
+        );
+    }
     if (params.prompt !== undefined)
       rejectUnsafePrompt(
         params.prompt,
@@ -320,7 +337,16 @@ export class SessionService {
             await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
           throw refusal;
         }
-        const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        const inserted = this.insertNewSession(
+          id,
+          folder,
+          title,
+          titleBy,
+          agent,
+          model,
+          parentId,
+          placed,
+        );
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
@@ -336,7 +362,7 @@ export class SessionService {
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archive(record.id);
+          await this.archive(record.id, 'archive');
           throw error;
         }
       }
@@ -349,13 +375,15 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start = agentConfig.command + this.launchArgs(record.id, agentConfig.command);
+      const start =
+        agentConfig.command +
+        (model !== null && template !== undefined ? modelArgs(template) : '') +
+        this.launchArgs(record.id, agentConfig.command);
       const command = params.prompt ? `${start} ${promptArgs}` : start;
-      await this.startAgentTerminal(
-        now,
-        command,
-        params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-      );
+      await this.startAgentTerminal(now, command, {
+        ...(params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {}),
+        ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+      });
       this.notifier.changed('sessions');
       return publicSession(this.get(record.id));
     };
@@ -391,6 +419,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
   ): SessionRecord {
@@ -401,6 +430,7 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      model,
       state: 'starting',
       outside: false,
       parentId,
@@ -422,7 +452,10 @@ export class SessionService {
     if (record.parentId)
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
     for (const note of notes) this.store.addActivity(record.id, note);
-    this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
+    this.store.addActivity(
+      record.id,
+      model ? `Started ${agent} with the model ${model} in ${cwd}` : `Started ${agent} in ${cwd}`,
+    );
     return record;
   }
 
@@ -500,28 +533,58 @@ export class SessionService {
     );
   }
 
-  async archive(sessionId: string): Promise<void> {
-    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
-    for (const id of ids) this.archiving.add(id);
+  /**
+   * Stops and archives the session and sessions below it. With 'archive' for running, those
+   * are all the sessions below it. With 'keep', they are the ended ones only: a session below
+   * that still runs is not changed, and its activity names the parent that was archived.
+   */
+  async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
+    // With 'keep', a stop or a reopen that was sent before the archive can still change
+    // whether a session below is ended. So each of them gets the mark only in its turn, when
+    // it is ended then. The mark would also stop the agent of such a reopen.
+    const marked = running === 'keep' ? [sessionId] : [...ids];
+    for (const id of marked) this.archiving.add(id);
+    const archived: string[] = [];
+    const parents: string[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            const before = this.get(id).state;
+            if (running === 'keep' && id !== sessionId && before !== 'ended') return;
+            if (!this.archiving.has(id)) marked.push(id);
+            this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
+            archived.push(id);
+            if (before !== 'archived') parents.push(id);
           }),
         ),
       );
     } finally {
-      for (const id of ids) this.archiving.delete(id);
+      for (const id of marked) this.archiving.delete(id);
     }
+    if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
-    for (const id of ids) this.removeCiLogs(id);
-    for (const id of ids) await this.unpinReview(id);
+    for (const id of archived) this.removeCiLogs(id);
+    for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of ids) await this.removeCreatedWorktree(id, ids);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+  }
+
+  /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
+  private tellKeptSessions(parents: string[]): void {
+    for (const id of parents) {
+      const parent = this.get(id);
+      for (const child of this.store.childrenOf(id)) {
+        if (child.state === 'ended' || child.state === 'archived') continue;
+        this.store.addActivity(child.id, `The parent session "${parent.title}" was archived`);
+        overviewChanged(this.notifier, this.store, child.id);
+      }
+    }
   }
 
   /**
@@ -548,7 +611,8 @@ export class SessionService {
     const review = this.store.review(sessionId);
     if (!review) return;
     try {
-      await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+      if (this.unpinReviewOf) await this.unpinReviewOf(sessionId);
+      else await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
     } catch (error) {
       process.stderr.write(
         `cannot delete the pinned commits of review session ${sessionId}: ${(error as Error).message}\n`,
@@ -771,7 +835,8 @@ export class SessionService {
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
    * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived.
+   * is archived or being archived, and, when its agent must start again, for a session
+   * with a model that the configuration of its agent can no longer pass.
    */
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -793,10 +858,18 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
+    // A resumed agent does not keep the model that it started with.
+    const template = agentConfig && modelTemplate(session.agent, agentConfig);
+    const model = session.model ?? null;
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (model !== null && template === undefined)
+        throw new RpcError(
+          `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
+          'invalid',
+        );
       if (agentTerminal) {
         // The shell of an agent that exited stays open.
         this.host.kill(agentTerminal.id);
@@ -811,7 +884,10 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume + this.launchArgs(sessionId, resume),
+        resume +
+          (model !== null && template !== undefined ? modelArgs(template) : '') +
+          this.launchArgs(sessionId, resume),
+        model !== null ? { SESSIONHUB_MODEL: model } : {},
       );
     }
     for (const terminal of terminals) {
@@ -1040,9 +1116,23 @@ export class SessionService {
     text: string,
     { submit = true }: { submit?: boolean } = {},
   ): boolean {
+    return this.queueTyping(sessionId, text, submit) !== null;
+  }
+
+  /**
+   * Types a message into the agent's input box and submits it, as `sendToAgent` does, and
+   * resolves when the typing ends: true when the text and the Enter reached the agent, false
+   * when the agent does not run or exited before. Await refreshAgents first.
+   */
+  typeToAgent(sessionId: string, text: string): Promise<boolean> {
+    return this.queueTyping(sessionId, text, true) ?? Promise.resolve(false);
+  }
+
+  /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
+  private queueTyping(sessionId: string, text: string, submit: boolean): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
-      return false;
+      return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
@@ -1071,7 +1161,7 @@ export class SessionService {
       if (this.typing.get(id) === typed) this.typing.delete(id);
     };
     void typed.then(done, done);
-    return true;
+    return typed.catch(() => false);
   }
 
   /**
@@ -1200,14 +1290,16 @@ export class SessionService {
 
   /**
    * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
-   * needing the owner, because its agent did not set the wait again. A session for which
-   * `keep` returns true keeps waiting. Returns how many.
+   * needing the owner, because its agent did not set the wait again. A session keeps waiting
+   * while one of its child sessions is busy, or while `keep` returns true for it. Returns how
+   * many.
    */
   expireWaits(now: number, keep?: (sessionId: string) => boolean): number {
     let expired = 0;
     for (const session of this.store.listSessions()) {
       if (session.state !== 'waiting' || session.waitingSince == null) continue;
       if (now - session.waitingSince < WAIT_MS || keep?.(session.id)) continue;
+      if (this.hasBusyChild(session.id)) continue;
       const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
       this.store.updateSession(session.id, {
         state: 'needs_you',
@@ -1219,6 +1311,16 @@ export class SessionService {
     }
     if (expired > 0) this.notifier.changed('sessions');
     return expired;
+  }
+
+  /**
+   * Whether a child session of `sessionId` starts, works, waits, or waits for the owner. The
+   * parent then waits on its child, and the child's own state tells the owner what happens.
+   */
+  private hasBusyChild(sessionId: string): boolean {
+    return this.store
+      .childrenOf(sessionId)
+      .some((child) => ['starting', 'working', 'waiting', 'needs_you'].includes(child.state));
   }
 
   /**

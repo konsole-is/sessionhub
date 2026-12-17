@@ -57,6 +57,24 @@ describe('groupSessions', () => {
     expect(grouped.active[0]!.children.map((child) => child.id)).toEqual(['a', 'b']);
   });
 
+  it('keeps a session under its live ancestor when the session between them is archived', () => {
+    const grouped = groupSessions([
+      session('top'),
+      session('between', { parentId: 'top', state: 'archived' }),
+      session('kept', { parentId: 'between' }),
+    ]);
+    expect(grouped.active).toHaveLength(1);
+    expect(grouped.active[0]!.children.map((child) => child.id)).toEqual(['kept']);
+  });
+
+  it('lists a child on its own when its parent is archived', () => {
+    const grouped = groupSessions([
+      session('parent', { state: 'archived' }),
+      session('child', { parentId: 'parent' }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
+  });
+
   it('lists a child on its own when its parent ended', () => {
     const grouped = groupSessions([
       session('parent', { state: 'ended' }),

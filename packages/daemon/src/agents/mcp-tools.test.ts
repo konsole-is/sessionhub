@@ -1454,6 +1454,7 @@ describe('propose_review_comments', () => {
       headRefName: 'faster-export',
       mainCheckout: repo.dir,
       head: repo.head,
+      notifiedHead: repo.head,
       base: repo.mergeBase,
       reviewedHead: null,
       state: 'open',

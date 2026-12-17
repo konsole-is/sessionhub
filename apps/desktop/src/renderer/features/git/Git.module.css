@@ -474,11 +474,11 @@
 }
 
 .entry[data-mark='waiting'] {
-  border-color: var(--danger);
+  border-color: var(--danger-line);
 }
 
 .entry[data-mark='fixed'] {
-  border-color: var(--accent);
+  border-color: var(--accent-line);
 }
 
 .entryHead {
@@ -521,29 +521,40 @@
   gap: var(--space-2);
 }
 
-.private {
+.chat,
+.onHost {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
-.privateMessage p {
-  margin: 0;
+.chat {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
-.question {
+.chatHead {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
 }
 
-.question p {
+.chatTitle {
+  font-weight: 600;
+}
+
+.chat .chatTitle {
+  color: var(--accent);
+}
+
+.chatQuestion {
   margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
 }

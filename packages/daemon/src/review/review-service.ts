@@ -231,7 +231,8 @@ export class ReviewService {
 
   /**
    * Keeps one read of an item in the store, and resolves with whether the Git tab shows
-   * something new: another title or state, or the end of an error. A pull request with
+   * something new. A read that the host answered always does, because the tab shows the
+   * time of the last read. A pull request with
    * artifacts also updates their status and mirrors its review threads. Rejects, after it
    * keeps the error, when the read failed.
    */
@@ -269,10 +270,6 @@ export class ReviewService {
       viewer && previous?.baselined && previous.detail
         ? waitingEntries(previous.detail, viewer, marks, options)
         : [];
-    const changed =
-      previous?.error != null ||
-      previous?.title !== read.title ||
-      JSON.stringify(previous?.detail) !== JSON.stringify(read.detail);
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
       // A conflict that comes back later is a new one, for auto-fix and for a question.
       this.store.removeHostSend(member.key, 'conflict');
@@ -316,7 +313,7 @@ export class ReviewService {
         fetches,
       );
     }
-    return changed;
+    return true;
   }
 
   /**

@@ -377,7 +377,72 @@ describe('ReviewView comments', () => {
       fromLine: 5,
       toLine: 5,
       body: 'Why?',
+      head: '0123456789abcdef',
     });
+  });
+
+  it('marks a file reviewed at the pinned head', async () => {
+    const { request } = bridge(reviewView(), { 'files.setReviewed': () => null });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
+    expect(request).toHaveBeenCalledWith('files.setReviewed', {
+      sessionId: 's1',
+      root: '/work/widgets-api',
+      path: 'retry.go',
+      reviewed: true,
+      head: '0123456789abcdef',
+      base: 'fedcba9876543210',
+    });
+  });
+
+  it('unticks Reviewed when the review read after the mark still says not reviewed', async () => {
+    bridge(reviewView(), { 'files.setReviewed': () => null });
+    show();
+    const box = await screen.findByRole('checkbox', { name: 'Reviewed' });
+    await userEvent.setup().click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
+  it('reads the review again when a Reviewed click comes after a new head', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'files.setReviewed': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: 'Reviewed' }));
+    await waitFor(() => expect(gets).toBe(2));
+  });
+
+  it('reads the review again when a question about lines comes after a new head', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'threads.create': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Why?');
+    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    expect(
+      await screen.findByText('New commits arrived on the pull request. Pick the lines again.'),
+    ).toBeVisible();
+    await waitFor(() => expect(gets).toBe(2));
   });
 
   it('labels a private thread and turns its answer into a draft', async () => {
@@ -430,6 +495,31 @@ describe('ReviewView comments', () => {
     expect(await screen.findByRole('textbox', { name: 'Comment text' })).toHaveValue(
       'It retries without a limit.',
     );
+  });
+
+  it('marks a private thread whose code changed as outdated, and offers no comment from it', async () => {
+    const outdated = thread({
+      id: 4,
+      fromLine: 20,
+      toLine: 20,
+      outdated: true,
+      messages: [
+        {
+          id: 2,
+          threadId: 4,
+          author: 'agent',
+          authorName: 'agent',
+          body: 'It retries without a limit.',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    bridge(reviewView({ threads: [outdated] }));
+    show();
+    expect(await screen.findByText('Outdated: the code changed')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Turn into a comment' })).not.toBeInTheDocument();
   });
 
   it('shows a host thread under its line and replies to it with a draft', async () => {
@@ -845,6 +935,40 @@ describe('ReviewView tests of a file', () => {
     };
     return { ...base.workspace, changes: [{ ...base.workspace.changes[0]!, files: [code] }] };
   };
+
+  it('asks about lines of a linked test at the pinned head, and reads the review again after a new head', async () => {
+    let gets = 0;
+    const { request } = installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView({ workspace: withTest() });
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'threads.create': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 2' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Comment to the session on line 2' }),
+      'Is three enough?{Enter}',
+    );
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('threads.create', {
+        sessionId: 's1',
+        root: '/work/widgets-api',
+        path: 'retry_test.go',
+        fromLine: 2,
+        toLine: 2,
+        body: 'Is three enough?',
+        head: '0123456789abcdef',
+      }),
+    );
+    await waitFor(() => expect(gets).toBe(2));
+  });
 
   it('shows a question on an unchanged linked test in the test, not at the bottom', async () => {
     const question = thread({

@@ -1,6 +1,6 @@
 import type { DiffFile } from '@sessionhub/protocol';
 import { parseDiff } from '../git/diff-parser.ts';
-import { diffCommitsText, showFile } from '../git/git.ts';
+import { diffCommitsText, gitRecords, isCommitId, showFile, tryGit } from '../git/git.ts';
 
 /**
  * The files that changed from the commit `base` to the commit `head`, as the Changes tab
@@ -19,15 +19,96 @@ export async function pinnedDiff(
   return files;
 }
 
+/** A base and a head of a review. */
+export interface Pins {
+  base: string;
+  head: string;
+}
+
+/**
+ * The paths of the files whose diff from `before.base` to `before.head` differs from their
+ * diff from `after.base` to `after.head`, with the old path of each renamed one. A binary
+ * file, or a file too large to show, whose content changed is in it too. Rejects for a value
+ * that is no full commit id, and when git fails.
+ */
+export async function pinnedDiffChanges(
+  mainCheckout: string,
+  before: Pins,
+  after: Pins,
+): Promise<Set<string>> {
+  const [old, now] = [await fileIds(mainCheckout, before), await fileIds(mainCheckout, after)];
+  const paths = new Set<string>();
+  const compare = (ids: FileIds, other: FileIds) => {
+    for (const [path, entry] of ids)
+      if (other.get(path)?.id !== entry.id) {
+        paths.add(path);
+        if (entry.from) paths.add(entry.from);
+      }
+  };
+  compare(old, now);
+  compare(now, old);
+  return paths;
+}
+
+type FileIds = Map<string, { id: string; from: string | null }>;
+
+/** Each file of the diff from `pins.base` to `pins.head`, by path, with its ids and its old path. */
+async function fileIds(mainCheckout: string, pins: Pins): Promise<FileIds> {
+  if (!isCommitId(pins.base) || !isCommitId(pins.head))
+    throw new Error(`not a pair of commit ids: ${pins.base} ${pins.head}`);
+  const records = await gitRecords(
+    mainCheckout,
+    [
+      'diff',
+      '--raw',
+      '-z',
+      '--no-abbrev',
+      '--find-renames',
+      '--no-ext-diff',
+      '--ignore-submodules=dirty',
+      pins.base,
+      pins.head,
+      '--',
+    ],
+    () => true,
+  );
+  const files: FileIds = new Map();
+  for (let index = 0; index < records.length;) {
+    // `:<old mode> <new mode> <old blob> <new blob> <status>`, then one path, or two for a rename or copy.
+    const meta = records[index++]!;
+    const status = meta.split(' ')[4] ?? '';
+    const from = /^[RC]/.test(status) ? records[index++]! : null;
+    const path = records[index++]!;
+    files.set(path, { id: `${meta}\0${from ?? ''}`, from });
+  }
+  return files;
+}
+
 /** The content of the file at `path` in the commit `commit`, or null when it has no such file. */
 export function fileAt(mainCheckout: string, commit: string, path: string): Promise<string | null> {
   return showFile(mainCheckout, commit, path);
 }
 
-/** The refs in the main checkout that pin the commits of the review of the session `sessionId`. */
-export function reviewRefs(sessionId: string): { prefix: string; head: string; base: string } {
+/**
+ * The refs in the main checkout that pin the commits of the review of the session `sessionId`:
+ * the pinned head and merge base, each earlier pinned head under `seen` with its commit id as
+ * the name, and the commit of the owner's newest review as `reviewed`.
+ */
+export function reviewRefs(sessionId: string): {
+  prefix: string;
+  head: string;
+  base: string;
+  seen: string;
+  reviewed: string;
+} {
   const prefix = `refs/sessionhub/reviews/${sessionId}/`;
-  return { prefix, head: `${prefix}head`, base: `${prefix}base` };
+  return {
+    prefix,
+    head: `${prefix}head`,
+    base: `${prefix}base`,
+    seen: `${prefix}seen/`,
+    reviewed: `${prefix}reviewed`,
+  };
 }
 
 /**
@@ -58,8 +139,19 @@ export function diffLinesRefusal(
 
 /**
  * The heads of the review whose diff can still place a comment of the review session: the
- * pinned head.
+ * pinned head first, then each earlier pinned head. A comment at an earlier head moves to the
+ * pinned head with the other comments of the review.
  */
-export function pinnedHeads(review: { head: string }): string[] {
-  return [review.head];
+export async function pinnedHeads(review: {
+  sessionId: string;
+  mainCheckout: string;
+  head: string;
+}): Promise<string[]> {
+  const seen = await tryGit(review.mainCheckout, [
+    'for-each-ref',
+    '--format=%(objectname)',
+    reviewRefs(review.sessionId).seen,
+  ]);
+  const earlier = (seen ?? '').split('\n').filter((commit) => commit && commit !== review.head);
+  return [review.head, ...earlier];
 }

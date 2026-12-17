@@ -13,6 +13,7 @@ const view = (tab: Tab, onTab = vi.fn(), current = session()) => (
   <SessionView
     session={current}
     childCount={0}
+    runningBelow={0}
     tab={tab}
     onTab={onTab}
     focus={null}
@@ -169,6 +170,7 @@ describe('SessionView', () => {
         <SessionView
           session={reviewSession}
           childCount={0}
+          runningBelow={0}
           tab="changes"
           onTab={vi.fn()}
           focus={{ path: 'retry.go', line: 5, nonce: 1 }}

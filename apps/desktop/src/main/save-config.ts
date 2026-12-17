@@ -19,6 +19,7 @@ function commands(config: Config): Array<[string, string | null]> {
     [`${name} start command`, agent.command],
     [`${name} resume command`, agent.resume],
     [`${name} prompt arguments`, agent.prompt ?? null],
+    [`${name} model arguments`, agent.model ?? null],
   ]);
 }
 
@@ -29,8 +30,8 @@ const globalCommands = (config: Config): Array<[string, string | null]> => [
 
 /**
  * The settings that sessionhub runs as programs and that differ between the two
- * configurations: the start command, the resume command and the prompt arguments of each
- * agent, the editor command and the external terminal command. An agent that one side lacks
+ * configurations: the start command, the resume command, the prompt arguments and the model
+ * arguments of each agent, the editor command and the external terminal command. An agent that one side lacks
  * counts as a change of each command that the other side sets. The agents of `before` come
  * first, then the agents that `after` adds, then the editor and the external terminal.
  */

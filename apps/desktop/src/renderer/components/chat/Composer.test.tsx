@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Composer } from './Composer.tsx';
@@ -46,6 +46,29 @@ describe('Composer', () => {
     );
     await user.type(field, 'Why?{Enter}');
     expect(await screen.findByText('the session has no running terminal')).toBeInTheDocument();
+    expect(field).toHaveValue('Why?');
+  });
+
+  it('keeps text typed while the message sends', async () => {
+    let sent = () => {};
+    const { field, user } = setup(
+      vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            sent = resolve;
+          }),
+      ),
+    );
+    await user.type(field, 'Why?{Enter}');
+    await user.type(field, ' And how?');
+    await act(async () => sent());
+    expect(field).toHaveValue('Why? And how?');
+  });
+
+  it('shows no reason of its own for a failure without a message', async () => {
+    const { field, user } = setup(vi.fn().mockRejectedValue(new Error()));
+    await user.type(field, 'Why?{Enter}');
+    expect(await screen.findByText('Enter to send, Shift + Enter for newline')).toBeInTheDocument();
     expect(field).toHaveValue('Why?');
   });
 

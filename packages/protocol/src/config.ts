@@ -25,7 +25,28 @@ export const agentConfigSchema = z.object({
    * it, the prompt is the only argument, and a prompt that starts with `-` is refused.
    */
   prompt: z.string().optional(),
+  /**
+   * The arguments that choose the model of a session, such as `--model {model}`. Without it,
+   * the agent takes those of the built-in agent with the same name and command, and a session
+   * of any other agent cannot start with a model.
+   */
+  model: z.string().optional(),
 });
+
+/**
+ * The agents of a new configuration. A configured agent with the same name and command, but
+ * without `model`, takes `model` from here.
+ */
+export const DEFAULT_AGENTS: Readonly<Record<string, AgentConfig>> = {
+  claude: {
+    command: 'claude',
+    resume: 'claude --resume {id}',
+    prompt: '-- {prompt}',
+    model: '--model {model}',
+  },
+  codex: { command: 'codex', resume: 'codex resume {id}', model: '--model {model}' },
+  gemini: { command: 'gemini', resume: null, model: '--model {model}' },
+};
 
 const defaultWaits = { threads: true, comments: true, conflicts: true };
 
@@ -134,11 +155,13 @@ export const configSchema = z.preprocess(
     scanDepth: z.number().int().min(1).max(6).default(3),
     /** Folders that the launcher always lists, git repositories or not. */
     pinned: z.array(z.string()).default([]),
-    agents: z.record(z.string(), agentConfigSchema).default({
-      claude: { command: 'claude', resume: 'claude --resume {id}', prompt: '-- {prompt}' },
-      codex: { command: 'codex', resume: 'codex resume {id}' },
-      gemini: { command: 'gemini', resume: null },
-    }),
+    agents: z
+      .record(z.string(), agentConfigSchema)
+      .default(() =>
+        Object.fromEntries(
+          Object.entries(DEFAULT_AGENTS).map(([name, agent]) => [name, { ...agent }]),
+        ),
+      ),
     defaultAgent: z.string().default('claude'),
     /**
      * The instructions that each agent session gets in its system prompt when sessionhub starts

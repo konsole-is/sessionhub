@@ -37,6 +37,7 @@ describe('daemonEnv', () => {
       CLAUDE_PROJECT_DIR: '/home/test/widgets-api',
       SESSIONHUB_SESSION: 'session-1',
       SESSIONHUB_PROMPT: 'Fix the restore.',
+      SESSIONHUB_MODEL: 'sonnet',
       ELECTRON_RUN_AS_NODE: '1',
       CLAUDE_CONFIG_DIR: '/home/test/.claude-work',
       CLAUDE_CODE_USE_BEDROCK: '1',

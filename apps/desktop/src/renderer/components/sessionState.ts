@@ -16,6 +16,27 @@ export function isLive(session: Pick<Session, 'state'>): boolean {
 }
 
 /**
+ * The number of live sessions below the session with the id `id`: the sessions that it
+ * started, the sessions that they started, and so on. It counts a live session below an
+ * ended one too.
+ */
+export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[], id: string) {
+  const seen = new Set([id]);
+  let count = 0;
+  for (let level = [id]; level.length > 0;) {
+    const next: string[] = [];
+    for (const session of sessions) {
+      if (!session.parentId || !level.includes(session.parentId) || seen.has(session.id)) continue;
+      seen.add(session.id);
+      next.push(session.id);
+      if (isLive(session)) count += 1;
+    }
+    level = next;
+  }
+  return count;
+}
+
+/**
  * True for a session whose agent said with end_turn that the work is done, while the session
  * is idle or ended. A session that works again, or that waits for the owner, shows its state.
  */

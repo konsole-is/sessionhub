@@ -173,7 +173,23 @@ describe('App session actions', () => {
     const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
     expect(callsOf(request, 'sessions.archive')).toHaveLength(0);
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Archive' }));
-    expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
+    expect(request).toHaveBeenCalledWith('sessions.archive', {
+      sessionId: 's1',
+      running: 'archive',
+    });
+  });
+
+  it('asks what to do with a session that still runs below an ended child', async () => {
+    setup([
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Child', parentId: 's1', state: 'ended' }),
+      session({ id: 's3', title: 'Below', parentId: 's2', state: 'working' }),
+    ]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'KeyA', key: 'a', altKey: true });
+    const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
+    expect(await within(dialog).findAllByRole('radio')).toHaveLength(2);
+    expect(dialog).toHaveTextContent('1 session that this session started still runs.');
   });
 
   it('asks before it clears the ended sessions, and clears only the ones it asked about', async () => {

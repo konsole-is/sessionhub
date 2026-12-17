@@ -64,6 +64,12 @@ export interface CreateSessionParams {
   prompt?: string;
   parentId?: string;
   /**
+   * The model of the agent, in the form that the agent takes. Without it, the agent uses the
+   * model that its own configuration chooses. Refused for an agent whose configuration has no
+   * `model` arguments.
+   */
+  model?: string;
+  /**
    * Starts the session in `cwd` also when `cwd` is in a main checkout whose repository
    * starts new sessions in a session worktree. An agent's spawn_session never sets it.
    */
@@ -84,6 +90,12 @@ export interface CreateThreadParams {
   fromLine: number | null;
   toLine: number | null;
   body: string;
+  /**
+   * In a review session, the pinned head that the lines were picked at. The daemon refuses a
+   * head that is not the pinned head with the code `outdated`. Outside review sessions it is
+   * ignored.
+   */
+  head?: string;
 }
 
 export interface ReadFileParams {
@@ -97,11 +109,24 @@ export interface ReadFileParams {
  * The daemon and the clients share this map, so both sides type-check each call.
  */
 export interface Methods {
-  hello: { params: { client: string }; result: { version: string; pid: number } };
+  /** A daemon from before the features sends no `features`. */
+  hello: {
+    params: { client: string };
+    result: { version: string; pid: number; features?: string[] };
+  };
   'sessions.list': { params: Record<string, never>; result: Session[] };
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
-  'sessions.archive': { params: { sessionId: string }; result: null };
+  /**
+   * Archives the session and the ended sessions below it. With 'archive' for running, it also
+   * stops and archives the sessions below that still run. With 'keep', it leaves them. A daemon
+   * that does not name the feature 'archive-keeps-running' in its hello ignores `running` and
+   * stops and archives them.
+   */
+  'sessions.archive': {
+    params: { sessionId: string; running: 'keep' | 'archive' };
+    result: null;
+  };
   /** Archives each of the sessions that still ended, and returns how many it archived. */
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   /**
@@ -207,7 +232,20 @@ export interface Methods {
   };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };
   'files.setReviewed': {
-    params: { sessionId: string; root: string; path: string; reviewed: boolean };
+    params: {
+      sessionId: string;
+      root: string;
+      path: string;
+      reviewed: boolean;
+      /**
+       * In a review session, the pinned head of the diff that the owner read. The daemon
+       * refuses a head that is not the pinned head with the code `outdated`. Outside review
+       * sessions it is ignored.
+       */
+      head?: string;
+      /** The pinned base of that diff, refused and ignored as `head` is. */
+      base?: string;
+    };
     result: null;
   };
   'threads.create': { params: CreateThreadParams; result: Thread };

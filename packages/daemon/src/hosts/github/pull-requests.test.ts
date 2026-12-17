@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { prNode } from '../../../test/github-answers.ts';
+import type { ItemRef } from '../code-host.ts';
 import {
   buildQuery,
+  itemsQuery,
   parsePullRequestUrl,
   summarizeChecks,
   toSnapshot,
@@ -263,8 +265,132 @@ describe('toSnapshot detail', () => {
         state: 'changes_requested',
         body: 'The header row is wrong.',
         submittedAt: Date.parse('2026-12-13T14:00:00Z'),
+        commitOid: null,
       },
     ]);
+  });
+
+  it('asks for the newest submitted review and the pending review of the owner by a variable', () => {
+    const refs = [{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' as const }];
+    const query = buildQuery(refs, true);
+    expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
+    expect(query).toContain(
+      'ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
+    );
+    expect(query).toContain('ownPending: reviews(first: 1, author: $viewer, states: [PENDING])');
+    expect(buildQuery(refs)).not.toContain('$viewer');
+  });
+
+  describe('itemsQuery', () => {
+    const item = (number: number, kind: ItemRef['kind']): ItemRef => ({
+      host: 'github',
+      owner: 'a',
+      repo: 'b',
+      number,
+      kind,
+    });
+
+    it('declares and passes the login only when a pull request can be in the batch', () => {
+      for (const refs of [[item(1, 'pr')], [item(1, 'issue'), item(2, 'pr')], [item(3, null)]]) {
+        const { query, variables } = itemsQuery(refs, 'mona');
+        expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
+        expect(query).toContain('author: $viewer');
+        expect(variables).toEqual({ viewer: 'mona' });
+      }
+    });
+
+    it('declares no login for a batch of issues alone, which no field of it would use', () => {
+      const { query, variables } = itemsQuery([item(1, 'issue'), item(2, 'issue')], 'mona');
+      expect(query).not.toContain('$viewer');
+      expect(variables).toBeUndefined();
+      expect(buildQuery([item(1, 'issue')], true)).not.toContain('$viewer');
+    });
+
+    it('declares no login before a read gave it', () => {
+      const { query, variables } = itemsQuery([item(1, 'pr')], null);
+      expect(query).not.toContain('$viewer');
+      expect(variables).toBeUndefined();
+    });
+  });
+
+  it('asks GitHub for the commit and the author of each review, and the base tip', () => {
+    const query = buildQuery([{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' }]);
+    expect(query).toContain('baseRefOid');
+    expect(query).toMatch(/reviews\(last: 100\) \{ nodes \{[^}]*commit \{ oid \} viewerDidAuthor/);
+  });
+
+  describe('the reviews of the owner', () => {
+    const review = (
+      id: string,
+      state: string,
+      oid: string,
+      at: string,
+      viewerDidAuthor: boolean,
+      body = '',
+    ) => ({
+      id,
+      state,
+      body,
+      submittedAt: state === 'PENDING' ? null : at,
+      createdAt: at,
+      commit: { oid },
+      viewerDidAuthor,
+      author: { login: viewerDidAuthor ? 'owner' : 'bob', __typename: 'User' },
+    });
+    const read = (nodes: ReturnType<typeof review>[]) =>
+      toSnapshot({ ...prNode(), reviews: { nodes } } as PullRequestNode, 1).detail;
+
+    it('gives the commit of the newest submitted review of the owner, also one without a text', () => {
+      const detail = read([
+        review('R_1', 'COMMENTED', 'c1', '2026-12-13T10:00:00Z', true, 'First pass.'),
+        review('R_2', 'APPROVED', 'c2', '2026-12-13T11:00:00Z', true),
+        review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false),
+        review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true),
+      ]);
+      expect(detail.viewerReviewCommit).toBe('c2');
+      expect(detail.reviews.map((each) => [each.id, each.commitOid])).toEqual([['R_1', 'c1']]);
+    });
+
+    it('says when the owner has a review that is not submitted', () => {
+      expect(
+        read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', true)]).viewerHasPendingReview,
+      ).toBe(true);
+      expect(
+        read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', false)])
+          .viewerHasPendingReview,
+      ).toBe(false);
+    });
+
+    it('takes the review of the owner that GitHub gives apart, also when the last 100 lack it', () => {
+      const detail = toSnapshot(
+        {
+          ...prNode(),
+          reviews: { nodes: [review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)] },
+          ownReviews: { nodes: [{ commit: { oid: 'c0' } }] },
+          ownPending: { totalCount: 1 },
+        } as PullRequestNode,
+        1,
+      ).detail;
+      expect(detail.viewerReviewCommit).toBe('c0');
+      expect(detail.viewerHasPendingReview).toBe(true);
+      const none = toSnapshot(
+        {
+          ...prNode(),
+          reviews: { nodes: [review('R_1', 'APPROVED', 'c1', '2026-12-13T10:00:00Z', true)] },
+          ownReviews: { nodes: [] },
+          ownPending: { totalCount: 0 },
+        } as PullRequestNode,
+        1,
+      ).detail;
+      expect(none.viewerReviewCommit).toBeNull();
+      expect(none.viewerHasPendingReview).toBe(false);
+    });
+
+    it('gives no commit before the first review of the owner', () => {
+      const detail = read([review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)]);
+      expect(detail.viewerReviewCommit).toBeNull();
+      expect(detail.viewerHasPendingReview).toBe(false);
+    });
   });
 
   it('lists the issue that it closes first, then those that its description mentions', () => {

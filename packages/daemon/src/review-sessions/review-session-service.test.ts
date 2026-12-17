@@ -271,7 +271,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     const started = start();
     await waitFor(() => daemon.store.listSessions().length > 0);
     const [session] = daemon.store.listSessions();
-    await client.request('sessions.archive', { sessionId: session!.id });
+    await client.request('sessions.archive', { sessionId: session!.id, running: 'archive' });
     await started;
     expect(pins()).toBe('');
     expect(daemon.store.getSession(session!.id)!.state).toBe('archived');
@@ -291,7 +291,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       },
     });
     await waitFor(() => sessionId !== null);
-    const archived = daemon.sessions.archive(sessionId!).then(() => hookDone);
+    const archived = daemon.sessions.archive(sessionId!, 'archive').then(() => hookDone);
     setTimeout(release, 500);
     expect(await archived).toBe(true);
     await created;
@@ -497,7 +497,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       `refs/sessionhub/reviews/${session.id}/base ${repo.mergeBase}`,
       `refs/sessionhub/reviews/${session.id}/head ${repo.head}`,
     ]);
-    await client.request('sessions.archive', { sessionId: session.id });
+    await client.request('sessions.archive', { sessionId: session.id, running: 'archive' });
     expect(pins()).toBe('');
     expect(readFileSync(join(repo.dir, 'changed.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
   });

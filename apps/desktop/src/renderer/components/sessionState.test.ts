@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isDone, statusText } from './sessionState.ts';
+import { session } from '../test/fixtures.ts';
+import { isDone, liveBelow, statusText } from './sessionState.ts';
 
 describe('statusText', () => {
   it('shows what a session waits for when it needs the owner', () => {
@@ -16,6 +17,38 @@ describe('statusText', () => {
   it('shows the state otherwise', () => {
     expect(statusText({ state: 'needs_you', attention: null })).toBe('Needs you');
     expect(statusText({ state: 'working', attention: 'stale text' })).toBe('Working');
+  });
+});
+
+describe('liveBelow', () => {
+  it('counts the live sessions below a session at every level', () => {
+    const sessions = [
+      session({ id: 'top', state: 'ended' }),
+      session({ id: 'child', parentId: 'top', state: 'working' }),
+      session({ id: 'ended', parentId: 'top', state: 'ended' }),
+      session({ id: 'below', parentId: 'ended', state: 'idle' }),
+      session({ id: 'other', state: 'working' }),
+    ];
+    expect(liveBelow(sessions, 'top')).toBe(2);
+    expect(liveBelow(sessions, 'ended')).toBe(1);
+  });
+
+  it('leaves out the ended and the archived sessions', () => {
+    const sessions = [
+      session({ id: 'top', state: 'idle' }),
+      session({ id: 'ended', parentId: 'top', state: 'ended' }),
+      session({ id: 'archived', parentId: 'top', state: 'archived' }),
+    ];
+    expect(liveBelow(sessions, 'top')).toBe(0);
+    expect(liveBelow(sessions, 'gone')).toBe(0);
+  });
+
+  it('counts each session once when the parent links form a cycle', () => {
+    const sessions = [
+      session({ id: 'a', parentId: 'b', state: 'idle' }),
+      session({ id: 'b', parentId: 'a', state: 'idle' }),
+    ];
+    expect(liveBelow(sessions, 'a')).toBe(1);
   });
 });
 
