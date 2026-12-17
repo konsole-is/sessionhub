@@ -408,6 +408,32 @@ describe('CiSender hook notes', () => {
     expect(sender.take('A', 'tool', false)).toBeNull();
   });
 
+  it('prepares the message again when a rerun on the same commit fails other checks', async () => {
+    const { sender, settle } = await working();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    await settle({ 5: ciRead([run('lint', 'SUCCESS'), run('test', 'FAILURE')]) });
+    expect(sender.take('A', 'tool', false)).toBeNull();
+    await sender.run();
+    const note = sender.take('A', 'tool', false);
+    expect(note).toContain('  test  https://github.com/acme/widgets/actions/runs/1/job/test');
+    expect(note).not.toContain('job/lint');
+  });
+
+  it('keeps a failure for the hooks of a turn that started during its log download', async () => {
+    const { store, code, sender, settle, typed, settings } = await setup();
+    settings.reviews.sendWhen = 'now';
+    await settle({ 5: ciRead(failing) });
+    code.checkLog = async () => {
+      store.updateSession('A', { state: 'working' });
+      return 'error: lint\n';
+    };
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
+  });
+
   it('gives nothing to the hook while CI results are off', async () => {
     const { sender, settle, settings } = await working();
     await settle({ 5: ciRead(failing) });

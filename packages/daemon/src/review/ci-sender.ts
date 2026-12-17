@@ -38,8 +38,8 @@ const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number
 /** A due result whose block, with its saved logs, waits for a hook of the working agent. */
 interface ReadyResult {
   sessionId: string;
-  commit: string;
-  outcome: 'passed' | 'failed';
+  /** The result that the block describes; a rerun on the same commit can change its checks. */
+  result: string;
   block: string;
 }
 
@@ -137,12 +137,7 @@ export class CiSender {
       const send: DueCiResult[] = [];
       const prepare: DueCiResult[] = [];
       // While the turn runs, the hooks hand the result over, and nothing is typed.
-      const viaHook =
-        !!session &&
-        turnRuns(session) &&
-        !session.outside &&
-        sessions.hookNotes(sessionId) &&
-        sessions.agentRunning(sessionId);
+      const viaHook = !!session && this.viaHook(session);
       for (const entry of results) {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
@@ -155,15 +150,7 @@ export class CiSender {
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
       }
-      for (const entry of prepare) {
-        const block = await this.blockOf(session!, entry);
-        this.ready.set(entry.key, {
-          sessionId,
-          commit: entry.record.commit,
-          outcome: entry.record.outcome,
-          block,
-        });
-      }
+      for (const entry of prepare) this.keepReady(entry, await this.blockOf(session!, entry));
       const now = prepare.length > 0 ? store.getSession(sessionId) : session;
       if (!now || now.state === 'archived')
         for (const { key, ref } of prepare) {
@@ -208,10 +195,25 @@ export class CiSender {
   }
 
   private matches(ready: ReadyResult, entry: DueCiResult): boolean {
+    return ready.sessionId === entry.sessionId && ready.result === JSON.stringify(entry.result);
+  }
+
+  private keepReady(entry: DueCiResult, block: string): void {
+    this.ready.set(entry.key, {
+      sessionId: entry.sessionId,
+      result: JSON.stringify(entry.result),
+      block,
+    });
+  }
+
+  /** Whether the hooks of the working agent of `session` take its results, so none is typed. */
+  private viaHook(session: SessionRecord): boolean {
+    const { sessions } = this.options;
     return (
-      ready.sessionId === entry.sessionId &&
-      ready.commit === entry.record.commit &&
-      ready.outcome === entry.record.outcome
+      turnRuns(session) &&
+      !session.outside &&
+      sessions.hookNotes(session.id) &&
+      sessions.agentRunning(session.id)
     );
   }
 
@@ -259,10 +261,16 @@ export class CiSender {
         still?.sessionId === session.id &&
         still.record.commit === entry.record.commit &&
         still.record.outcome === entry.record.outcome &&
+        JSON.stringify(still.result) === JSON.stringify(entry.result) &&
         ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send'
       );
     });
     if (sent.length === 0) return;
+    // A turn that started during the downloads takes the results through its hooks.
+    if (this.viaHook(now)) {
+      for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);
+      return;
+    }
     const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [blocks.get(key)!],

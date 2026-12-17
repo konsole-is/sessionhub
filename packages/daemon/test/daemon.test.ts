@@ -304,6 +304,8 @@ describe('daemon over its socket', () => {
       );
       expect(JSON.parse(answer!.stdout)).toEqual({ decision: 'block', reason: 'CI passed.' });
       expect(asked).toEqual([['stop', true]]);
+      // The turn goes on, so no other result may be typed into it.
+      expect(daemon.sessions.get(session.id).state).toBe('working');
     });
   });
 

@@ -19,7 +19,7 @@ import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import { install, installStatus } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
-import { changesChanged, Notifier } from './notifier.ts';
+import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
@@ -366,6 +366,12 @@ export class Daemon {
               this.store.getSession(session.id)?.state === 'waiting',
             )
           : null;
+    if (event.event === 'Stop' && ci) {
+      // The answer blocks the stop, so the turn goes on. Until then, the state that the Stop
+      // set would let the sender type another result into the running turn.
+      this.store.updateSession(session.id, { state: 'working', attention: null });
+      overviewChanged(this.notifier, this.store, session.id);
+    }
     if (event.event !== 'Stop') {
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
