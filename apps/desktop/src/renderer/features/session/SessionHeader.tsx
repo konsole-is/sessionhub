@@ -30,6 +30,8 @@ function ArchiveDialog({
   // The drafts of a review session are not sent anywhere, so archiving loses them.
   const review = useReview(session.id, Boolean(session.review));
   const drafts = review.data?.comments.filter((comment) => comment.state === 'draft').length ?? 0;
+  // Until the review answers, the dialog cannot tell whether drafts would be lost.
+  const loading = Boolean(session.review) && review.isPending && !review.isError;
   const title = drafts > 0 ? 'Archive this review?' : `Archive ${session.title}?`;
   // The daemon archives the sessions this one started, and the sessions they started, ended or not.
   const effect =
@@ -50,6 +52,15 @@ function ArchiveDialog({
             lost.
           </p>
         )}
+        {session.review && review.isError && (
+          <>
+            <ErrorText error={review.error.message} />
+            <p>
+              sessionhub could not read the review. Its draft comments, if it has any, are not sent
+              and will be lost.
+            </p>
+          </>
+        )}
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>
@@ -63,12 +74,13 @@ function ArchiveDialog({
           </Button>
           <Button
             variant="danger"
-            aria-disabled={archive.busy}
-            onClick={() =>
+            aria-disabled={archive.busy || loading}
+            onClick={() => {
+              if (loading) return;
               void archive
                 .run(() => request('sessions.archive', { sessionId: session.id }))
-                .then((ok) => ok && onClose())
-            }
+                .then((ok) => ok && onClose());
+            }}
           >
             Archive
           </Button>

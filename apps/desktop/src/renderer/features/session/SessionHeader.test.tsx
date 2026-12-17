@@ -46,6 +46,53 @@ describe('SessionHeader', () => {
     expect(dialog).toHaveTextContent('Its 2 draft comments are not sent and will be lost.');
   });
 
+  it('keeps Archive off until the review loads', async () => {
+    const { request } = installBridge({
+      'reviews.get': () => new Promise(() => {}),
+      'sessions.archive': () => null,
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Archive');
+    const archive = within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' });
+    expect(archive).toHaveAttribute('aria-disabled', 'true');
+    await user.click(archive);
+    expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
+  });
+
+  it('warns that drafts may be lost when the review fails to load, and still archives', async () => {
+    const { request } = installBridge({
+      'reviews.get': () => {
+        throw new Error('The daemon stopped');
+      },
+      'sessions.archive': () => null,
+    });
+    renderWithQueries(
+      <SessionHeader
+        session={reviewSession}
+        childCount={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    await choose(user, 'Archive');
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('The daemon stopped')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      'sessionhub could not read the review. Its draft comments, if it has any, are not sent and will be lost.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    expect(request).toHaveBeenCalledWith('sessions.archive', { sessionId: 's1' });
+  });
+
   it('asks as for any session before it archives a review without drafts', async () => {
     installBridge({ 'reviews.get': () => reviewView() });
     renderWithQueries(
