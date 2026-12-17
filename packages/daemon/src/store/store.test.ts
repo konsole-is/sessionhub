@@ -9,6 +9,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 /** Takes a database back to version 3, the version before the code host rename. */
 function toVersion3(db: Database): void {
   db.exec(`
+    DROP TABLE ci_results;
     ALTER TABLE sessions DROP COLUMN attention_options;
     ALTER TABLE sessions DROP COLUMN created_worktree;
     DROP TABLE host_items;
@@ -233,6 +234,85 @@ describe('Store', () => {
     };
     expect(count.n).toBe(2);
     expect(store.latestCoverage('a', '/r')).toMatchObject({ path: 'new.info' });
+  });
+});
+
+describe('Store CI results', () => {
+  const key = 'github:acme/widgets#5';
+
+  it('records a first result as due', () => {
+    const store = memoryStore();
+    expect(store.recordCiResult(key, 'c1', 'failed', 'due', 10)).toBe(true);
+    expect(store.ciResult(key)).toEqual({
+      key,
+      commit: 'c1',
+      outcome: 'failed',
+      status: 'due',
+      foundAt: 10,
+      confirmed: true,
+    });
+  });
+
+  it('sets the status only of the result that the caller names', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c2', 'failed', 'due', 10);
+    store.setCiResultStatus(key, 'dropped', { commit: 'c1', outcome: 'passed' });
+    expect(store.ciResult(key)?.status).toBe('due');
+    store.setCiResultStatus(key, 'dropped', { commit: 'c2', outcome: 'failed' });
+    expect(store.ciResult(key)?.status).toBe('dropped');
+  });
+
+  it('marks a result as not confirmed and confirms it again', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setCiResultConfirmed(key, false);
+    expect(store.ciResult(key)?.confirmed).toBe(false);
+    store.setCiResultConfirmed(key, true);
+    expect(store.ciResult(key)?.confirmed).toBe(true);
+  });
+
+  it('keeps the record and its status for the same commit and outcome', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setCiResultStatus(key, 'sent');
+    expect(store.recordCiResult(key, 'c1', 'failed', 'due', 20)).toBe(false);
+    expect(store.ciResult(key)).toMatchObject({ status: 'sent', foundAt: 10 });
+  });
+
+  it('replaces the record as due for a new outcome on the same commit', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setCiResultStatus(key, 'sent');
+    expect(store.recordCiResult(key, 'c1', 'passed', 'due', 20)).toBe(true);
+    expect(store.ciResult(key)).toMatchObject({ outcome: 'passed', status: 'due', foundAt: 20 });
+  });
+
+  it('replaces the record for a new commit', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    expect(store.recordCiResult(key, 'c2', 'failed', 'sent', 20)).toBe(true);
+    expect(store.ciResult(key)).toMatchObject({ commit: 'c2', status: 'sent' });
+  });
+
+  it('lists only the due results', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.recordCiResult('github:acme/widgets#6', 'c2', 'passed', 'sent', 10);
+    store.recordCiResult('github:acme/widgets#7', 'c3', 'passed', 'due', 10);
+    store.setCiResultStatus('github:acme/widgets#7', 'dropped');
+    expect(store.dueCiResults().map((record) => record.key)).toEqual([key]);
+  });
+
+  it('has no result for an item without a record', () => {
+    expect(memoryStore().ciResult(key)).toBeNull();
+  });
+
+  it('forgets the result of an item that no session works on any more', () => {
+    const store = memoryStore();
+    store.setHostItemError(key, 'offline');
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.keepHostItems(new Set());
+    expect(store.ciResult(key)).toBeNull();
   });
 });
 

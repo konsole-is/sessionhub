@@ -18,6 +18,10 @@ describe('instructionsFor', () => {
     ]);
   });
 
+  it('says that Claude Code reports its turns', () => {
+    expect(instructionsFor('claude')?.tracksTurns).toBe(true);
+  });
+
   it('gives nothing for an agent that takes no instructions', () => {
     expect(instructionsFor('codex')).toBeNull();
     expect(instructionsFor('gemini')).toBeNull();

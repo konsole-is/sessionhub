@@ -237,7 +237,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
   end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends.',
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, or "Idle". If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
 };
 
 export const serverInstructions = [

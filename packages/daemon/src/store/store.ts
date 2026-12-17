@@ -66,6 +66,19 @@ export interface HostItemRecord {
   baselined: boolean;
 }
 
+/** The last CI result of one pull request. */
+export interface CiResultRecord {
+  /** The item key of the pull request. */
+  key: string;
+  commit: string;
+  outcome: 'passed' | 'failed';
+  /** "due" until the owning session gets it, then "sent", or "dropped" unsent. */
+  status: 'due' | 'sent' | 'dropped';
+  foundAt: number;
+  /** False while the last read did not find this result again, such as during a rerun. */
+  confirmed: boolean;
+}
+
 export interface TerminalRecord {
   id: string;
   sessionId: string;
@@ -183,6 +196,17 @@ function toColumnValue(value: unknown): string | number | null {
 
 /** The number of activity entries that each session keeps. */
 export const ACTIVITY_KEPT = 200;
+
+function toCiResult(row: Row): CiResultRecord {
+  return {
+    key: row.key as string,
+    commit: row.commit_oid as string,
+    outcome: row.outcome as CiResultRecord['outcome'],
+    status: row.status as CiResultRecord['status'],
+    foundAt: row.found_at as number,
+    confirmed: row.confirmed === 1,
+  };
+}
 
 function toTerminal(row: Row): TerminalRecord {
   return {
@@ -659,6 +683,7 @@ export class Store {
       'host_sends',
       'host_questions',
       'host_alerts',
+      'ci_results',
     ];
     const removes = tables.map((table) => this.db.prepare(`DELETE FROM ${table} WHERE key = ?`));
     this.transaction(() => {
@@ -760,6 +785,68 @@ export class Store {
       alerts.set(key, (alerts.get(key) ?? new Set()).add(row.alert_id as string));
     }
     return alerts;
+  }
+
+  /**
+   * Records the CI result `outcome` on the commit `commit` of the pull request `key` with the
+   * status `status`, in place of its earlier result. False, and no change, when that commit and
+   * outcome is already recorded, whatever its status.
+   */
+  recordCiResult(
+    key: string,
+    commit: string,
+    outcome: CiResultRecord['outcome'],
+    status: 'due' | 'sent',
+    at: number,
+  ): boolean {
+    const known = this.ciResult(key);
+    if (known && known.commit === commit && known.outcome === outcome) return false;
+    this.db
+      .prepare(
+        `INSERT INTO ci_results (key, commit_oid, outcome, status, found_at, confirmed)
+         VALUES (?, ?, ?, ?, ?, 1)
+         ON CONFLICT (key) DO UPDATE SET commit_oid = excluded.commit_oid,
+           outcome = excluded.outcome, status = excluded.status, found_at = excluded.found_at,
+           confirmed = 1`,
+      )
+      .run(key, commit, outcome, status, at);
+    return true;
+  }
+
+  /** The last CI result of the pull request `key`, or null when none is recorded. */
+  ciResult(key: string): CiResultRecord | null {
+    const row = this.db.prepare('SELECT * FROM ci_results WHERE key = ?').get(key) as
+      Row | undefined;
+    return row ? toCiResult(row) : null;
+  }
+
+  dueCiResults(): CiResultRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM ci_results WHERE status = 'due'`).all() as Row[];
+    return rows.map(toCiResult);
+  }
+
+  /**
+   * Sets the status of the CI result of the pull request `key`. With `of`, only while that
+   * result is still the one recorded, so that a newer result keeps its own status.
+   */
+  setCiResultStatus(
+    key: string,
+    status: 'sent' | 'dropped',
+    of?: { commit: string; outcome: CiResultRecord['outcome'] },
+  ): void {
+    if (!of) {
+      this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);
+      return;
+    }
+    this.db
+      .prepare('UPDATE ci_results SET status = ? WHERE key = ? AND commit_oid = ? AND outcome = ?')
+      .run(status, key, of.commit, of.outcome);
+  }
+
+  setCiResultConfirmed(key: string, confirmed: boolean): void {
+    this.db
+      .prepare('UPDATE ci_results SET confirmed = ? WHERE key = ?')
+      .run(confirmed ? 1 : 0, key);
   }
 
   /** A value that the daemon keeps for itself, or null. */

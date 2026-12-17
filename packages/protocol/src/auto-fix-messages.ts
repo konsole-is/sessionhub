@@ -22,17 +22,10 @@ export interface AutoFixItem {
 export const AUTO_FIX_MESSAGE_LIMIT = 8000;
 
 /**
- * The messages that auto-fix types into a session for `items`: as few as fit in `limit`
- * characters each, without the instructions. Each starts with a line that says how many
- * entries it holds and from which items, and ends with the owner's instructions once. The
- * entries of one item stay in one message, unless they do not fit in one, and a block is
- * never split.
+ * The parts of `items` that each fit in `limit` characters, as few as can be. The blocks of
+ * one item stay in one part, unless they do not fit in one, and a block is never split.
  */
-export function autoFixMessages(
-  items: AutoFixItem[],
-  instructions: string,
-  limit = AUTO_FIX_MESSAGE_LIMIT,
-): string[] {
+export function splitBlocks(items: AutoFixItem[], limit: number): AutoFixItem[][] {
   const parts: AutoFixItem[][] = [];
   let current: AutoFixItem[] = [];
   let size = 0;
@@ -63,11 +56,41 @@ export function autoFixMessages(
     if (blocks.length > 0) current.push({ label: item.label, blocks });
   }
   flush();
-  return parts.map((part) => {
-    const count = part.reduce((sum, item) => sum + item.blocks.length, 0);
-    const labels = [...new Set(part.map((item) => item.label))].join(', ');
+  return parts;
+}
+
+/**
+ * One message for the part `part`: the line `head`, the blocks, and the owner's
+ * instructions.
+ */
+export function blockMessage(head: string, part: AutoFixItem[], instructions: string): string {
+  const blocks = part.flatMap((item) => item.blocks).join('\n\n');
+  return `${head}\n\n${blocks}\n\nThe owner's instructions:\n${instructions.trim()}`;
+}
+
+/** The count of blocks in `part`, and the labels of its items. */
+export function partSummary(part: AutoFixItem[]): { count: number; labels: string } {
+  return {
+    count: part.reduce((sum, item) => sum + item.blocks.length, 0),
+    labels: [...new Set(part.map((item) => item.label))].join(', '),
+  };
+}
+
+/**
+ * The messages that auto-fix types into a session for `items`: as few as fit in `limit`
+ * characters each, without the instructions. Each starts with a line that says how many
+ * entries it holds and from which items, and ends with the owner's instructions once. The
+ * entries of one item stay in one message, unless they do not fit in one, and a block is
+ * never split.
+ */
+export function autoFixMessages(
+  items: AutoFixItem[],
+  instructions: string,
+  limit = AUTO_FIX_MESSAGE_LIMIT,
+): string[] {
+  return splitBlocks(items, limit).map((part) => {
+    const { count, labels } = partSummary(part);
     const head = `Auto-fix: ${count} new ${count === 1 ? 'entry' : 'entries'} of review feedback on ${labels}.`;
-    const blocks = part.flatMap((item) => item.blocks).join('\n\n');
-    return `${head}\n\n${blocks}\n\nThe owner's instructions:\n${instructions.trim()}`;
+    return blockMessage(head, part, instructions);
   });
 }

@@ -152,6 +152,7 @@ it shows "Idle". With \`waiting_for: "external"\` and a one-line \`waiting_on\`,
 "CI on #120", it shows "Waiting" while you watch work outside the session and wake up
 when it finishes. A wait lasts one hour. To keep it, end a later turn with "external"
 again before the hour ends, for example from the wakeup that checks the work. If the hour
-runs out, the session shows that it needs the owner. If a turn ends without the call,
-sessionhub reminds you once.
+runs out, the session shows that it needs the owner. When your instructions say that
+sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI. If a turn
+ends without the call, sessionhub reminds you once.
 `;

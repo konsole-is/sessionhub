@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository } from '../git/git.ts';
 import {
@@ -465,8 +466,28 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    for (const id of ids) this.removeCiLogs(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of ids) await this.removeCreatedWorktree(id, ids);
+  }
+
+  /**
+   * Deletes the CI logs that sessionhub saved in the folder of the session, unless a session
+   * that is not archived works in the same folder and still needs them.
+   */
+  private removeCiLogs(sessionId: string): void {
+    const { cwd } = this.get(sessionId);
+    const shared = this.store
+      .listSessions()
+      .some((other) => other.id !== sessionId && other.cwd === cwd && other.state !== 'archived');
+    if (shared) return;
+    try {
+      removeAllCiLogs(cwd);
+    } catch (error) {
+      process.stderr.write(
+        `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}\n`,
+      );
+    }
   }
 
   /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
@@ -642,6 +663,7 @@ export class SessionService {
       for (const id of ids) this.archiving.delete(id);
     }
     this.notifier.changed('sessions');
+    for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
     return archived.length;
   }
@@ -867,6 +889,13 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  /** True when the agent of the session reports the start and end of each turn. */
+  tracksTurns(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    const command = session && this.agentConfig(session.agent)?.command;
+    return !!command && (instructionsFor(command)?.tracksTurns ?? false);
+  }
+
   /** Logs once that typed text was refused because the process groups cannot be read. */
   private noteUnreadableGroups(sessionId: string): void {
     const terminal = this.agentTerminal(sessionId);
@@ -1046,13 +1075,14 @@ export class SessionService {
 
   /**
    * Shows each session whose wait on outside work started WAIT_MS or more before `now` as
-   * needing the owner, because its agent did not set the wait again. Returns how many.
+   * needing the owner, because its agent did not set the wait again. A session for which
+   * `keep` returns true keeps waiting. Returns how many.
    */
-  expireWaits(now: number): number {
+  expireWaits(now: number, keep?: (sessionId: string) => boolean): number {
     let expired = 0;
     for (const session of this.store.listSessions()) {
       if (session.state !== 'waiting' || session.waitingSince == null) continue;
-      if (now - session.waitingSince < WAIT_MS) continue;
+      if (now - session.waitingSince < WAIT_MS || keep?.(session.id)) continue;
       const text = `Waited an hour on ${session.attention ?? 'outside work'} without news`;
       this.store.updateSession(session.id, {
         state: 'needs_you',
@@ -1226,7 +1256,9 @@ export class SessionService {
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
-      const text = agentInstructionsText(this.config());
+      const text = agentInstructionsText(this.config(), {
+        tracksTurns: instructions.tracksTurns,
+      });
       if (!text) {
         rmSync(file, { force: true });
         return '';

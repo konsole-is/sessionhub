@@ -178,4 +178,9 @@ export interface CodeHost extends HostLinks {
    * when the tip is another commit, `missing` when the branch does not exist.
    */
   deleteBranch(slug: string, branch: string, expectedOid: string): Promise<BranchDeletion>;
+  /**
+   * The log of one check of the repository `slug`, by the `logId` of its `HostCheck`. Rejects
+   * when the host cannot give it, such as for a log that expired.
+   */
+  checkLog(slug: string, logId: string): Promise<string>;
 }

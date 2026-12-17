@@ -34,7 +34,7 @@ describe('describeChanges', () => {
       checks: { total: 2, passed: 1, failed: 1, running: 0, failing: ['lint'] },
     });
     expect(describeChanges('app #1', status(), after)).toEqual([
-      { text: 'app #1: lint failed', tone: 'attention', attention: true },
+      { text: 'app #1: lint failed', tone: 'attention', attention: true, checks: true },
     ]);
   });
 

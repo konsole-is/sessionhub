@@ -1,5 +1,13 @@
 import type { PullRequestStatus } from '@sessionhub/protocol';
 
+export interface ChangeEvent {
+  text: string;
+  tone: 'info' | 'attention' | 'done';
+  attention: boolean;
+  /** Set on the event of checks that started to fail. */
+  checks?: true;
+}
+
 /**
  * What changed between two snapshots that the owner wants to hear about. Nothing for the
  * first snapshot (`before` is null).
@@ -8,9 +16,8 @@ export function describeChanges(
   name: string,
   before: PullRequestStatus | null,
   after: PullRequestStatus,
-): Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> {
-  const events: Array<{ text: string; tone: 'info' | 'attention' | 'done'; attention: boolean }> =
-    [];
+): ChangeEvent[] {
+  const events: ChangeEvent[] = [];
   if (!before) return events;
   const newlyFailing = after.checks.failing.filter(
     (check) => !before.checks.failing.includes(check),
@@ -20,6 +27,7 @@ export function describeChanges(
       text: `${name}: ${newlyFailing.join(', ')} failed`,
       tone: 'attention',
       attention: true,
+      checks: true,
     });
   }
   if (after.reviewDecision !== before.reviewDecision) {

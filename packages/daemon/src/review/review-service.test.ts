@@ -11,6 +11,7 @@ import { GithubHost, ghGraphql } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from './review-service.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
+import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/2';
 
@@ -889,5 +890,218 @@ describe('ReviewService.postReply', () => {
         'Resource not accessible by integration',
       ),
     );
+  });
+});
+
+describe('ReviewService CI results', () => {
+  const KEY = 'github:acme/widgets#5';
+  const PR5 = 'https://github.com/acme/widgets/pull/5';
+
+  /** A check run of GitHub Actions: running while `conclusion` is null. */
+  const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE' | null) => ({
+    __typename: 'CheckRun',
+    name,
+    status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+    conclusion,
+    detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+    databaseId: name.length,
+    checkSuite: { app: { slug: 'github-actions' } },
+  });
+
+  /** A read of #5 whose head is `oid`, with `checks` on that commit. */
+  const ciRead = (
+    checks: Array<ReturnType<typeof run>>,
+    oid = 'c3',
+    state: 'OPEN' | 'MERGED' | 'CLOSED' = 'OPEN',
+  ) =>
+    prRead({
+      state,
+      headRefOid: oid,
+      commits: { nodes: [{ commit: { oid, statusCheckRollup: { contexts: { nodes: checks } } } }] },
+    } as never);
+
+  const failing = [run('lint', 'FAILURE'), run('test', 'SUCCESS')];
+  const passing = [run('lint', 'SUCCESS'), run('test', 'SUCCESS')];
+  const running = [run('lint', null), run('test', 'SUCCESS')];
+
+  /**
+   * Session `own` owns #5; session `other` added it earlier, so it only tracks it. `running`
+   * lists the sessions whose agent runs.
+   */
+  function ciSetup(ciResults = true) {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'other', cwd: '/nowhere', state: 'idle' }));
+    store.insertSession(sessionRecord({ id: 'own', cwd: '/nowhere', state: 'idle' }));
+    const host = new FakeCodeHost();
+    // Without a login, no review feedback waits, so only checks can ask for the owner.
+    host.login = null;
+    const agents = new Set<string>();
+    /** A review service of a new daemon run on the same store. */
+    const restart = () =>
+      new ReviewService({
+        store,
+        notifier: quietNotifier(),
+        config: () => ({
+          ...defaultConfig(),
+          hosts: { github: { ...defaultConfig().hosts.github, enabled: true } },
+          reviews: { ...defaultConfig().reviews, ciResults },
+        }),
+        hosts: new HostRegistry([host]),
+        getsCiResults: (id) => agents.has(id),
+      });
+    const reviews = restart();
+    store.addArtifact('other', { kind: 'pr', title: '#5', url: PR5 });
+    store.db.prepare('UPDATE artifacts SET created_at = 1 WHERE session_id = ?').run('other');
+    store.addArtifact('own', { kind: 'pr', title: '#5', url: PR5 });
+    /** Polls once with the read `read` for #5. */
+    const poll = async (read: ReturnType<typeof ciRead>) => {
+      host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
+      await reviews.poll(true);
+    };
+    return { store, reviews, agents, poll, restart };
+  }
+
+  it('records a failure as due for the owning session once two reads agree', async () => {
+    const { store, reviews, poll } = ciSetup();
+    await poll(ciRead(failing));
+    expect(store.ciResult(KEY)).toBeNull();
+    await poll(ciRead(failing));
+    expect(store.ciResult(KEY)).toMatchObject({ commit: 'c3', outcome: 'failed', status: 'due' });
+    expect(reviews.ciDue()).toEqual([
+      expect.objectContaining({
+        sessionId: 'own',
+        key: KEY,
+        ref: expect.objectContaining({ owner: 'acme', repo: 'widgets', number: 5 }),
+        record: expect.objectContaining({ outcome: 'failed' }),
+        result: expect.objectContaining({
+          commit: 'c3',
+          outcome: 'failed',
+          total: 2,
+          failed: [expect.objectContaining({ name: 'lint', logId: '4' })],
+        }),
+      }),
+    ]);
+  });
+
+  it('records nothing while CI results are off', async () => {
+    const { store, poll } = ciSetup(false);
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    expect(store.ciResult(KEY)).toBeNull();
+  });
+
+  it('drops a due result when the pull request merges', async () => {
+    const { store, reviews, poll } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    await poll(ciRead(failing, 'c3', 'MERGED'));
+    expect(store.ciResult(KEY)?.status).toBe('dropped');
+    expect(reviews.ciDue()).toEqual([]);
+  });
+
+  it('drops a due result when a new commit becomes the head, and records the result of the new one', async () => {
+    const { store, poll } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    await poll(ciRead(running, 'c4'));
+    expect(store.ciResult(KEY)).toMatchObject({ commit: 'c3', status: 'dropped' });
+    await poll(ciRead(passing, 'c4'));
+    await poll(ciRead(passing, 'c4'));
+    expect(store.ciResult(KEY)).toMatchObject({ commit: 'c4', outcome: 'passed', status: 'due' });
+  });
+
+  it('holds back a due result during a rerun until two reads agree on it again', async () => {
+    const { reviews, poll } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    await poll(ciRead(running));
+    expect(reviews.ciDue()).toEqual([]);
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toEqual([]);
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toHaveLength(1);
+  });
+
+  it('holds back a result stored before a restart until a new read finds it again', async () => {
+    const { store, reviews, poll, restart } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toHaveLength(1);
+    const fresh = restart();
+    expect(fresh.ciDue()).toEqual([]);
+    expect(store.ciResult(KEY)?.status).toBe('due');
+  });
+
+  it('asks the owner about a failed check when the host cut the list of checks', async () => {
+    const { store, agents, poll } = ciSetup();
+    agents.add('own');
+    const cut = (checks: Array<ReturnType<typeof run>>) => {
+      const read = ciRead(checks);
+      read.detail.checksTruncated = true;
+      return read;
+    };
+    await poll(cut(running));
+    await poll(cut(failing));
+    expect(store.getSession('own')!.state).toBe('needs_you');
+  });
+
+  it('says that no checks run on a merged pull request whose last read had running checks', async () => {
+    const { reviews, poll } = ciSetup();
+    await poll(ciRead(running, 'c3', 'MERGED'));
+    expect(reviews.ciRunning('own')).toBe(false);
+  });
+
+  it('lists a pull request that merges while CI results are off for the cleanup of its logs', async () => {
+    const { reviews, poll } = ciSetup(false);
+    await poll(ciRead(failing));
+    await poll(ciRead(failing, 'c3', 'MERGED'));
+    expect(reviews.takeEndedCi()).toEqual([
+      { sessionId: 'own', ref: expect.objectContaining({ number: 5 }) },
+    ]);
+  });
+
+  it('logs a failed check of the owning session without asking the owner while its agent gets CI results', async () => {
+    const { store, agents, poll } = ciSetup();
+    agents.add('own');
+    await poll(ciRead(running));
+    await poll(ciRead(failing));
+    expect(store.getSession('own')!.state).toBe('idle');
+    expect(store.activityOf(['own']).map((entry) => entry.text)).toContain(
+      'widgets #5: lint failed',
+    );
+    expect(store.getSession('other')!.state).toBe('needs_you');
+  });
+
+  it('asks the owner about a failed check of an owning session whose agent does not get CI results', async () => {
+    const { store, poll } = ciSetup();
+    await poll(ciRead(running));
+    await poll(ciRead(failing));
+    expect(store.getSession('own')!.state).toBe('needs_you');
+  });
+
+  it('records the result of each tracked pull request as sent at a baseline', async () => {
+    const { store, reviews, poll } = ciSetup(false);
+    await poll(ciRead(failing));
+    reviews.baselineCi();
+    expect(store.ciResult(KEY)).toMatchObject({ commit: 'c3', outcome: 'failed', status: 'sent' });
+  });
+
+  it('says that checks run only while a check on the head commit of a pull request of the session runs', async () => {
+    const { reviews, poll } = ciSetup();
+    await poll(ciRead(running));
+    expect(reviews.ciRunning('own')).toBe(true);
+    expect(reviews.ciRunning('nobody')).toBe(false);
+    await poll(ciRead(passing));
+    expect(reviews.ciRunning('own')).toBe(false);
+  });
+
+  it('starts the hour of a waiting owning session again when its checks stop running', async () => {
+    const { store, poll } = ciSetup();
+    store.updateSession('own', { state: 'waiting', attention: 'CI on #5', waitingSince: 1000 });
+    await poll(ciRead(running));
+    expect(store.getSession('own')!.waitingSince).toBe(1000);
+    const before = Date.now();
+    await poll(ciRead(passing));
+    expect(store.getSession('own')!.waitingSince).toBeGreaterThanOrEqual(before);
   });
 });

@@ -47,6 +47,19 @@ describe('SessionService.expireWaits', () => {
     expect(store.getSession('a')!.state).toBe('waiting');
   });
 
+  it('keeps a wait open past the hour while keep says so', () => {
+    const { store, service } = setup();
+    expect(service.expireWaits(1000 + WAIT_MS, (id) => id === 'a')).toBe(0);
+    expect(store.getSession('a')).toMatchObject({ state: 'waiting', waitingSince: 1000 });
+  });
+
+  it('ends a wait past the hour once keep no longer says so', () => {
+    const { store, service } = setup();
+    service.expireWaits(1000 + WAIT_MS, () => true);
+    expect(service.expireWaits(1000 + WAIT_MS + 1, () => false)).toBe(1);
+    expect(store.getSession('a')).toMatchObject({ state: 'needs_you', attentionKind: 'overdue' });
+  });
+
   it('ends the wait of a session that the daemon reopens after a restart', () => {
     const { store, service } = setup();
     service.recoverAfterStart();
