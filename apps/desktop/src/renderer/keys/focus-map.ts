@@ -5,6 +5,8 @@ import type { Tab } from '../features/session/SessionView.tsx';
  * tab. Shell rows count from 0, top to bottom. `phases` is the phase list right of the agent
  * terminal, shown in place of the shells. `page` is the main column when it shows no session
  * view: Settings, a project, a session that still starts, or the view with no session open.
+ * `agentBar`, `shellBar` and `sideTabs` are the headers above the agent terminal, above each
+ * shell row, and above the side column, with its Phases and Shells tabs.
  */
 export type Zone =
   | { kind: 'sessions' }
@@ -15,7 +17,10 @@ export type Zone =
   | { kind: 'agent' }
   | { kind: 'shell'; row: number }
   | { kind: 'phases' }
-  | { kind: 'page' };
+  | { kind: 'page' }
+  | { kind: 'agentBar' }
+  | { kind: 'shellBar'; row: number }
+  | { kind: 'sideTabs' };
 
 /** The zone of the main column when it shows a page in place of a session view. */
 export const pageZone: Zone = { kind: 'page' };
@@ -30,6 +35,8 @@ export interface Layout {
   phases: boolean;
   /** True when the main column shows a page in place of a session view. */
   page: boolean;
+  /** True when the side column shows its Phases and Shells tabs. */
+  sideTabs: boolean;
   tab: Tab;
   /** The shell row that last had the focus, or null when none had it. */
   lastShellRow: number | null;
@@ -44,7 +51,8 @@ const zone = <K extends Zone['kind']>(kind: K) => ({ kind }) as Extract<Zone, { 
  * the session name after the first header button. Shift Left reaches the sessions list from
  * every zone at the left edge of the session view: the name, the tab row, the open tab and
  * the agent terminal. Shift Right from the sessions list goes to the page when one shows, and
- * Shift Left from the page goes back.
+ * Shift Left from the page goes back. Shift Up from a terminal goes to its header, and from a
+ * header on up to the tab row or the shell above.
  */
 export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
   switch (from.kind) {
@@ -65,7 +73,7 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       return move === 'up' ? zone('tabs') : move === 'left' ? zone('sessions') : null;
     case 'agent':
       if (move === 'left') return zone('sessions');
-      if (move === 'up') return zone('tabs');
+      if (move === 'up') return zone('agentBar');
       if (move === 'right' && layout.phases) return zone('phases');
       if (move !== 'right' || layout.shellRows === 0) return null;
       return {
@@ -77,25 +85,50 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       };
     case 'shell':
       if (move === 'left') return zone('agent');
-      if (move === 'up')
-        return from.row === 0 ? zone('tabs') : { kind: 'shell', row: from.row - 1 };
+      if (move === 'up') return { kind: 'shellBar', row: from.row };
       if (move === 'down' && from.row + 1 < layout.shellRows)
         return { kind: 'shell', row: from.row + 1 };
       return null;
     case 'phases':
-      return move === 'left' ? zone('agent') : move === 'up' ? zone('tabs') : null;
+      if (move === 'up') return layout.sideTabs ? zone('sideTabs') : zone('tabs');
+      return move === 'left' ? zone('agent') : null;
     case 'page':
       return move === 'left' ? zone('sessions') : null;
+    case 'agentBar':
+      if (move === 'up') return zone('tabs');
+      if (move === 'down') return zone('agent');
+      if (move === 'left') return zone('sessions');
+      if (layout.sideTabs) return zone('sideTabs');
+      return layout.shellRows > 0 && !layout.phases ? { kind: 'shellBar', row: 0 } : null;
+    case 'shellBar':
+      if (move === 'down') return { kind: 'shell', row: from.row };
+      if (move === 'left') return zone('agent');
+      if (move !== 'up') return null;
+      if (from.row > 0) return { kind: 'shell', row: from.row - 1 };
+      return layout.sideTabs ? zone('sideTabs') : zone('tabs');
+    case 'sideTabs':
+      if (move === 'up') return zone('tabs');
+      if (move === 'left') return zone('agentBar');
+      if (move !== 'down') return null;
+      return layout.phases ? zone('phases') : { kind: 'shellBar', row: 0 };
   }
 }
 
+const across: ReadonlySet<Zone['kind']> = new Set([
+  'buttons',
+  'tabs',
+  'agentBar',
+  'shellBar',
+  'sideTabs',
+]);
+
 /**
  * The step through the items of a zone that a move makes: Up and Down in the sessions list,
- * Left and Right in the header buttons and the tab row. Null for any other move or zone.
+ * Left and Right in the header buttons, the tab row and the terminal headers. Null for any
+ * other move or zone.
  */
 export function itemStep(from: Zone, move: Move): 1 | -1 | null {
   if (from.kind === 'sessions') return move === 'down' ? 1 : move === 'up' ? -1 : null;
-  if (from.kind === 'buttons' || from.kind === 'tabs')
-    return move === 'right' ? 1 : move === 'left' ? -1 : null;
+  if (across.has(from.kind)) return move === 'right' ? 1 : move === 'left' ? -1 : null;
   return null;
 }

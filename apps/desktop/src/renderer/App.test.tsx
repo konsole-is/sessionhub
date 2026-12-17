@@ -770,9 +770,9 @@ describe('App focus zones', () => {
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
     const sessionsList = within(screen.getByRole('navigation', { name: 'Sessions' }));
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowLeft}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowLeft}{/Shift}');
     expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowRight}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
@@ -796,14 +796,14 @@ describe('App focus zones', () => {
     ).toHaveFocus();
   });
 
-  it('opens the Overview tab from the agent terminal with Shift Up, Shift Right and Enter', async () => {
+  it('opens the Overview tab from the agent terminal with Shift Up twice, Shift Right and Enter', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
     });
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
@@ -830,11 +830,11 @@ describe('App focus zones', () => {
     expect(screen.getByRole('tab', { name: /Activity/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('starts a rename from the agent terminal with Shift Up twice and Enter', async () => {
+  it('starts a rename from the agent terminal with Shift Up three times and Enter', async () => {
     setup([session({ state: 'idle' })], liveTerminals());
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('button', { name: 'Rename Add retries' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
@@ -844,7 +844,7 @@ describe('App focus zones', () => {
     setup([session({ state: 'idle' })], liveTerminals());
     await agentTextarea();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowRight}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowRight}{/Shift}');
     expect(screen.getByRole('button', { name: /^Shell/ })).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
@@ -873,7 +873,7 @@ describe('App focus zones', () => {
     expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('moves down the shell rows, stops at the bottom one, and goes up to the tab row', async () => {
+  it('moves down the shell rows, stops at the bottom one, and goes up through the headers to the tab row', async () => {
     setup([session({ state: 'idle' })], liveTerminals(2));
     const [top, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
     const textareaOf = (region: HTMLElement) =>
@@ -882,9 +882,9 @@ describe('App focus zones', () => {
     const user = userEvent.setup();
     await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
     expect(textareaOf(bottom!)).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(textareaOf(top!)).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
   });
 
@@ -1101,7 +1101,9 @@ describe('App focus zones', () => {
     expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })).toBe(
       false,
     );
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    expect(document.activeElement?.closest('header')?.closest('section')).toHaveAccessibleName(
+      'Agent terminal',
+    );
     act(() => window.getSelection()!.removeAllRanges());
   });
 
@@ -1490,7 +1492,7 @@ describe('App focus zones', () => {
     await agentTextarea();
     const tab = (name: string) => screen.getByRole('tab', { name });
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}{ArrowRight}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}{ArrowRight}');
     expect(tab('Overview')).toHaveAttribute('tabindex', '0');
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(tab('Terminal')).toHaveAttribute('tabindex', '0');
@@ -1524,6 +1526,39 @@ describe('App focus zones', () => {
     expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
   });
 
+  it('reaches the header of a shell with Shift Up, and goes back with Shift Down', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    const shell = await waitForTextarea(row);
+    act(() => shell.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(within(row).getByRole('button', { name: 'Close shell' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(shell).toHaveFocus();
+  });
+
+  it('steps from the shell tabs to Close with Right, opening each tab on the way', async () => {
+    setup(twoSessions, {
+      ...liveTerminals(3),
+      'config.get': () => ({
+        ...defaultConfig(),
+        terminal: { ...defaultConfig().terminal, shellRows: 1 },
+      }),
+    });
+    const strip = await screen.findByRole('tablist', { name: 'Shells' });
+    const tabs = within(strip).getAllByRole('tab');
+    act(() => tabs[0]!.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{ArrowRight}');
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'Close shell' })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(tabs[2]).toHaveFocus();
+  });
+
   it('marks the zone that has the focus, and only that zone', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
@@ -1537,6 +1572,8 @@ describe('App focus zones', () => {
     expectRingOn('agent terminal');
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expectRingOn('shell header');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expectRingOn('tab row');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');

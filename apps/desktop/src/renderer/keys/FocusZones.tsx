@@ -43,7 +43,7 @@ export const FocusZonesProvider = ZoneContext.Provider;
 /** The zones of the window, or null outside a FocusZonesProvider. */
 export const useZones = () => useContext(ZoneContext);
 
-const keyOf = (zone: Zone) => (zone.kind === 'shell' ? `shell:${zone.row}` : zone.kind);
+const keyOf = (zone: Zone) => ('row' in zone ? `${zone.kind}:${zone.row}` : zone.kind);
 
 const focusable =
   'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';

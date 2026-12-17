@@ -64,6 +64,8 @@ function ShellRow({
   onSelect: (shellId: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  useFocusZone(hidden ? null : { kind: 'shellBar', row: index }, bar);
   const activePane = useRef<TerminalHandle>(null);
   useFocusZone(hidden ? null : { kind: 'shell', row: index }, section, () =>
     activePane.current?.focus(),
@@ -124,7 +126,7 @@ function ShellRow({
       data-shell
       onKeyDownCapture={onKeyDownCapture}
     >
-      <header className={styles.bar}>
+      <header ref={bar} className={styles.bar}>
         {tabs ? (
           <div
             ref={strip}
@@ -142,6 +144,8 @@ function ShellRow({
                 aria-selected={id === row.active}
                 tabIndex={id === row.active ? 0 : -1}
                 onClick={() => onSelect(id)}
+                // The arrow keys of the header zone move the focus, and the tab follows it.
+                onFocus={() => onSelect(id)}
               >
                 {titles.get(id)}
               </button>
@@ -233,6 +237,9 @@ export function TerminalView({
   // Without an agent terminal, the agent zone is the notice, so the keys reach Reopen or Take over.
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
+  const agentBar = useRef<HTMLElement>(null);
+  useFocusZone({ kind: 'agentBar' }, agentBar);
+  const sideBar = useRef<HTMLElement>(null);
 
   // Until the list loads, the shells keep the placement they had.
   const shown = listed
@@ -256,6 +263,7 @@ export function TerminalView({
   // column waits for the overview, so that it opens at the side that the phases decide.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
   const sideShown = listed ? shownSide(side, shells.length, hasPhases) : null;
+  useFocusZone(sideShown && hasPhases ? { kind: 'sideTabs' } : null, sideBar);
   const phasesSection = useRef<HTMLElement>(null);
   // The phases zone focuses its first control, else the column itself, which a list of
   // phases without steps or links leaves with no control.
@@ -347,7 +355,7 @@ export function TerminalView({
         style={{ flexGrow: shown.length > 0 ? widths[0] : 1 }}
         aria-label="Agent terminal"
       >
-        <header className={styles.bar}>
+        <header ref={agentBar} className={styles.bar}>
           <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
           <span>{session.agent}</span>
           <span className={styles.cwd}>{session.cwd}</span>
@@ -409,7 +417,7 @@ export function TerminalView({
           />
           <div className={styles.side} style={{ flexGrow: widths[1] }}>
             {hasPhases && (
-              <header className={styles.bar}>
+              <header ref={sideBar} className={styles.bar}>
                 <div
                   className={`${styles.shellTabs} ${styles.sideTabs}`}
                   role="tablist"
