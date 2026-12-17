@@ -2202,4 +2202,31 @@ describe('App projects', () => {
     await user.click(screen.getByRole('button', { name: /Export API/ }));
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
   });
+
+  it('switches with Ctrl+Tab to the one row in view when the open session is in a folded project', async () => {
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));
+    setup(
+      [
+        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+      ],
+      {
+        'projects.list': () => [
+          {
+            id: 'p1',
+            name: 'Session export',
+            summary: '',
+            ownerId: 'owner',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    );
+    await screen.findByRole('heading', { name: 'Export API' });
+    await screen.findByRole('button', { name: 'Unfold Session export' });
+    await userEvent.setup().keyboard('{Control>}{Tab}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Plain work' })).toBeInTheDocument();
+  });
 });

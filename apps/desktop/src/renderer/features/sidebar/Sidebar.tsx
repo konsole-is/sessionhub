@@ -282,8 +282,8 @@ export function Sidebar({
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // The last row that had the focus. When the list draws its session again, in another
-  // group or under another parent, the focus follows it, or goes to the Done heading while
-  // the session is in the folded Done group, so the arrow keys still work.
+  // group or under another parent, the focus follows it, or goes to the heading of the folded
+  // Done group or project Stopped group that holds the session, so the arrow keys still work.
   const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
   useEffect(() => {
     const last = lastFocused.current;
@@ -296,6 +296,17 @@ export function Sidebar({
     if (moved) moved.focus();
     else if (grouped.done.some((session) => session.id === last.id))
       zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
+    else {
+      const group = grouped.projects.find(({ stopped }) =>
+        stopped.some((session) => session.id === last.id),
+      );
+      if (group)
+        zone.current
+          ?.querySelector<HTMLElement>(
+            `[data-group="stopped"][data-project-id="${CSS.escape(group.project.id)}"]`,
+          )
+          ?.focus();
+    }
   });
   const shown = [
     ...starts.map((start) => start.key),
@@ -398,6 +409,8 @@ export function Sidebar({
                         <button
                           type="button"
                           className={styles.stopped}
+                          data-group="stopped"
+                          data-project-id={project.id}
                           aria-expanded={!stoppedFolded}
                           onClick={() => folds.toggleStopped(project.id)}
                         >

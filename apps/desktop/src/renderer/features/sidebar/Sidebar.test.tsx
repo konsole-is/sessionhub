@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ReviewCandidates, Session } from '@sessionhub/protocol';
@@ -167,6 +167,39 @@ describe('Sidebar projects', () => {
     await user.click(screen.getByRole('button', { name: 'Unfold Session export' }));
     expect(screen.getByText('Export API')).toBeInTheDocument();
     expect(screen.getByText('Large export test')).toBeInTheDocument();
+  });
+
+  it('gives the focus to the Stopped group when the focused project session ends', async () => {
+    installBridge();
+    const view = renderWithQueries(
+      <Sidebar
+        grouped={groupSessions(projectSessions, [exportProject])}
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenProject={vi.fn()}
+        onOpenLauncher={vi.fn()}
+        onOpenRestart={vi.fn()}
+        onOpenSettings={vi.fn()}
+        width={280}
+      />,
+    );
+    act(() => screen.getByRole('button', { name: /Export API/ }).focus());
+    const ended = projectSessions.map((s) =>
+      s.id === 'api' ? { ...s, state: 'ended' as const, endedAt: 9 } : s,
+    );
+    view.rerender(
+      <Sidebar
+        grouped={groupSessions(ended, [exportProject])}
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenProject={vi.fn()}
+        onOpenLauncher={vi.fn()}
+        onOpenRestart={vi.fn()}
+        onOpenSettings={vi.fn()}
+        width={280}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Stopped/ })).toHaveFocus();
   });
 
   it('makes a project with the name that the owner gives', async () => {
