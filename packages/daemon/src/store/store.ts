@@ -589,6 +589,11 @@ export class Store {
       .run(key, entryId, threadId, at);
   }
 
+  /** Forgets the fix of the entry `entryId` of the item `key`. */
+  removeHostFix(key: string, entryId: string): void {
+    this.db.prepare('DELETE FROM host_fixes WHERE key = ? AND entry_id = ?').run(key, entryId);
+  }
+
   /** Marks the fix of an entry as reviewed by the owner, or as reopened when `reopen` is true. */
   reviewHostFix(key: string, entryId: string, at: number, reopen: boolean): void {
     this.db

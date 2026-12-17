@@ -265,6 +265,39 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('sends a merge conflict that comes back while the agent has not answered the last one', async () => {
+    const { autoFix, settings, code, reviews, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const clean = () => prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    const sends = () =>
+      store
+        .getThread(store.findHostThread('A', `conflict:${KEY}`)!)!
+        .messages.filter((m) => m.body === 'Sent to fix by auto-fix.');
+    for (let round = 1; round <= 2; round += 1) {
+      code.answer = clean;
+      await reviews.poll(true);
+      code.answer = () => prRead();
+      await reviews.poll(true);
+      await autoFix.run();
+      expect(sends()).toHaveLength(round);
+    }
+  });
+
+  it('drops the Auto-fixed mark of a comment that its author edits after the fix', async () => {
+    const { autoFix, settings, add, store, threads, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    await autoFix.run();
+    await threads.agentReply('A', store.findHostThread('A', 'IC_ask')!, 'Renamed.', true);
+    const autoFixed = () => reviews.gitView('A').items[0]!.autoFixed.map((fix) => fix.id);
+    expect(autoFixed()).toContain('IC_ask');
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
+    expect(autoFixed()).not.toContain('IC_ask');
+  });
+
   it('sends a merge conflict that comes back after the pull request was clean', async () => {
     const { autoFix, settings, code, reviews, typed } = await setup();
     settings.reviews.autoFix = true;

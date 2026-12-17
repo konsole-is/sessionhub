@@ -237,8 +237,11 @@ export class ReviewService {
     const editedBefore = new Map(previous?.detail?.comments.map((c) => [c.id, c.editedAt]));
     for (const comment of read.detail.comments) {
       const before = editedBefore.get(comment.id);
-      if (before !== undefined && comment.editedAt !== before)
+      if (before !== undefined && comment.editedAt !== before) {
         this.store.removeHostSend(member.key, comment.id);
+        // A fix answered the earlier text.
+        this.store.removeHostFix(member.key, comment.id);
+      }
     }
     const options = this.waitingOptions(member.key);
     const waitingBefore =

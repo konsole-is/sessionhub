@@ -301,7 +301,8 @@ export class ThreadService {
           if (threadId === null) continue;
           // The agent still owes an answer to the text that it got, and that answer would
           // count for this edit too. The edit waits until then.
-          if (entry.kind !== 'thread' && this.get(threadId).fix) continue;
+          if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
+            continue;
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
           if (entry.kind === 'comment' || entry.kind === 'review')
