@@ -309,17 +309,6 @@
   flex: 1;
 }
 
-.agent {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
 .repository {
   display: flex;
   flex-direction: column;
@@ -335,14 +324,85 @@
   padding-inline: 0;
 }
 
-.agent .row {
-  align-self: stretch;
-}
-
 .agentName {
-  padding: 0 var(--space-1);
   color: var(--agent);
   font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+
+/* An agent provider: one line that opens its commands. */
+.providerHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.providerHead:hover {
+  background: var(--surface-hover);
+}
+
+.providerHead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.chevron {
+  display: flex;
+  color: var(--text-dim);
+  transition: transform 120ms ease;
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.providerSummary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.providerCommand {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.defaultMark {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: var(--text-xs);
+}
+
+.providerBody {
+  border-top: 1px solid var(--surface-hover);
+  background: var(--bg-sunken);
+}
+
+.providerBody .row + .row {
+  border-top: 1px solid var(--surface-hover);
+}
+
+.providerActions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px var(--space-4);
+  border-top: 1px solid var(--surface-hover);
 }
 
 .repositoryName {

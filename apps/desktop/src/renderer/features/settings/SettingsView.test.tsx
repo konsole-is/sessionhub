@@ -119,6 +119,7 @@ describe('SettingsView', () => {
   it('saves an empty resume command as no resume command', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
+    await user.click(screen.getByRole('button', { name: 'claude' }));
     const claude = screen.getByRole('group', { name: 'claude' });
     const resume = within(claude).getByRole('textbox', { name: 'Resume command' });
     await user.clear(resume);
@@ -146,6 +147,49 @@ describe('SettingsView', () => {
       screen.getByRole('button', { name: 'Reset instructions for each session to the default' }),
     );
     expect(savedConfig(saveConfig).agentInstructions).toBe(DEFAULT_AGENT_INSTRUCTIONS);
+  });
+
+  it('shows each agent on one closed line with its start command', async () => {
+    const { user } = setup();
+    await openSection(user, 'Agents');
+    const claude = screen.getByRole('button', { name: 'claude' });
+    expect(claude).toHaveAttribute('aria-expanded', 'false');
+    expect(claude).toHaveAccessibleDescription(/Default.*claude/);
+    expect(screen.getByRole('button', { name: 'gemini' })).toHaveAccessibleDescription(
+      /cannot resume/,
+    );
+    expect(screen.queryByRole('textbox', { name: 'Start command' })).not.toBeInTheDocument();
+    await user.click(claude);
+    expect(claude).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      within(screen.getByRole('group', { name: 'claude' })).getByRole('textbox', {
+        name: 'Start command',
+      }),
+    ).toHaveValue('claude');
+    await user.click(claude);
+    expect(screen.queryByRole('group', { name: 'claude' })).not.toBeInTheDocument();
+  });
+
+  it('opens an added agent, so that its commands can be set at once', async () => {
+    const { user } = setup();
+    await openSection(user, 'Agents');
+    await user.type(screen.getByRole('textbox', { name: 'New agent name' }), 'fake{Enter}');
+    expect(await screen.findByRole('button', { name: 'fake' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('keeps an agent open while a save of its commands is refused', async () => {
+    const { user, saveConfig } = setup();
+    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The command is empty.' });
+    await openSection(user, 'Agents');
+    const claude = screen.getByRole('button', { name: 'claude' });
+    await user.click(claude);
+    await user.clear(screen.getByRole('textbox', { name: 'Start command' }));
+    await user.click(claude);
+    expect(claude).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('The command is empty.');
   });
 
   it('saves an added agent and a changed default agent', async () => {

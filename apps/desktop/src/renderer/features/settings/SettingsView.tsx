@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { AgentConfig, Config } from '@sessionhub/protocol';
+import type { Config } from '@sessionhub/protocol';
 import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
@@ -19,6 +19,7 @@ import {
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
 import { PromptsSection } from './PromptsSection.tsx';
+import { Providers } from './Providers.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { AutoFixSection } from './AutoFixSection.tsx';
@@ -312,114 +313,18 @@ function General({ config, save, errors }: SectionProps) {
   );
 }
 
-function Agents({ config, save, errors }: SectionProps) {
-  const [name, setName] = useState('');
-  const [nameError, setNameError] = useState<string | null>(null);
-  const names = Object.keys(config.agents);
-  const setAgent = (agent: string, field: string, change: (agent: AgentConfig) => AgentConfig) =>
-    save(`agents.${agent}.${field}`, (current) => {
-      const existing = current.agents[agent];
-      if (!existing) return current;
-      return { ...current, agents: { ...current.agents, [agent]: change(existing) } };
-    });
-  const removeAgent = (agent: string) =>
-    save('agents', (current) => {
-      const agents = { ...current.agents };
-      delete agents[agent];
-      return { ...current, agents };
-    });
-  const addAgent = () => {
-    const agent = name.trim();
-    if (!agent) return;
-    if (names.includes(agent)) {
-      setNameError(`An agent called ${agent} exists already.`);
-      return;
-    }
-    setNameError(null);
-    void save('agents', (current) => ({
-      ...current,
-      agents: { ...current.agents, [agent]: { command: agent, resume: null } },
-    })).then((outcome) => {
-      if (outcome === 'saved') setName('');
-    });
-  };
+function Agents(props: SectionProps) {
+  const { config, save, errors } = props;
   return (
     <>
-      <SettingsGroup id="providers">
-        {names.map((agent) => {
-          const settings = config.agents[agent]!;
-          return (
-            <fieldset key={agent} className={styles.agent}>
-              <legend className={styles.agentName}>{agent}</legend>
-              <TextSetting
-                label="Start command"
-                value={settings.command}
-                error={errors[`agents.${agent}.command`]}
-                onSave={(command) => setAgent(agent, 'command', (value) => ({ ...value, command }))}
-              />
-              <TextSetting
-                label="Resume command"
-                hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
-                value={settings.resume ?? ''}
-                error={errors[`agents.${agent}.resume`]}
-                onSave={(resume) =>
-                  setAgent(agent, 'resume', (value) => ({
-                    ...value,
-                    resume: resume.trim() || null,
-                  }))
-                }
-              />
-              <TextSetting
-                label="Prompt arguments"
-                hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
-                value={settings.prompt ?? ''}
-                error={errors[`agents.${agent}.prompt`]}
-                onSave={(prompt) =>
-                  setAgent(agent, 'prompt', ({ prompt: _old, ...value }) =>
-                    prompt.trim() ? { ...value, prompt } : value,
-                  )
-                }
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={agent === config.defaultAgent}
-                title={
-                  agent === config.defaultAgent ? 'Choose another default agent first' : undefined
-                }
-                onClick={() => void removeAgent(agent)}
-              >
-                Remove {agent}
-              </Button>
-            </fieldset>
-          );
-        })}
-        <form
-          className={styles.addRow}
-          onSubmit={(event) => {
-            event.preventDefault();
-            addAgent();
-          }}
-        >
-          <input
-            className={styles.input}
-            aria-label="New agent name"
-            placeholder="Agent name"
-            spellCheck={false}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <Button type="submit" size="sm">
-            Add agent
-          </Button>
-        </form>
-        <ErrorText error={nameError ?? errors.agents ?? null} />
+      <SettingsGroup id="providers" card={false}>
+        <Providers {...props} />
       </SettingsGroup>
       <SettingsGroup id="new-sessions">
         <SelectSetting
           label="Default agent"
           value={config.defaultAgent}
-          options={names.map((agent) => ({ value: agent, label: agent }))}
+          options={Object.keys(config.agents).map((agent) => ({ value: agent, label: agent }))}
           error={errors.defaultAgent}
           onSave={(defaultAgent) =>
             save('defaultAgent', (current) => ({ ...current, defaultAgent }))
