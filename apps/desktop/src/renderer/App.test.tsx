@@ -2203,6 +2203,32 @@ describe('App projects', () => {
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
   });
 
+  it('keeps showing the first session when a fold hides it and no session was saved', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));
+    setup(
+      [
+        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+      ],
+      {
+        'projects.list': () => [
+          {
+            id: 'p1',
+            name: 'Session export',
+            summary: '',
+            ownerId: 'owner',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    );
+    await screen.findByRole('button', { name: 'Unfold Session export' });
+    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
+  });
+
   it('switches with Ctrl+Tab to the one row in view when the open session is in a folded project', async () => {
     localStorage.setItem('sidebar.project.p1', 'folded');
     onTestFinished(() => localStorage.removeItem('sidebar.project.p1'));

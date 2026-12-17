@@ -68,6 +68,8 @@ export function App() {
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   const { projectFolded } = useProjectFolds();
+  // Every row, folded or not, so a fold changes Ctrl+Tab but not the session that shows.
+  const rows = useMemo(() => navigationOrder(grouped), [grouped]);
   const order = useMemo(() => navigationOrder(grouped, projectFolded), [grouped, projectFolded]);
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     localStorage.getItem(LAST_SESSION),
@@ -140,7 +142,7 @@ export function App() {
   const selected = selectedStart
     ? null
     : (sessions.find((session) => session.id === selectedId) ??
-      sessions.find((session) => session.id === order[0]) ??
+      sessions.find((session) => session.id === rows[0]) ??
       null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
