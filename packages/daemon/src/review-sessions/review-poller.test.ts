@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sessionhub/protocol';
 import { prNode } from '../../test/github-answers.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
+import { RateLimitError } from '../hosts/code-host.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import type { ReviewCommentRecord } from '../store/store.ts';
 import { proposeComments } from './proposals.ts';
@@ -192,6 +193,100 @@ describe('the review poller', { timeout: 30_000 }, () => {
     answer(head);
     await env.daemon.reviewPoller.poll();
     expect((await get()).head).toBe(head);
+  });
+
+  it('asks GitHub nothing more until the time that a rate limit of one pull request gives', async () => {
+    env.host.answer = () => new RateLimitError('rate limited', Date.now() + 60_000);
+    await env.daemon.reviewPoller.poll();
+    const reads = env.host.reads.length;
+    await env.daemon.reviewPoller.poll();
+    expect(env.host.reads).toHaveLength(reads);
+  });
+
+  it('keeps the host threads of the pinned head until the new head is pinned', async () => {
+    const thread = {
+      id: 'PRRT_1',
+      isResolved: false,
+      isOutdated: false,
+      path: 'added.txt',
+      line: 2,
+      startLine: null,
+      comments: { nodes: [] },
+    };
+    answer('0123456789'.repeat(4), { reviewThreads: { nodes: [thread] } });
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).hostThreads).toEqual([]);
+    const head = push({ 'added.txt': 'top\nnew\n' });
+    answer(head, { reviewThreads: { nodes: [thread] } });
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.head).toBe(head);
+    expect(view.hostThreads.map((each) => each.id)).toEqual(['PRRT_1']);
+  });
+
+  it('pins nothing for a review session archived during a poll', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    // The Submit holds the queue of the review while the poll and the archive come in.
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const head = push({ 'added.txt': 'top\nnew\n' });
+    answer(head);
+    const polling = env.daemon.reviewPoller.poll();
+    const archiving = env.client.request('sessions.archive', { sessionId: session.id });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    open();
+    await Promise.all([submitting, polling, archiving]);
+    expect(
+      env.repo.git(env.repo.dir, 'for-each-ref', `refs/sessionhub/reviews/${session.id}/`),
+    ).toBe('');
+  });
+
+  it('tells the session of a new head at a later poll when its agent did not take the message', async () => {
+    vi.mocked(env.daemon.sessions.sendToAgent).mockReturnValueOnce(false);
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    await env.daemon.reviewPoller.poll();
+    await env.daemon.reviewPoller.poll();
+    const sent = sends().filter((text) => text.includes(NEW_HEAD_TEXT));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain(`from ${env.repo.head} to ${head}`);
+  });
+
+  it('shows every file as not reviewed when the commit of the review cannot be read, and keeps the marks', async () => {
+    env.daemon.store.setReviewed(session.id, session.cwd, 'changed.txt', true);
+    answer(env.repo.head, ownReview('0123456789'.repeat(4)));
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.changedSinceReview).toBeNull();
+    const files = view.workspace.changes.flatMap((change) => change.files);
+    expect(files.filter((file) => file.reviewed)).toEqual([]);
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['changed.txt']);
+  });
+
+  it('gives the review view only after a change of the review that runs now', async () => {
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const submitting = env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let read = false;
+    const reading = get().then((view) => ((read = true), view));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(read).toBe(false);
+    open();
+    await submitting;
+    expect((await reading).reviewedHead).toBe(env.repo.head);
   });
 
   describe('comments on a new head', () => {

@@ -144,6 +144,8 @@ export interface ReviewRecord {
   mainCheckout: string;
   /** The pinned head commit. */
   head: string;
+  /** The head that the review session last heard of. A message about the pinned head is owed until it is the same. */
+  notifiedHead: string;
   /** The pinned merge base of the head and the base branch. */
   base: string;
   /** The commit of the owner's newest submitted review, or null before the first. */
@@ -172,6 +174,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   headRefName: 'head_ref_name',
   mainCheckout: 'main_checkout',
   head: 'head',
+  notifiedHead: 'notified_head',
   base: 'base',
   reviewedHead: 'reviewed_head',
   state: 'state',
@@ -210,6 +213,7 @@ function toReview(row: Row): ReviewRecord {
     headRefName: row.head_ref_name as string,
     mainCheckout: row.main_checkout as string,
     head: row.head as string,
+    notifiedHead: (row.notified_head as string | null) ?? (row.head as string),
     base: row.base as string,
     reviewedHead: (row.reviewed_head as string | null) ?? null,
     state: row.state as PullRequestStatus['state'],

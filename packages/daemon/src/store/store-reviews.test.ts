@@ -203,17 +203,19 @@ describe('the migration of the heads of private threads', () => {
           outdated: false,
         },
       });
-      // Back to the version before the column.
+      // Back to the version before the column, and before the column of the next migration.
       const { user_version: version } = store.db.prepare('PRAGMA user_version').get() as {
         user_version: number;
       };
       store.db.exec(
-        `ALTER TABLE threads DROP COLUMN written_at; PRAGMA user_version = ${version - 1};`,
+        `ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
+        PRAGMA user_version = ${version - 2};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
       expect(migrated.threadsWrittenAt('review-1')).toEqual(new Map([[asked, head]]));
       expect(migrated.threadsWrittenAt('plain').size).toBe(0);
+      expect(migrated.review('review-1')!.notifiedHead).toBe(head);
       migrated.db.close();
     } finally {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -1,6 +1,6 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config } from '@sessionhub/protocol';
-import { fetchCommits, isCommitId, mergeBase, pinCommit, tryGit } from '../git/git.ts';
+import type { Config, HostReviewThread } from '@sessionhub/protocol';
+import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
   RateLimitError,
@@ -123,9 +123,15 @@ export class ReviewPoller {
       for (const { review, ref } of entries) {
         const read = reads.get(itemKey(ref));
         try {
+          if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') await this.follow(review, read);
           await this.reviews.moveToHead(review.sessionId);
+        } catch (error) {
+          this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
+        }
+        try {
+          await this.tellNewHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
         }
@@ -147,36 +153,49 @@ export class ReviewPoller {
         review.reviewedHead &&
         (await isAncestor(review.mainCheckout, reviewed, review.reviewedHead))
       );
-    if (newReview)
-      await this.reviews.keepCommit(review, reviewed, reviewRefs(review.sessionId).reviewed);
+    const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
+    const head = commit(detail.headRefOid);
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current) return;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
-      if (JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads))
+      // The lines of the host threads are at the head of the read; the repin stores them.
+      const sameHead = head === current.head;
+      if (sameHead && JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads))
         patch.hostThreads = detail.threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (pending !== current.pendingReview) patch.pendingReview = pending;
       // A Submit during the read can have set a newer one.
-      if (newReview && current.reviewedHead === review.reviewedHead) patch.reviewedHead = reviewed;
+      if (newReview && current.reviewedHead === review.reviewedHead) {
+        patch.reviewedHead = reviewed;
+        if (fetched)
+          await this.reviews
+            .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
+            .catch(() => {});
+      }
       if (Object.keys(patch).length === 0) return;
       this.store.updateReview(review.sessionId, patch);
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
-    const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     if (open && head && head !== review.head)
-      await this.repin(review, head, commit(detail.baseRefOid));
+      await this.repin(review, head, commit(detail.baseRefOid), detail.threads);
   }
 
   /**
    * Pins `head` as the new head of the review `review`, with its merge base with `baseTip`, or
-   * with the pinned merge base when the host gave no base tip.
+   * with the pinned merge base when the host gave no base tip, and stores `hostThreads`, the
+   * host threads at that head.
    */
-  private async repin(review: ReviewRecord, head: string, baseTip: string | null): Promise<void> {
+  private async repin(
+    review: ReviewRecord,
+    head: string,
+    baseTip: string | null,
+    hostThreads: HostReviewThread[],
+  ): Promise<void> {
     const { sessionId, mainCheckout } = review;
     const wanted = baseTip ? [head, baseTip] : [head];
     if (!(await fetchCommits(mainCheckout, wanted, this.fetchTimeoutMs))) {
@@ -194,10 +213,12 @@ export class ReviewPoller {
       // Another poll moved the pins first.
       if (!current || current.head !== review.head) return false;
       const refs = reviewRefs(sessionId);
-      await pinCommit(mainCheckout, `${refs.seen}${current.head}`, current.head);
-      await pinCommit(mainCheckout, refs.base, base);
-      await pinCommit(mainCheckout, refs.head, head);
-      this.store.updateReview(sessionId, { head, base });
+      // An archived session pins nothing.
+      if (!(await this.reviews.pinNow(current, `${refs.seen}${current.head}`, current.head)))
+        return false;
+      await this.reviews.pinNow(current, refs.base, base);
+      await this.reviews.pinNow(current, refs.head, head);
+      this.store.updateReview(sessionId, { head, base, hostThreads });
       const root = this.store.getSession(sessionId)?.cwd;
       if (root)
         for (const file of changed)
@@ -208,12 +229,20 @@ export class ReviewPoller {
     if (!moved) return;
     await this.reviews.moveToHead(sessionId);
     this.notifier.changed('reviews', sessionId);
-    const current = this.store.review(sessionId)!;
+  }
+
+  /**
+   * Tells the review session of the session `sessionId` that the pinned head moved, unless it
+   * heard of that head. When its agent does not take the message, a later poll tries again.
+   */
+  private async tellNewHead(sessionId: string): Promise<void> {
+    const review = this.store.review(sessionId);
+    if (!review || review.notifiedHead === review.head) return;
+    if (this.store.getSession(sessionId)?.state === 'archived') return;
     await this.sessions.refreshAgents();
-    this.sessions.sendToAgent(
-      sessionId,
-      reviewNewHeadMessage(pullRequestOf(current), review.head, head),
-    );
+    const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, review.head);
+    if (this.sessions.sendToAgent(sessionId, message))
+      this.store.updateReview(sessionId, { notifiedHead: review.head });
   }
 }
 

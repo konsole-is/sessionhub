@@ -85,6 +85,11 @@ export interface SessionServiceOptions {
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
+  /**
+   * Deletes the refs that pin the commits of the review of an archived review session, in
+   * order with the other changes of the review. Without it, the archive deletes them at once.
+   */
+  unpinReview?: (sessionId: string) => Promise<void>;
 }
 
 /**
@@ -223,6 +228,7 @@ export class SessionService {
   private readonly reserved = new Map<string, number>();
   private readonly processFolders: () => Promise<string[]>;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
+  private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
@@ -240,6 +246,7 @@ export class SessionService {
     this.forgetMainCheckout = options.forgetMainCheckout ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
+    this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(() => this.notifier.changed('sessions'));
@@ -548,7 +555,8 @@ export class SessionService {
     const review = this.store.review(sessionId);
     if (!review) return;
     try {
-      await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+      if (this.unpinReviewOf) await this.unpinReviewOf(sessionId);
+      else await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
     } catch (error) {
       process.stderr.write(
         `cannot delete the pinned commits of review session ${sessionId}: ${(error as Error).message}\n`,

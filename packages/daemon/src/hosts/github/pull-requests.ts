@@ -99,8 +99,9 @@ function itemField(ref: ItemRef, own: boolean): string {
 }
 
 /**
- * One GraphQL query for several pull requests and issues, one alias each. With `own`, it also
- * reads the reviews of the owner, whose login it takes in the variable `viewer`.
+ * One GraphQL query for several pull requests and issues, one alias each. When `own` is true,
+ * it also reads the newest submitted review of the owner and whether the owner has a pending
+ * review, and it takes the login of the owner in the variable `viewer`.
  */
 export function buildQuery(refs: ItemRef[], own = false): string {
   const parts = refs.map(

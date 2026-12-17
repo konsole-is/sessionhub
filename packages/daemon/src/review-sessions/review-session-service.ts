@@ -184,6 +184,7 @@ export class ReviewSessionService {
               ...pr,
               mainCheckout,
               head: fetched.head,
+              notifiedHead: fetched.head,
               base,
               reviewedHead: null,
               proposedOnce: false,
@@ -253,24 +254,36 @@ export class ReviewSessionService {
 
   /**
    * What the review view of the review session shows. Its diff reads only the pinned commits.
-   * Rejects with `invalid` for a session that is no review session.
+   * The code and the comments come from one state of the review. When the commit of the
+   * owner's review cannot be read, every file shows as not reviewed, and the stored marks
+   * stay. Rejects with `invalid` for a session that is no review session.
    */
   async get(sessionId: string): Promise<ResultOf<'reviews.get'>> {
+    const before = this.reviewOf(sessionId);
+    // A fetch of the commit takes long, so it runs before the turn.
+    if (before.reviewedHead !== null && before.reviewedHead !== before.head)
+      await this.ensureCommit(before, before.reviewedHead);
+    return this.inTurn(sessionId, () => this.getNow(sessionId));
+  }
+
+  private async getNow(sessionId: string): Promise<ResultOf<'reviews.get'>> {
     let review = this.reviewOf(sessionId);
     if (this.behindHead(review)) {
-      await this.moveToHead(sessionId);
+      await this.moveNow(review);
       review = this.reviewOf(sessionId);
     }
     const root = this.sessions.get(sessionId).cwd;
     const files = await pinnedDiff(review.mainCheckout, review.base, review.head);
+    const changedSinceReview = await this.changedSinceReview(review);
+    const unknown = review.reviewedHead !== null && changedSinceReview === null;
     return {
       sessionId,
       pullRequest: pullRequestOf(review),
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
-      changedSinceReview: await this.changedSinceReview(review),
-      workspace: await this.workspace(sessionId, root, review, files),
+      changedSinceReview,
+      workspace: await this.workspace(sessionId, root, review, files, unknown),
       threads: this.privateThreads(sessionId, root),
       hostThreads: review.hostThreads,
       comments: this.store
@@ -293,14 +306,15 @@ export class ReviewSessionService {
 
   /**
    * The files that differ between the commit of the owner's newest review and the pinned head.
-   * Null before the first review, and when the commit is gone, such as after a force push.
+   * Null before the first review, and when the main checkout lacks the commit. Call it only in
+   * a turn of the review.
    */
   private async changedSinceReview(review: ReviewRecord): Promise<string[] | null> {
     const { reviewedHead, head, mainCheckout } = review;
     if (reviewedHead === null) return null;
     if (reviewedHead === head) return [];
-    if (!(await this.keepCommit(review, reviewedHead, reviewRefs(review.sessionId).reviewed)))
-      return null;
+    if (!(await hasCommit(mainCheckout, reviewedHead))) return null;
+    await this.pinNow(review, reviewRefs(review.sessionId).reviewed, reviewedHead).catch(() => {});
     try {
       return (await pinnedDiff(mainCheckout, reviewedHead, head)).map((file) => file.path);
     } catch {
@@ -310,10 +324,11 @@ export class ReviewSessionService {
 
   /**
    * Makes sure that the main checkout of the review has the commit `commit`, fetched by its id
-   * when it lacks it, and pins it at `ref`. False when the fetch fails. After a failed fetch,
-   * the commit counts as gone for a few minutes, so that each read does not wait for a fetch.
+   * when it lacks it. Sets no ref: pin the commit in a turn of the review with `pinNow`. False
+   * when the fetch fails. After a failed fetch, the commit counts as gone for a few minutes, so
+   * that each read does not wait for a fetch.
    */
-  async keepCommit(review: ReviewRecord, commit: string, ref: string): Promise<boolean> {
+  async ensureCommit(review: ReviewRecord, commit: string): Promise<boolean> {
     const key = `${review.sessionId} ${commit}`;
     if (!(await hasCommit(review.mainCheckout, commit))) {
       if (Date.now() - (this.missing.get(key) ?? -Infinity) < MISSING_COMMIT_MS) return false;
@@ -323,8 +338,26 @@ export class ReviewSessionService {
       }
     }
     this.missing.delete(key);
-    await pinCommit(review.mainCheckout, ref, commit).catch(() => {});
     return true;
+  }
+
+  /**
+   * Points the ref `ref` of the review `review` at the commit `commit`, unless its session is
+   * archived: the archive deletes the refs of the review in a turn of its own. Call it only in
+   * a turn of the review. Rejects when git fails.
+   */
+  async pinNow(review: ReviewRecord, ref: string, commit: string): Promise<boolean> {
+    if (this.store.getSession(review.sessionId)?.state === 'archived') return false;
+    await pinCommit(review.mainCheckout, ref, commit);
+    return true;
+  }
+
+  /** Deletes every ref that pins a commit of the review of the session `sessionId`. */
+  unpin(sessionId: string): Promise<void> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.store.review(sessionId);
+      if (review) await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+    });
   }
 
   /** The workspace of the review worktree `root`, with the files of the pinned diff. */
@@ -333,6 +366,8 @@ export class ReviewSessionService {
     root: string,
     review: ReviewRecord,
     files: DiffFile[],
+    /** True to show every file as not reviewed. */
+    noMarks: boolean,
   ): Promise<Workspace> {
     const { mainCheckout, head, base } = review;
     const heads = new Map<string, string | null>();
@@ -359,7 +394,7 @@ export class ReviewSessionService {
       moves,
       coverage: null,
       links: this.store.testLinksOf(sessionId, root),
-      reviewed: this.store.reviewedOf(sessionId, root),
+      reviewed: noMarks ? new Set() : this.store.reviewedOf(sessionId, root),
       explanations: this.store.explanationsOf(sessionId, root),
       headOf: (file) => heads.get(file.path) ?? null,
     });
