@@ -7,7 +7,7 @@ import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
+import { focusFirstInOrder, useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { phaseLinkContext } from '../overview/Phases.tsx';
@@ -257,7 +257,13 @@ export function TerminalView({
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
   const sideShown = listed ? shownSide(side, shells.length, hasPhases) : null;
   const phasesSection = useRef<HTMLElement>(null);
-  useFocusZone(sideShown === 'phases' ? { kind: 'phases' } : null, phasesSection);
+  // The phases zone focuses its first control, else the column itself, which a list of
+  // phases without steps or links leaves with no control.
+  useFocusZone(
+    sideShown === 'phases' ? { kind: 'phases' } : null,
+    phasesSection,
+    () => focusFirstInOrder(phasesSection.current) || phasesSection.current?.focus(),
+  );
   useEffect(() => {
     if (listed && phasesKnown && sideShown !== side) onSide(sideShown);
   }, [listed, phasesKnown, sideShown, side, onSide]);
@@ -431,7 +437,12 @@ export function TerminalView({
               </header>
             )}
             {sideShown === 'phases' && (
-              <section ref={phasesSection} className={styles.phases} aria-label="Phases">
+              <section
+                ref={phasesSection}
+                className={styles.phases}
+                aria-label="Phases"
+                tabIndex={-1}
+              >
                 <SessionPhases
                   session={session}
                   phases={phases}

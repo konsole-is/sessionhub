@@ -162,3 +162,16 @@ describe('Worktrees', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Worktrees with the keyboard', () => {
+  it('walks the worktrees with Down', async () => {
+    installBridge();
+    show([worktree(), worktree({ path: '/home/test/widgets/.worktrees/feat-b', name: 'feat-b' })]);
+    const user = userEvent.setup();
+    const rows = screen.getAllByRole('listitem');
+    await user.tab();
+    expect(rows[0]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(rows[1]).toHaveFocus();
+  });
+});

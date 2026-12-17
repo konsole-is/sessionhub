@@ -109,3 +109,16 @@ describe('Artifacts', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Artifacts with the keyboard', () => {
+  it('walks the artifacts with Down and Up, one Tab stop for the list', async () => {
+    render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} />);
+    const user = userEvent.setup();
+    const links = screen.getAllByRole('link');
+    links[0]!.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('link', { name: 'plan.md' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(links[0]).toHaveFocus();
+  });
+});

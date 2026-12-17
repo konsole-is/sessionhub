@@ -298,3 +298,28 @@ describe('Phases with the steps of a project plan', () => {
     expect(screen.queryByText(/Export button/)).not.toBeInTheDocument();
   });
 });
+
+describe('Phases with the keyboard', () => {
+  it('walks the phase toggles with Down and Up', async () => {
+    render(<Phases phases={[tests, frames]} />);
+    const user = userEvent.setup();
+    const first = screen.getByRole('button', { name: /Fix the flaky tests/ });
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Window frames/ })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(first).toHaveFocus();
+  });
+
+  it('opens a phase with Right and closes it with Left', async () => {
+    render(<Phases phases={[tests]} />);
+    const user = userEvent.setup();
+    const toggle = screen.getByRole('button', { name: /Fix the flaky tests/ });
+    await user.tab();
+    await user.keyboard('{ArrowRight}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{ArrowLeft}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+});

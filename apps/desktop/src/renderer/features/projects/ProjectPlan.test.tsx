@@ -263,3 +263,16 @@ describe('ProjectPlan', () => {
     expect(screen.getByRole('textbox', { name: 'Title of "Export button"' })).toBeInTheDocument();
   });
 });
+
+describe('ProjectPlan with the keyboard', () => {
+  it('walks the steps with Down and Up, and Tab goes into the step', async () => {
+    const { user } = show();
+    act(() => row('Agree on the format').focus());
+    await user.keyboard('{ArrowDown}');
+    expect(row('Export command')).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(row('Document the format')).toHaveFocus();
+    await user.tab();
+    expect(row('Document the format').contains(document.activeElement)).toBe(true);
+  });
+});

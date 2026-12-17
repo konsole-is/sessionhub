@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -9,6 +9,7 @@ import {
 } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Icon, type IconName } from '../../components/Icon.tsx';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { itemState } from '../git/git.ts';
 import styles from './Overview.module.css';
 
@@ -26,6 +27,9 @@ const phaseLabel: Record<Phase['state'], string> = {
  *
  * With `stepTitles`, the titles of the project steps by id, a phase or a step that works on
  * a project step names it, and a phase that works on none shows as outside the plan.
+ *
+ * From the keyboard, the toggles and the links are one Tab stop: Down, Up, Home and End move
+ * between them. Right on a closed toggle opens its phase, and Left on an open one closes it.
  */
 export function Phases({
   phases,
@@ -38,8 +42,10 @@ export function Phases({
 }) {
   const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
   const keys = phaseKeys(phases);
+  const list = useRef<HTMLOListElement>(null);
+  useArrowList(list, { items: '[data-phase-control]' });
   return (
-    <ol className={styles.phases}>
+    <ol ref={list} className={styles.phases}>
       {phases.map((phase, index) => {
         const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
@@ -106,9 +112,16 @@ function PhaseRow({
             <button
               type="button"
               className={styles.phaseToggle}
+              data-phase-control
               aria-expanded={open}
               aria-controls={open ? listId : undefined}
               onClick={onToggle}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+                if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
+                event.preventDefault();
+                onToggle();
+              }}
             >
               <span className={styles.phaseTitle}>{title}</span>{' '}
               <span className={styles.muted}>· {itemCount(items)}</span>
@@ -352,6 +365,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       {' '}
       <a
         className={styles.phaseLink}
+        data-phase-control
         href={href ?? '#'}
         title={inApp && outside ? `${title}\nShift and a click open it outside the app.` : title}
         data-kind={link.kind}

@@ -1986,6 +1986,17 @@ describe('App side column of the terminal', () => {
     expect(await screen.findByRole('region', { name: 'Phases' })).toBeVisible();
   });
 
+  it('focuses the phases column with Shift Right when its phases have no controls', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    switchSide();
+    const column = await screen.findByRole('region', { name: 'Phases' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(column).toHaveFocus();
+  });
+
   it('moves the focus from a shell to the agent terminal when the shells go out of view', async () => {
     withPhasesAndShell();
     const row = await screen.findByRole('region', { name: 'Shell' });
