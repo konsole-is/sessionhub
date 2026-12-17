@@ -51,6 +51,35 @@ describe('repunctuate', () => {
     );
   });
 
+  it('keeps a word of marks only, such as a path to the parent folder', () => {
+    expect(repunctuate('Run cd .. and then pwd.', model({ 4: '.' }))).toBe(
+      'Run cd .. and then pwd.',
+    );
+  });
+
+  it('keeps identifiers and paths as they are at the start of a sentence', () => {
+    expect(repunctuate('getUserName is broken.', model({ 2: '.' }, []))).toBe(
+      'getUserName is broken.',
+    );
+    expect(repunctuate('src/api.ts is broken.', model({ 2: '.' }, []))).toBe(
+      'src/api.ts is broken.',
+    );
+  });
+
+  it('keeps the capitals of a file name and of I after a removed period', () => {
+    expect(repunctuate('Edit the file. App.ts next.', model({ 4: '.' }))).toBe(
+      'Edit the file App.ts next.',
+    );
+    expect(repunctuate('Then. I want it.', model({ 3: '.' }))).toBe('Then I want it.');
+  });
+
+  it('puts the mark inside closing quotes', () => {
+    expect(repunctuate('Say "hello."', model({}))).toBe('Say "hello."');
+    expect(repunctuate('Say "hello". Then go', model({ 1: ',', 3: '.' }))).toBe(
+      'Say "hello," then go.',
+    );
+  });
+
   it('ends the text with a period when the model gives no end mark', () => {
     expect(repunctuate('fix the tests', model({}))).toBe('Fix the tests.');
     expect(repunctuate('fix the tests please', model({ 3: ',' }))).toBe('Fix the tests please.');

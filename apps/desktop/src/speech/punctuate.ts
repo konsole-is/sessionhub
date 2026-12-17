@@ -3,37 +3,69 @@ export type AddPunct = (text: string) => string;
 
 const endMarks = /[.,!?;:]+$/;
 const sentenceEnd = /[.!?]$/;
+/** A word: opening quotes or brackets, the core, closing ones, and end marks on either side. */
+const parts = /^(["'“‘([]*)(.*?)([.,!?;:]*)(["'”’)\]]*)([.,!?;:]*)$/u;
+/** A word of plain prose, which a capital at the start of a sentence does not change. */
+const plain = /^[\p{Ll}'’-]+$/u;
+/** A word of prose that only a capital at its start makes different. Not I, I'm or I'll. */
+const capitalized = /^(?!I(?:['’]|$))\p{Lu}[\p{Ll}'’-]*$/u;
+
+interface Word {
+  open: string;
+  core: string;
+  mark: string;
+  close: string;
+}
 
 /**
  * The text with the punctuation of the model in place of its own: the marks at the ends of the
- * words. A mark inside a word stays, as in `.env` or `3.5`. Each word keeps its letters, except
- * the first letter at the start of a sentence. The text ends with a period, a question mark or an
- * exclamation mark. When the model gives a different number of words, the text comes back as it
- * was.
+ * words. A mark inside a word stays, as in `.env` or `3.5`, and so does a word of marks only, as
+ * in `cd ..`. Each word keeps its letters, except the first letter of a word of prose. A text
+ * with a word ends with a period, a question mark or an exclamation mark. When the model gives a
+ * different number of words, the text comes back as it was. An error of the model passes to the
+ * caller.
  */
 export function repunctuate(text: string, addPunct: AddPunct): string {
-  const words = text.split(/\s+/).filter((word) => word.replace(endMarks, '') !== '');
-  if (words.length === 0) return text;
-  const bare = words.map((word) => word.replace(endMarks, ''));
-  const marked = addPunct(bare.join(' ').toLowerCase()).trim().split(/\s+/);
-  if (marked.length !== words.length) return text;
+  const tokens = text.split(/\s+/).filter((token) => token !== '');
+  const words = tokens.map(split);
+  const spoken = words.filter((word): word is Word => word !== null);
+  if (spoken.length === 0) return text;
+  const marked = addPunct(spoken.map((word) => word.core.toLowerCase()).join(' '))
+    .trim()
+    .split(/\s+/);
+  if (marked.length !== spoken.length) return text;
 
-  const out = bare.map((word, index) => {
-    const mark = endMarks.exec(marked[index]!)?.[0] ?? '';
+  let index = 0;
+  let previous: Word | null = null;
+  const out = tokens.map((token, at) => {
+    const word = words[at];
+    if (!word) return token;
+    const model = marked[index]!;
     const startsSentence = index === 0 || sentenceEnd.test(marked[index - 1]!);
-    if (startsSentence) return capitalize(word) + mark;
-    // The speech model wrote a capital after the period that it put at a pause.
-    const afterPause = sentenceEnd.test(words[index - 1]!);
-    const modelCapital = /^\P{Ll}/u.test(marked[index]!);
-    if (afterPause && !modelCapital && /^\p{Lu}\P{Lu}*$/u.test(word))
-      return word[0]!.toLowerCase() + word.slice(1) + mark;
-    return word + mark;
+    const afterPause = previous !== null && sentenceEnd.test(previous.mark);
+    const modelCapital = /^\P{Ll}/u.test(model);
+    let core = word.core;
+    if (startsSentence && plain.test(core)) core = core[0]!.toUpperCase() + core.slice(1);
+    else if (!startsSentence && afterPause && !modelCapital && capitalized.test(core))
+      core = core[0]!.toLowerCase() + core.slice(1);
+    previous = word;
+    index += 1;
+    return { ...word, core, mark: endMarks.exec(model)?.[0] ?? '' };
   });
-  const last = out.length - 1;
-  if (!sentenceEnd.test(out[last]!)) out[last] = out[last]!.replace(endMarks, '') + '.';
-  return out.join(' ');
+
+  const last = out.findLastIndex((item) => typeof item !== 'string');
+  const end = out[last] as Word;
+  if (!sentenceEnd.test(end.mark)) end.mark = '.';
+  return out
+    .map((item) =>
+      typeof item === 'string' ? item : item.open + item.core + item.mark + item.close,
+    )
+    .join(' ');
 }
 
-function capitalize(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
+/** The parts of a token, or null for a token of marks only, such as `..`. */
+function split(token: string): Word | null {
+  const [, open = '', core = '', inside = '', close = '', outside = ''] = parts.exec(token) ?? [];
+  if (core === '') return null;
+  return { open, core, mark: inside + outside, close };
 }
