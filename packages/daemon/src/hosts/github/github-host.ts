@@ -276,4 +276,12 @@ export class GithubHost implements CodeHost {
     );
     return 'deleted';
   }
+
+  async checkLog(slug: string, logId: string): Promise<string> {
+    const { stdout } = await run('gh', ['api', `repos/${slug}/actions/jobs/${logId}/logs`], {
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 120_000,
+    });
+    return stdout;
+  }
 }

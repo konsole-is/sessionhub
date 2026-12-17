@@ -34,6 +34,7 @@ export function prNode() {
       nodes: [
         {
           commit: {
+            oid: 'c3',
             statusCheckRollup: {
               contexts: {
                 nodes: [
@@ -43,6 +44,8 @@ export function prNode() {
                     status: 'COMPLETED',
                     conclusion: 'FAILURE',
                     detailsUrl: 'https://github.com/acme/widgets/actions/runs/1/job/2',
+                    databaseId: 2,
+                    checkSuite: { app: { slug: 'github-actions' } },
                   },
                   {
                     __typename: 'CheckRun',
@@ -50,6 +53,8 @@ export function prNode() {
                     status: 'IN_PROGRESS',
                     conclusion: null,
                     detailsUrl: null,
+                    databaseId: 3,
+                    checkSuite: { app: { slug: 'circleci-checks' } },
                   },
                   {
                     __typename: 'StatusContext',

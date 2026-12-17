@@ -181,16 +181,27 @@ describe('toSnapshot detail', () => {
     expect(detail().commitCount).toBe(140);
   });
 
-  it('lists each check with its state and the link to its page', () => {
+  it('lists each check with its state, the link to its page and the id of its log', () => {
     expect(detail().checks).toEqual([
       {
         name: 'test',
         state: 'failed',
         url: 'https://github.com/acme/widgets/actions/runs/1/job/2',
+        logId: '2',
       },
-      { name: 'lint', state: 'running', url: null },
-      { name: 'deploy', state: 'passed', url: 'https://deploy.example.com/5' },
+      { name: 'lint', state: 'running', url: null, logId: null },
+      { name: 'deploy', state: 'passed', url: 'https://deploy.example.com/5', logId: null },
     ]);
+  });
+
+  it('names the commit whose checks it read', () => {
+    expect(detail().checksCommit).toBe('c3');
+  });
+
+  it('asks GitHub for the commit of the checks and the job id of each check run', () => {
+    const query = buildQuery([{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' }]);
+    expect(query).toContain('commit { oid statusCheckRollup');
+    expect(query).toContain('databaseId checkSuite { app { slug } }');
   });
 
   it('reads the comments, marks bots and edits, and keeps only reviews with a text', () => {
@@ -242,6 +253,7 @@ describe('toSnapshot detail', () => {
       issues: [],
       mergeable: 'unknown',
       requiredApprovals: null,
+      checksCommit: null,
     });
   });
 });
