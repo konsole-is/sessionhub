@@ -296,6 +296,7 @@ describe('daemon over its socket', () => {
         changes: [{ kind: 'add', title: 'Export command', after: null, sessionId: null }],
         sessionId: a.id,
       });
+      await waitFor(() => daemon.sessions.agentRunning(b.id));
       return { a, b };
     };
     const afterTool = (sessionId: string) =>
@@ -316,6 +317,16 @@ describe('daemon over its socket', () => {
       });
       expect(await afterTool(b.id)).toBeNull();
       expect(await afterTool(a.id)).toBeNull();
+    });
+
+    it('keeps the change note from the late hook of an agent that stopped', async () => {
+      ciNotes(null);
+      const { b } = await projectChangeByA();
+      const [terminal] = await client.request('terminals.list', { sessionId: b.id });
+      daemon.host.kill(terminal!.id);
+      await waitFor(() => !daemon.sessions.agentRunning(b.id));
+      expect(await afterTool(b.id)).toBeNull();
+      expect(daemon.projects.changedSince(b.id)).toBe(true);
     });
 
     it('joins a CI result and the project change note with a blank line', async () => {
