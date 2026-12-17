@@ -217,6 +217,15 @@ button.section {
   white-space: nowrap;
 }
 
+/* A hovered or focused row grows to show its whole title and status line. */
+.session:hover .title,
+.session:hover .meta,
+.session:focus-visible .title,
+.session:focus-visible .meta {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .zone {
   display: flex;
   flex: 1;
