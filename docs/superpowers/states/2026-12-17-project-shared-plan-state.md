@@ -17,8 +17,8 @@ status: phase-2
 - Phase 1 (foundational): #193
 - Phase 2 (foundational): #194
 - Phase 3 (parallel): #195, #196
-- Phase 4 (parallel): #197 (after #196), #199 and #201 (after #195), #200 (after #195 and #196)
-- Phase 5: #198 (after #197)
+- Phase 4 (parallel): #197 (after #196), #199 and #201 (after #195)
+- Phase 5 (parallel): #198 (after #197), #200 (after #196 and #199)
 - Phase 6: #202 (daemon flows after #197, app specs after #200)
 
 ## PRs / worktrees
