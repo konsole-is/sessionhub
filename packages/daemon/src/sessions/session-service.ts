@@ -343,7 +343,7 @@ export class SessionService {
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archive(record.id);
+          await this.archive(record.id, 'archive');
           throw error;
         }
       }
@@ -507,28 +507,58 @@ export class SessionService {
     );
   }
 
-  async archive(sessionId: string): Promise<void> {
-    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((child) => child.id)];
-    for (const id of ids) this.archiving.add(id);
+  /**
+   * Stops and archives the session and sessions below it. With 'archive' for running, those
+   * are all the sessions below it. With 'keep', they are the ended ones only: a session below
+   * that still runs is not changed, and its activity names the parent that was archived.
+   */
+  async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
+    // With 'keep', a stop or a reopen that was sent before the archive can still change
+    // whether a session below is ended. So each of them gets the mark only in its turn, when
+    // it is ended then. The mark would also stop the agent of such a reopen.
+    const marked = running === 'keep' ? [sessionId] : [...ids];
+    for (const id of marked) this.archiving.add(id);
+    const archived: string[] = [];
+    const parents: string[] = [];
     try {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            const before = this.get(id).state;
+            if (running === 'keep' && id !== sessionId && before !== 'ended') return;
+            if (!this.archiving.has(id)) marked.push(id);
+            this.archiving.add(id);
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             this.forgetMainCheckout?.(id);
             this.removeInstructions(id);
+            archived.push(id);
+            if (before !== 'archived') parents.push(id);
           }),
         ),
       );
     } finally {
-      for (const id of ids) this.archiving.delete(id);
+      for (const id of marked) this.archiving.delete(id);
     }
+    if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
-    for (const id of ids) this.removeCiLogs(id);
-    for (const id of ids) await this.unpinReview(id);
+    for (const id of archived) this.removeCiLogs(id);
+    for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of ids) await this.removeCreatedWorktree(id, ids);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+  }
+
+  /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
+  private tellKeptSessions(parents: string[]): void {
+    for (const id of parents) {
+      const parent = this.get(id);
+      for (const child of this.store.childrenOf(id)) {
+        if (child.state === 'ended' || child.state === 'archived') continue;
+        this.store.addActivity(child.id, `The parent session "${parent.title}" was archived`);
+        overviewChanged(this.notifier, this.store, child.id);
+      }
+    }
   }
 
   /**

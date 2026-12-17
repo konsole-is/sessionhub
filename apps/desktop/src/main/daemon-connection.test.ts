@@ -33,12 +33,14 @@ function starts(): string[] {
 
 /**
  * A daemon at the socket that answers hello with `version`, and every other request with
- * null, or accepts and never answers. `methods` collects the methods of the requests.
+ * an empty buffer, or, when `version` is null, accepts and never answers. `methods` collects the methods of the requests.
+ * Without `features`, the hello names none, as a daemon from before the features does.
  */
 async function fakeDaemon(
   version: string | null,
   sockets: Socket[] = [],
   methods: string[] = [],
+  features?: string[],
 ): Promise<Server> {
   const socket = resolvePaths().socket;
   mkdirSync(join(socket, '..'), { recursive: true });
@@ -49,7 +51,7 @@ async function fakeDaemon(
       for (const line of chunk.split('\n').filter(Boolean)) {
         const { id, method } = JSON.parse(line) as { id: number; method: string };
         methods.push(method);
-        const result = method === 'hello' ? { version, pid: 1 } : { buffer: '' };
+        const result = method === 'hello' ? { version, pid: 1, features } : { buffer: '' };
         if (version) connection.write(JSON.stringify({ id, result }) + '\n');
       }
     });
@@ -118,7 +120,19 @@ describe('DaemonConnection', () => {
     expect(connection.daemonInfo.daemon).toBeNull();
     connection.connect();
     await vi.waitFor(() => expect(connection!.state).toBe('connected'));
-    expect(connection.daemonInfo).toEqual({ app: expect.any(String), daemon: '0.0.9' });
+    expect(connection.daemonInfo).toEqual({
+      app: expect.any(String),
+      daemon: '0.0.9',
+      features: [],
+    });
+  });
+
+  it('reports the features that the daemon names in its hello', async () => {
+    server = await fakeDaemon('0.1.0', [], [], ['archive-keeps-running']);
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+    expect(connection.daemonInfo.features).toEqual(['archive-keeps-running']);
   });
 
   it('does not detach a terminal for a pane whose attach is still on its way', async () => {

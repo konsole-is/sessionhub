@@ -46,7 +46,18 @@ export function Dialog({
 
   useEffect(() => {
     const dialog = ref.current!;
-    const controls = () => [...dialog.querySelectorAll<HTMLElement>(focusable)];
+    // Tab skips a control that a fieldset disables, and a radio button that is not chosen
+    // when its group has a chosen one.
+    const skipped = (control: HTMLElement) =>
+      control.matches(':disabled') ||
+      (control instanceof HTMLInputElement &&
+        control.type === 'radio' &&
+        !control.checked &&
+        [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')].some(
+          (chosen) => chosen.name === control.name,
+        ));
+    const controls = () =>
+      [...dialog.querySelectorAll<HTMLElement>(focusable)].filter((control) => !skipped(control));
     const previous = document.activeElement as HTMLElement | null;
     const first = controls().find((control) => !control.hasAttribute('data-dialog-close'));
     (first ?? dialog).focus();

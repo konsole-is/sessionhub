@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { Config, GitAlert, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
+import { FEATURES } from '@sessionhub/protocol';
 import type { Bridge, SaveConfigResult } from '../../shared/bridge.ts';
 import { fakeSpeech } from './speech.ts';
 
@@ -53,7 +54,7 @@ export function installBridge(handlers: Handlers = {}) {
     request,
     on: () => () => {},
     onConnection: () => () => {},
-    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0' }),
+    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0', features: [...FEATURES] }),
     restartDaemon: vi.fn(async () => true),
     clipboard: {
       readText: async () => '',

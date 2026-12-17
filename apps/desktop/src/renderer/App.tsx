@@ -5,7 +5,7 @@ import { useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
-import { isLive } from './components/sessionState.ts';
+import { isLive, liveBelow } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
@@ -147,6 +147,7 @@ export function App() {
     ? sessions.filter((session) => session.parentId === selected.id && session.state !== 'archived')
         .length
     : 0;
+  const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
 
   const select = (sessionId: string) => {
     setView('session');
@@ -453,6 +454,7 @@ export function App() {
                 key={selected.id}
                 session={selected}
                 childCount={childCount}
+                runningBelow={runningBelow}
                 tab={tab}
                 onTab={setTab}
                 focus={focus?.sessionId === selected.id ? focus.focus : null}

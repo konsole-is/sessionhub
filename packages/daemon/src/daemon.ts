@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
-import { RpcError, VERSION } from '@sessionhub/protocol';
+import { FEATURES, RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
@@ -498,11 +498,14 @@ export class Daemon {
 
   private handlers(): Handlers {
     return {
-      hello: () => ({ version: VERSION, pid: process.pid }),
+      hello: () => ({ version: VERSION, pid: process.pid, features: [...FEATURES] }),
       'sessions.list': () => this.sessions.list(),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
-      'sessions.archive': async ({ sessionId }) => (await this.sessions.archive(sessionId), null),
+      'sessions.archive': async ({ sessionId, running }) => (
+        await this.sessions.archive(sessionId, running),
+        null
+      ),
       'sessions.archiveEnded': ({ sessionIds }) => this.sessions.archiveEnded(sessionIds),
       'sessions.clearDone': ({ sessionIds }) => this.sessions.clearDone(sessionIds),
       'sessions.stop': async ({ sessionId }) => (await this.sessions.stop(sessionId), null),

@@ -45,6 +45,8 @@ const shownTabOf = (tab: Tab, review: boolean): Tab => {
 interface SessionViewProps {
   session: Session;
   childCount: number;
+  /** The number of live sessions below this one, at every level. */
+  runningBelow: number;
   tab: Tab;
   onTab: (tab: Tab) => void;
   focus: ThreadFocus | null;
@@ -79,6 +81,7 @@ interface SessionViewProps {
 export function SessionView({
   session,
   childCount,
+  runningBelow,
   tab: asked,
   onTab,
   focus,
@@ -143,6 +146,7 @@ export function SessionView({
       <SessionHeader
         session={session}
         childCount={childCount}
+        runningBelow={runningBelow}
         shell={shell}
         actions={actions}
         onOpenSettings={onOpenSettings}
