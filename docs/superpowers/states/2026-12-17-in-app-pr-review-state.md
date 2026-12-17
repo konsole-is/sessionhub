@@ -21,23 +21,23 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (to base) | Status |
-| --- | --- | --- | --- | --- |
-| #172 | feat/review-protocol | | | not-started |
-| #173 | feat/review-session-start | | | not-started |
-| #174 | feat/review-candidates | | | not-started |
-| #175 | feat/review-comments-submit | | | not-started |
-| #176 | feat/review-new-commits | | | not-started |
-| #177 | feat/reviews-sidebar | | | not-started |
-| #178 | feat/review-view | | | not-started |
+| Issue | Branch                      | Worktree path | PR (to base) | Status      |
+| ----- | --------------------------- | ------------- | ------------ | ----------- |
+| #172  | feat/review-protocol        |               |              | not-started |
+| #173  | feat/review-session-start   |               |              | not-started |
+| #174  | feat/review-candidates      |               |              | not-started |
+| #175  | feat/review-comments-submit |               |              | not-started |
+| #176  | feat/review-new-commits     |               |              | not-started |
+| #177  | feat/reviews-sidebar        |               |              | not-started |
+| #178  | feat/review-view            |               |              | not-started |
 
 ## Contracts
 
-| Name | Realization | Realized in | Status |
-| --- | --- | --- | --- |
-| `review-protocol` | pre-merge stub PR | #172 | pending |
-| `review-messages` | pre-merge stub PR | #172 | pending |
-| `review-store` | sequential | #173 | pending |
+| Name              | Realization       | Realized in | Status  |
+| ----------------- | ----------------- | ----------- | ------- |
+| `review-protocol` | pre-merge stub PR | #172        | pending |
+| `review-messages` | pre-merge stub PR | #172        | pending |
+| `review-store`    | sequential        | #173        | pending |
 
 ## Bubble-up log
 

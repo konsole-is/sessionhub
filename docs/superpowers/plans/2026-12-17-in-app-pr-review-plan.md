@@ -43,11 +43,11 @@
 
 ## Contracts
 
-| Name | Producer (issue) | Consumer (issue) | Shape | Realization |
-| --- | --- | --- | --- | --- |
-| `review-protocol` | #172 | #173, #174, #175, #176, #177, #178 | The types and methods in Task 1 | pre-merge stub PR (#172) |
-| `review-messages` | #172 | #173, #175, #176 | `reviewStartPrompt`, `reviewProposeMessage`, `reviewNewHeadMessage` in `packages/protocol/src/review-messages.ts` | pre-merge stub PR (#172) |
-| `review-store` | #173 | #175, #176 | Store methods in Task 2 | sequential (#175 branches after #173 merges) |
+| Name              | Producer (issue) | Consumer (issue)                   | Shape                                                                                                             | Realization                                  |
+| ----------------- | ---------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `review-protocol` | #172             | #173, #174, #175, #176, #177, #178 | The types and methods in Task 1                                                                                   | pre-merge stub PR (#172)                     |
+| `review-messages` | #172             | #173, #175, #176                   | `reviewStartPrompt`, `reviewProposeMessage`, `reviewNewHeadMessage` in `packages/protocol/src/review-messages.ts` | pre-merge stub PR (#172)                     |
+| `review-store`    | #173             | #175, #176                         | Store methods in Task 2                                                                                           | sequential (#175 branches after #173 merges) |
 
 ---
 
@@ -56,6 +56,7 @@
 ### Task 1: Review types, methods, messages and stubs
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts` (add the types below; `Session.review`)
 - Modify: `packages/protocol/src/methods.ts` (add the methods; `Topic` gets `'reviews'`)
 - Create: `packages/protocol/src/review-messages.ts`, export from `packages/protocol/src/index.ts` (or the package's barrel)
@@ -64,10 +65,16 @@
 - Test: `packages/protocol/src/review-messages.test.ts`, `packages/daemon/src/review-sessions/review-service.test.ts`
 
 **Interfaces:**
+
 - Produces, in `model.ts`:
 
 ```ts
-export interface SessionReview { slug: string; number: number; title: string; author: string }
+export interface SessionReview {
+  slug: string;
+  number: number;
+  title: string;
+  author: string;
+}
 // Session gains: review?: SessionReview | null;
 
 export type ReviewCommentState = 'proposed' | 'draft' | 'rejected' | 'submitted';
@@ -75,9 +82,9 @@ export type ReviewCommentOrigin = 'you' | 'answer' | 'agent';
 export interface ReviewComment {
   id: number;
   path: string;
-  fromLine: number | null;   // null for one line
+  fromLine: number | null; // null for one line
   toLine: number;
-  replyTo: string | null;    // id of a host thread for a reply; path and lines then copy it
+  replyTo: string | null; // id of a host thread for a reply; path and lines then copy it
   body: string;
   origin: ReviewCommentOrigin;
   state: ReviewCommentState;
@@ -86,10 +93,15 @@ export interface ReviewComment {
   updatedAt: number;
 }
 export interface ReviewPullRequest {
-  slug: string; number: number; url: string; title: string; author: string;
-  baseRefName: string; headRefName: string;
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  baseRefName: string;
+  headRefName: string;
   state: PullRequestStatus['state'];
-  isOwn: boolean;            // the owner wrote it: only Comment is allowed
+  isOwn: boolean; // the owner wrote it: only Comment is allowed
 }
 export interface ReviewView {
   sessionId: string;
@@ -97,25 +109,30 @@ export interface ReviewView {
   head: string;
   base: string;
   reviewedHead: string | null;
-  changedSinceReview: string[] | null;  // null: no earlier review, or its commit is gone
-  workspace: Workspace;                  // root = review worktree; diff over pinned commits
-  threads: Thread[];                     // private threads of the session
+  changedSinceReview: string[] | null; // null: no earlier review, or its commit is gone
+  workspace: Workspace; // root = review worktree; diff over pinned commits
+  threads: Thread[]; // private threads of the session
   hostThreads: HostReviewThread[];
-  comments: ReviewComment[];             // every state but rejected
+  comments: ReviewComment[]; // every state but rejected
   proposedOnce: boolean;
   pendingReview: boolean;
 }
 export interface ReviewCandidate {
-  slug: string; number: number; url: string; title: string; author: string;
-  headRefName: string; baseRefName: string;
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  headRefName: string;
+  baseRefName: string;
   draft: boolean;
   reviewRequested: boolean;
-  repoPath: string | null;   // real path of the local main checkout, null without a clone
+  repoPath: string | null; // real path of the local main checkout, null without a clone
 }
 export interface ReviewCandidates {
   repositories: Array<{ slug: string; name: string; path: string }>;
   pullRequests: ReviewCandidate[];
-  error: string | null;      // a GitHub read that failed, for the picker to show
+  error: string | null; // a GitHub read that failed, for the picker to show
 }
 export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ```
@@ -156,11 +173,13 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 2: Store tables for reviews and review comments
 
 **Files:**
+
 - Modify: `packages/daemon/src/store/db.ts` (one new migration with both tables)
 - Modify: `packages/daemon/src/store/store.ts`
 - Test: `packages/daemon/src/store/store.test.ts` (or a new `store-reviews.test.ts` beside it)
 
 **Interfaces:**
+
 - Produces: `ReviewRecord { sessionId; slug; number; url; title; author; baseRefName; headRefName; mainCheckout; head; base; reviewedHead: string | null; state: PullRequestStatus['state']; isOwn: boolean; proposedOnce: boolean; pendingReview: boolean; hostThreads: HostReviewThread[]; createdAt }`; `insertReview(record: ReviewRecord): void`; `review(sessionId: string): ReviewRecord | null`; `reviews(): ReviewRecord[]`; `updateReview(sessionId: string, patch: Partial<Omit<ReviewRecord, 'sessionId'>>): void`.
 - Produces: `ReviewCommentRecord` = `ReviewComment` plus `sessionId` and `writtenAt` (the head it was written at); `insertReviewComment(sessionId, comment: Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt'>): ReviewCommentRecord`; `reviewComments(sessionId: string): ReviewCommentRecord[]`; `updateReviewComment(id: number, patch: Partial<...>): ReviewCommentRecord | null`; `deleteReviewComment(id: number): void`.
 - `listSessions` / `publicSession` fill `Session.review` from the `reviews` row (slug, number, title, author), else null.
@@ -175,11 +194,13 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 3: Fetch and pin a pull request, and diff the pinned commits
 
 **Files:**
+
 - Modify: `packages/daemon/src/git/git.ts`
 - Create: `packages/daemon/src/review-sessions/pinned-diff.ts`
 - Test: `packages/daemon/src/git/git.test.ts` (or a new `fetch-pull-request.test.ts`), `packages/daemon/src/review-sessions/pinned-diff.test.ts`
 
 **Interfaces:**
+
 - Produces in `git.ts`: `fetchPullRequest(root: string, number: number, baseBranch: string, timeoutMs: number): Promise<{ head: string; baseTip: string } | null>`. It reuses the scratch-repository steps of `fetchOnce` (shared objects, own config, no prompt), fetches `refs/pull/<n>/head` and `refs/heads/<baseBranch>` in one fetch, moves `origin/<baseBranch>` as `fetchOnce` does, and returns both commits. Null on any failure. Extract the shared part of `fetchOnce` into a helper rather than copying it.
 - Produces in `git.ts`: `pinCommit(root: string, ref: string, commit: string): Promise<void>` (`update-ref`), `unpinCommits(root: string, prefix: string): Promise<void>` (deletes every ref under the prefix), `mergeBase(root: string, a: string, b: string): Promise<string | null>`, `diffCommitsText(root: string, from: string, to: string): Promise<{ text: string; tooLarge: number[] }>`. `diffCommitsText` shares the options and the size limits of `diffText`; refactor `diffText` to call a common function with a list of revisions.
 - Produces in `pinned-diff.ts`: `pinnedDiff(mainCheckout: string, base: string, head: string): Promise<DiffFile[]>` (parse with `parseDiff`, mark `tooLarge`), and `fileAtHead(mainCheckout: string, head: string, path: string): Promise<string | null>` (wraps `showFile`).
@@ -194,6 +215,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 4: `reviews.start`, `reviews.get` and `reviews.readFile`
 
 **Files:**
+
 - Modify: `packages/daemon/src/worktrees/session-worktree.ts` (`SessionWorktreeOptions.startAt?: string`)
 - Modify: `packages/daemon/src/sessions/session-service.ts` (an internal `create` option, not in `CreateSessionParams`: `{ worktreeAt?: string; alwaysWorktree?: boolean }`)
 - Modify: `packages/daemon/src/review-sessions/review-service.ts`
@@ -202,6 +224,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 - Test: `packages/daemon/src/review-sessions/review-service.test.ts`, `packages/daemon/src/worktrees/session-worktree.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 2 store methods, Task 3 git functions, `reviewStartPrompt`.
 - Produces on `CodeHost`: `pullRequestForReview(slug: string, number: number): Promise<{ url; title; author: string; baseRefName; headRefName; state; viewerIsAuthor: boolean } | null>` (one GraphQL query; `viewerIsAuthor` from `viewerDidAuthor`).
 - Produces: `ReviewService.start({ repo, number }): Promise<Session>`. Steps, in order: refuse a `repo` that is not a main checkout from `repositories.list`, with code `not_cloned`; find the slug from `origin` with `matchFetchUrl`; return the live review session of the same slug and number if one exists; serialize starts of the same slug and number (a `Map` of promises), so a double start makes one session; read the pull request with `pullRequestForReview`; `fetchPullRequest`; `mergeBase`; create the session with `SessionService.create({ cwd: repo, prompt: reviewStartPrompt(pr), title: '#<n> <title>' }, 'owner', { worktreeAt: head, alwaysWorktree: true })`; pin head and base; `insertReview`; notify `sessions` and `reviews`.
@@ -219,10 +242,12 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 5: Keep review sessions out of the owner's-own-work logic
 
 **Files:**
+
 - Modify: `packages/daemon/src/review/auto-fix.ts`, `packages/daemon/src/review/ci-sender.ts`, `packages/daemon/src/agents/turn-reports.ts` (or where its options are built in `daemon.ts`), the pull request artifact path of the poller
 - Test: the existing tests of each file get one case
 
 **Interfaces:**
+
 - Consumes: `isReviewSession`.
 
 - [ ] **Step 1: Failing tests:** auto-fix does not send to a review session; the CI sender does not send to it; the end-of-turn reminder of a review session names no uncovered files, tests or coverage, but still asks for `end_turn`; a pull request link in the review session's tool output is not added as its artifact; `worktrees.list` gives the review worktree the label `Review of #<n>` (a new optional `label` on `Worktree` in the protocol) and state `in_use` while the session is live, `safe` once it is archived.
@@ -238,12 +263,14 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 6: `reviews.candidates`
 
 **Files:**
+
 - Modify: `packages/daemon/src/hosts/code-host.ts`, `packages/daemon/src/hosts/github/github-host.ts`
 - Create: `packages/daemon/src/review-sessions/candidates.ts`
 - Modify: `packages/daemon/src/review-sessions/review-service.ts`
 - Test: `packages/daemon/src/review-sessions/candidates.test.ts`, a `github-host` test for the query
 
 **Interfaces:**
+
 - Produces on `CodeHost`: `openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>>` (one GraphQL query with an alias per repository, first 50 open pull requests, `reviewRequests` matched against the viewer) and `reviewRequested(): Promise<HostPullRequestRow[]>` (`search(query: "is:open is:pr review-requested:@me", type: ISSUE, first: 50)`). `HostPullRequestRow` is `ReviewCandidate` without `repoPath`.
 - Produces: `reviewCandidates(host: CodeHost, repositories: RepositoryRow[], originOf: (path: string) => Promise<string | null>): Promise<ReviewCandidates>`. Repositories whose `origin` is not on github.com are left out. A requested pull request of a listed repository gets that repository's path. Each pull request appears once, with `reviewRequested` true when either list says so. A failed read fills `error` and keeps what was read.
 
@@ -260,10 +287,12 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 7: Drafts and comment actions
 
 **Files:**
+
 - Modify: `packages/daemon/src/review-sessions/review-service.ts`
 - Test: `packages/daemon/src/review-sessions/review-comments.test.ts`
 
 **Interfaces:**
+
 - Produces: `addDraft(params)` stores a `draft` with `writtenAt` = pinned head; for `replyTo`, it copies path and lines from the host thread and refuses an unknown thread id with `invalid`. `updateComment(params)`: `accept` turns `proposed` into `draft`; `edit` sets the body (and lines, if given) and turns `proposed` into `draft`; `reject` turns `proposed` into `rejected`; `delete` removes a `draft`. A `submitted` comment refuses every action with `invalid`. Each change notifies `reviews`.
 - Produces: `reviews.propose`: sends `reviewProposeMessage` with `sendToAgent`, sets `proposedOnce`, returns false when the agent does not run.
 
@@ -274,6 +303,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 8: `propose_review_comments` tool
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/tool-schemas.ts` (schema, description, a line in `serverInstructions` that names it only for review sessions)
 - Modify: `packages/daemon/src/agents/mcp-tools.ts`
 - Modify: `packages/daemon/src/agents/skill.ts` (one short paragraph)
@@ -281,6 +311,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 - Test: `packages/daemon/src/agents/mcp-tools.test.ts`
 
 **Interfaces:**
+
 - Schema: `{ comments: Array<{ path: string; from_line?: number; line: number; body: string }> }`, at least one, at most 50.
 - Behavior: refuses a session without a review (`This tool works only in a review session.`). Reads the HEAD commit of the session's worktree; if it is the pinned head or an earlier pinned head of this review (Task 10 records earlier heads), checks lines against the diff at that commit, else refuses with a message to run `git checkout --detach <pinned head>`. A comment whose lines are not all inside one hunk's new-side lines, or whose file is binary or absent from the diff, is refused. Valid comments are stored as `proposed` with `origin: 'agent'` and `writtenAt` = that commit; invalid ones are named in the answer, one line each. Returns `Recorded N proposals.` plus the refusals.
 
@@ -291,11 +322,13 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 9: Submit one GitHub review
 
 **Files:**
+
 - Modify: `packages/daemon/src/hosts/code-host.ts`, `packages/daemon/src/hosts/github/github-host.ts`
 - Modify: `packages/daemon/src/review-sessions/review-service.ts`
 - Test: `packages/daemon/src/review-sessions/submit.test.ts`, a `github-host` test
 
 **Interfaces:**
+
 - Produces on `CodeHost`: `submitReview(input: { slug: string; number: number; commit: string; event: ReviewEvent; body: string; threads: Array<{ path: string; line: number; startLine: number | null; body: string }>; replies: Array<{ threadId: string; body: string }> }): Promise<void>`. Without replies: one `addPullRequestReview` with `event`, `commitOID`, `body` and `threads` (side `RIGHT`). With replies: `addPullRequestReview` without `event` (pending), `addPullRequestReviewThreadReply` with `pullRequestReviewId` per reply, then `submitPullRequestReview`; any failure after the first call runs `deletePullRequestReview` and rethrows. A GitHub error that says the viewer has a pending review becomes `RpcError(<exact pending text>, 'pending_review')`.
 - Produces: `ReviewService.submit({ sessionId, event, body })`: refuses `approve` and `request_changes` when `isOwn`; refuses a merged or closed pull request; sends every `draft` that is not `outdated`; on success sets those to `submitted`, `reviewedHead` = pinned head, `pendingReview` false; on failure changes nothing. Returns the count.
 
@@ -310,6 +343,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 10: Poll live reviews and re-pin on a new head
 
 **Files:**
+
 - Create: `packages/daemon/src/review-sessions/review-poller.ts`
 - Modify: `packages/daemon/src/hosts/github/pull-requests.ts` (reviews get `commit { oid }`; `HostReview` gains `commitOid: string | null`; a `viewerHasPendingReview` field)
 - Modify: `packages/protocol/src/model.ts` (`HostReview.commitOid`)
@@ -317,6 +351,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 - Test: `packages/daemon/src/review-sessions/review-poller.test.ts`
 
 **Interfaces:**
+
 - Consumes: `CodeHost.fetchItems` for the review pull requests (same batches, not stored as artifacts), `fetchPullRequest`, `pinCommit`, `setReviewed` store method.
 - Produces: `ReviewPoller.poll(): Promise<void>`. For each live review: update `state`, `title`, `hostThreads`, `pendingReview`; set `reviewedHead` to the `commitOid` of the viewer's newest submitted review if it is newer than the stored one; on a new head, fetch, pin `head`, `base` and keep the old head pinned as `refs/sessionhub/reviews/<id>/seen/<sha>` (for Task 8 and Task 11), clear the reviewed marks of the files that differ between the old and new head, and send `reviewNewHeadMessage` once. A failed fetch keeps the old pins and retries at the next poll.
 - `ReviewView.changedSinceReview`: in `get`, the files that differ between `reviewedHead` and `head` after fetching `reviewedHead` by commit; null when `reviewedHead` is null or the fetch fails.
@@ -328,11 +363,13 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 11: Map comment lines to the new head
 
 **Files:**
+
 - Create: `packages/daemon/src/review-sessions/line-map.ts`
 - Modify: `packages/daemon/src/review-sessions/review-service.ts` (`get` maps comments and private threads), `review-poller.ts`
 - Test: `packages/daemon/src/review-sessions/line-map.test.ts`
 
 **Interfaces:**
+
 - Produces: `mapLines(diff: DiffFile | null, from: number, to: number): { from: number; to: number } | null`. `diff` is the file's diff from the written-at commit to the new head (null when the file did not change). Lines before the first hunk keep their number; lines between hunks shift by the net added lines of the hunks above; a range that touches a changed or deleted line returns null (outdated).
 - On a new head, the poller maps each `draft`, `proposed` comment and each private thread whose `writtenAt` is older; it stores the new lines and `writtenAt`, or marks the comment `outdated`. Threads that turn outdated keep their old lines and get no new lines.
 
@@ -347,12 +384,14 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 12: Reviews section and picker
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/sidebar/grouping.ts` (review sessions go to a new `reviews` list), `Sidebar.tsx`, `Sidebar.module.css`, `Sidebar.stories.tsx`
 - Create: `apps/desktop/src/renderer/features/reviews/StartReview.tsx`, `StartReview.module.css`, `StartReview.stories.tsx`, `StartReview.test.tsx`
 - Modify: `apps/desktop/src/renderer/api/queries.ts` (`useReviewCandidates`)
 - Test: `apps/desktop/src/renderer/features/sidebar/grouping.test.ts`
 
 **Interfaces:**
+
 - Consumes: `reviews.candidates`, `reviews.start`, `Session.review`.
 - `groupSessions` returns `{ active, ended, reviews: Session[] }`; a session with `review` set is in `reviews` only (active or ended), never in `active` or `ended`. Archived review sessions are left out.
 - The Reviews section sits under the sessions. Its header has a "+" button (`aria-label="Start a review"`) that opens `StartReview` as a dialog. A row shows `#<number> <title>` and the session state dot.
@@ -369,10 +408,12 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 13: Reusable file source in the Changes parts
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/changes/FileView.tsx`, `CodeView.tsx` (where `useFile` is called), `apps/desktop/src/renderer/api/queries.ts`
 - Test: `apps/desktop/src/renderer/features/changes/FileView.test.tsx`
 
 **Interfaces:**
+
 - Produces: a React context `FileSourceContext` with `read(sessionId, root, path): Promise<string | null>` and a query key prefix. The default reads `files.read`, so the Changes tab is unchanged. The review view provides one that calls `reviews.readFile`.
 - Produces: a slot for extra blocks under a line: `FileView` takes an optional `renderLineExtras?: (path: string, line: number) => ReactNode`, drawn after the threads of that line.
 
@@ -383,10 +424,12 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 14: ReviewView
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/reviews/ReviewView.tsx`, `ReviewHeader.tsx`, `ReviewComments.tsx` (draft, proposal and host-thread blocks), `ReviewView.module.css`, `ReviewView.stories.tsx`, `ReviewView.test.tsx`
 - Modify: `apps/desktop/src/renderer/features/session/SessionView.tsx` (a review session shows tab `review` labelled "Review" in place of Changes, and no Git tab), `apps/desktop/src/renderer/api/queries.ts` (`useReview`), the archive confirm in `SessionHeader.tsx`/`MoreMenu.tsx`
 
 **Interfaces:**
+
 - Consumes: every `reviews.*` request, `threads.create`, `threads.reply`, Task 13.
 - Header: `Review #<n> <title>`, author, short head, changes and files count; Propose button (`Propose comments for the whole PR`, then `Propose again` once `proposedOnce`); verdict select (only Comment when `isOwn`); `Submit review · N comments` where N counts drafts that are not outdated; disabled when the pull request is merged or closed, with a line that says so. A `pending_review` error shows its message.
 - File list: `FileNav` over `view.workspace`, with a proposal count per file and a "Changed since your review" filter when `changedSinceReview` is not null.
@@ -402,6 +445,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 ### Task 15: Docs
 
 **Files:**
+
 - Modify: `docs/architecture.md` (a "Review sessions" section: fetch and pins, the tables, the poller, Submit), `README.md` if it lists features
 
 - [ ] **Step 1: Write the section in plain English.**
