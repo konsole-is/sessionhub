@@ -119,7 +119,9 @@ function WorktreeItem({
   return (
     <li className={styles.worktree}>
       <div className={styles.worktreeHead}>
-        <span className={styles.worktreeName}>{worktree.name}</span>
+        <span className={styles.worktreeName} title={worktree.path}>
+          {worktree.label ?? worktree.name}
+        </span>
         <Badge tone={badge.tone} title={worktree.reason}>
           {badge.text}
         </Badge>
