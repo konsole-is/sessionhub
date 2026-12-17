@@ -384,6 +384,8 @@ export interface HostReview {
   /** Markdown source. */
   body: string;
   submittedAt: number;
+  /** The commit that the review was made at, or null when the host does not say. Missing in older stored data. */
+  commitOid?: string | null;
 }
 
 /** A review thread on lines of a file of a pull request. */
@@ -439,6 +441,8 @@ export interface PullRequestDetail {
   baseRefName: string;
   headRefName: string;
   headRefOid: string | null;
+  /** The commit at the tip of the base branch, or null when the host does not say. Missing in older stored data. */
+  baseRefOid?: string | null;
   updatedAt: number;
   /** The description, as markdown source. */
   body: string;
@@ -466,6 +470,13 @@ export interface PullRequestDetail {
   commentCount: number;
   /** Reviews that have a summary text, oldest first. */
   reviews: HostReview[];
+  /**
+   * The commit of the owner's newest submitted review, with a summary text or without, or null
+   * before the first. Missing in older stored data.
+   */
+  viewerReviewCommit?: string | null;
+  /** True when the owner has a review that is not submitted. Missing in older stored data. */
+  viewerHasPendingReview?: boolean;
   threads: HostReviewThread[];
   /** The issues that it closes, then those that its description mentions. */
   issues: HostItemLink[];
@@ -799,6 +810,11 @@ export interface Thread {
    * and can be empty.
    */
   firstReply?: boolean;
+  /**
+   * True for a private thread of a review session whose lines no longer match the code at the
+   * pinned head. Its lines are those of an earlier head.
+   */
+  outdated?: boolean;
 }
 
 export interface LauncherEntry {

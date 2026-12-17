@@ -272,6 +272,15 @@ const migrations: string[] = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX review_comments_session ON review_comments (session_id, id);`,
+  // The pinned head that the lines of a private thread of a review session belong to, so that
+  // a new head can move them. Null for every other thread, and for a thread whose code changed.
+  `ALTER TABLE threads ADD COLUMN written_at TEXT;
+  UPDATE threads SET written_at = (SELECT head FROM reviews WHERE reviews.session_id = threads.session_id)
+    WHERE host_ref IS NULL;`,
+  // The head that each review session last heard of, so that a message about a new head that
+  // its agent did not take goes out at a later poll.
+  `ALTER TABLE reviews ADD COLUMN notified_head TEXT;
+  UPDATE reviews SET notified_head = head;`,
 ];
 
 export type Database = DatabaseSync;

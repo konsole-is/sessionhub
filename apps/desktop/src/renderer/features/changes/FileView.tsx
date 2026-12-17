@@ -1,7 +1,8 @@
 import { Fragment, use, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { FileSourceContext, useFile } from '../../api/queries.ts';
+import { FileSourceContext, keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -15,6 +16,7 @@ import { useTokens } from './highlight.ts';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
+import { CreateThreadContext, SetReviewedContext } from './threads.ts';
 import styles from './Changes.module.css';
 
 export type ViewMode = 'diff' | 'file';
@@ -75,8 +77,9 @@ function CommentableCode({
   const fileThreads = threads.filter((thread) => thread.toLine === null);
   const hidden = threads.filter((thread) => thread.toLine !== null && !shown.has(thread.toLine));
 
+  const createThread = use(CreateThreadContext);
   const create = (fromLine: number | null, toLine: number | null, body: string) =>
-    request('threads.create', { sessionId, root, path, fromLine, toLine, body });
+    createThread({ sessionId, root, path, fromLine, toLine, body });
 
   return (
     <>
@@ -174,11 +177,25 @@ function CommentableCode({
 }
 
 /**
+ * Reads again the shown changes and review views, which give the Reviewed marks. A mark that
+ * landed can be cleared at once by new commits, so the box shows what this read gives.
+ */
+function refetchReviewed(queryClient: QueryClient): Promise<void> {
+  return queryClient.refetchQueries({
+    type: 'active',
+    predicate: ({ queryKey }) =>
+      queryKey[0] === keys.changes('')[0] || queryKey[0] === keys.review('')[0],
+  });
+}
+
+/**
  * A box that marks every file of a group reviewed, or none. It shows a partly reviewed group
  * as mixed, with a count, and the click at once, until the daemon reports the files.
  */
 function GroupReview({ workspace, change }: { workspace: Workspace; change: Change }) {
   const review = useAction();
+  const setReviewed = use(SetReviewedContext);
+  const queryClient = useQueryClient();
   const [pending, setPending] = useState<boolean | null>(null);
   const count = change.files.filter((file) => file.reviewed).length;
   const all = count === change.files.length;
@@ -192,17 +209,16 @@ function GroupReview({ workspace, change }: { workspace: Workspace; change: Chan
       .run(async () => {
         for (const file of change.files) {
           if (file.reviewed === to) continue;
-          await request('files.setReviewed', {
+          await setReviewed({
             sessionId: workspace.sessionId,
             root: workspace.root,
             path: file.path,
             reviewed: to,
           });
         }
+        await refetchReviewed(queryClient);
       })
-      .then((ok) => {
-        if (!ok) setPending(null);
-      });
+      .then(() => setPending(null));
   };
   return (
     <div className={styles.groupReview}>
@@ -294,6 +310,8 @@ export function FileView({
   }, [mode, lines, deleted, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
   const review = useAction();
+  const storeReviewed = use(SetReviewedContext);
+  const queryClient = useQueryClient();
   // The box shows the click at once, until the daemon reports the new value or a change from elsewhere.
   const [pendingReview, setPendingReview] = useState<{ from: boolean; to: boolean } | null>(null);
   const reviewed =
@@ -303,17 +321,16 @@ export function FileView({
     if (review.busy) return;
     setPendingReview({ from: file.reviewed, to });
     void review
-      .run(() =>
-        request('files.setReviewed', {
+      .run(async () => {
+        await storeReviewed({
           sessionId: workspace.sessionId,
           root: workspace.root,
           path: file.path,
           reviewed: to,
-        }),
-      )
-      .then((ok) => {
-        if (!ok) setPendingReview(null);
-      });
+        });
+        await refetchReviewed(queryClient);
+      })
+      .then(() => setPendingReview(null));
   };
 
   return (

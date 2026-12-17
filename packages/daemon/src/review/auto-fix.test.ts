@@ -235,6 +235,48 @@ describe('AutoFix', () => {
     expect(typed()).toContain('Rename it.');
   });
 
+  it('sends to a session that waits on outside work, whose prompt waits for input', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { state: 'waiting', attention: 'Review on #5', waitingSince: 1 });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toContain('Rename it.');
+  });
+
+  it('sends to a session whose wait on outside work ran out', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Waited an hour on Review on #5 without news',
+      attentionKind: 'overdue',
+    });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toContain('Rename it.');
+  });
+
+  it('keeps an entry while a question to the owner waits, also when it sends at once', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Merge it?',
+      attentionKind: 'question',
+    });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { state: 'idle', attention: null });
+    await autoFix.run();
+    expect(typed()).toContain('Rename it.');
+  });
+
   it('turns on only after a first read, so that it never sends what waited before', async () => {
     const { autoFix, settings, reviews, store, typed, add } = await setup({ read: false });
     settings.reviews.autoFix = true;

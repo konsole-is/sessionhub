@@ -17,6 +17,7 @@ import { HostRegistry } from './hosts/registry.ts';
 import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { isReviewSession } from './review-sessions/is-review-session.ts';
+import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -87,6 +88,7 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly reviewPoller: ReviewPoller;
   readonly projects = new ProjectService();
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
@@ -142,6 +144,7 @@ export class Daemon {
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
+      unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       cliCommand: this.cliCommand,
     });
@@ -202,6 +205,7 @@ export class Daemon {
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
     this.mcp = new McpTools({
+      storeProposals: (sessionId, rows) => this.reviewSessions.storeProposals(sessionId, rows),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -259,6 +263,14 @@ export class Daemon {
       hosts,
       repositories: () => this.launcher.repositories(),
     });
+    this.reviewPoller = new ReviewPoller({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      hosts,
+      reviews: this.reviewSessions,
+      config,
+    });
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
@@ -293,6 +305,7 @@ export class Daemon {
     this.waitTimer.unref();
     if (this.pollHosts) {
       this.reviews.start();
+      this.reviewPoller.start();
       this.autoFix.start();
       this.ciSender.start();
       this.alerts.start();
@@ -319,10 +332,12 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.reviews.stop();
+        const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
+        await polling;
         this.host.killAll();
         await this.server.close();
         this.store.db.close();
@@ -570,9 +585,9 @@ export class Daemon {
         await this.openInEditor(sessionId, root, path, line),
         null
       ),
-      'files.setReviewed': ({ sessionId, root, path, reviewed }) => {
-        this.store.setReviewed(sessionId, root, path, reviewed);
-        changesChanged(this.notifier, this.store, sessionId);
+      'files.setReviewed': async (params) => {
+        await this.reviewSessions.setReviewed(params);
+        changesChanged(this.notifier, this.store, params.sessionId);
         return null;
       },
       'threads.create': (params) => this.threads.create(params),

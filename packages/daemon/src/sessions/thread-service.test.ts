@@ -215,6 +215,15 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     expect(store.threadsOf('A')).toEqual([]);
   });
 
+  it('ignores the expected head of a new comment outside a review session', async () => {
+    const { threads, reopen, store } = setup([{ id: 'A' }], []);
+    reopen('A');
+    const comment = { sessionId: 'A', root: '/r', path: 'b.go', fromLine: 1, toLine: 1 };
+    await threads.create({ ...comment, body: 'Why?', head: 'c'.repeat(40) });
+    expect(store.threadsOf('A')).toHaveLength(1);
+    expect(store.threadsWrittenAt('A').size).toBe(0);
+  });
+
   it('reads the foreground jobs again before a reopen decides to keep the agent terminal', async () => {
     const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
     reopen('A');
