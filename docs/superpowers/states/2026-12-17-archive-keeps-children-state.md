@@ -3,7 +3,7 @@ feature: archive-keeps-children
 spec: docs/superpowers/specs/2026-12-17-archive-keeps-children-design.md
 plan: docs/superpowers/plans/2026-12-17-archive-keeps-children-plan.md
 tracking_issue: '#188'
-status: planning
+status: review
 ---
 
 # Archive keeps running sessions: orchestration state
@@ -28,8 +28,9 @@ None. The work is sequential.
 
 ## Pending snapshot
 
-- Implement Task 1 of the plan in the worktree above, with `superpowers:test-driven-development`.
-- Then Task 2 and Task 3, the checkpoint of `feature-dev-workflow:developing-a-feature` Step 5, and the PR with `Closes #188`.
+- Tasks 1 to 3 of the plan are done. Task 3 changed nothing: no doc describes what an archive does to the sessions below.
+- Open the PR to `main` with `Closes #188` (`feature-dev-workflow:opening-a-pull-request`).
+- After CI is green on the PR, delete the plan and this file in the last commit. The spec stays: the repository has no `docs/adrs/`.
 - The merge to `main` is the owner's.
 
 ## Resume checklist
