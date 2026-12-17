@@ -148,7 +148,11 @@ export function SessionChat({
         value={draft}
         onChange={setDraft}
         // A conflict can only be sent to fix, so a message about it is a note for the fix.
-        onSend={(body) => send(body, Boolean(question) || fixing || entry.kind === 'conflict')}
+        onSend={async (body) => {
+          const fix = Boolean(question) || fixing || entry.kind === 'conflict';
+          // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
+          if (!(await action.run(() => send(body, fix)))) throw new Error();
+        }}
       />
     </section>
   );

@@ -4,7 +4,10 @@ import styles from './Chat.module.css';
 
 interface ComposerProps {
   placeholder: string;
-  /** Resolves when the message is sent. The text stays when it rejects. */
+  /**
+   * Resolves when the message is sent. The text stays when it rejects. An error without a
+   * message shows nothing here, for a parent that shows the error itself.
+   */
   onSend: (text: string) => Promise<unknown> | void;
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
@@ -45,7 +48,7 @@ export function Composer({
       await onSend(text.trim());
       setText('');
     } catch (failure) {
-      setError((failure as Error).message);
+      setError((failure as Error).message || null);
     } finally {
       setSending(false);
     }

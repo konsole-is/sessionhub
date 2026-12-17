@@ -414,6 +414,38 @@ describe('The private chat with the session', () => {
     expect(asks[0]).toMatchObject({ body: 'Rename it.', fix: true });
   });
 
+  it('sends nothing from the message field while Send to fix still runs, and keeps the draft', async () => {
+    const user = userEvent.setup();
+    const asks: unknown[] = [];
+    show(item(), {
+      'git.ask': (params) => {
+        asks.push(params);
+        return new Promise(() => {});
+      },
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Rename it.');
+    await user.click(within(box).getByRole('button', { name: 'Send to fix' }));
+    await user.type(field, '{Enter}');
+    expect(asks).toEqual([expect.objectContaining({ body: 'Rename it.', fix: true })]);
+    expect(field).toHaveValue('Rename it.');
+  });
+
+  it('keeps the draft and shows the error once when a message fails', async () => {
+    const user = userEvent.setup();
+    show(item(), {
+      'git.ask': () => Promise.reject(new Error('The session is gone.')),
+    });
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    const field = within(box).getByRole('textbox', { name: /^Message/ });
+    await user.type(field, 'Why?{Enter}');
+    await waitFor(() => expect(within(box).getAllByText('The session is gone.')).toHaveLength(1));
+    expect(field).toHaveValue('Why?');
+  });
+
   it('offers no post of an answer that the fix still posts after it resolved the entry', async () => {
     show(item(), {}, vi.fn(), [asked('IC_1', { fix: true, resolved: true }, 'comment')]);
     await openConversation();
