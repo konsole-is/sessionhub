@@ -242,13 +242,13 @@ export const toolSchemas = {
             .max(500)
             .describe('Why, such as "dropped on the owner\'s call" or "moved to issue #180".'),
           refers_to: z
-            .string()
-            .trim()
-            .min(1)
-            .max(2048)
+            .union([
+              z.string().trim().min(1).max(2048),
+              z.array(z.string().trim().min(1).max(2048)).min(1).max(50),
+            ])
             .optional()
             .describe(
-              'The open work that this item accounts for, as the refusal of "done" names it: a phase or step title, a pull request URL, or a folder.',
+              'The open work that this item accounts for, as the refusal of "done" names it: a phase or step, a pull request URL, or a folder. Give a list when one reason covers several.',
             ),
         }),
       )

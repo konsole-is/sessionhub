@@ -780,6 +780,16 @@ describe('ClaudeAdapter at the end of a turn', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'working', done: null });
   });
 
+  it('clears the report for a prompt that the spool replays, unless the report came after it', () => {
+    const { store, adapter } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 2000, clearedAt: null };
+    store.updateSession('hosted', { done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Old' }, { ...env, at: 1500 }), true);
+    expect(store.getSession('hosted')!.done).toEqual(done);
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'New' }, { ...env, at: 2500 }), true);
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
   it('keeps the answer options of a question at Stop, and drops them with the next question', () => {
     const { store, adapter, turns } = turnSetup();
     turns.noteCall('hosted', 'end_turn', { ...ask, options: ['Approve', 'Deny'] });

@@ -107,6 +107,8 @@ export class McpTools {
   private readonly threads: ThreadService;
   private readonly changes: ChangesService;
   private readonly notifier: Notifier;
+  /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
+  private readonly endTurns = new Map<string, number>();
 
   constructor(options: McpToolsOptions) {
     this.store = options.store;
@@ -150,7 +152,9 @@ export class McpTools {
       );
     if (args.left_out && !done)
       throw new RpcError('only waiting_for "done" takes left_out', 'invalid');
-    if (done) return this.markDone(session, args);
+    const call = (this.endTurns.get(session.id) ?? 0) + 1;
+    this.endTurns.set(session.id, call);
+    if (done) return this.markDone(session, args, call);
     if (session.done) {
       this.store.updateSession(session.id, { done: null });
       this.notifier.changed('sessions');
@@ -171,15 +175,19 @@ export class McpTools {
   private async markDone(
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.end_turn>,
+    call: number,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
     const roots = (await this.changes.roots(session))
       .filter((ref) => ref.isGit && ref.sessionId === session.id)
       .map((ref) => ref.root);
-    const open = unexcused(
-      await findDoneBlockers(this.store, session, roots),
-      leftOut.flatMap((item) => (item.refers_to ? [item.refers_to] : [])),
-    );
+    const refersTo = (item: (typeof leftOut)[number]) =>
+      item.refers_to === undefined ? [] : [item.refers_to].flat();
+    const blockers = await findDoneBlockers(this.store, session, roots);
+    // A later end_turn of the session, or a new turn, came while git ran: this call is stale.
+    if (this.endTurns.get(session.id) !== call)
+      throw new RpcError('a later end_turn call replaced this one', 'invalid');
+    const open = unexcused(blockers, leftOut.flatMap(refersTo));
     if (open.length > 0)
       throw new RpcError(
         [
@@ -201,10 +209,10 @@ export class McpTools {
             ? { links: links.map((text) => readPhaseLink(text, artifacts)) }
             : {}),
         })),
-        leftOut: leftOut.map(({ item, reason, refers_to }) => ({
-          item,
-          reason,
-          ...(refers_to ? { refersTo: refers_to } : {}),
+        leftOut: leftOut.map((entry) => ({
+          item: entry.item,
+          reason: entry.reason,
+          ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
         })),
         summary: args.summary ?? '',
         at: Date.now(),

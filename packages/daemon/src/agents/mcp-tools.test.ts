@@ -966,7 +966,7 @@ describe('end_turn done', () => {
     const refused = tools.call(caller, 'end_turn', report);
     await expect(refused).rejects.toMatchObject({ code: 'invalid' });
     const message = (await refused.catch((error: Error) => error.message)) as string;
-    expect(message).toContain('refers_to "Sidebar"');
+    expect(message).toContain('refers_to "Build / Sidebar"');
     expect(message).toContain('refers_to "Review"');
     expect(message).not.toContain('"Design"');
     expect(store.getSession('a')!.done).toBeNull();
@@ -981,8 +981,44 @@ describe('end_turn done', () => {
       left_out: [{ item: 'Review', reason: 'Dropped on the owner call', refers_to: '  REVIEW ' }],
     });
     expect(store.getSession('a')!.done!.leftOut).toEqual([
-      { item: 'Review', reason: 'Dropped on the owner call', refersTo: 'REVIEW' },
+      { item: 'Review', reason: 'Dropped on the owner call', refersTo: ['REVIEW'] },
     ]);
+  });
+
+  it('gives open items with one title keys of their own, and takes a list in refers_to', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Tests', state: 'next' },
+        { title: 'Tests', state: 'next' },
+      ],
+      null,
+    );
+    const left = (refers_to: string | string[]) => ({
+      ...report,
+      left_out: [{ item: 'Tests', reason: 'Moved to issue #180', refers_to }],
+    });
+    await expect(tools.call(caller, 'end_turn', left('Tests'))).rejects.toThrow(
+      'refers_to "Tests (2)"',
+    );
+    await tools.call(caller, 'end_turn', left(['Tests', 'Tests (2)']));
+    expect(store.getSession('a')!.done!.leftOut[0]!.refersTo).toEqual(['Tests', 'Tests (2)']);
+  });
+
+  it('numbers a repeated key past a title that already holds that number', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const phases = ['A', 'A (2)', 'a'].map((title) => ({ title, state: 'next' as const }));
+    store.setStatus('a', 'Working.', phases, null);
+    const message = (await tools
+      .call(caller, 'end_turn', report)
+      .catch((error: Error) => error.message)) as string;
+    expect(message).toContain('refers_to "A"');
+    expect(message).toContain('refers_to "A (2)"');
+    expect(message).toContain('refers_to "a (3)"');
   });
 
   it('refuses done while a folder of the session has uncommitted files', async () => {
@@ -998,6 +1034,17 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  it('refuses done while git cannot read the status of a folder of the session', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, 'a.txt'), 'a\n');
+    writeFileSync(join(dir, '.git', 'index'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
   it('refuses done while a pull request of the session is open or a draft', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -1006,14 +1053,25 @@ describe('end_turn done', () => {
       const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: pr.url });
       store.setPullRequest(id, 'PR', pr.status);
     }
-    // A pull request whose state sessionhub did not read yet does not count.
+    // A pull request whose state sessionhub did not read yet, such as one just opened, counts.
     store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 4).url });
     const refused = tools.call(caller, 'end_turn', report);
     const message = (await refused.catch((error: Error) => error.message)) as string;
     expect(message).toContain(`refers_to "${prs[0]!.url}"`);
     expect(message).toContain(`refers_to "${prs[1]!.url}"`);
     expect(message).not.toContain(prs[2]!.url);
-    expect(message).not.toContain(openPr('open', 4).url);
+    expect(message).toContain(
+      `did not read the state of the pull request ${openPr('open', 4).url}`,
+    );
+  });
+
+  it('drops a done call that a later end_turn replaced while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const first = tools.call(caller, 'end_turn', report);
+    await tools.call(caller, 'end_turn', { waiting_for: 'nothing' });
+    await expect(first).rejects.toThrow('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).toBeNull();
   });
 
   it('clears the report when a later end_turn in the turn says something else', async () => {

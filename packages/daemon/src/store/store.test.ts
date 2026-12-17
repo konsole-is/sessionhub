@@ -140,7 +140,7 @@ describe('Store', () => {
           links: [{ kind: 'file' as const, path: 'src/restore.ts' }],
         },
       ],
-      leftOut: [{ item: 'Docs', reason: 'Moved to issue #180', refersTo: 'Docs' }],
+      leftOut: [{ item: 'Docs', reason: 'Moved to issue #180', refersTo: ['Docs'] }],
       summary: 'Restores retry now.',
       at: 7000,
       clearedAt: null,

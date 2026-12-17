@@ -75,8 +75,8 @@ export interface DoneItem {
 export interface LeftOutItem {
   item: string;
   reason: string;
-  /** The open phase, step, pull request or folder that this item accounts for. */
-  refersTo?: string;
+  /** The open phases, steps, pull requests or folders that this item accounts for. */
+  refersTo?: string[];
 }
 
 /** The report of a session whose agent said with end_turn that the work is done. */
