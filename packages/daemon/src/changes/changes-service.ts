@@ -554,6 +554,12 @@ export function groupChanges(inputs: ChangeInputs): Change[] {
         return describe(file);
       }),
   );
+  // A test file whose code file is in no change, such as a test of code that did not change.
+  for (const file of files)
+    if (!claimed.has(file.path) && !landed.has(file.path)) {
+      claimed.add(file.path);
+      unexplained.push(describe(file));
+    }
   // Files that no change claims come first, so the reviewer does not miss them.
   if (unexplained.length > 0) {
     changes.unshift({
