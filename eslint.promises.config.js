@@ -14,12 +14,17 @@ export default tseslint.config(
     files: [
       'packages/*/src/**/*.ts',
       'packages/*/test/**/*.ts',
+      'test/**/*.ts',
       'apps/desktop/src/{main,preload,shared,cli,speech}/**/*.ts',
     ],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
-        project: ['./packages/*/tsconfig.json', './apps/desktop/tsconfig.node.json'],
+        project: [
+          './packages/*/tsconfig.json',
+          './apps/desktop/tsconfig.node.json',
+          './test/tsconfig.json',
+        ],
         tsconfigRootDir: import.meta.dirname,
       },
     },
