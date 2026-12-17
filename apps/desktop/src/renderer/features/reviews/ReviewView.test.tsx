@@ -377,7 +377,31 @@ describe('ReviewView comments', () => {
       fromLine: 5,
       toLine: 5,
       body: 'Why?',
+      head: '0123456789abcdef',
     });
+  });
+
+  it('reads the review again when a question about lines comes after a new head', async () => {
+    let gets = 0;
+    installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView();
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'threads.create': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Why?');
+    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    expect(
+      await screen.findByText('New commits arrived on the pull request. Pick the lines again.'),
+    ).toBeVisible();
+    await waitFor(() => expect(gets).toBe(2));
   });
 
   it('labels a private thread and turns its answer into a draft', async () => {

@@ -78,19 +78,15 @@ function onlyChanged(workspace: Workspace, paths: string[]): Workspace {
   };
 }
 
-/** Adds a draft for lines picked at `view.head`, and refreshes the view when the head moved. */
-function useAddDraft(view: View) {
+/**
+ * Runs a request about lines picked at `view.head`. When the daemon answers that the head
+ * moved, it reads the review again and rejects with a message for the owner.
+ */
+function useAtHead(view: View) {
   const queryClient = useQueryClient();
-  return async (path: string, range: LineRange, body: string, origin: 'you' | 'answer') => {
+  return async <T,>(send: () => Promise<T>): Promise<T> => {
     try {
-      return await request('reviews.addDraft', {
-        sessionId: view.sessionId,
-        path,
-        ...linesOf(range),
-        head: view.head,
-        body,
-        origin,
-      });
+      return await send();
     } catch (failure) {
       if (failure instanceof RpcError && failure.code === 'outdated') {
         void queryClient.invalidateQueries({ queryKey: keys.review(view.sessionId) });
@@ -99,6 +95,22 @@ function useAddDraft(view: View) {
       throw failure;
     }
   };
+}
+
+/** Adds a draft for lines picked at `view.head`, and refreshes the view when the head moved. */
+function useAddDraft(view: View) {
+  const atHead = useAtHead(view);
+  return (path: string, range: LineRange, body: string, origin: 'you' | 'answer') =>
+    atHead(() =>
+      request('reviews.addDraft', {
+        sessionId: view.sessionId,
+        path,
+        ...linesOf(range),
+        head: view.head,
+        body,
+        origin,
+      }),
+    );
 }
 
 /** The form under selected lines: a draft comment, or a private question to the review session. */
@@ -116,6 +128,7 @@ function LineForm({
   const [body, setBody] = useState('');
   const action = useAction();
   const addDraft = useAddDraft(view);
+  const atHead = useAtHead(view);
   const empty = body.trim() === '';
   const run = (perform: () => Promise<unknown>) => {
     if (empty) return;
@@ -151,14 +164,17 @@ function LineForm({
           aria-disabled={action.busy || empty}
           onClick={() =>
             run(() =>
-              request('threads.create', {
-                sessionId: view.sessionId,
-                root: view.workspace.root,
-                path,
-                fromLine: range.from,
-                toLine: range.to,
-                body: body.trim(),
-              }),
+              atHead(() =>
+                request('threads.create', {
+                  sessionId: view.sessionId,
+                  root: view.workspace.root,
+                  path,
+                  fromLine: range.from,
+                  toLine: range.to,
+                  body: body.trim(),
+                  head: view.head,
+                }),
+              ),
             )
           }
         >
