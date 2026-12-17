@@ -155,6 +155,20 @@ describe('PromptBar', () => {
       expect(sendPrompt).not.toHaveBeenCalled();
     });
 
+    it('reaches the button with Tab, and Enter on it opens the prompt without sending it', async () => {
+      cutShipIt();
+      const { onClose, sendPrompt, user } = setup();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Show full prompt' })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
     it('hides the button for a prompt that fits, and closes the full view on a new pick', async () => {
       cutShipIt();
       const { user } = setup();

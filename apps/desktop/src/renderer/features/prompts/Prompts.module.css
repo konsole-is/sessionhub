@@ -89,6 +89,8 @@
   font-size: var(--text-sm);
   line-height: 1.6;
   white-space: pre-wrap;
+  /* A long word, such as a URL, wraps too, so the height shows that the box cuts it. */
+  overflow-wrap: anywhere;
 }
 
 /* A fade at the bottom says that the box cuts the text. */

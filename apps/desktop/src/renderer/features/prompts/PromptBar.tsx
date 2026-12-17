@@ -22,9 +22,9 @@ const messageOf = (failure: unknown) =>
  * terminal of the session sessionId. It takes the focus when it opens. The preview of the
  * picked prompt has a fixed height, so the panel does not change size from prompt to prompt,
  * and "Show full prompt" opens all of a long one. The arrows and keys 1 to 9 pick a prompt,
- * Enter or a click sends it to the agent, and Shift+Enter or a Shift+click only types it into the input box.
- * Escape closes the bar. onClose gets true when the focus goes back to the terminal, and false
- * when the focus left the bar on its own.
+ * Enter or a click sends it to the agent, and Shift+Enter or a Shift+click only types it into
+ * the input box. Escape closes the bar. onClose gets true when the focus goes back to the
+ * terminal, and false when the focus left the bar on its own.
  */
 export function PromptBar({
   sessionId,
@@ -96,6 +96,8 @@ export function PromptBar({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // Enter on a focused button presses that button, and does not send the picked prompt.
+    if (event.key === 'Enter' && event.target !== bar.current) return;
     const action = promptBarKey(event, index, shown.length);
     if (!action) return;
     event.preventDefault();
@@ -157,7 +159,6 @@ export function PromptBar({
             <button
               type="button"
               className={styles.more}
-              tabIndex={-1}
               hidden={!cut && !full}
               aria-expanded={full}
               onClick={() => setFull(!full)}
