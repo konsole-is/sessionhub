@@ -23,6 +23,7 @@ import {
   type RpcClient,
 } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
@@ -2925,7 +2926,8 @@ describe('daemon over its socket', () => {
       await argsOf(outside.id);
       const text = readFileSync(instructionsFile(inProject.id), 'utf8');
       expect(text.startsWith('Report to the hub.\n\n')).toBe(true);
-      expect(text.endsWith(`\n\n${PROJECT_RULE}\n`)).toBe(true);
+      expect(text.endsWith(`\n\n${PROJECT_LAUNCH_RULE}\n`)).toBe(true);
+      expect(PROJECT_LAUNCH_RULE.endsWith(PROJECT_RULE)).toBe(true);
       expect(readFileSync(instructionsFile(outside.id), 'utf8')).not.toContain(PROJECT_RULE);
     });
 
@@ -2939,7 +2941,7 @@ describe('daemon over its socket', () => {
         projectId,
       });
       await argsOf(session.id);
-      expect(readFileSync(instructionsFile(session.id), 'utf8')).toBe(`${PROJECT_RULE}\n`);
+      expect(readFileSync(instructionsFile(session.id), 'utf8')).toBe(`${PROJECT_LAUNCH_RULE}\n`);
     });
 
     it('deletes the file when the session is archived', async () => {

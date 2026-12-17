@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from './project-skill.ts';
+import { PROJECT_RULE } from '@sessionhub/protocol';
+import {
+  PROJECT_LAUNCH_RULE,
+  PROJECT_SKILL_MARKDOWN,
+  PROJECT_SKILL_NAME,
+} from './project-skill.ts';
 import { toolSchemas } from './tool-schemas.ts';
 
 describe('the project skill', () => {
@@ -41,6 +46,21 @@ describe('the project skill', () => {
     expect(plan).toContain('Do not send it again');
     expect(plan).toContain('`end_turn`');
     expect(plan).toContain('waiting_for: "answer"');
+  });
+
+  it('sends the agent to read_status for the sessions that a message reaches, and else to the owner', () => {
+    const ask = PROJECT_SKILL_MARKDOWN.split('\n## ').find((part) =>
+      part.startsWith('Before you ask another session'),
+    )!;
+    expect(ask).toContain('only your parent session and your\ndirect child sessions');
+    expect(ask).toContain('`read_status`');
+    expect(ask).toContain('ask the\nowner');
+  });
+
+  it('makes the launch rule hold only while read_status shows a project', () => {
+    expect(PROJECT_LAUNCH_RULE).toBe(
+      `The rule below holds while read_status shows a project.\n${PROJECT_RULE}`,
+    );
   });
 
   it('names no agent product and no configuration folder', () => {

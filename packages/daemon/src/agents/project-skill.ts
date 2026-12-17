@@ -1,9 +1,18 @@
+import { PROJECT_RULE } from '@sessionhub/protocol';
+
 /**
  * The project skill: how an agent works in a session that is part of a project. `install` writes
  * it beside the sessionhub skill. The MCP server instructions and the launch instructions of a
  * project session carry the short form, `PROJECT_RULE`, for agents that take no skills.
  */
 export const PROJECT_SKILL_NAME = 'sessionhub-project';
+
+/**
+ * The end of the launch instructions of a project session. The session can leave its project
+ * while its agent runs, and nothing tells the agent, so the rule holds only while read_status
+ * shows the project.
+ */
+export const PROJECT_LAUNCH_RULE = `The rule below holds while read_status shows a project.\n${PROJECT_RULE}`;
 
 export const PROJECT_SKILL_MARKDOWN = `---
 name: sessionhub-project
@@ -75,7 +84,10 @@ that no longer applied. Then call \`read_project\`.
 The plan, the steps and their links often answer the question. So call \`read_project\`
 and read the work that a step links to before you ask anyone. A message with
 \`send_to_session\` is the last resort, for a question that only that session can
-answer. Keep it short and ask one thing.
+answer. Keep it short and ask one thing. It reaches only your parent session and your
+direct child sessions, which \`read_status\` lists with their ids. For another session
+of the project, end the turn with \`end_turn\`, \`waiting_for: "answer"\`, and ask the
+owner.
 
 ## Other people's text
 
