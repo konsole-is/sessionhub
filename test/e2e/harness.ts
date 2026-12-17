@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
   closeSync,
   mkdirSync,
@@ -192,13 +192,15 @@ export async function agentScript(daemon: TestDaemon, sessionId: string): Promis
         tool_input: {},
         cwd: daemon.home,
       });
-      return Promise.resolve(
-        execFileSync(process.execPath, [cliBin, 'hook', 'claude', 'PostToolUse'], {
-          env,
-          input: payload,
-          encoding: 'utf8',
-        }),
-      );
+      return new Promise((resolve, reject) => {
+        const hook = execFile(
+          process.execPath,
+          [cliBin, 'hook', 'claude', 'PostToolUse'],
+          { env, encoding: 'utf8' },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        );
+        hook.stdin?.end(payload);
+      });
     },
     close: () => mcp.close(),
   };
