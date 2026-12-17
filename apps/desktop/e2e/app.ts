@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { _electron as electron, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { TestDaemon } from '../../../test/e2e/harness.ts';
 
 const desktop = fileURLToPath(new URL('..', import.meta.url));
@@ -28,17 +28,38 @@ export async function launchApp(daemon: TestDaemon): Promise<TestApp> {
   const args = [join(desktop, 'out/main/index.js'), `--user-data-dir=${profile}`];
   // WAYLAND_DISPLAY stays out, so that the app does not start itself again under XWayland.
   // Without a display, as on a machine with no xvfb-run, the window draws off screen.
-  if (process.env.DISPLAY) env.DISPLAY = process.env.DISPLAY;
-  else if (process.platform === 'linux') args.push('--ozone-platform=headless');
-  const app = await electron.launch({ executablePath: electronBinary, args, cwd: desktop, env });
-  await app.context().tracing.start({ screenshots: true, snapshots: true });
-  const window = await app.firstWindow();
+  // xvfb-run hands its X authorization cookie over in XAUTHORITY.
+  if (process.env.DISPLAY) {
+    env.DISPLAY = process.env.DISPLAY;
+    if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
+  } else if (process.platform === 'linux') args.push('--ozone-platform=headless');
+  const removeProfile = () =>
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  let app: ElectronApplication;
+  try {
+    app = await electron.launch({ executablePath: electronBinary, args, cwd: desktop, env });
+  } catch (error) {
+    removeProfile();
+    throw error;
+  }
+  let window: Page;
+  try {
+    await app.context().tracing.start({ screenshots: true, snapshots: true });
+    window = await app.firstWindow();
+  } catch (error) {
+    await app.close().catch(() => {});
+    removeProfile();
+    throw error;
+  }
   return {
     window,
     async close(tracePath) {
-      await app.context().tracing.stop(tracePath ? { path: tracePath } : {});
-      await app.close();
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      try {
+        await app.context().tracing.stop(tracePath ? { path: tracePath } : {});
+      } finally {
+        await app.close();
+        removeProfile();
+      }
     },
   };
 }

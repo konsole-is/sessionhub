@@ -21,10 +21,13 @@ test.beforeEach(async () => {
 // eslint-disable-next-line no-empty-pattern
 test.afterEach(async ({}, testInfo) => {
   const failed = testInfo.status !== testInfo.expectedStatus;
-  await app?.close(failed ? testInfo.outputPath('trace.zip') : undefined);
-  app = undefined;
-  saveLogOnFailure(daemon, { name: testInfo.title, result: { state: failed ? 'fail' : 'pass' } });
-  await daemon.stop();
+  try {
+    await app?.close(failed ? testInfo.outputPath('trace.zip') : undefined);
+  } finally {
+    app = undefined;
+    saveLogOnFailure(daemon, { name: testInfo.title, result: { state: failed ? 'fail' : 'pass' } });
+    await daemon.stop();
+  }
 });
 
 /** Opens the project called `name` from its row in the sidebar, and returns its view. */

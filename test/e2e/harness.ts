@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient, Session } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import { connectToDaemon, resolvePaths, shellQuote } from '@sessionhub/protocol/node';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
@@ -76,7 +76,12 @@ export async function startTestDaemon(): Promise<TestDaemon> {
   writeFileSync(
     paths.config,
     JSON.stringify({
-      agents: { script: { command: `${process.execPath} ${scriptAgent}`, resume: null } },
+      agents: {
+        script: {
+          command: [process.execPath, scriptAgent].map(shellQuote).join(' '),
+          resume: null,
+        },
+      },
       defaultAgent: 'script',
       claudeConfigDirs: [],
       hosts: { github: { enabled: false } },
