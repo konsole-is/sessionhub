@@ -220,6 +220,7 @@ export function ReviewView({
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [changedOnly, setChangedOnly] = useState(false);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
     null,
   );
@@ -368,6 +369,7 @@ export function ReviewView({
       setTestPath(target);
     }
     setChangedOnly(false);
+    setFocusedThread(thread?.id ?? null);
     setScrollTarget(
       thread ? { threadId: thread.id } : focus.line !== undefined ? { line: focus.line } : null,
     );
@@ -445,6 +447,7 @@ export function ReviewView({
                     onSelect={(file: FileRef) => {
                       setSelected(file.path);
                       setTestPath(null);
+                      setFocusedThread(null);
                     }}
                     fileBadge={(file) => {
                       const count = proposals.get(file.path);
@@ -477,7 +480,7 @@ export function ReviewView({
                       threads={threadsOf(testLink.testPath)}
                       backLabel={basename(located.file.path)}
                       onBack={() => setTestPath(null)}
-                      focusedThread={null}
+                      focusedThread={focusedThread}
                       visible={visible}
                     />
                   ) : located ? (
@@ -490,7 +493,7 @@ export function ReviewView({
                       threads={threadsOf(located.file.path)}
                       mode={mode}
                       onModeChange={setMode}
-                      focusedThread={null}
+                      focusedThread={focusedThread}
                       onOpenTest={(path) => {
                         if (!allFiles.some((entry) => entry.file.path === path)) setTestPath(path);
                         else {
@@ -523,7 +526,7 @@ export function ReviewView({
                                 : 'no longer in the pull request'}
                             </p>
                           )}
-                          <ThreadBlock thread={thread} />
+                          <ThreadBlock thread={thread} focused={thread.id === focusedThread} />
                         </div>
                       ))}
                       {firstPath !== null && (

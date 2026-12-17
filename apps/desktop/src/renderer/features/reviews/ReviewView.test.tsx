@@ -962,6 +962,77 @@ describe('ReviewView focus', () => {
     expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('data-line', '12');
   }, 8000);
 
+  it('opens a resolved private thread that it shows, with its answer', async () => {
+    const view = twoFiles();
+    const resolved = thread({
+      id: 7,
+      path: 'clock.go',
+      fromLine: 5,
+      toLine: 5,
+      resolved: true,
+      messages: [
+        {
+          id: 1,
+          threadId: 7,
+          author: 'you',
+          authorName: 'you',
+          body: 'Why five?',
+          at: 0,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+        {
+          id: 2,
+          threadId: 7,
+          author: 'agent',
+          authorName: 'agent',
+          body: 'Five is the default of the client.',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    bridge({ ...view, threads: [resolved] });
+    renderWithQueries(<ReviewView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />);
+    expect(await screen.findByText('Five is the default of the client.')).toBeInTheDocument();
+  });
+
+  it('opens a resolved question about the whole pull request that it shows', async () => {
+    const resolved = thread({
+      id: 9,
+      path: 'retry.go',
+      fromLine: null,
+      toLine: null,
+      resolved: true,
+      messages: [
+        {
+          id: 1,
+          threadId: 9,
+          author: 'you',
+          authorName: 'you',
+          body: 'Is it safe?',
+          at: 0,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+        {
+          id: 2,
+          threadId: 9,
+          author: 'agent',
+          authorName: 'agent',
+          body: 'Yes, behind a flag.',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    bridge(reviewView({ threads: [resolved] }));
+    renderWithQueries(<ReviewView sessionId="s1" focus={{ threadId: 9, nonce: 1 }} />);
+    expect(await screen.findByText('Yes, behind a flag.')).toBeInTheDocument();
+  });
+
   it('opens the file of a private thread and scrolls to it', async () => {
     const view = twoFiles();
     bridge({ ...view, threads: [thread({ id: 7, path: 'clock.go', fromLine: 5, toLine: 5 })] });
