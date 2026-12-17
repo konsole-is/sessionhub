@@ -1,5 +1,6 @@
+import { createContext, use } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import type { LauncherEntry, Topic } from '@sessionhub/protocol';
+import { RpcError, type LauncherEntry, type Topic } from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
 import { changesFromOlderDaemon, configFromOlderDaemon } from './older-daemon.ts';
 
@@ -10,7 +11,14 @@ export const keys = {
   terminals: (sessionId: string) => ['terminals', sessionId] as const,
   worktrees: (sessionId: string) => ['worktrees', sessionId] as const,
   git: (sessionId: string) => ['git', sessionId] as const,
-  file: (sessionId: string, root: string, path: string) => ['file', sessionId, root, path] as const,
+  file: (
+    sessionId: string,
+    root: string,
+    path: string,
+    side: FileSide,
+    source: string,
+    pin: string | null,
+  ) => ['file', sessionId, root, path, side, source, pin] as const,
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
@@ -18,6 +26,7 @@ export const keys = {
   launcher: (query: string) => ['launcher', query] as const,
   repositories: ['repositories'] as const,
   speechModels: ['speechModels'] as const,
+  review: (sessionId: string) => ['reviews', sessionId] as const,
 };
 
 export const useSessions = () =>
@@ -60,14 +69,90 @@ export const useTerminals = (sessionId: string) =>
     queryFn: () => request('terminals.list', { sessionId }),
   });
 
-/** The current content of a file. Null while it loads or when `path` is null. `active` works as for useChanges. */
-export const useFile = (sessionId: string, root: string, path: string | null, active = true) =>
-  useQuery({
-    queryKey: keys.file(sessionId, root, path ?? ''),
-    queryFn: () =>
-      request('files.read', { sessionId, root, path: path! }).then((result) => result.content),
+/** The new side of a file, or its old side at the base, as for a file that the diff deletes. */
+export type FileSide = 'head' | 'base';
+
+/** Where the file view of the Changes parts reads the content of a file. */
+export interface FileSource {
+  /** Part of the query key, so that two sources never share the cache entry of a file. */
+  name: string;
+  /** False when `read` cannot give the base side. The file view then reads nothing for a deleted file. */
+  readsBase: boolean;
+  /** Null when the file does not exist on that side. */
+  read: (sessionId: string, root: string, path: string, side: FileSide) => Promise<string | null>;
+  /**
+   * The commit that a side reads, for a source whose commits move. It is part of the query key,
+   * so a new commit reads the file again.
+   */
+  pin?: (side: FileSide) => string;
+}
+
+/** Reads the session's folder on disk, as the Changes tab does. */
+export const filesSource: FileSource = {
+  name: 'files',
+  readsBase: false,
+  read: (sessionId, root, path) =>
+    request('files.read', { sessionId, root, path }).then((result) => result.content),
+};
+
+export const FileSourceContext = createContext<FileSource>(filesSource);
+
+/**
+ * The content of a file from the FileSourceContext. Null while it loads or when `path` is null.
+ * `active` works as for useChanges.
+ */
+export const useFile = (
+  sessionId: string,
+  root: string,
+  path: string | null,
+  active = true,
+  side: FileSide = 'head',
+) => {
+  const source = use(FileSourceContext);
+  return useQuery({
+    queryKey: keys.file(sessionId, root, path ?? '', side, source.name, source.pin?.(side) ?? null),
+    queryFn: () => source.read(sessionId, root, path!, side),
     enabled: path !== null && active,
   });
+};
+
+/** What the review view of a review session shows. `active` works as for useChanges. */
+export const useReview = (sessionId: string, active = true) =>
+  useQuery({
+    queryKey: keys.review(sessionId),
+    queryFn: () => request('reviews.get', { sessionId }),
+    enabled: active,
+  });
+
+/**
+ * Reads the files of a review session at the pinned commits `head` and `base`. When the read
+ * fails with the code `outdated`, `onOutdated` runs, so the view can read the review again.
+ */
+export const reviewFileSource = ({
+  head,
+  base,
+  onOutdated,
+}: {
+  head: string;
+  base: string;
+  onOutdated: () => void;
+}): FileSource => {
+  const pin = (side: FileSide) => (side === 'head' ? head : base);
+  return {
+    name: 'reviews',
+    readsBase: true,
+    pin,
+    read: async (sessionId, _root, path, side) => {
+      try {
+        const result = await request('reviews.readFile', { sessionId, path, side, at: pin(side) });
+        return result.content;
+      } catch (failure) {
+        if (failure instanceof RpcError && failure.code === 'outdated') onOutdated();
+        throw failure;
+      }
+    },
+  };
+};
 
 export const useRestartStatus = () =>
   useQuery({
@@ -121,7 +206,14 @@ export function invalidateTopic(
     return;
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
-  if (topic === 'changes') void client.invalidateQueries({ queryKey: keys.allFiles });
+  if (topic === 'changes') {
+    void client.invalidateQueries({ queryKey: keys.allFiles });
+    // The threads, the grouping and the reviewed marks of a review session send `changes`.
+    void client.invalidateQueries({ queryKey: sessionId ? keys.review(sessionId) : ['reviews'] });
+  }
+  // A new pinned head changes the files that a review session reads.
+  if (topic === 'reviews')
+    void client.invalidateQueries({ queryKey: sessionId ? ['file', sessionId] : keys.allFiles });
 }
 
 /** Keeps every query current: the daemon pushes a notice when data changes. */

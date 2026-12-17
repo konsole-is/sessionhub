@@ -8,7 +8,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Changes.module.css';
-import { ViewerContext } from './threads.ts';
+import { ThreadLookContext, ViewerContext } from './threads.ts';
 
 export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
   if (thread.fromLine === null || thread.toLine === null) return 'Whole file';
@@ -28,6 +28,7 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
 export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
   const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
+  const look = host ? null : use(ThreadLookContext);
   const resolve = useAction();
   const [expanded, setExpanded] = useState(!thread.resolved || focused);
   const [seen, setSeen] = useState({ resolved: thread.resolved, focused });
@@ -53,7 +54,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
 
   const label = (
     <>
-      <span>{host ? `${host.hostName} review` : 'Comment'}</span>
+      <span>{host ? `${host.hostName} review` : (look?.label ?? 'Comment')}</span>
       <span className={styles.muted}>· {rangeLabel(thread)}</span>
       {host?.outdated && <Badge>outdated</Badge>}
       {thread.resolved && <Badge tone="done">resolved</Badge>}
@@ -117,6 +118,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
               Waiting for the session's reply
             </p>
           )}
+          {look?.footer(thread)}
           <Composer
             placeholder={
               waitingForFirstReply

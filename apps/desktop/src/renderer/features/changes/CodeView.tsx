@@ -36,6 +36,11 @@ interface CodeViewProps {
   /** The form for a new comment, shown under the selection. */
   composer: ReactNode;
   focusedThread: number | null;
+  /**
+   * More blocks under a line of the new file, after its threads. Return null for a line without
+   * any, so that the line keeps its render.
+   */
+  lineExtras?: (line: number) => ReactNode;
 }
 
 const noNotes: LineNote[] = [];
@@ -67,6 +72,7 @@ interface CodeLineProps {
   note: string | undefined;
   threads: Thread[];
   focusedThread: number | null;
+  extras: ReactNode;
   composer: ReactNode;
   onSelectLine: (line: number, extend: boolean) => void;
   onPressLine: (line: number, extend: boolean) => void;
@@ -93,6 +99,7 @@ const CodeLine = memo(function CodeLine({
   note,
   threads,
   focusedThread,
+  extras,
   composer,
   onSelectLine,
   onPressLine,
@@ -168,6 +175,12 @@ const CodeLine = memo(function CodeLine({
           </td>
         </tr>
       ))}
+      {extras && (
+        <tr className={styles.threadRow}>
+          <td colSpan={3} />
+          <td>{extras}</td>
+        </tr>
+      )}
       {composer && (
         <tr className={styles.threadRow}>
           <td colSpan={3} />
@@ -194,6 +207,7 @@ export function CodeView({
   onExpandGap,
   composer,
   focusedThread,
+  lineExtras,
 }: CodeViewProps) {
   const threadsAt = useMemo(() => {
     const byLine = new Map<number, Thread[]>();
@@ -310,6 +324,7 @@ export function CodeView({
               note={row.newNo !== null ? notesAt.get(row.newNo) : undefined}
               threads={lineThreads}
               focusedThread={lineThreads.length > 0 ? focusedThread : null}
+              extras={line !== null && lineExtras ? lineExtras(line) : null}
               composer={!dragging && selection && line === selection.to ? composer : null}
               onSelectLine={select}
               onPressLine={press}
