@@ -369,10 +369,12 @@ export class McpTools {
         prompt: args.prompt,
         parentId: session.id,
         ...(args.title ? { title: args.title } : {}),
+        ...(args.model !== undefined ? { model: args.model } : {}),
       },
       'agent',
     );
-    return `Started session ${child.id} in ${child.cwd}.`;
+    const model = child.model ? ` with the model ${child.model}` : '';
+    return `Started session ${child.id} in ${child.cwd}${model}.`;
   }
 
   private async sendToSession(

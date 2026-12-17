@@ -153,6 +153,12 @@ export const toolSchemas = {
         'The first message for the new session. It must not be a single lowercase word, must be at most 100 KB, and must not start with "-" unless the agent has a prompt template with "--".',
       ),
     title: z.string().optional().describe('A short task name, not a branch name.'),
+    model: z
+      .string()
+      .optional()
+      .describe(
+        'The model of the child session, in the form that its agent takes, such as "sonnet" or a full model id. Leave it out to use the model that the configuration of the agent chooses.',
+      ),
   }),
   send_to_session: z.object({
     text: z.string().describe('The message, at most 100 KB.'),

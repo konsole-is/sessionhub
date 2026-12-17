@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
+import { modelArgs, modelTemplate, rejectUnsafeModel } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { isSeparateMainCheckout, repository } from '../git/git.ts';
@@ -246,6 +247,16 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    const model = params.model?.trim() ?? null;
+    const template = modelTemplate(agent, agentConfig);
+    if (model !== null) {
+      rejectUnsafeModel(model);
+      if (template === undefined)
+        throw new RpcError(
+          `the agent ${agent} cannot take a model: its configuration has no "model" arguments, such as "--model {model}"`,
+          'invalid',
+        );
+    }
     if (params.prompt !== undefined)
       rejectUnsafePrompt(
         params.prompt,
@@ -290,7 +301,16 @@ export class SessionService {
             await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
           throw refusal;
         }
-        const inserted = this.insertNewSession(id, folder, title, titleBy, agent, parentId, placed);
+        const inserted = this.insertNewSession(
+          id,
+          folder,
+          title,
+          titleBy,
+          agent,
+          model,
+          parentId,
+          placed,
+        );
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
         return inserted;
@@ -314,13 +334,15 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start = agentConfig.command + this.instructionArgs(record.id, agentConfig.command);
+      const start =
+        agentConfig.command +
+        (model !== null && template !== undefined ? modelArgs(template) : '') +
+        this.instructionArgs(record.id, agentConfig.command);
       const command = params.prompt ? `${start} ${promptArgs}` : start;
-      await this.startAgentTerminal(
-        now,
-        command,
-        params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {},
-      );
+      await this.startAgentTerminal(now, command, {
+        ...(params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {}),
+        ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+      });
       this.notifier.changed('sessions');
       return publicSession(this.get(record.id));
     })();
@@ -339,6 +361,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
   ): SessionRecord {
@@ -349,6 +372,7 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      model,
       state: 'starting',
       outside: false,
       parentId,
@@ -370,7 +394,10 @@ export class SessionService {
     if (record.parentId)
       this.store.addActivity(record.parentId, `Started session "${record.title}"`);
     for (const note of notes) this.store.addActivity(record.id, note);
-    this.store.addActivity(record.id, `Started ${agent} in ${cwd}`);
+    this.store.addActivity(
+      record.id,
+      model ? `Started ${agent} with the model ${model} in ${cwd}` : `Started ${agent} in ${cwd}`,
+    );
     return record;
   }
 
@@ -705,6 +732,9 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
+    // A resumed agent does not keep the model that it started with.
+    const template = agentConfig && modelTemplate(session.agent, agentConfig);
+    const model = session.model && template !== undefined ? session.model : null;
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
@@ -723,7 +753,10 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume + this.instructionArgs(sessionId, resume),
+        resume +
+          (model !== null && template !== undefined ? modelArgs(template) : '') +
+          this.instructionArgs(sessionId, resume),
+        model !== null ? { SESSIONHUB_MODEL: model } : {},
       );
     }
     for (const terminal of terminals) {

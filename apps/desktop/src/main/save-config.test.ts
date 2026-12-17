@@ -55,6 +55,14 @@ describe('changedCommands', () => {
       { label: 'fake start command', before: null, after: 'fake-agent' },
     ]);
   });
+
+  it('names changed model arguments of an agent', () => {
+    const after = base();
+    after.agents = { claude: { ...base().agents.claude!, model: '--model {model}' } };
+    expect(changedCommands(base(), after)).toEqual([
+      { label: 'claude model arguments', before: null, after: '--model {model}' },
+    ]);
+  });
 });
 
 describe('describeChanges', () => {

@@ -231,6 +231,8 @@ const migrations: string[] = [
     -- 0 while the last read did not find this result again, such as during a rerun.
     confirmed INTEGER NOT NULL DEFAULT 1
   );`,
+  // The model that the session started with, or null for the default of its agent.
+  `ALTER TABLE sessions ADD COLUMN model TEXT;`,
 ];
 
 export type Database = DatabaseSync;
