@@ -15,22 +15,51 @@ export function rejectUnsafeModel(model: string): void {
   if (model.startsWith('-')) throw new RpcError('the model must not start with "-"', 'invalid');
 }
 
+/** Model arguments that hold `{model}`, or undefined for blank arguments or arguments without it. */
+function usable(template: string | undefined): string | undefined {
+  return template?.includes('{model}') ? template : undefined;
+}
+
 /**
  * The arguments that choose the model of the agent called `agent`, with `{model}` in them, or
- * undefined when the agent takes no model. An agent without its own `model` arguments takes
- * those of the built-in agent with the same name and command.
+ * undefined when the agent takes no model. An agent without its own usable `model` arguments
+ * takes those of the built-in agent with the same name and command.
  */
 export function modelTemplate(agent: string, agentConfig: AgentConfig): string | undefined {
-  if (agentConfig.model !== undefined) return agentConfig.model;
+  const own = usable(agentConfig.model);
+  if (own !== undefined) return own;
   const builtIn = Object.hasOwn(DEFAULT_AGENTS, agent) ? DEFAULT_AGENTS[agent] : undefined;
-  return builtIn?.command === agentConfig.command ? builtIn.model : undefined;
+  return builtIn?.command === agentConfig.command ? usable(builtIn.model) : undefined;
 }
 
 /**
  * The words, with a space before them, that give the agent the model in the variable
- * SESSIONHUB_MODEL. The shell expands the variable, so no character of the model reaches the
- * shell's line editor.
+ * SESSIONHUB_MODEL, as one argument wherever the template quotes `{model}`. The shell expands
+ * the variable, so no character of the model reaches the shell's line editor.
  */
 export function modelArgs(template: string): string {
-  return ` ${template.replaceAll(/(["']?)\{model\}\1/g, '"$SESSIONHUB_MODEL"')}`;
+  const placeholder = '{model}';
+  let words = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < template.length; i++) {
+    if (template.startsWith(placeholder, i)) {
+      // Inside quotes, the words close the open quote, add the quoted variable and open it again.
+      words +=
+        quote === '"'
+          ? '""$SESSIONHUB_MODEL""'
+          : quote === "'"
+            ? `'"$SESSIONHUB_MODEL"'`
+            : '"$SESSIONHUB_MODEL"';
+      i += placeholder.length - 1;
+      continue;
+    }
+    const char = template[i]!;
+    words += char;
+    if (char === '\\' && quote !== "'") {
+      words += template[i + 1] ?? '';
+      i++;
+    } else if (quote === null && (char === '"' || char === "'")) quote = char;
+    else if (char === quote) quote = null;
+  }
+  return ` ${words}`;
 }

@@ -798,7 +798,8 @@ export class SessionService {
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
    * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived.
+   * is archived or being archived, and, when its agent must start again, for a session
+   * with a model that the configuration of its agent can no longer pass.
    */
   async reopen(sessionId: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -822,11 +823,16 @@ export class SessionService {
         : (agentConfig?.command ?? session.agent);
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
-    const model = session.model && template !== undefined ? session.model : null;
+    const model = session.model ?? null;
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (model !== null && template === undefined)
+        throw new RpcError(
+          `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
+          'invalid',
+        );
       if (agentTerminal) {
         // The shell of an agent that exited stays open.
         this.host.kill(agentTerminal.id);

@@ -1279,6 +1279,20 @@ describe('daemon over its socket', () => {
       );
     });
 
+    it('refuses to reopen a session whose model the agent can no longer take', async () => {
+      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
+      await client.request('sessions.stop', { sessionId: session.id });
+      await setConfig({
+        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+      });
+      const before = await client.request('terminals.list', { sessionId: session.id });
+      await expect(
+        client.request('sessions.reopen', { sessionId: session.id }),
+      ).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('opus') });
+      expect(await client.request('terminals.list', { sessionId: session.id })).toEqual(before);
+    });
+
     it('refuses a model for an agent whose configuration takes none', async () => {
       await expect(
         client.request('sessions.create', { cwd: repo, model: 'sonnet' }),

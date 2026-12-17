@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { modelArgs, modelTemplate, rejectUnsafeModel } from './model-args.ts';
 
@@ -12,6 +13,14 @@ describe('modelTemplate', () => {
     expect(modelTemplate('claude', { command: 'claude', resume: null })).toBe('--model {model}');
   });
 
+  it('treats blank arguments and arguments without {model} as absent', () => {
+    for (const model of ['', '  ', '--fast'])
+      expect(modelTemplate('claude', { command: 'claude', resume: null, model })).toBe(
+        '--model {model}',
+      );
+    expect(modelTemplate('fake', { command: 'fake', resume: null, model: ' ' })).toBeUndefined();
+  });
+
   it('is undefined for an agent that the configuration and the built-in agents give no model', () => {
     expect(modelTemplate('fake', { command: 'fake', resume: null })).toBeUndefined();
     // Another command can take other arguments than the built-in agent of that name.
@@ -20,9 +29,38 @@ describe('modelTemplate', () => {
 });
 
 describe('modelArgs', () => {
-  it('puts the variable in place of {model}, also where the owner quoted it', () => {
-    expect(modelArgs('--model {model}')).toBe(' --model "$SESSIONHUB_MODEL"');
-    expect(modelArgs(`--model '{model}'`)).toBe(' --model "$SESSIONHUB_MODEL"');
+  /** The arguments that a shell gives a program for the words of `template`. */
+  const shellArgs = (template: string, model: string): string[] =>
+    JSON.parse(
+      execFileSync(
+        'sh',
+        [
+          '-c',
+          `"${process.execPath}" -e 'console.log(JSON.stringify(process.argv.slice(1)))' --${modelArgs(template)}`,
+        ],
+        { env: { SESSIONHUB_MODEL: model }, encoding: 'utf8' },
+      ),
+    ) as string[];
+  const model = `sonnet --settings=/tmp/example $HOME 'a"b`;
+
+  it('gives the model as one argument wherever the template quotes it', () => {
+    expect(shellArgs('--model {model}', model)).toEqual(['--model', model]);
+    expect(shellArgs(`--model '{model}'`, model)).toEqual(['--model', model]);
+    expect(shellArgs('--model "{model}"', model)).toEqual(['--model', model]);
+    expect(shellArgs('--model "vendor/{model}"', model)).toEqual(['--model', `vendor/${model}`]);
+    expect(shellArgs(`--model 'vendor/{model}'`, model)).toEqual(['--model', `vendor/${model}`]);
+    expect(shellArgs('--model=vendor/{model}', model)).toEqual([`--model=vendor/${model}`]);
+  });
+
+  it('keeps the quotes and escapes of the rest of the template', () => {
+    expect(shellArgs(`--note 'a "b' --path a\\ b --model {model}`, 'opus')).toEqual([
+      '--note',
+      'a "b',
+      '--path',
+      'a b',
+      '--model',
+      'opus',
+    ]);
   });
 });
 
