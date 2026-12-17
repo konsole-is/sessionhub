@@ -1147,6 +1147,8 @@ describe('daemon over its socket', () => {
       writes.push(data);
       write(id, data);
     });
+    // sendToAgent reads the agent state that refreshAgents keeps, as its callers do.
+    await daemon.sessions.refreshAgents();
     expect(daemon.sessions.sendToAgent(session.id, 'queued comment')).toBe(true);
     expect(
       await client.request('sessions.sendPrompt', {
