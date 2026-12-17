@@ -8,13 +8,17 @@ import {
 } from '../code-host.ts';
 import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
 
-/** GitHub may date a review by a clock that is ahead of or behind this machine's. */
-const CLOCK_SKEW = 60_000;
-
 const EVENTS: Record<ReviewEvent, string> = {
   approve: 'APPROVE',
   request_changes: 'REQUEST_CHANGES',
   comment: 'COMMENT',
+};
+
+/** The state of a review that GitHub published with each event. */
+const PUBLISHED_STATES: Record<ReviewEvent, string> = {
+  approve: 'APPROVED',
+  request_changes: 'CHANGES_REQUESTED',
+  comment: 'COMMENTED',
 };
 
 /**
@@ -28,7 +32,7 @@ export async function submitReview(
 ): Promise<void> {
   const event = EVENTS[input.event];
   if (!event) throw new RpcError(`unknown review event ${String(input.event)}`, 'invalid');
-  const startedAt = Date.now();
+  const state = PUBLISHED_STATES[input.event];
   const pullRequestId = await pullRequestNodeId(graphql, input.slug, input.number);
   const pending = input.replies.length > 0;
   const pendingReview = (error: unknown) => {
@@ -39,7 +43,7 @@ export async function submitReview(
   };
   // A call that publishes the review can fail after GitHub published it, such as on a
   // timeout. A retry of the owner would then publish the drafts again.
-  const publish = async (send: () => Promise<unknown>) => {
+  const publish = async (send: () => Promise<unknown>, published: () => Promise<boolean>) => {
     try {
       await send();
     } catch (error) {
@@ -49,14 +53,27 @@ export async function submitReview(
         error instanceof HostUnavailableError
       )
         throw error;
-      const found = await hasPublished(graphql, input, startedAt).catch(() => {
+      const found = await published().catch(() => {
         throw new RpcError(MAY_HAVE_PUBLISHED_TEXT, 'unavailable');
       });
       if (!found) throw error;
     }
   };
   if (!pending) {
-    await publish(() => addReview(graphql, pullRequestId, input, event)).catch(pendingReview);
+    // Only a review that is not here yet can be the one that this call publishes.
+    const before = new Set((await ownReviews(graphql, input)).map((review) => review.id));
+    await publish(
+      () => addReview(graphql, pullRequestId, input, event),
+      async () =>
+        (await ownReviews(graphql, input)).some(
+          (review) =>
+            !before.has(review.id) &&
+            review.state === state &&
+            review.commit?.oid === input.commit &&
+            review.body === input.body &&
+            review.comments.totalCount === input.threads.length,
+        ),
+    ).catch(pendingReview);
     return;
   }
   const reviewId = await addReview(graphql, pullRequestId, input, null).catch(pendingReview);
@@ -80,11 +97,27 @@ export async function submitReview(
         `,
         { review: reviewId, thread: reply.threadId, body: reply.body },
       );
-    await publish(() =>
-      graphql(
-        `mutation($review: ID!, $body: String!) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: ${event}, body: $body }) { pullRequestReview { id } } }`,
-        { review: reviewId, body: input.body },
-      ),
+    await publish(
+      () =>
+        graphql(
+          `mutation($review: ID!, $body: String!) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: ${event}, body: $body }) { pullRequestReview { id } } }`,
+          { review: reviewId, body: input.body },
+        ),
+      async () => {
+        const data = (await graphql(
+          `
+            query ($review: ID!) {
+              node(id: $review) {
+                ... on PullRequestReview {
+                  state
+                }
+              }
+            }
+          `,
+          { review: reviewId },
+        )) as { node: { state: string } | null };
+        return data.node?.state === state;
+      },
     );
   } catch (error) {
     // GitHub deletes only a pending review, so a review that it published stays.
@@ -105,28 +138,36 @@ export async function submitReview(
 }
 
 /**
- * True when the owner has a review of the pull request of `input` that GitHub published at
- * its commit with its body, at `since` or later. Rejects when the read fails.
+ * The reviews of the owner among the last 100 reviews of the pull request of `input`. Rejects
+ * when the read fails.
  */
-async function hasPublished(
+async function ownReviews(
   graphql: GraphqlRunner,
   input: SubmitReviewInput,
-  since: number,
-): Promise<boolean> {
+): Promise<
+  Array<{
+    id: string;
+    state: string;
+    body: string;
+    commit: { oid: string } | null;
+    comments: { totalCount: number };
+  }>
+> {
   const [owner, name] = input.slug.split('/');
   const data = (await graphql(
-    `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${input.number}) { reviews(last: 50) { nodes { state body submittedAt commit { oid } author { login } } } } } }`,
+    `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${input.number}) { reviews(last: 100) { nodes { id state body commit { oid } author { login } comments { totalCount } } } } } }`,
   )) as {
     viewer: { login: string };
     repository: {
       pullRequest: {
         reviews: {
           nodes: Array<{
+            id: string;
             state: string;
             body: string;
-            submittedAt: string | null;
             commit: { oid: string } | null;
             author: { login: string } | null;
+            comments: { totalCount: number };
           }>;
         };
       } | null;
@@ -134,15 +175,7 @@ async function hasPublished(
   };
   const reviews = data.repository?.pullRequest?.reviews.nodes;
   if (!reviews) throw new Error(`GitHub has no pull request #${input.number} of ${input.slug}`);
-  return reviews.some(
-    (review) =>
-      review.state !== 'PENDING' &&
-      review.author?.login === data.viewer.login &&
-      review.commit?.oid === input.commit &&
-      review.body === input.body &&
-      review.submittedAt !== null &&
-      Date.parse(review.submittedAt) >= since - CLOCK_SKEW,
-  );
+  return reviews.filter((review) => review.author?.login === data.viewer.login);
 }
 
 async function pullRequestNodeId(

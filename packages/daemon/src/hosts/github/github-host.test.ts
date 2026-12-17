@@ -314,8 +314,10 @@ describe('GithubHost.submitReview', () => {
   /** A host whose GraphQL answers each call by its operation, and records each call. */
   function recordingHost(
     fail: (query: string) => Error | null = () => null,
-    reviews: () => unknown[] = () => [],
+    reviews: (read: number) => unknown[] = () => [],
+    reviewState = 'PENDING',
   ) {
+    let reads = 0;
     const calls: Array<{ query: string; variables: Record<string, string> }> = [];
     const host = new GithubHost(async (query, variables = {}) => {
       calls.push({ query, variables });
@@ -324,8 +326,9 @@ describe('GithubHost.submitReview', () => {
       if (query.includes('reviews('))
         return {
           viewer: { login: 'owner' },
-          repository: { pullRequest: { reviews: { nodes: reviews() } } },
+          repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
         };
+      if (query.includes('node(id:')) return { node: { state: reviewState } };
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
       if (query.includes('addPullRequestReview('))
@@ -407,46 +410,77 @@ describe('GithubHost.submitReview', () => {
     expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
   });
 
-  /** A review of the owner on GitHub, as the check after a lost answer reads it. */
-  const published = (patch: Record<string, unknown> = {}) => ({
+  /** A review of the owner on GitHub, as the reads around the publishing call give it. */
+  const review = (patch: Record<string, unknown> = {}) => ({
+    id: 'PRR_new',
     state: 'APPROVED',
     body: 'Looks good.',
-    submittedAt: new Date().toISOString(),
     commit: { oid: 'c'.repeat(40) },
     author: { login: 'owner' },
+    comments: { totalCount: 2 },
     ...patch,
   });
-  const isCheck = (query: string) => query.includes('reviews(');
+  /** The reviews before the publishing call, then `after` on each later read. */
+  const beforeAndAfter =
+    (before: unknown[], after: unknown[]) =>
+    (read: number): unknown[] =>
+      read === 0 ? before : [...before, ...after];
+  const isCheck = (query: string) => query.includes('reviews(') || query.includes('node(id:');
   const lost = (match: string) => (query: string) =>
     query.includes(match) ? new Error('gh: context deadline exceeded') : null;
 
-  it('ends as a success when the answer of the publishing call is lost but GitHub has the review', async () => {
-    const { host, calls } = recordingHost(lost('addPullRequestReview('), () => [published()]);
+  it('ends as a success when the answer is lost but GitHub has the new review of this Submit', async () => {
+    const { host, calls } = recordingHost(
+      lost('addPullRequestReview('),
+      beforeAndAfter([review({ id: 'PRR_old', state: 'COMMENTED' })], [review()]),
+    );
     await host.submitReview(input());
     expect(calls.filter((call) => call.query.includes('addPullRequestReview('))).toHaveLength(1);
-    expect(calls.some((call) => isCheck(call.query))).toBe(true);
   });
 
-  it('ends as a success when the answer of submitPullRequestReview is lost, and deletes nothing', async () => {
-    const { host, calls } = recordingHost(lost('submitPullRequestReview'), () => [
-      published({ state: 'COMMENTED' }),
-    ]);
-    await host.submitReview(
-      input({ event: 'comment', replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
-    );
-    expect(calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(false);
-  });
-
-  it('rejects with the lost error when GitHub has no matching review', async () => {
-    for (const other of [
-      published({ body: 'Another text.' }),
-      published({ commit: { oid: 'd'.repeat(40) } }),
-      published({ state: 'PENDING' }),
-      published({ author: { login: 'mona' } }),
-      published({ submittedAt: new Date(Date.now() - 3_600_000).toISOString() }),
+  it('rejects with the lost error when no review is new with the state, body, head and comment count', async () => {
+    for (const after of [
+      [],
+      [review({ state: 'COMMENTED' })],
+      [review({ body: 'Another text.' })],
+      [review({ commit: { oid: 'd'.repeat(40) } })],
+      [review({ comments: { totalCount: 1 } })],
+      [review({ author: { login: 'mona' } })],
     ]) {
-      const { host } = recordingHost(lost('addPullRequestReview('), () => [other]);
+      const { host } = recordingHost(lost('addPullRequestReview('), beforeAndAfter([], after));
       await expect(host.submitReview(input())).rejects.toThrow('context deadline exceeded');
+    }
+  });
+
+  it('does not take an older review with the same body and head for this Submit', async () => {
+    const old = review({ id: 'PRR_old' });
+    const { host } = recordingHost(lost('addPullRequestReview('), () => [old]);
+    await expect(host.submitReview(input())).rejects.toThrow('context deadline exceeded');
+  });
+
+  it('fails before it sends anything when the reviews before the Submit cannot be read', async () => {
+    const { host, calls } = recordingHost((query) =>
+      query.includes('reviews(') ? new Error('gh: connection reset') : null,
+    );
+    await expect(host.submitReview(input())).rejects.toThrow('connection reset');
+    expect(calls.some((call) => call.query.includes('addPullRequestReview('))).toBe(false);
+  });
+
+  it('checks the pending review of this Submit by its id after a lost submitPullRequestReview', async () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const published = recordingHost(lost('submitPullRequestReview'), undefined, 'COMMENTED');
+    await published.host.submitReview(input({ event: 'comment', replies }));
+    const check = published.calls.find((call) => call.query.includes('node(id:'))!;
+    expect(check.variables).toEqual({ review: 'PRR_1' });
+    expect(published.calls.some((call) => call.query.includes('reviews('))).toBe(false);
+    expect(published.calls.some((call) => call.query.includes('deletePullRequestReview'))).toBe(
+      false,
+    );
+    for (const state of ['PENDING', 'APPROVED']) {
+      const unsent = recordingHost(lost('submitPullRequestReview'), undefined, state);
+      await expect(unsent.host.submitReview(input({ event: 'comment', replies }))).rejects.toThrow(
+        'context deadline exceeded',
+      );
     }
   });
 
@@ -457,12 +491,13 @@ describe('GithubHost.submitReview', () => {
         : null,
     );
     await expect(host.submitReview(input())).rejects.toThrow('Path could not be resolved');
-    expect(calls.some((call) => isCheck(call.query))).toBe(false);
+    expect(calls.filter((call) => isCheck(call.query))).toHaveLength(1);
   });
 
   it('says that the review may have been published when the check fails too', async () => {
+    let reads = 0;
     const { host } = recordingHost((query) =>
-      query.includes('addPullRequestReview(') || isCheck(query)
+      query.includes('addPullRequestReview(') || (query.includes('reviews(') && reads++ > 0)
         ? new Error('gh: connection reset')
         : null,
     );
