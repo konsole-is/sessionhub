@@ -808,11 +808,12 @@ export async function filesOnRef(
       const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
       if (history.get(file.path)?.has(want)) landed.add(file.path);
     }
+    const files = new Set(regular);
     for (const file of pending) {
       const hash = onRef.get(file.path);
       if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
-      if (file.oldPath && file.oldPath !== file.path) continue;
-      if (await holdsChange(root, since, file.path, hash)) landed.add(file.path);
+      if (!files.has(file.path) || (file.oldPath && file.oldPath !== file.path)) continue;
+      if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
     }
   }
   return landed;
@@ -822,24 +823,26 @@ export async function filesOnRef(
  * True when the blob `hash` holds each change that the working file at `path` made since
  * `since`, so that a merge of the working file into it changes nothing. A squash merge
  * gives such a blob when the base branch changed other lines of the file too. False when
- * the repository does not have the blob, as for a tip that only a mirror holds.
+ * the repository does not have the blob, as for a tip that only a mirror holds. `env`
+ * must turn off the filters of the repository, as withoutRepoFilters gives it.
  */
 async function holdsChange(
   root: string,
   since: string,
   path: string,
   hash: string,
+  env: NodeJS.ProcessEnv | undefined,
 ): Promise<boolean> {
-  const base = await git(root, ['cat-file', 'blob', `${since}:${path}`]).catch(() => null);
-  const theirs = await git(root, ['cat-file', 'blob', hash]).catch(() => null);
-  if (base === null || theirs === null || base.includes('\0') || theirs.includes('\0')) {
-    return false;
-  }
+  // The blobs go through the conversions of a checkout, such as eol=crlf, so that all
+  // three inputs of the merge have the form of the working file.
+  const base = await gitBytes(root, ['cat-file', '--filters', `${since}:${path}`], env);
+  const theirs = await gitBytes(root, ['cat-file', '--filters', `--path=${path}`, hash], env);
+  if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
   try {
     writeFileSync(join(dir, 'base'), base);
     writeFileSync(join(dir, 'theirs'), theirs);
-    const merged = await git(dir, [
+    const merged = await gitBytes(dir, [
       'merge-file',
       '-p',
       '-q',
@@ -847,12 +850,36 @@ async function holdsChange(
       join(dir, 'base'),
       join(root, path),
     ]);
-    return merged === theirs;
-  } catch {
-    return false;
+    return merged !== null && merged.equals(theirs);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The output of git as bytes. Null when git fails, exits with a code other than 0, or
+ * writes more than MAX_FILE_DIFF bytes.
+ */
+function gitBytes(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = gitEnv(),
+): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
+    const chunks: Buffer[] = [];
+    let length = 0;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      length += chunk.length;
+      if (length > MAX_FILE_DIFF) killGroup(child);
+      else chunks.push(chunk);
+    });
+    child.stderr!.resume();
+    child.on('error', () => resolve(null));
+    child.on('close', (code) =>
+      resolve(code === 0 && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null),
+    );
+  });
 }
 
 const DELETED = 'deleted';

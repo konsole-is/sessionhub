@@ -237,6 +237,59 @@ describe('filesOnRef', () => {
     ]).toEqual([]);
   });
 
+  it('finds a held change in a file whose checkout has other line endings', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, '.gitattributes'), 'a.txt text eol=crlf\n');
+    commit(git, dir, 'a.txt', 'one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual(['a.txt']);
+  });
+
+  it('compares the bytes of a file that is not UTF-8', async () => {
+    const { dir, git } = repo();
+    const bytes = (last: number) => Buffer.from([0x61, 0x0a, last, 0x0a]);
+    writeFileSync(join(dir, 'a.bin'), bytes(0xe9));
+    git('add', '.');
+    git('commit', '-q', '-m', 'a');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    writeFileSync(join(dir, 'a.bin'), bytes(0xeb));
+    git('commit', '-q', '-am', 'branch');
+    git('switch', '-q', 'main');
+    writeFileSync(join(dir, 'a.bin'), bytes(0xea));
+    git('commit', '-q', '-am', 'main');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.bin', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
+  it('compares a changed symlink by its target, not by the file that it points to', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'two.txt'), 'one.txt');
+    symlinkSync('one.txt', join(dir, 'link'));
+    git('add', '.');
+    git('commit', '-q', '-m', 'link');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    rmSync(join(dir, 'link'));
+    symlinkSync('two.txt', join(dir, 'link'));
+    git('commit', '-q', '-am', 'retarget');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'base.txt', 'later\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'link', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
   it('counts a deletion as landed when the base branch deleted the file and added it back later', async () => {
     const { dir, git } = repo();
     const since = git('rev-parse', 'HEAD');
