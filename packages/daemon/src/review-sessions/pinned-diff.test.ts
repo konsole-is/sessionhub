@@ -121,6 +121,27 @@ describe('pinnedDiffChanges', { timeout: 30_000 }, () => {
     );
   });
 
+  it('lists a submodule whose commit changed, also when git is set to ignore submodules', async () => {
+    const repo = fetchedRepo();
+    const { dir, git } = repo;
+    git(dir, 'checkout', '-q', '--detach', repo.head);
+    const pinSubmodule = (commit: string) => {
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${commit},lib`);
+      git(dir, 'commit', '-q', '-m', `lib at ${commit}`);
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const first = pinSubmodule(repo.mergeBase);
+    const second = pinSubmodule(repo.head);
+    git(dir, 'config', 'diff.ignoreSubmodules', 'all');
+    expect([
+      ...(await pinnedDiffChanges(
+        dir,
+        { base: repo.mergeBase, head: first },
+        { base: repo.mergeBase, head: second },
+      )),
+    ]).toEqual(['lib']);
+  });
+
   it('rejects a value that is no full commit id', async () => {
     const repo = fetchedRepo();
     const pins = { base: repo.mergeBase, head: repo.head };

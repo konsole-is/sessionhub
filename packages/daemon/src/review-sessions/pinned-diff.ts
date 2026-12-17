@@ -65,6 +65,7 @@ async function fileIds(mainCheckout: string, pins: Pins): Promise<FileIds> {
       '--no-abbrev',
       '--find-renames',
       '--no-ext-diff',
+      '--ignore-submodules=dirty',
       pins.base,
       pins.head,
       '--',
