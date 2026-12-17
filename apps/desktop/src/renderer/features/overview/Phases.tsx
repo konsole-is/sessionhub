@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -111,25 +111,44 @@ function PhaseRow({
         {items.length > 0 && open && (
           <ol id={listId} className={styles.phaseItems}>
             {items.map((item, index) => (
-              <li
+              <PhaseItemRow
                 key={`${index}:${item.title}`}
-                className={styles.phaseItem}
-                data-state={item.state}
-              >
-                <span className={styles.phaseItemMark} aria-hidden="true" />
-                <div>
-                  {item.title}
-                  {item.state !== 'done' && item.state !== 'next' && (
-                    <span className={styles.muted}> · {phaseLabel[item.state]}</span>
-                  )}
-                  <LinkLabels step={item} context={links} />
-                  <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
-                  {item.note && <div className={styles.muted}>{item.note}</div>}
-                </div>
-              </li>
+                item={item}
+                links={links}
+                stepTitles={stepTitles}
+              />
             ))}
           </ol>
         )}
+      </div>
+    </li>
+  );
+}
+
+/** One step of a phase, as a row of a list of steps. `label` shows after its links. */
+export function PhaseItemRow({
+  item,
+  links,
+  stepTitles,
+  label,
+}: {
+  item: PhaseItem;
+  links: PhaseLinkContext;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
+  label?: ReactNode;
+}) {
+  return (
+    <li className={styles.phaseItem} data-state={item.state}>
+      <span className={styles.phaseItemMark} aria-hidden="true" />
+      <div>
+        {item.title}
+        {item.state !== 'done' && item.state !== 'next' && (
+          <span className={styles.muted}> · {phaseLabel[item.state]}</span>
+        )}
+        <LinkLabels step={item} context={links} />
+        {label}
+        <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
+        {item.note && <div className={styles.muted}>{item.note}</div>}
       </div>
     </li>
   );

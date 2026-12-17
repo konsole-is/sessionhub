@@ -4,7 +4,7 @@ import { request } from '../../api/bridge.ts';
 import { useProject, useSessions } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { Phases, type PhaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseItemRow, Phases, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import styles from './ProjectPhases.module.css';
 
@@ -166,12 +166,12 @@ export function ProjectPhases({
 }) {
   const inPlan = new Set(view.steps.map((step) => step.id));
   const knownStep = (stepId: string | undefined) => stepId !== undefined && inPlan.has(stepId);
-  const outside = phases
-    .filter((phase) => !knownStep(phase.stepId))
-    .map((phase) => ({
-      ...phase,
-      items: phase.items?.filter((item) => !knownStep(item.stepId)),
-    }));
+  // An item that works on another step of the plan than its phase shows under that step only.
+  const trimmed = phases.map((phase) => ({
+    ...phase,
+    items: phase.items?.filter((item) => item.stepId === phase.stepId || !knownStep(item.stepId)),
+  }));
+  const outside = trimmed.filter((phase) => !knownStep(phase.stepId));
   return (
     <div className={styles.project}>
       <ol className={styles.plan} aria-label="Project plan">
@@ -180,7 +180,14 @@ export function ProjectPhases({
             key={step.id}
             step={step}
             sessionId={sessionId}
-            phases={phases}
+            linked={trimmed.filter((phase) => phase.stepId === step.id)}
+            items={phases.flatMap((phase) =>
+              phase.stepId === step.id
+                ? []
+                : (phase.items ?? [])
+                    .filter((item) => item.stepId === step.id)
+                    .map((item) => ({ item, phase })),
+            )}
             links={links}
             sessionTitle={step.sessionId ? sessionTitles?.get(step.sessionId) : undefined}
           />
@@ -196,26 +203,20 @@ export function ProjectPhases({
 function StepRow({
   step,
   sessionId,
-  phases,
+  linked,
+  items,
   links,
   sessionTitle,
 }: {
   step: ProjectStep;
   sessionId: string;
-  phases: Phase[];
+  linked: Phase[];
+  /** The items that work on the step in a phase that does not. */
+  items: Array<{ item: PhaseItem; phase: Phase }>;
   links: PhaseLinkContext | undefined;
   sessionTitle: string | undefined;
 }) {
   const mine = step.sessionId === sessionId;
-  const linked = phases.filter((phase) => phase.stepId === step.id);
-  // An item of a phase that works on this step already shows inside that phase.
-  const items = phases.flatMap((phase) =>
-    phase.stepId === step.id
-      ? []
-      : (phase.items ?? [])
-          .filter((item) => item.stepId === step.id)
-          .map((item) => ({ item, phase })),
-  );
   const holder = step.sessionId === null ? 'No session yet' : (sessionTitle ?? 'Another session');
   return (
     <li
@@ -235,7 +236,7 @@ function StepRow({
       {(linked.length > 0 || items.length > 0) && (
         <div className={styles.own}>
           {linked.length > 0 && <Phases phases={linked} links={links} />}
-          {items.length > 0 && <LinkedItems items={items} />}
+          {items.length > 0 && <LinkedItems items={items} links={links} />}
         </div>
       )}
     </li>
@@ -243,24 +244,27 @@ function StepRow({
 }
 
 /** Items that work on a step that their phase does not, each with the title of its phase. */
-function LinkedItems({ items }: { items: Array<{ item: PhaseItem; phase: Phase }> }) {
+function LinkedItems({
+  items,
+  links = {},
+}: {
+  items: Array<{ item: PhaseItem; phase: Phase }>;
+  links: PhaseLinkContext | undefined;
+}) {
   return (
     <ol className={overview.phaseItems}>
       {items.map(({ item, phase }, index) => (
-        <li
+        <PhaseItemRow
           key={`${index}:${phase.title}:${item.title}`}
-          className={overview.phaseItem}
-          data-state={item.state}
-        >
-          <span className={overview.phaseItemMark} aria-hidden="true" />
-          <div>
-            {item.title}
-            {item.state !== 'done' && item.state !== 'next' && (
-              <span className={overview.muted}> · {stateLabel[item.state]}</span>
-            )}{' '}
-            <span className={styles.phaseLabel}>{phase.title}</span>
-          </div>
-        </li>
+          item={item}
+          links={links}
+          label={
+            <>
+              {' '}
+              <span className={styles.phaseLabel}>{phase.title}</span>
+            </>
+          }
+        />
       ))}
     </ol>
   );

@@ -90,6 +90,43 @@ describe('ProjectPhases', () => {
     expect(outside()).not.toHaveTextContent('Wire the click');
   });
 
+  it('shows an item that works on another step than its phase only under that other step', () => {
+    const split: Phase = {
+      title: 'Build the button',
+      state: 'doing',
+      stepId: 'button',
+      items: [
+        { title: 'Draw the button', state: 'done' },
+        { title: 'Call the command', state: 'doing', stepId: 'command' },
+      ],
+    };
+    render(<ProjectPhases view={view} sessionId="s1" phases={[split]} />);
+    expect(stepRow('Export button in the header')).toHaveTextContent('Draw the button');
+    expect(stepRow('Export button in the header')).not.toHaveTextContent('Call the command');
+    expect(stepRow('Export command')).toHaveTextContent('Call the command');
+  });
+
+  it('keeps the note and the links of an item that shows under another step', () => {
+    const pr = 'https://github.com/acme/widgets/pull/7';
+    const phase: Phase = {
+      title: 'Small fixes',
+      state: 'doing',
+      items: [
+        {
+          title: 'Wire the click',
+          state: 'waiting',
+          stepId: 'command',
+          note: 'Waits for the command flags.',
+          links: [{ kind: 'pr', url: pr, number: 7 }],
+        },
+      ],
+    };
+    render(<ProjectPhases view={view} sessionId="s1" phases={[phase]} />);
+    const row = within(stepRow('Export command')).getByText('Wire the click').closest('li')!;
+    expect(row).toHaveTextContent('Waits for the command flags.');
+    expect(within(row).getByRole('link', { name: '#7' })).toHaveAttribute('href', pr);
+  });
+
   it("sends one add change with the phase's title and this session on Propose as a step", async () => {
     const sent: unknown[] = [];
     installBridge({
