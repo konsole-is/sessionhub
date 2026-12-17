@@ -50,6 +50,7 @@ function setup() {
   });
   const service = new SpeechService({
     userData: '/data',
+    punctuation: '/app/punctuation',
     fork: () => {
       const child = new FakeChild();
       children.push(child);
@@ -99,7 +100,14 @@ describe('SpeechService start', () => {
     t.downloads[0]?.done.resolve('/data/speech-models/moonshine-base');
     await settle();
     expect(t.child().sent('load')).toEqual([
-      [{ type: 'load', dir: '/data/speech-models/moonshine-base', model: 'moonshine-base' }],
+      [
+        {
+          type: 'load',
+          dir: '/data/speech-models/moonshine-base',
+          model: 'moonshine-base',
+          punctuation: '/app/punctuation',
+        },
+      ],
     ]);
     expect(t.child().sent('run')).toEqual([]);
     t.child().reply({ type: 'loaded' });

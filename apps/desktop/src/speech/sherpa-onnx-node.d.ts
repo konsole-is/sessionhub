@@ -15,10 +15,16 @@ declare module 'sherpa-onnx-node' {
     decodeAsync(stream: OfflineStream): Promise<{ text: string }>;
   }
 
+  export class OnlinePunctuation {
+    constructor(config: object);
+    addPunct(text: string): string;
+  }
+
   export function readWave(filename: string, enableExternalBuffer?: boolean): Wave;
 
   const sherpa: {
     OfflineRecognizer: typeof OfflineRecognizer;
+    OnlinePunctuation: typeof OnlinePunctuation;
     readWave: typeof readWave;
   };
   export default sherpa;
