@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { modelArgs, modelTemplate, rejectUnsafeModel } from './model-args.ts';
+import { checkedModel, modelArgs, modelTemplate } from './model-args.ts';
 
 describe('modelTemplate', () => {
   it('is the model arguments of the agent configuration', () => {
@@ -64,14 +64,19 @@ describe('modelArgs', () => {
   });
 });
 
-describe('rejectUnsafeModel', () => {
-  it('accepts an alias or a full model id', () => {
-    expect(() => rejectUnsafeModel('sonnet')).not.toThrow();
-    expect(() => rejectUnsafeModel('claude-opus-5-5[1m]')).not.toThrow();
+describe('checkedModel', () => {
+  it('gives an alias or a full model id without the spaces around it', () => {
+    expect(checkedModel('sonnet')).toBe('sonnet');
+    expect(checkedModel(' claude-opus-5-5[1m] ')).toBe('claude-opus-5-5[1m]');
   });
 
-  it('refuses an empty model, an option, a control character and a long name', () => {
-    for (const model of ['', '--settings=x', 'son\nnet', 'a'.repeat(201)])
-      expect(() => rejectUnsafeModel(model)).toThrow(expect.objectContaining({ code: 'invalid' }));
+  it('refuses a blank model, an option, a control character and a long name', () => {
+    for (const model of ['', '   ', '--settings=x', ' -p', 'son\nnet', 'a'.repeat(201)])
+      expect(() => checkedModel(model)).toThrow(expect.objectContaining({ code: 'invalid' }));
+  });
+
+  it('refuses a control character or extra length also at the ends of the name', () => {
+    for (const model of ['\nsonnet', 'sonnet\t', `sonnet${' '.repeat(200)}`])
+      expect(() => checkedModel(model)).toThrow(expect.objectContaining({ code: 'invalid' }));
   });
 });

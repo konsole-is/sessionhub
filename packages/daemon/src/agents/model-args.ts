@@ -5,14 +5,19 @@ import { ANY_CONTROL_CHARACTER } from '../sessions/terminal-input.ts';
 /** The longest model name. */
 const MODEL_LIMIT = 200;
 
-/** Throws for a model name that is empty, too long, or that the agent can read as an option. */
-export function rejectUnsafeModel(model: string): void {
-  if (!model) throw new RpcError('the model must not be empty', 'invalid');
+/**
+ * The model name without the spaces around it. Throws for a name that is blank or too long,
+ * that holds a control character, or that the agent can read as an option.
+ */
+export function checkedModel(model: string): string {
   if (model.length > MODEL_LIMIT)
     throw new RpcError(`the model must not be longer than ${MODEL_LIMIT} characters`, 'invalid');
   if (ANY_CONTROL_CHARACTER.test(model))
     throw new RpcError('the model must not hold control characters', 'invalid');
-  if (model.startsWith('-')) throw new RpcError('the model must not start with "-"', 'invalid');
+  const trimmed = model.trim();
+  if (!trimmed) throw new RpcError('the model must not be empty', 'invalid');
+  if (trimmed.startsWith('-')) throw new RpcError('the model must not start with "-"', 'invalid');
+  return trimmed;
 }
 
 /** Model arguments that hold `{model}`, or undefined for blank arguments or arguments without it. */

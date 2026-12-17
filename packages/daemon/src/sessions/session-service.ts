@@ -18,7 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
-import { modelArgs, modelTemplate, rejectUnsafeModel } from '../agents/model-args.ts';
+import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
@@ -277,10 +277,9 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    const model = params.model?.trim() ?? null;
+    const model = params.model === undefined ? null : checkedModel(params.model);
     const template = modelTemplate(agent, agentConfig);
     if (model !== null) {
-      rejectUnsafeModel(model);
       if (template === undefined)
         throw new RpcError(
           `the agent ${agent} cannot take a model: its configuration has no "model" arguments, such as "--model {model}"`,
