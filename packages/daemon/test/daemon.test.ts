@@ -1275,6 +1275,28 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('working');
   });
 
+  it('stops each done session on Clear without waiting for the stop of another', async () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const slow = await client.request('sessions.create', { cwd: repo });
+    const fast = await client.request('sessions.create', { cwd: repo });
+    for (const { id } of [slow, fast])
+      daemon.store.updateSession(id, { state: 'idle', done: report });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Work in the queue of the first session, such as a stop that waits for its terminal.
+    const queued = (
+      daemon.sessions as unknown as {
+        inTurn: (id: string, work: () => Promise<void>) => Promise<void>;
+      }
+    ).inTurn(slow.id, () => held);
+    const cleared = client.request('sessions.clearDone', { sessionIds: [slow.id, fast.id] });
+    await vi.waitFor(() => expect(daemon.sessions.get(fast.id).state).toBe('ended'));
+    expect(daemon.sessions.get(slow.id).state).toBe('idle');
+    release();
+    await queued;
+    expect(await cleared).toBe(2);
+  });
+
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const session = await client.request('sessions.create', { cwd: repo });

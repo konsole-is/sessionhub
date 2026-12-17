@@ -778,26 +778,29 @@ export class SessionService {
   async clearDone(sessionIds: string[]): Promise<number> {
     const now = Date.now();
     let cleared = 0;
+    const stops: Promise<boolean>[] = [];
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
       if (!session?.done || session.done.clearedAt !== null) continue;
       if (session.state === 'idle') {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
-        const stopped = await this.inTurn(id, async () => {
-          const current = this.store.getSession(id);
-          if (current?.state !== 'idle' || current.outside) return false;
-          if (!current.done || current.done.clearedAt !== null) return false;
-          await this.stopNow(id);
-          return true;
-        });
-        if (stopped) cleared++;
+        stops.push(
+          this.inTurn(id, async () => {
+            const current = this.store.getSession(id);
+            if (current?.state !== 'idle' || current.outside) return false;
+            if (!current.done || current.done.clearedAt !== null) return false;
+            await this.stopNow(id);
+            return true;
+          }),
+        );
         continue;
       }
       if (session.state !== 'ended') continue;
       this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
       cleared++;
     }
+    for (const stopped of await Promise.all(stops)) if (stopped) cleared++;
     if (cleared > 0) this.notifier.changed('sessions');
     return cleared;
   }
