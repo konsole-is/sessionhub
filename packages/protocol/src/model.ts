@@ -53,6 +53,8 @@ export interface Session {
    * Missing until the daemon has looked, and from an older daemon.
    */
   repository?: { name: string; worktree: string | null } | null;
+  /** The pull request of a review session, null for any other session. An older daemon leaves it out. */
+  review?: SessionReview | null;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
@@ -708,3 +710,114 @@ export interface InstallStatus {
   hooks: boolean;
   mcp: boolean;
 }
+
+/** The pull request that a review session reviews, as the sidebar shows it. */
+export interface SessionReview {
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  title: string;
+  author: string;
+}
+
+/**
+ * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
+ * with the next Submit, and `submitted` went out in a GitHub review.
+ */
+export type ReviewCommentState = 'proposed' | 'draft' | 'rejected' | 'submitted';
+/** Who wrote a comment of a review: the owner, an answer of the review session, or its proposal. */
+export type ReviewCommentOrigin = 'you' | 'answer' | 'agent';
+
+/** A line comment of a review, before or after it went out. */
+export interface ReviewComment {
+  id: number;
+  path: string;
+  /** The first line of a range, or null for a comment on the one line `toLine`. */
+  fromLine: number | null;
+  /**
+   * Lines are on the new side of the file at the pinned head, from 1. Null only for a reply to a
+   * host thread that has no current line.
+   */
+  toLine: number | null;
+  /** The id of a host thread that the comment answers; its path and lines then copy the thread's. */
+  replyTo: string | null;
+  /** Markdown source. */
+  body: string;
+  origin: ReviewCommentOrigin;
+  state: ReviewCommentState;
+  /** True when a push changed or removed its lines. Submit does not send it. */
+  outdated: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The pull request of a review, as the review view shows it. */
+export interface ReviewPullRequest {
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  baseRefName: string;
+  headRefName: string;
+  state: PullRequestStatus['state'];
+  /** True when the owner wrote the pull request. GitHub then takes only a Comment review. */
+  isOwn: boolean;
+}
+
+/** What the review view of a review session shows. */
+export interface ReviewView {
+  sessionId: string;
+  pullRequest: ReviewPullRequest;
+  /** The pinned head commit. */
+  head: string;
+  /** The merge base of the pinned head and the base branch. */
+  base: string;
+  /**
+   * The commit of the owner's newest submitted review on GitHub, sent from the browser or from
+   * sessionhub. Null before the first one.
+   */
+  reviewedHead: string | null;
+  /** The files that changed since `reviewedHead`. Null without an earlier review, or when its commit is gone. */
+  changedSinceReview: string[] | null;
+  /** Its root is the review worktree, and its files are the diff between `base` and `head`. */
+  workspace: Workspace;
+  /** The private threads of the review session. */
+  threads: Thread[];
+  hostThreads: HostReviewThread[];
+  /** Every comment of the review but a rejected one. */
+  comments: ReviewComment[];
+  /** True once the owner asked the review session to propose comments. */
+  proposedOnce: boolean;
+  /** True when the owner has a review on GitHub that is not submitted. Submit then fails. */
+  pendingReview: boolean;
+}
+
+/** A pull request that the owner can start a review of. */
+export interface ReviewCandidate {
+  /** "owner/repo". */
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  headRefName: string;
+  baseRefName: string;
+  draft: boolean;
+  /** True when someone asked the owner to review it. */
+  reviewRequested: boolean;
+  /** The real path of the main checkout of its repository, or null when it is not on this machine. */
+  repoPath: string | null;
+}
+
+/** What the picker of a new review shows. */
+export interface ReviewCandidates {
+  repositories: Array<{ slug: string; name: string; path: string }>;
+  pullRequests: ReviewCandidate[];
+  /** The message of a GitHub read that failed, or null. The lists then hold what was read. */
+  error: string | null;
+}
+
+/** The verdict of a GitHub review: Approve, Request changes or Comment. */
+export type ReviewEvent = 'approve' | 'request_changes' | 'comment';

@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import type { HostReviewThread, ReviewPullRequest } from './model.ts';
+import {
+  reviewNewHeadMessage,
+  reviewProposeMessage,
+  reviewReference,
+  reviewStartPrompt,
+} from './review-messages.ts';
+
+const pr: ReviewPullRequest = {
+  slug: 'o/r',
+  number: 7,
+  url: 'https://github.com/o/r/pull/7',
+  title: 'Retry failed uploads',
+  author: 'mona',
+  baseRefName: 'main',
+  headRefName: 'retry-uploads',
+  state: 'open',
+  isOwn: false,
+};
+
+const thread = (patch: Partial<HostReviewThread>): HostReviewThread => ({
+  id: 'T1',
+  path: 'src/upload.ts',
+  startLine: null,
+  line: 12,
+  resolved: false,
+  outdated: false,
+  comments: [
+    {
+      id: 'C1',
+      author: { login: 'octocat', bot: false },
+      body: 'Why retry three times?\nThe server already retries.',
+      createdAt: 1,
+      editedAt: null,
+    },
+  ],
+  reviewId: null,
+  ...patch,
+});
+
+describe('reviewReference', () => {
+  it('names the repository and the number of the pull request', () => {
+    expect(reviewReference('o/r', 7)).toBe('[sessionhub review · o/r #7]');
+  });
+});
+
+describe('review messages', () => {
+  it('each start with the reference of the pull request', () => {
+    for (const message of [
+      reviewStartPrompt(pr),
+      reviewProposeMessage(pr, []),
+      reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40)),
+    ])
+      expect(message.startsWith('[sessionhub review · o/r #7]')).toBe(true);
+  });
+
+  it('start prompt names the tools of a review session and forbids changes', () => {
+    const prompt = reviewStartPrompt(pr);
+    expect(prompt).toContain('Retry failed uploads');
+    expect(prompt).toContain('explain_changes');
+    expect(prompt).toContain('reply_to_comment');
+    expect(prompt).toContain('propose_review_comments');
+    expect(prompt).toContain('[sessionhub comment N');
+    expect(prompt).toMatch(/do not change files, commit or push/i);
+  });
+
+  it('propose message lists only the unresolved host threads, by the first line of their first comment', () => {
+    const message = reviewProposeMessage(pr, [
+      thread({}),
+      thread({ id: 'T2', path: 'src/done.ts', line: 3, resolved: true }),
+    ]);
+    expect(message).toContain('src/upload.ts:12 by octocat: Why retry three times?');
+    expect(message).not.toContain('The server already retries.');
+    expect(message).not.toContain('src/done.ts');
+    expect(message).toContain('propose_review_comments');
+  });
+
+  it('propose message names a host thread without a current line by its path', () => {
+    const message = reviewProposeMessage(pr, [thread({ line: null, outdated: true })]);
+    expect(message).toContain('src/upload.ts by octocat: Why retry three times?');
+  });
+
+  it('new head message gives both heads and the checkout of the new head', () => {
+    const oldHead = 'a'.repeat(40);
+    const newHead = 'b'.repeat(40);
+    const message = reviewNewHeadMessage(pr, oldHead, newHead);
+    expect(message).toContain(oldHead);
+    expect(message).toContain(`git checkout --detach ${newHead}`);
+    expect(message).toContain('explain_changes');
+  });
+});
