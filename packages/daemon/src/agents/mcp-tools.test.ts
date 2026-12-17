@@ -1038,6 +1038,19 @@ describe('end_turn done', () => {
     );
   });
 
+  it('reads no folder of a child session for done', async () => {
+    const { store, tools } = setup();
+    const child = repo();
+    writeFileSync(join(child, 'wip.txt'), 'wip\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    store.insertSession(sessionRecord({ id: 'c', cwd: child, parentId: 'a' }));
+    const roots = vi.spyOn(ChangesService.prototype, 'roots');
+    await tools.call(caller, 'end_turn', report);
+    expect(roots).not.toHaveBeenCalled();
+    roots.mockRestore();
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('stores nothing when the session stopped while git ran', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));

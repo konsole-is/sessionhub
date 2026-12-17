@@ -265,6 +265,26 @@ export class ChangesService {
   }
 
   /**
+   * The folders of the session itself, without those of its children: each git root, and
+   * each folder outside git, as `roots` gives them.
+   */
+  async ownRoots(session: SessionRecord): Promise<RootRef[]> {
+    await this.claimWorktrees(session);
+    const current = this.store.getSession(session.id) ?? session;
+    const refs: RootRef[] = [];
+    const seen = new Set<string>();
+    for (const dir of [current.cwd, ...current.workspaces]) {
+      if (!existsSync(dir)) continue;
+      const gitRoot = await repoRoot(dir);
+      const root = gitRoot ?? dir;
+      if (seen.has(root)) continue;
+      seen.add(root);
+      refs.push({ root, isGit: gitRoot !== null, sessionId: current.id });
+    }
+    return refs;
+  }
+
+  /**
    * For each worktree that the session made, whose work is not finished, the changed files
    * that no change explains. Such a worktree holds only the session's own work, so these
    * files need an explanation whatever turn changed them.

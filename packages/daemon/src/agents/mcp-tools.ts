@@ -106,6 +106,7 @@ function repoPath(root: string, path: string): string {
  * gives up on a call after 120 seconds.
  */
 const DONE_CHECK_MS = 90_000;
+const TOO_LONG = 'the check of the work took too long. Call end_turn again';
 
 export class McpTools {
   private readonly store: Store;
@@ -188,21 +189,28 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const before = folders(session);
-    // A folder with a .git entry that git did not take as a repository is a repository whose
-    // metadata git cannot read: the check reports it.
-    const roots = (await this.changes.roots(session))
-      .filter(
-        (ref) => ref.sessionId === session.id && (ref.isGit || existsSync(join(ref.root, '.git'))),
-      )
-      .map((ref) => ref.root);
+    const check = (async () => {
+      // A folder with a .git entry that git did not take as a repository is a repository
+      // whose metadata git cannot read: the check reports it.
+      const roots = (await this.changes.ownRoots(session))
+        .filter((ref) => ref.isGit || existsSync(join(ref.root, '.git')))
+        .map((ref) => ref.root);
+      return findDoneBlockers(this.store, session, roots);
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new RpcError(TOO_LONG, 'invalid')), DONE_CHECK_MS);
+      timer.unref();
+    });
+    // The check can fail after the call gave up on it.
+    check.catch(() => {});
+    const blockers = await Promise.race([check, late]).finally(() => clearTimeout(timer));
     const refersTo = (item: (typeof leftOut)[number]) =>
       item.refers_to === undefined ? [] : [item.refers_to].flat();
-    const blockers = await findDoneBlockers(this.store, session, roots);
     // Things that changed while git ran make this call stale.
     if (this.endTurns.get(session.id) !== call)
       throw new RpcError('a later end_turn call replaced this one', 'invalid');
-    if (Date.now() > deadline)
-      throw new RpcError('the check of the work took too long. Call end_turn again', 'invalid');
+    if (Date.now() > deadline) throw new RpcError(TOO_LONG, 'invalid');
     const now = this.store.getSession(session.id);
     if (!now || now.state === 'ended' || now.state === 'archived')
       throw new RpcError('the session stopped while the check ran', 'invalid');
