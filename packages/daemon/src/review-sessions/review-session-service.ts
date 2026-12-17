@@ -20,6 +20,7 @@ import {
   generatedByAttributes,
   mergeBase,
   pinCommit,
+  remoteUrl,
   repository,
   tryGit,
 } from '../git/git.ts';
@@ -28,6 +29,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
+import { reviewCandidates } from './candidates.ts';
 import { fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
@@ -36,19 +38,19 @@ export const REVIEW_FETCH_TIMEOUT_MS = 60_000;
 /** The start of a file that the classification of the file reads. */
 const HEAD_CHARACTERS = 2000;
 
-export interface ReviewSessionServiceOptions {
+export interface ReviewSessionDeps {
   store: Store;
   sessions: SessionService;
   notifier: Notifier;
   hosts: HostRegistry;
-  /** The rows of `repositories.list`. */
+  /** The main checkouts of `repositories.list`. */
   repositories: () => Promise<RepositoryRow[]>;
   fetchTimeoutMs?: number;
 }
 
 /**
  * The review sessions: one session per pull request that the owner reviews. Each method
- * answers one `reviews.*` request. The requests that are not built yet fail with the code
+ * answers one `reviews.*` request. A method that is not built yet fails with the code
  * `unavailable`.
  */
 export class ReviewSessionService {
@@ -61,7 +63,7 @@ export class ReviewSessionService {
   /** The starts that run now, by "slug#number". */
   private readonly starting = new Map<string, Promise<Session>>();
 
-  constructor(options: ReviewSessionServiceOptions) {
+  constructor(options: ReviewSessionDeps) {
     this.store = options.store;
     this.sessions = options.sessions;
     this.notifier = options.notifier;
@@ -70,8 +72,11 @@ export class ReviewSessionService {
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
   }
 
-  candidates(): Promise<ResultOf<'reviews.candidates'>> {
-    return notBuilt();
+  async candidates(): Promise<ResultOf<'reviews.candidates'>> {
+    const host = this.hosts.get('github');
+    if (!host)
+      return { repositories: [], pullRequests: [], error: 'sessionhub cannot reach GitHub.' };
+    return reviewCandidates(host, await this.repositories(), remoteUrl);
   }
 
   /**

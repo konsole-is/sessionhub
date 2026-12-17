@@ -25,6 +25,29 @@ describe('Panel', () => {
     expect(screen.getByText('1 need you')).toBeInTheDocument();
   });
 
+  it('lists a live review session after the active sessions and counts it when it needs the owner', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    installBridge({
+      'sessions.list': () => [
+        session({
+          id: 'waiting review',
+          title: 'Review the lease fix',
+          review,
+          state: 'needs_you',
+        }),
+        session({ id: 'ended review', title: 'Old review', review, state: 'ended' }),
+        session({ id: 'plain', title: 'Plan the release', createdAt: 1 }),
+      ],
+    });
+    renderWithQueries(<Panel />);
+    await screen.findByText('Review the lease fix');
+    const titles = screen.getAllByRole('listitem').map((item) => item.textContent);
+    expect(titles[0]).toContain('Plan the release');
+    expect(titles[1]).toContain('Review the lease fix');
+    expect(titles).toHaveLength(2);
+    expect(screen.getByText('1 need you')).toBeInTheDocument();
+  });
+
   it('hides itself through a minimize of its window', () => {
     const { appWindow } = installBridge({ 'sessions.list': () => [] });
     renderWithQueries(<Panel />);

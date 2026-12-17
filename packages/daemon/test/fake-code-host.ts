@@ -3,6 +3,8 @@ import {
   DescriptionChangedError,
   itemKey,
   type CodeHost,
+  type HostPullRequestRow,
+  type HostRepositoryPullRequests,
   type ItemRead,
   type ItemRef,
   type PullRequestForReview,
@@ -94,5 +96,29 @@ export class FakeCodeHost implements CodeHost {
       (typeof read === 'object' && 'detail' in read ? read.detail.body : '');
     if (now !== expectedBody) throw new DescriptionChangedError(this.displayName);
     this.bodies.set(key, body);
+  }
+  /** The open pull requests of each repository, by its current slug. */
+  readonly open = new Map<string, HostPullRequestRow[]>();
+  /** The current slug of each renamed repository, by an old slug. */
+  readonly renamed = new Map<string, string>();
+  /** The slugs that each `openPullRequests` call asked for. */
+  readonly openReads: string[][] = [];
+  openFail: Error | null = null;
+  async openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>> {
+    this.openReads.push(slugs);
+    if (this.openFail) throw this.openFail;
+    return new Map(
+      slugs.map((asked) => {
+        const slug = this.renamed.get(asked) ?? asked;
+        return [asked, { slug, pullRequests: this.open.get(slug) ?? [] }];
+      }),
+    );
+  }
+  /** The open pull requests that ask the owner for a review. */
+  requested: HostPullRequestRow[] = [];
+  requestedFail: Error | null = null;
+  async reviewRequested(): Promise<HostPullRequestRow[]> {
+    if (this.requestedFail) throw this.requestedFail;
+    return this.requested;
   }
 }

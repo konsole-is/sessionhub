@@ -68,7 +68,59 @@ describe('groupSessions', () => {
 
   it('leaves archived sessions out', () => {
     const grouped = groupSessions([session('gone', { state: 'archived' })]);
-    expect(grouped).toEqual({ active: [], ended: [] });
+    expect(grouped).toEqual({ active: [], ended: [], reviews: [] });
+  });
+});
+
+describe('review sessions', () => {
+  const review = { slug: 'o/r', number: 7, title: 'Fix the lease', author: 'sam' };
+
+  it('lists a review session only under reviews, live or ended', () => {
+    const grouped = groupSessions([
+      session('plain'),
+      session('live', { review, createdAt: 1 }),
+      session('done', { review, state: 'ended', endedAt: 2, createdAt: 2 }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['plain']);
+    expect(grouped.ended).toEqual([]);
+    expect(grouped.reviews.map((item) => item.id)).toEqual(['live', 'done']);
+  });
+
+  it('keeps review sessions in the order they started, whatever their state', () => {
+    const grouped = groupSessions([
+      session('second', { review, createdAt: 2, state: 'needs_you' }),
+      session('first', { review, createdAt: 1, state: 'ended', endedAt: 5 }),
+    ]);
+    expect(grouped.reviews.map((item) => item.id)).toEqual(['first', 'second']);
+  });
+
+  it('leaves archived review sessions out', () => {
+    const grouped = groupSessions([session('gone', { review, state: 'archived' })]);
+    expect(grouped.reviews).toEqual([]);
+  });
+
+  it('treats a session without a review, also null, as a plain session', () => {
+    const grouped = groupSessions([session('old'), session('new', { review: null, createdAt: 1 })]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['old', 'new']);
+    expect(grouped.reviews).toEqual([]);
+  });
+
+  it('stands a session that a review session started alone among the active sessions', () => {
+    const grouped = groupSessions([
+      session('review', { review }),
+      session('child', { parentId: 'review', createdAt: 1 }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
+    expect(grouped.reviews.map((item) => item.id)).toEqual(['review']);
+  });
+
+  it('visits the live review sessions after the active sessions', () => {
+    const grouped = groupSessions([
+      session('review', { review }),
+      session('ended review', { review, state: 'ended', createdAt: 1 }),
+      session('plain', { createdAt: 2 }),
+    ]);
+    expect(navigationOrder(grouped)).toEqual(['plain', 'review']);
   });
 });
 

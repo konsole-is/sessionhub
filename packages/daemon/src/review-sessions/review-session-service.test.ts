@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -228,7 +228,6 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   const notBuilt: { [M in MethodName]?: ParamsOf<M> } = {
-    'reviews.candidates': {},
     'reviews.addDraft': {
       sessionId: 's',
       path: 'a.ts',
@@ -249,4 +248,75 @@ describe('review sessions', { timeout: 30_000 }, () => {
         code: 'unavailable',
       });
     });
+});
+
+describe('reviews.candidates', () => {
+  let home: string;
+  let daemon: Daemon | null = null;
+  let client: RpcClient | null = null;
+
+  async function start(hosts: HostRegistry): Promise<RpcClient> {
+    const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    mkdirSync(paths.configDir, { recursive: true });
+    writeFileSync(paths.config, JSON.stringify({ roots: [join(home, 'code')] }));
+    daemon = new Daemon({
+      paths,
+      env: { PATH: process.env.PATH, HOME: home },
+      pollHosts: false,
+      hosts,
+    });
+    await daemon.start();
+    client = await connectToDaemon(paths.socket, 2000);
+    return client;
+  }
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'sessionhub-reviews-'));
+  });
+
+  afterEach(async () => {
+    client?.close();
+    await daemon?.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('lists the pull requests of a clone and the ones that ask the owner for a review', async () => {
+    const repo = join(home, 'code', 'widgets');
+    mkdirSync(repo, { recursive: true });
+    execFileSync('git', ['init', '-q', repo]);
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git']);
+    const row = (slug: string, number: number, reviewRequested: boolean) => ({
+      slug,
+      number,
+      url: `https://github.com/${slug}/pull/${number}`,
+      title: 'Export widgets',
+      author: 'ada',
+      headRefName: 'feat/export',
+      baseRefName: 'main',
+      draft: false,
+      reviewRequested,
+    });
+    const host = new FakeCodeHost();
+    host.open.set('acme/widgets', [row('acme/widgets', 3, false)]);
+    host.requested = [row('other/thing', 5, true)];
+    const rpc = await start(new HostRegistry([host]));
+    const path = realpathSync(repo);
+    await expect(rpc.request('reviews.candidates', {})).resolves.toEqual({
+      repositories: [{ slug: 'acme/widgets', name: 'widgets', path }],
+      pullRequests: [
+        { ...row('acme/widgets', 3, false), repoPath: path },
+        { ...row('other/thing', 5, true), repoPath: null },
+      ],
+      error: null,
+    });
+  });
+
+  it('says so when the daemon cannot reach GitHub', async () => {
+    const rpc = await start(new HostRegistry([]));
+    await expect(rpc.request('reviews.candidates', {})).resolves.toEqual({
+      repositories: [],
+      pullRequests: [],
+      error: 'sessionhub cannot reach GitHub.',
+    });
+  });
 });
