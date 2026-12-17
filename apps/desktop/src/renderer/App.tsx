@@ -310,8 +310,10 @@ export function App() {
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
       else if (action === 'prompts' && hosted) {
+        const closing = promptsFor === selected.id;
         setTab('terminal');
-        setPromptsFor((open) => (open === selected.id ? null : selected.id));
+        setPromptsFor(closing ? null : selected.id);
+        if (closing) goToZone(agentZone);
       } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
@@ -348,7 +350,19 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keydown', onEscape);
     };
-  }, [grouped, selected, openShell, shortcutMap, view, goToZone, moveFocus, zones, tab, talk]);
+  }, [
+    grouped,
+    selected,
+    openShell,
+    shortcutMap,
+    view,
+    goToZone,
+    moveFocus,
+    zones,
+    tab,
+    talk,
+    promptsFor,
+  ]);
 
   useEffect(() => {
     const onKeyUp = (event: KeyboardEvent) => {

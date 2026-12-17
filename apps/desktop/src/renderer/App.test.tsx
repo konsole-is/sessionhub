@@ -1941,6 +1941,26 @@ describe('App prompt bar', () => {
     expect(textarea).toHaveFocus();
   });
 
+  it('keeps the arrows in the bar, and Alt+P in the bar closes it into the terminal', async () => {
+    withPrompts([
+      { name: 'Review loop', text: 'Run the review loop.' },
+      { name: 'Ship it', text: 'Merge when clean.' },
+    ]);
+    const textarea = await agentTextarea();
+    act(() => textarea.focus());
+    openBar();
+    const bar = await screen.findByRole('group', { name: 'Saved prompts' });
+    await userEvent.keyboard('{ArrowRight}');
+    expect(within(bar).getByRole('button', { name: /Ship it/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(bar).toHaveFocus();
+    openBar();
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(textarea).toHaveFocus();
+  });
+
   it('opens from the header button and closes after a send', async () => {
     const { request } = withPrompts();
     await agentTextarea();
