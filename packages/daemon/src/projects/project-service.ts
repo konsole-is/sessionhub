@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
   ParamsOf,
+  PendingPlanChange,
   PlanChange,
   PlanChangeResult,
   Project,
   ProjectView,
 } from '@sessionhub/protocol';
-import { phaseLinks, RpcError } from '@sessionhub/protocol';
+import { changeAnswerMessage, phaseLinks, RpcError } from '@sessionhub/protocol';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 import type { Identity } from './identity.ts';
@@ -19,6 +20,7 @@ import {
   type ProjectState,
 } from './project-events.ts';
 import { decide, type Actor, type Decision, type ProjectRequest } from './project-rules.ts';
+import { stepTitles, stillApplying, touchesOf } from './plan-changes.ts';
 
 const MAX_NAME_LENGTH = 200;
 
@@ -44,6 +46,8 @@ export class ProjectService {
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
   private readonly now: () => number;
+  /** The sessions whose project changed since their agent last read it. */
+  private readonly changed = new Set<string>();
 
   constructor(options: ProjectServiceOptions) {
     this.store = options.store;
@@ -155,6 +159,7 @@ export class ProjectService {
       return decision;
     });
     if (decision.kind === 'allow') {
+      if (request.kind === 'changePlan') this.markChanged(projectId, actor.sessionId);
       this.notify('projects');
       if (request.kind === 'joinSession' || request.kind === 'leaveSession')
         this.notify('sessions');
@@ -179,16 +184,106 @@ export class ProjectService {
     this.notify('projects');
   }
 
-  changePlan(_params: ParamsOf<'projects.changePlan'>): PlanChangeResult {
-    return notBuilt();
+  /**
+   * Lands the changes at once, or stores them as a pending change when one touches a step that
+   * another session than `sessionId` holds. Fails with `invalid` for no changes, and with the
+   * code of a refusal of `decide`.
+   */
+  changePlan(params: ParamsOf<'projects.changePlan'>): PlanChangeResult {
+    if (!Array.isArray(params.changes) || params.changes.length === 0)
+      throw new RpcError('a plan change has at least one change', 'invalid');
+    const reason = (typeof params.reason === 'string' && params.reason.trim()) || null;
+    const sessionId = params.sessionId ?? null;
+    const decision = this.request(
+      params.projectId,
+      { kind: 'changePlan', changes: params.changes, reason, touches: [] },
+      { sessionId, confirmed: [] },
+    );
+    if (decision.kind === 'refuse') throw new RpcError(decision.message, decision.code);
+    if (decision.kind === 'allow') return { applied: true, skipped: [] };
+    const pending: PendingPlanChange = {
+      id: randomUUID(),
+      projectId: params.projectId,
+      changes: params.changes,
+      reason,
+      touches: touchesOf(this.store, this.loadState(params.projectId), decision.stepIds),
+      requestedBy: sessionId,
+      at: this.now(),
+    };
+    this.store.insertPendingChange(pending);
+    this.notify('projects');
+    return { applied: false, pending };
   }
 
-  confirmChange(_changeId: string, _reason: string): PlanChangeResult {
-    return notBuilt();
+  /**
+   * Tests the pending change again and lands each change that still applies, with the owner's
+   * reason and the touches that the owner saw. When a change now touches a step and holder
+   * pair that the owner did not see, nothing lands: the pending change gets the new touches
+   * and is returned. Fails with `invalid` for an empty reason, and `not_found` for a change
+   * that is not pending.
+   */
+  async confirmChange(changeId: string, reason: string): Promise<PlanChangeResult> {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (!text) throw new RpcError('a confirmed plan change needs a reason', 'invalid');
+    const pending = this.pendingOrThrow(changeId);
+    let landed = false;
+    const result = this.store.transaction((): PlanChangeResult => {
+      const state = this.loadState(pending.projectId);
+      const titles = stepTitles(this.store.projectEvents(pending.projectId));
+      for (const touch of pending.touches) titles.set(touch.stepId, touch.stepTitle);
+      const { changes, skipped } = stillApplying(this.store, state, pending.changes, titles);
+      if (changes.length > 0) {
+        const request: ProjectRequest = {
+          kind: 'changePlan',
+          changes,
+          reason: text,
+          touches: pending.touches,
+        };
+        const actor = {
+          sessionId: pending.requestedBy,
+          confirmed: pending.touches.map(({ stepId, sessionId }) => ({ stepId, sessionId })),
+        };
+        const decision = this.request(pending.projectId, request, actor);
+        if (decision.kind === 'refuse') throw new RpcError(decision.message, decision.code);
+        if (decision.kind === 'stop') {
+          // The owner sees every held step again, not only the new pairs.
+          const all = decide(state, request, {
+            ...actor,
+            memberId: this.identity.memberId,
+            confirmed: [],
+          });
+          const stepIds = all.kind === 'stop' ? all.stepIds : decision.stepIds;
+          const again = { ...pending, touches: touchesOf(this.store, state, stepIds) };
+          this.store.insertPendingChange(again);
+          return { applied: false, pending: again };
+        }
+        landed = true;
+      }
+      this.store.deletePendingChange(changeId);
+      return { applied: true, skipped };
+    });
+    // A change that landed notified through request.
+    if (!landed) this.notify('projects');
+    if (result.applied) await this.answer(pending, 'confirmed', result.skipped);
+    return result;
   }
 
-  dropChange(_changeId: string): void {
-    notBuilt();
+  /** Forgets a pending change. Fails with `not_found` for a change that is not pending. */
+  async dropChange(changeId: string): Promise<void> {
+    const pending = this.pendingOrThrow(changeId);
+    this.store.deletePendingChange(changeId);
+    this.notify('projects');
+    await this.answer(pending, 'dropped', []);
+  }
+
+  /** True when a plan change landed in the session's project since `markRead`. */
+  changedSince(sessionId: string): boolean {
+    return this.changed.has(sessionId);
+  }
+
+  /** Records that the agent of the session read its project. */
+  markRead(sessionId: string): void {
+    this.changed.delete(sessionId);
   }
 
   /** The session, if it exists and is not archived. Fails with `not_found` or `invalid`. */
@@ -252,6 +347,30 @@ export class ProjectService {
       phases.map((phase, index) => ({ ...phase, stepId: steps[index]!.id })),
     );
     this.sessions.statusChanged(sessionId);
+  }
+
+  private pendingOrThrow(changeId: string): PendingPlanChange {
+    const pending = this.store.pendingChange(changeId);
+    if (!pending) throw new RpcError(`no pending plan change ${changeId}`, 'not_found');
+    return pending;
+  }
+
+  /** Tells the session that asked for the change what the owner did with it. */
+  private async answer(
+    pending: PendingPlanChange,
+    outcome: 'confirmed' | 'dropped',
+    skipped: string[],
+  ): Promise<void> {
+    if (pending.requestedBy === null) return;
+    // Without a fresh read, the text can reach a shell whose agent just exited.
+    await this.sessions.refreshAgents();
+    this.sessions.sendToAgent(pending.requestedBy, changeAnswerMessage(pending, outcome, skipped));
+  }
+
+  /** Marks every session of the project but the asking one as changed. */
+  private markChanged(projectId: string, askingSessionId: string | null): void {
+    for (const sessionId of this.store.sessionsOfProject(projectId))
+      if (sessionId !== askingSessionId) this.changed.add(sessionId);
   }
 
   /** The state of the project from its built tables. Fails with `not_found`. */
@@ -339,8 +458,4 @@ function allowed(decision: Decision): void {
   if (decision.kind === 'refuse') throw new RpcError(decision.message, decision.code);
   if (decision.kind === 'stop')
     throw new Error(`a request stopped at ${decision.stepIds.join(', ')}`);
-}
-
-function notBuilt(): never {
-  throw new RpcError('projects are not built yet', 'unavailable');
 }
