@@ -130,6 +130,19 @@ describe('PromptBar', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
   });
 
+  it('sends the picked prompt with Enter after a failed click on another prompt', async () => {
+    const { sendPrompt, user } = setup(false);
+    await user.click(screen.getByRole('button', { name: '1Ship it' }));
+    expect(await screen.findByText('The agent does not run.')).toBeInTheDocument();
+    await user.keyboard('{ArrowRight}{Enter}');
+    await waitFor(() => expect(sendPrompt).toHaveBeenCalledTimes(2));
+    expect(sendPrompt).toHaveBeenLastCalledWith({
+      sessionId: 's1',
+      text: 'Run the review loop.',
+      submit: true,
+    });
+  });
+
   describe('a prompt longer than the preview box', () => {
     // jsdom has no layout, so the text of "Ship it" is made taller than its box here.
     afterEach(() => vi.restoreAllMocks());

@@ -105,8 +105,8 @@ export function PromptBar({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    // Enter on a focused button presses that button, and does not send the picked prompt.
-    if (event.key === 'Enter' && event.target !== bar.current) return;
+    // Enter on "Show full prompt" presses that button, and does not send the picked prompt.
+    if (event.key === 'Enter' && event.target === more.current) return;
     const action = promptBarKey(event, index, shown.length);
     if (!action) return;
     event.preventDefault();
