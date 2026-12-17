@@ -9,6 +9,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 /** Takes a database back to version 3, the version before the code host rename. */
 function toVersion3(db: Database): void {
   db.exec(`
+    ALTER TABLE sessions DROP COLUMN done;
     DROP TABLE ci_results;
     ALTER TABLE sessions DROP COLUMN attention_options;
     ALTER TABLE sessions DROP COLUMN created_worktree;
@@ -125,6 +126,30 @@ describe('Store', () => {
     expect(store.getSession('a')!.waitingSince).toBe(5000);
     store.updateSession('a', { state: 'working', attention: null });
     expect(store.getSession('a')!.waitingSince).toBeNull();
+  });
+
+  it('keeps a done report through state changes until a patch clears it', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    expect(store.getSession('a')!.done).toBeNull();
+    const done = {
+      delivered: [
+        {
+          item: 'Retry failed restores',
+          delivered: 'Restores retry three times',
+          links: [{ kind: 'file' as const, path: 'src/restore.ts' }],
+        },
+      ],
+      leftOut: [{ item: 'Docs', reason: 'Moved to issue #180', refersTo: 'Docs' }],
+      summary: 'Restores retry now.',
+      at: 7000,
+      clearedAt: null,
+    };
+    store.updateSession('a', { done });
+    store.updateSession('a', { state: 'ended', endedAt: 8000 });
+    expect(store.getSession('a')!.done).toEqual(done);
+    store.updateSession('a', { done: null });
+    expect(store.getSession('a')!.done).toBeNull();
   });
 
   it('keeps the previous diagram when a status report has none', () => {

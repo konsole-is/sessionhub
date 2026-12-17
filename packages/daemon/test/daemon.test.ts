@@ -892,6 +892,24 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(live.id).state).not.toBe('archived');
   });
 
+  it('moves ended sessions with a done report to the Ended group, and keeps the report', async () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const done = await client.request('sessions.create', { cwd: repo });
+    const plain = await client.request('sessions.create', { cwd: repo });
+    const live = await client.request('sessions.create', { cwd: repo });
+    for (const session of [done, live]) daemon.store.updateSession(session.id, { done: report });
+    await daemon.sessions.stop(done.id);
+    await daemon.sessions.stop(plain.id);
+    const moved = await client.request('sessions.clearDone', {
+      sessionIds: [done.id, done.id, plain.id, live.id, 'gone'],
+    });
+    expect(moved).toBe(1);
+    expect(daemon.sessions.get(done.id).done).toMatchObject({ summary: 'All done.' });
+    expect(daemon.sessions.get(done.id).done!.clearedAt).toEqual(expect.any(Number));
+    expect(daemon.sessions.get(live.id).done!.clearedAt).toBeNull();
+    expect(daemon.sessions.get(plain.id).done).toBeNull();
+  });
+
   it('does not clear an ended session that a reopen sent first starts again', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await daemon.sessions.stop(session.id);

@@ -642,6 +642,24 @@ export class SessionService {
    * alone, so a session that still runs stays open. Like archive, it then removes the worktree
    * that sessionhub created for an archived session when nothing was done in it.
    */
+  /**
+   * Marks the done report of each ended session as cleared, so that the sidebar lists the
+   * session under Ended and no longer under Done. The report stays. Returns how many it
+   * marked.
+   */
+  clearDone(sessionIds: string[]): number {
+    const now = Date.now();
+    let cleared = 0;
+    for (const id of new Set(sessionIds)) {
+      const session = this.store.getSession(id);
+      if (session?.state !== 'ended' || !session.done || session.done.clearedAt !== null) continue;
+      this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
+      cleared++;
+    }
+    if (cleared > 0) this.notifier.changed('sessions');
+    return cleared;
+  }
+
   async archiveEnded(sessionIds: string[]): Promise<number> {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
