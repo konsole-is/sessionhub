@@ -335,6 +335,37 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
   });
 
+  it('sends a comment again when its author edited it after the read that auto-fix sent', async () => {
+    const { autoFix, settings, add, typed } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.waitingBots = ['coverage-bot'];
+    await autoFix.run();
+    const report = {
+      ...comment('IC_cov', 'coverage-bot', 'Coverage 80%.'),
+      author: { login: 'coverage-bot', bot: true },
+    };
+    await add(report);
+    const editedAt = Date.now();
+    await autoFix.run();
+    await add({ ...report, body: 'Coverage 70%.', editedAt });
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Coverage 70%.'));
+  });
+
+  it('answers an edited comment with a quote of the text that the agent got', async () => {
+    const { autoFix, settings, add, store, threads, code } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const ask = comment('IC_ask', 'erin', 'Rename it.');
+    await add(ask);
+    await autoFix.run();
+    await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
+    await autoFix.run();
+    const threadId = store.findHostThread('A', 'IC_ask')!;
+    await threads.agentReply('A', threadId, 'Renamed.', true);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it to fetchWidgets.');
+  });
+
   it('sends a comment that waited at the turn-on once its author edits it', async () => {
     const { autoFix, settings, add, typed } = await setup();
     const old = comment('IC_old', 'erin', 'Rename it.');
@@ -345,6 +376,22 @@ describe('AutoFix', () => {
     await add({ ...old, body: 'Rename it to fetchWidgets.', editedAt: Date.now() + 5000 });
     await autoFix.run();
     expect(typed()).toContain('Rename it to fetchWidgets.');
+  });
+
+  it('splits a long review between its threads, so that no message grows past the limit', async () => {
+    const { autoFix, settings, addReviews, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const long = (n: number) => `Finding ${n}. ${'x'.repeat(3000)}`;
+    await addReviews({
+      reviews: [review('R_bot', 'copilot', 'Four findings.')],
+      threads: [1, 2, 3, 4].map((n) => reviewThread(`T_${n}`, 'R_bot', 'copilot', long(n))),
+    });
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Finding 4.'));
+    const messages = typed().split('Auto-fix: ').slice(1);
+    expect(messages.length).toBeGreaterThan(1);
+    for (const message of messages) expect(message.length).toBeLessThan(8000 + 1000);
   });
 
   it('groups the threads of a review without text under the author of its first comment', async () => {

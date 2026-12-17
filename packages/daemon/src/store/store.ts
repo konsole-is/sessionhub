@@ -676,19 +676,6 @@ export class Store {
     });
   }
 
-  /**
-   * When auto-fix sent or skipped each entry of the item `key`, by entry id. An entry that it
-   * sent after it was skipped has the time of the send.
-   */
-  hostSendTimes(key: string): Map<string, number> {
-    const rows = this.db
-      .prepare(
-        'SELECT entry_id, MAX(sent_at) AS at FROM host_sends WHERE key = ? GROUP BY entry_id',
-      )
-      .all(key) as Row[];
-    return new Map(rows.map((row) => [row.entry_id as string, row.at as number]));
-  }
-
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
   removeHostSend(key: string, id: string): void {
     this.db.prepare('DELETE FROM host_sends WHERE key = ? AND entry_id = ?').run(key, id);

@@ -14,7 +14,10 @@ export type AlertSound = (typeof ALERT_SOUNDS)[number];
 export interface AutoFixItem {
   /** Such as "acme/widgets #5". */
   label: string;
-  /** One block per entry, each with its `[sessionhub comment N ...]` reference. */
+  /**
+   * The blocks, never split. Each entry is a `[sessionhub comment N ...]` reference in one of
+   * them, and the count of references is the count of entries. A heading block holds none.
+   */
   blocks: string[];
 }
 
@@ -24,7 +27,7 @@ export const AUTO_FIX_MESSAGE_LIMIT = 8000;
 /**
  * The messages that auto-fix types into a session for `items`: as few as fit in `limit`
  * characters each, without the instructions. Each starts with a line that says how many
- * entries it holds and from which items, and ends with the owner's instructions once. The
+ * references it holds and from which items, and ends with the owner's instructions once. The
  * entries of one item stay in one message, unless they do not fit in one, and a block is
  * never split.
  */
@@ -64,7 +67,9 @@ export function autoFixMessages(
   }
   flush();
   return parts.map((part) => {
-    const count = part.reduce((sum, item) => sum + item.blocks.length, 0);
+    const count = part
+      .flatMap((item) => item.blocks)
+      .reduce((sum, block) => sum + (block.match(/\[sessionhub comment /g)?.length ?? 0), 0);
     const labels = [...new Set(part.map((item) => item.label))].join(', ');
     const head = `Auto-fix: ${count} new ${count === 1 ? 'entry' : 'entries'} of review feedback on ${labels}.`;
     const blocks = part.flatMap((item) => item.blocks).join('\n\n');

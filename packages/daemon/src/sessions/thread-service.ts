@@ -21,12 +21,7 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
-/**
- * The blocks of auto-fix for one item: each waiting review with the waiting threads that it
- * started, and the threads of a review without text under the author of their first comment.
- * A thread whose review is on the item but does not wait, and each other entry, stay a
- * block of their own. Blocks keep the order of their first entry.
- */
+/** The blocks of auto-fix for one item. */
 function groupReviewBlocks(
   item: HostItem,
   parts: Array<{ entry: WaitingEntry; block: string }>,
@@ -63,14 +58,16 @@ function groupReviewBlocks(
     }
     slots.push(block);
   }
-  return slots.map((slot) => {
-    if (typeof slot === 'string') return slot;
-    if (slot.threads.length === 0) return slot.head!;
+  return slots.flatMap((slot) => {
+    if (typeof slot === 'string') return [slot];
+    if (slot.threads.length === 0) return [slot.head!];
     const count = `${slot.threads.length} thread${slot.threads.length === 1 ? '' : 's'}`;
     const head = slot.head
       ? `${slot.head}\n\nIts threads:`
       : `Review by ${slot.author} with ${count}:`;
-    return [REVIEW_GUIDE, head, ...slot.threads].join('\n\n');
+    // Each thread is a block of its own, so that autoFixMessages can split a long group
+    // between its threads.
+    return [`${REVIEW_GUIDE}\n\n${head}`, ...slot.threads];
   });
 }
 
@@ -302,6 +299,8 @@ export class ThreadService {
           if (threadId === null) continue;
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
+          if (entry.kind === 'comment' || entry.kind === 'review')
+            this.refreshQuote(threadId, quote);
           parts.push({ entry, block: formatComment(this.get(threadId), '', quote) });
           this.store.addMessage({
             threadId,
@@ -322,6 +321,21 @@ export class ThreadService {
     for (const text of texts) this.sessions.sendToAgent(sessionId, text);
     if (sent.size > 0) this.changed(sessionId);
     return sent;
+  }
+
+  /** Adds the text of an edited comment to its thread, so that an answer quotes it. */
+  private refreshQuote(threadId: number, quote: { author: string; text: string }): void {
+    const last = this.get(threadId).messages.findLast((message) => message.author === 'host');
+    if (last?.body === quote.text) return;
+    this.store.addMessage({
+      threadId,
+      author: 'host',
+      authorName: quote.author,
+      body: quote.text,
+      // After the text that it replaces, which the thread holds with the host's own time.
+      at: Math.max(Date.now(), (last?.at ?? 0) + 1),
+      posted: true,
+    });
   }
 
   /**

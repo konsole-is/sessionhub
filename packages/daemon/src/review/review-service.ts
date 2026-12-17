@@ -231,11 +231,12 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
-    // A comment that its author changed after auto-fix sent or skipped it is new feedback.
-    const sendTimes = this.store.hostSendTimes(member.key);
+    // Auto-fix sends from the stored read, so a comment that changed since that read is a
+    // revision that it neither sent nor skipped.
+    const editedBefore = new Map(previous?.detail?.comments.map((c) => [c.id, c.editedAt]));
     for (const comment of read.detail.comments) {
-      const at = sendTimes.get(comment.id);
-      if (at !== undefined && comment.editedAt !== null && comment.editedAt > at)
+      const before = editedBefore.get(comment.id);
+      if (before !== undefined && comment.editedAt !== before)
         this.store.removeHostSend(member.key, comment.id);
     }
     const options = this.waitingOptions(member.key);
@@ -881,7 +882,8 @@ export class ReviewService {
       if (thread.host.entry) {
         // A comment or a review text cannot hold replies, so the answer is a new comment
         // that quotes it.
-        const answered = thread.messages.find((entry) => entry.author === 'host');
+        // An edited comment adds its new text, which the agent got, after the first.
+        const answered = thread.messages.findLast((entry) => entry.author === 'host');
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
         posted = await host.addComment(
           ref,
