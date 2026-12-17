@@ -927,7 +927,7 @@ export class SessionService {
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const stillRuns = async () => {
       await this.refreshAgents();
-      return this.agentRunning(sessionId);
+      return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
     const type = async (waited: boolean): Promise<boolean> => {
       if (waited && !(await stillRuns())) return false;

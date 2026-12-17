@@ -1295,6 +1295,27 @@ describe('daemon over its socket', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it('reports a queued saved prompt as not sent when a reopen replaces the agent terminal', async () => {
+    const { session, terminal } = await startSession();
+    const refresh = daemon.sessions.refreshAgents.bind(daemon.sessions);
+    await refresh();
+    expect(daemon.sessions.sendToAgent(session.id, 'first')).toBe(true);
+    const sent = daemon.sessions.sendPrompt(session.id, 'second', false);
+    // The check before the Enter of the first message finds a new terminal in its place.
+    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+      await daemon.sessions.stop(session.id);
+      await daemon.sessions.reopen(session.id);
+      for (;;) {
+        await refresh();
+        if (daemon.sessions.agentRunning(session.id)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    });
+    expect(await sent).toBe(false);
+    expect(daemon.host.isAlive(terminal.id)).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   it('counts an agent that a wrapper script starts as running, and the bare shell not', async () => {
     const wrapper = join(home, 'agent-wrapper.sh');
     // No exec: the script stays in the foreground, and the agent runs below it.
