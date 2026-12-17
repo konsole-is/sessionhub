@@ -637,12 +637,6 @@ export class SessionService {
   }
 
   /**
-   * Archives each of the sessions that is known and still ended when its turn comes, and
-   * returns how many it archived. Unlike archive, it leaves the sessions that they started
-   * alone, so a session that still runs stays open. Like archive, it then removes the worktree
-   * that sessionhub created for an archived session when nothing was done in it.
-   */
-  /**
    * Marks the done report of each ended session as cleared, so that the sidebar lists the
    * session under Ended and no longer under Done. The report stays. Returns how many it
    * marked.
@@ -660,6 +654,12 @@ export class SessionService {
     return cleared;
   }
 
+  /**
+   * Archives each of the sessions that is known and still ended when its turn comes, and
+   * returns how many it archived. Unlike archive, it leaves the sessions that they started
+   * alone, so a session that still runs stays open. Like archive, it then removes the worktree
+   * that sessionhub created for an archived session when nothing was done in it.
+   */
   async archiveEnded(sessionIds: string[]): Promise<number> {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
