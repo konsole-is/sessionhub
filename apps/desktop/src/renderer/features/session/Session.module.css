@@ -72,6 +72,32 @@
   font-weight: 500;
 }
 
+.confirmChoice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+.confirmChoice legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text);
+}
+
+.confirmChoice label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.confirmChoice input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .confirmActions {
   display: flex;
   gap: var(--space-2);

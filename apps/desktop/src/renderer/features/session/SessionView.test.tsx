@@ -12,6 +12,7 @@ const view = (tab: Tab, onTab = vi.fn()) => (
   <SessionView
     session={session()}
     childCount={0}
+    runningBelow={0}
     tab={tab}
     onTab={onTab}
     focus={null}

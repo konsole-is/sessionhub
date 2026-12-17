@@ -13,28 +13,36 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MoreMenu, type MenuItem } from './MoreMenu.tsx';
 import styles from './Session.module.css';
 
+/**
+ * Asks before it archives the session. While sessions below it still run, it also asks
+ * whether to keep them, which is the default, or to stop and archive them too.
+ */
 function ArchiveDialog({
   session,
   active,
   childCount,
+  runningBelow,
   onClose,
 }: {
   session: Session;
   active: boolean;
   childCount: number;
+  runningBelow: number;
   onClose: () => void;
 }) {
   const archive = useAction();
   const effectId = useId();
-  // The daemon archives the sessions this one started, and the sessions they started, ended or not.
+  const [choice, setChoice] = useState<'keep' | 'archive'>('keep');
+  const asks = runningBelow > 0;
+  const own = active ? 'Archiving stops this session and archives it.' : 'This session ended.';
   const effect =
-    active && childCount > 0
-      ? 'Archiving stops this session and every session it started, and archives them all.'
-      : active
-        ? 'Archiving stops this session and archives it.'
-        : childCount > 0
-          ? 'Archiving also stops and archives every session that this session started.'
-          : 'This session ended.';
+    asks || childCount === 0
+      ? own
+      : `${own} Archiving also archives the ended sessions that this session started.`;
+  const options = [
+    ['keep', 'Keep them running. They move to the top level of the sidebar.'],
+    ['archive', 'Stop and archive them too.'],
+  ] as const;
   return (
     <Dialog
       label={`Archive ${session.title}?`}
@@ -48,6 +56,26 @@ function ArchiveDialog({
         <p id={effectId}>
           {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
         </p>
+        {asks && (
+          <fieldset className={styles.confirmChoice} disabled={archive.busy}>
+            <legend>
+              {runningBelow === 1
+                ? '1 session that this session started still runs.'
+                : `${runningBelow} sessions that this session started still run.`}
+            </legend>
+            {options.map(([value, label]) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="running"
+                  checked={choice === value}
+                  onChange={() => setChoice(value)}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        )}
         <div className={styles.confirmActions}>
           <Button
             variant="ghost"
@@ -61,7 +89,12 @@ function ArchiveDialog({
             aria-disabled={archive.busy}
             onClick={() =>
               void archive
-                .run(() => request('sessions.archive', { sessionId: session.id }))
+                .run(() =>
+                  request('sessions.archive', {
+                    sessionId: session.id,
+                    running: asks ? choice : 'archive',
+                  }),
+                )
                 .then((ok) => ok && onClose())
             }
           >
@@ -100,12 +133,15 @@ export interface SessionActions {
 export function SessionHeader({
   session,
   childCount,
+  runningBelow,
   shell,
   actions,
   onOpenSettings,
 }: {
   session: Session;
   childCount: number;
+  /** The number of live sessions below this one, at every level. */
+  runningBelow: number;
   shell: ShellControl;
   actions?: Ref<SessionActions>;
   onOpenSettings: () => void;
@@ -296,6 +332,7 @@ export function SessionHeader({
           session={session}
           active={active}
           childCount={childCount}
+          runningBelow={runningBelow}
           onClose={() => setConfirmArchive(false)}
         />
       )}
