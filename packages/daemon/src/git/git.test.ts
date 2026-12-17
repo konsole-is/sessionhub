@@ -271,6 +271,21 @@ describe('filesOnRef', () => {
     ]).toEqual([]);
   });
 
+  it('does not count a change of the executable bit that the base branch does not have', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    chmodSync(join(dir, 'a.sh'), 0o755);
+    git('commit', '-q', '-am', 'executable');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.sh', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
   it('compares a changed symlink by its target, not by the file that it points to', async () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, 'two.txt'), 'one.txt');

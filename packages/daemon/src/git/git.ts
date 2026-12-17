@@ -754,6 +754,7 @@ export async function filesOnRef(
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
   const onRef = new Map<string, string>();
+  const modeOnRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
     const entries = await gitEntries(
       mirror ?? root,
@@ -763,12 +764,14 @@ export async function filesOnRef(
     if (entries === null) return landed;
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
-      const hash = entry.slice(0, tab).split(' ')[2];
+      const [mode, , hash] = entry.slice(0, tab).split(' ');
       if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
+      if (tab > 0 && mode) modeOnRef.set(entry.slice(tab + 1), mode);
     }
   }
   const working = new Map<string, string>();
   const regular: string[] = [];
+  const modeHere = new Map<string, string>();
   for (const file of files) {
     if (file.status === 'deleted') continue;
     const full = join(root, file.path);
@@ -778,8 +781,10 @@ export async function filesOnRef(
     } catch {
       continue;
     }
-    if (stat.isFile()) regular.push(file.path);
-    else if (stat.isSymbolicLink()) {
+    if (stat.isFile()) {
+      regular.push(file.path);
+      modeHere.set(file.path, stat.mode & 0o111 ? '100755' : '100644');
+    } else if (stat.isSymbolicLink()) {
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
@@ -808,11 +813,12 @@ export async function filesOnRef(
       const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
       if (history.get(file.path)?.has(want)) landed.add(file.path);
     }
-    const files = new Set(regular);
     for (const file of pending) {
       const hash = onRef.get(file.path);
       if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
-      if (!files.has(file.path) || (file.oldPath && file.oldPath !== file.path)) continue;
+      if (!modeHere.has(file.path) || modeHere.get(file.path) !== modeOnRef.get(file.path))
+        continue;
+      if (file.oldPath && file.oldPath !== file.path) continue;
       if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
     }
   }
