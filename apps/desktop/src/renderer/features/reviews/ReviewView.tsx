@@ -419,7 +419,7 @@ export function ReviewView({
                     <p className={changesStyles.empty}>The pull request has no changes to show.</p>
                   )}
                   <ChangedCodeComments openPath={located?.file.path ?? null} visible={visible} />
-                  {firstPath !== null && (
+                  {(firstPath !== null || aboutAll.length > 0) && (
                     <section
                       className={styles.aboutAll}
                       aria-label="Questions about the pull request"
@@ -434,19 +434,21 @@ export function ReviewView({
                           <ThreadBlock thread={thread} />
                         </div>
                       ))}
-                      <Composer
-                        placeholder="Ask the review session about the whole pull request"
-                        onSend={(body) =>
-                          request('threads.create', {
-                            sessionId,
-                            root: view.workspace.root,
-                            path: firstPath,
-                            fromLine: null,
-                            toLine: null,
-                            body,
-                          })
-                        }
-                      />
+                      {firstPath !== null && (
+                        <Composer
+                          placeholder="Ask the review session about the whole pull request"
+                          onSend={(body) =>
+                            request('threads.create', {
+                              sessionId,
+                              root: view.workspace.root,
+                              path: firstPath,
+                              fromLine: null,
+                              toLine: null,
+                              body,
+                            })
+                          }
+                        />
+                      )}
                     </section>
                   )}
                 </div>

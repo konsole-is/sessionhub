@@ -500,6 +500,42 @@ describe('ReviewView after a new head', () => {
 });
 
 describe('ReviewView questions about the whole pull request', () => {
+  it('shows the questions also when the diff is empty, without a field for a new one', async () => {
+    bridge(
+      reviewView({
+        workspace: workspace({ diff: [], changes: [] }),
+        threads: [
+          thread({
+            id: 9,
+            path: 'gone.go',
+            fromLine: null,
+            toLine: null,
+            messages: [
+              {
+                id: 1,
+                threadId: 9,
+                author: 'you',
+                authorName: 'you',
+                body: 'Where did it go?',
+                at: 0,
+                postedToHost: false,
+                fromTranscript: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+    show();
+    const bottom = await screen.findByRole('region', { name: 'Questions about the pull request' });
+    expect(within(bottom).getByText('Where did it go?')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('textbox', {
+        name: 'Ask the review session about the whole pull request',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   const twoFiles = () => {
     const base = reviewView();
     const files = ['b.go', 'a.go'].map((path) => ({
