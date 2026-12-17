@@ -273,10 +273,11 @@ export interface Methods {
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
-   * not submitted.
+   * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
+   * the review with the code `outdated`, and sends nothing, when `head` is not the pinned head.
    */
   'reviews.submit': {
-    params: { sessionId: string; event: ReviewEvent; body: string };
+    params: { sessionId: string; event: ReviewEvent; body: string; head: string };
     result: { submitted: number };
   };
   'restart.status': { params: Record<string, never>; result: RestartStatus };

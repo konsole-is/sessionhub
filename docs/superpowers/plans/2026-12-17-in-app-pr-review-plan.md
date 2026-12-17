@@ -159,7 +159,8 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
   result: ReviewComment | null;
 };
 'reviews.propose': { params: { sessionId: string }; result: boolean };
-'reviews.submit': { params: { sessionId: string; event: ReviewEvent; body: string }; result: { submitted: number } };
+// head: the ReviewView.head that the owner reviewed; the daemon refuses with `outdated`, before any GitHub call, when it is not the pinned head.
+'reviews.submit': { params: { sessionId: string; event: ReviewEvent; body: string; head: string }; result: { submitted: number } };
 ```
 
 - Produces, in `review-messages.ts`: `reviewReference(slug: string, number: number): string` returns `[sessionhub review · <slug> #<number>]`; `reviewStartPrompt(pr: ReviewPullRequest): string`; `reviewProposeMessage(pr: ReviewPullRequest, hostThreads: HostReviewThread[]): string`; `reviewNewHeadMessage(pr: ReviewPullRequest, oldHead: string, newHead: string): string`. Each message starts with `reviewReference`. The start prompt says: this is a review session for the pull request; read, do not change files, commit or push; first call `explain_changes` for the files of the pull request; answer `[sessionhub comment N ...]` with `reply_to_comment`; propose comments only with `propose_review_comments`. The propose message lists each unresolved host thread as `path:line by author: first line of the first comment`, and asks not to repeat them. The new-head message gives both heads and asks to run `git checkout --detach <new head>` and call `explain_changes` again.
@@ -336,9 +337,9 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 **Interfaces:**
 
 - Produces on `CodeHost`: `submitReview(input: { slug: string; number: number; commit: string; event: ReviewEvent; body: string; threads: Array<{ path: string; line: number; startLine: number | null; body: string }>; replies: Array<{ threadId: string; body: string }> }): Promise<void>`. Without replies: one `addPullRequestReview` with `event`, `commitOID`, `body` and `threads` (side `RIGHT`). With replies: `addPullRequestReview` without `event` (pending), `addPullRequestReviewThreadReply` with `pullRequestReviewId` per reply, then `submitPullRequestReview`; any failure after the first call runs `deletePullRequestReview` and rethrows. A GitHub error that says the viewer has a pending review becomes `RpcError(<exact pending text>, 'pending_review')`.
-- Produces: `ReviewSessionService.submit({ sessionId, event, body })`: refuses `approve` and `request_changes` when `isOwn`; refuses a merged or closed pull request; sends every `draft` that is not `outdated`; on success sets those to `submitted`, `reviewedHead` = pinned head, `pendingReview` false; on failure changes nothing. Returns the count.
+- Produces: `ReviewSessionService.submit({ sessionId, event, body, head })`: refuses a `head` that is not the pinned head with `outdated`, before any GitHub call; refuses `approve` and `request_changes` when `isOwn`; refuses a merged or closed pull request; sends every `draft` that is not `outdated`; on success sets those to `submitted`, `reviewedHead` = pinned head, `pendingReview` false; on failure changes nothing. Returns the count.
 
-- [ ] **Step 1: Failing tests** with a fake GraphQL runner: the mutation carries the pinned head, the event in GitHub's enum (`APPROVE`, `REQUEST_CHANGES`, `COMMENT`), the threads with `startLine` only for ranges; replies use the three-step path; a failing reply deletes the pending review; the pending-review error maps to `pending_review` and leaves drafts as drafts; an outdated draft is not sent; `approve` on an own pull request is refused.
+- [ ] **Step 1: Failing tests** with a fake GraphQL runner: the mutation carries the pinned head, the event in GitHub's enum (`APPROVE`, `REQUEST_CHANGES`, `COMMENT`), the threads with `startLine` only for ranges; replies use the three-step path; a failing reply deletes the pending review; the pending-review error maps to `pending_review` and leaves drafts as drafts; an outdated draft is not sent; `approve` on an own pull request is refused; a stale `head` is refused with `outdated` and makes no GitHub call.
 - [ ] **Step 2–4.** Then `make check`.
 - [ ] **Step 5: Commit** `feat(daemon): submit drafts as one GitHub review (#175)`.
 
@@ -437,14 +438,14 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 **Interfaces:**
 
 - Consumes: every `reviews.*` request, `threads.create`, `threads.reply`, Task 13.
-- Header: `Review #<n> <title>`, author, short head, changes and files count; Propose button (`Propose comments for the whole PR`, then `Propose again` once `proposedOnce`); verdict select (only Comment when `isOwn`); `Submit review · N comments` where N counts drafts that are not outdated; disabled when the pull request is merged or closed, with a line that says so. A `pending_review` error shows its message.
+- Header: `Review #<n> <title>`, author, short head, changes and files count; Propose button (`Propose comments for the whole PR`, then `Propose again` once `proposedOnce`); verdict select (only Comment when `isOwn`); `Submit review · N comments` where N counts drafts that are not outdated; disabled when the pull request is merged or closed, with a line that says so. Submit passes `view.head` as `head`. A `pending_review` error shows its message. An `outdated` error says that new commits arrived and refreshes the view.
 - File list: `FileNav` over `view.workspace`, with a proposal count per file and a "Changed since your review" filter when `changedSinceReview` is not null.
 - Under a line: private threads via `ThreadBlock`, labelled `Private to you`; drafts (blue border, edit and delete); proposals (dashed orange, Accept, Edit, Reject); host threads (read-only comments with a "Reply" box that calls `reviews.addDraft` with `replyTo`); outdated drafts marked `Outdated: the code changed`.
 - Line form: "Add draft comment" (`reviews.addDraft` with `origin: 'you'` and `head` = `view.head`) and "Ask the review session" (`threads.create`). An agent answer in a private thread has "Turn into a comment" (`reviews.addDraft` with `origin: 'answer'` and the answer text, then opens it for editing).
 - Bottom field: asks about the whole pull request with `threads.create` on the first file of the diff, `fromLine: null`.
 - Archive of a review session with drafts asks `Archive this review? Its N draft comments are not sent and will be lost.` first.
 
-- [ ] **Step 1: Failing tests:** a review session shows the Review tab and no Git tab; Accept calls `reviews.updateComment` with `accept`; Reject hides the proposal; Submit sends the chosen event and the body; the count leaves out outdated drafts; own pull request offers only Comment; "Turn into a comment" creates a draft with the answer text; a host thread reply creates a draft with `replyTo`.
+- [ ] **Step 1: Failing tests:** a review session shows the Review tab and no Git tab; Accept calls `reviews.updateComment` with `accept`; Reject hides the proposal; Submit sends the chosen event, the body and `view.head`; an `outdated` answer to Submit shows that new commits arrived and refetches `reviews.get`; the count leaves out outdated drafts; own pull request offers only Comment; "Turn into a comment" creates a draft with the answer text; a host thread reply creates a draft with `replyTo`.
 - [ ] **Step 2–4.** Then `make check`, and the storybook skill for the story.
 - [ ] **Step 5: Commit** `feat(desktop): review a pull request in the review view (#178)`.
 

@@ -41,7 +41,7 @@ describe('reviews requests before the review sessions are built', () => {
     },
     'reviews.updateComment': { sessionId: 's', id: 1, action: 'delete' },
     'reviews.propose': { sessionId: 's' },
-    'reviews.submit': { sessionId: 's', event: 'comment', body: '' },
+    'reviews.submit': { sessionId: 's', event: 'comment', body: '', head: 'c'.repeat(40) },
   };
 
   for (const [method, params] of Object.entries(requests))
