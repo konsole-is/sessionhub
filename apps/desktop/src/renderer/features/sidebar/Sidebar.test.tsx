@@ -202,6 +202,27 @@ describe('Sidebar projects', () => {
     expect(screen.getByRole('button', { name: /Stopped/ })).toHaveFocus();
   });
 
+  it('gives the focus to the fold button when the focused session joins a folded project', async () => {
+    localStorage.setItem('sidebar.project.p1', 'folded');
+    installBridge();
+    const props = {
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions(projectSessions, [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /Plain work/ }).focus());
+    const joined = projectSessions.map((s) => (s.id === 'plain' ? { ...s, projectId: 'p1' } : s));
+    view.rerender(<Sidebar grouped={groupSessions(joined, [exportProject])} {...props} />);
+    expect(screen.getByRole('button', { name: 'Unfold Session export' })).toHaveFocus();
+  });
+
   it('makes a project with the name that the owner gives', async () => {
     const { request } = installBridge({ 'projects.create': () => exportProject });
     show([]);

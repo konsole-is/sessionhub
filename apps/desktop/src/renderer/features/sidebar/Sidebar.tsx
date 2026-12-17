@@ -153,6 +153,8 @@ function ProjectRow({
       <button
         type="button"
         className={styles.fold}
+        data-group="project"
+        data-project-id={project.id}
         tabIndex={-1}
         aria-expanded={!folded}
         aria-label={`${folded ? 'Unfold' : 'Fold'} ${project.name}`}
@@ -282,8 +284,8 @@ export function Sidebar({
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // The last row that had the focus. When the list draws its session again, in another
-  // group or under another parent, the focus follows it, or goes to the heading of the folded
-  // Done group or project Stopped group that holds the session, so the arrow keys still work.
+  // group or under another parent, the focus follows it, or goes to the heading or the fold
+  // button of the folded group that holds the session, so the arrow keys still work.
   const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
   useEffect(() => {
     const last = lastFocused.current;
@@ -297,15 +299,18 @@ export function Sidebar({
     else if (grouped.done.some((session) => session.id === last.id))
       zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
     else {
-      const group = grouped.projects.find(({ stopped }) =>
-        stopped.some((session) => session.id === last.id),
+      const group = grouped.projects.find(({ active, stopped }) =>
+        [...active.flatMap(({ session, children }) => [session, ...children]), ...stopped].some(
+          (session) => session.id === last.id,
+        ),
       );
-      if (group)
+      if (group) {
+        const id = CSS.escape(group.project.id);
+        const heading = folds.projectFolded(group.project.id) ? 'project' : 'stopped';
         zone.current
-          ?.querySelector<HTMLElement>(
-            `[data-group="stopped"][data-project-id="${CSS.escape(group.project.id)}"]`,
-          )
+          ?.querySelector<HTMLElement>(`[data-group="${heading}"][data-project-id="${id}"]`)
           ?.focus();
+      }
     }
   });
   const shown = [
