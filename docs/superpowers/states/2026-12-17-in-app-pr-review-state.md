@@ -7,7 +7,7 @@ feature_branch: feat/in-app-pr-review
 sub_pr_approval: autonomous
 sub_pr_review_loop: on
 sub_pr_target: main
-status: planning
+status: foundational-wave
 ---
 
 # In-app pull request review: orchestration state
@@ -23,7 +23,7 @@ status: planning
 
 | Issue | Branch | Worktree path | PR (to base) | Status |
 | --- | --- | --- | --- | --- |
-| #172 | feat/review-protocol | | | not-started |
+| #172 | feat/review-protocol | /home/aegir/Documents/konsole-is/sessionhub-review-protocol | | in-progress |
 | #173 | feat/review-session-start | | | not-started |
 | #174 | feat/review-candidates | | | not-started |
 | #175 | feat/review-comments-submit | | | not-started |
