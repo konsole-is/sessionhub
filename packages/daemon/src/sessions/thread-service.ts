@@ -333,7 +333,9 @@ export class ThreadService {
     threadId: number,
     quote: { author: string; text: string; at: number },
   ): void {
-    if (lastHostText(this.get(threadId).messages)?.body === quote.text) return;
+    const last = lastHostText(this.get(threadId).messages);
+    // An edit back to the earlier text is a new revision, with the time of its edit.
+    if (last?.body === quote.text && last.at === quote.at) return;
     this.store.addMessage({
       threadId,
       author: 'host',

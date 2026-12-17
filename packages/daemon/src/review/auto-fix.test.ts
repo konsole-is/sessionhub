@@ -548,6 +548,26 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
   });
 
+  it('clears a comment that its author edited back to the text that the agent answered', async () => {
+    const { add, threads, waiting } = await setup();
+    const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(ask);
+    const send = () =>
+      threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_ask' },
+        body: 'Look again.',
+        fix: true,
+      });
+    const thread = await send();
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    await add({ ...ask, editedAt: Date.now() - 5_000 });
+    await send();
+    await threads.agentReply('A', thread.id, 'Still renamed.', true);
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+  });
+
   it('sends an edit only after the agent answered the text that it got before', async () => {
     const { autoFix, settings, add, store, threads, typed } = await setup();
     settings.reviews.autoFix = true;
