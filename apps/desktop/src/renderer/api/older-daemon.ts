@@ -1,4 +1,11 @@
-import type { ChangesView, Config, Message, Thread } from '@sessionhub/protocol';
+import {
+  RpcError,
+  type ChangesView,
+  type Config,
+  type Message,
+  type Project,
+  type Thread,
+} from '@sessionhub/protocol';
 import {
   DEFAULT_AGENT_INSTRUCTIONS,
   DEFAULT_AUTO_FIX_RULE,
@@ -87,4 +94,14 @@ export function configFromOlderDaemon(
       },
     },
   };
+}
+
+/** The projects of `projects.list`, and no projects from a daemon of a release before them. */
+export async function projectsFromOlderDaemon(list: Promise<Project[]>): Promise<Project[]> {
+  try {
+    return await list;
+  } catch (error) {
+    if (error instanceof RpcError && error.code === 'unknown_method') return [];
+    throw error;
+  }
 }

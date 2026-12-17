@@ -14,6 +14,7 @@ import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
+import { ProjectService } from './projects/project-service.ts';
 import { ReviewService } from './review/review-service.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
@@ -85,6 +86,7 @@ export class Daemon {
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
+  readonly projects = new ProjectService();
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -564,6 +566,18 @@ export class Daemon {
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'projects.list': () => this.projects.list(),
+      'projects.get': ({ projectId }) => this.projects.get(projectId),
+      'projects.create': (params) => this.projects.create(params),
+      'projects.changePlan': (params) => this.projects.changePlan(params),
+      'projects.confirmChange': ({ changeId, reason }) =>
+        this.projects.confirmChange(changeId, reason),
+      'projects.dropChange': ({ changeId }) => (this.projects.dropChange(changeId), null),
+      'projects.addSession': ({ projectId, sessionId }) => (
+        this.projects.addSession(projectId, sessionId),
+        null
+      ),
+      'projects.removeSession': ({ sessionId }) => (this.projects.removeSession(sessionId), null),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.repositories(),

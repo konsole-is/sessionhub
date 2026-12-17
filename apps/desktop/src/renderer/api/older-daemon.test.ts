@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { defaultConfig, type Config, type Thread } from '@sessionhub/protocol';
-import { configFromOlderDaemon, fromOlderDaemon } from './older-daemon.ts';
+import {
+  defaultConfig,
+  RpcError,
+  type Config,
+  type Project,
+  type Thread,
+} from '@sessionhub/protocol';
+import { configFromOlderDaemon, fromOlderDaemon, projectsFromOlderDaemon } from './older-daemon.ts';
 
 const base = {
   id: 1,
@@ -110,5 +116,30 @@ describe('configFromOlderDaemon', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;
     expect(configFromOlderDaemon(config).reviews.autoFix).toBe(true);
+  });
+});
+
+describe('projectsFromOlderDaemon', () => {
+  const project: Project = {
+    id: 'p1',
+    name: 'Export',
+    summary: '',
+    ownerId: 'm1',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  it('returns the projects of a daemon that knows them', async () => {
+    await expect(projectsFromOlderDaemon(Promise.resolve([project]))).resolves.toEqual([project]);
+  });
+
+  it('reads no projects from a daemon that does not know projects.list', async () => {
+    const older = Promise.reject(new RpcError('unknown method projects.list', 'unknown_method'));
+    await expect(projectsFromOlderDaemon(older)).resolves.toEqual([]);
+  });
+
+  it('passes on any other error', async () => {
+    const error = new RpcError('projects are not built yet', 'unavailable');
+    await expect(projectsFromOlderDaemon(Promise.reject(error))).rejects.toBe(error);
   });
 });
