@@ -7,6 +7,10 @@ import type {
   InstallStatus,
   LauncherEntry,
   Overview,
+  PlanChange,
+  PlanChangeResult,
+  Project,
+  ProjectView,
   RepositoryRow,
   RestartStatus,
   ReviewCandidates,
@@ -69,6 +73,8 @@ export interface CreateSessionParams {
    * worktree that a live session works in, so that the caller can ask the owner first.
    */
   warnIfWorktreeInUse?: boolean;
+  /** The project that the new session joins. */
+  projectId?: string;
 }
 
 export interface CreateThreadParams {
@@ -298,6 +304,22 @@ export interface Methods {
     params: { sessionId: string; event: ReviewEvent; body: string; head: string };
     result: { submitted: number };
   };
+  'projects.list': { params: Record<string, never>; result: Project[] };
+  'projects.get': { params: { projectId: string }; result: ProjectView };
+  /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
+  'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
+  /** `sessionId` is the asking session, absent for the app. */
+  'projects.changePlan': {
+    params: { projectId: string; changes: PlanChange[]; reason?: string; sessionId?: string };
+    result: PlanChangeResult;
+  };
+  'projects.confirmChange': {
+    params: { changeId: string; reason: string };
+    result: PlanChangeResult;
+  };
+  'projects.dropChange': { params: { changeId: string }; result: null };
+  'projects.addSession': { params: { projectId: string; sessionId: string }; result: null };
+  'projects.removeSession': { params: { sessionId: string }; result: null };
   'restart.status': { params: Record<string, never>; result: RestartStatus };
   'launcher.search': { params: { query: string }; result: LauncherEntry[] };
   /**
@@ -320,7 +342,7 @@ export type ResultOf<M extends MethodName> = Methods[M]['result'];
 
 /** Topics of change events. A client refetches the data of a topic when it hears it. */
 export type Topic =
-  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews';
+  'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews' | 'projects';
 
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
