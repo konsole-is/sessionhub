@@ -17,8 +17,8 @@ export interface GroupedSessions {
  * Groups sessions for the sidebar. Active sessions come first, the oldest at the top. A
  * change of state does not move a session, so each row keeps its place and Ctrl+Tab
  * visits the rows in the same order each time. Each live descendant of an active session sits under
- * its highest live ancestor, in tree order with the oldest sibling first, also when a
- * session between them ended. A session with no live ancestor stands alone. A review
+ * its highest live ancestor below any review session, in tree order with the oldest sibling
+ * first, also when a session between them ended. A session with no live ancestor stands alone. A review
  * session is only in `reviews`, and a session that it started stands alone. Archived
  * sessions are left out.
  */
