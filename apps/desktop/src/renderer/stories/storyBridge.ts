@@ -14,6 +14,8 @@ export interface StoryBridgeOptions {
   platform?: string;
   /** The speech models on disk. */
   speechModels?: SpeechModelInfo[];
+  /** The version that the daemon reports. The version of the app, 0.0.0, when left out. */
+  daemonVersion?: string;
 }
 
 /**
@@ -25,6 +27,7 @@ export function installStoryBridge({
   handlers = {},
   platform = 'linux',
   speechModels = [],
+  daemonVersion = '0.0.0',
 }: StoryBridgeOptions = {}): Bridge {
   let models = speechModels;
   const answers: StoryHandlers = { ...handlers };
@@ -46,7 +49,7 @@ export function installStoryBridge({
       listener('connected');
       return () => {};
     },
-    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0', features: [...FEATURES] }),
+    daemonInfo: async () => ({ app: '0.0.0', daemon: daemonVersion, features: [...FEATURES] }),
     restartDaemon: async () => false,
     clipboard: {
       readText: async () => '',

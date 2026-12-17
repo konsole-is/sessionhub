@@ -1,11 +1,37 @@
-import { useId, useState, type FormEvent } from 'react';
-import type { Project, Session } from '@sessionhub/protocol';
+import { useCallback, useId, useState, type FormEvent } from 'react';
+import { RpcError, type Project, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useAction } from '../../api/useAction.ts';
+import { useAction, type Action } from '../../api/useAction.ts';
+import { useRestartHint } from '../restart/hint.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import styles from './ProjectDialogs.module.css';
+
+/** A project request whose error, from a daemon of a release before projects, says how to restart it. */
+function useProjectAction(): Action {
+  const action = useAction();
+  const hint = useRestartHint();
+  const [older, setOlder] = useState(false);
+  const { run: runAction } = action;
+  const run = useCallback(
+    (perform: () => Promise<unknown>) => {
+      setOlder(false);
+      return runAction(() =>
+        perform().catch((error: unknown) => {
+          if (error instanceof RpcError && error.code === 'unknown_method') setOlder(true);
+          throw error;
+        }),
+      );
+    },
+    [runAction],
+  );
+  const error =
+    older && action.error
+      ? `This daemon does not know projects yet. ${hint} Then try again.`
+      : action.error;
+  return { busy: action.busy, error, run };
+}
 
 /** Puts a session that is in no project into the project that the owner picks. */
 export function AddToProjectDialog({
@@ -17,7 +43,7 @@ export function AddToProjectDialog({
   projects: Project[];
   onClose: () => void;
 }) {
-  const add = useAction();
+  const add = useProjectAction();
   const effectId = useId();
   const [projectId, setProjectId] = useState(projects[0]?.id ?? '');
   const title = `Add ${session.title} to a project`;
@@ -65,7 +91,7 @@ export function AddToProjectDialog({
  * it holds. Without one, the project starts empty.
  */
 export function NewProjectDialog({ session, onClose }: { session?: Session; onClose: () => void }) {
-  const create = useAction();
+  const create = useProjectAction();
   const effectId = useId();
   const [name, setName] = useState(session?.title ?? '');
   const title = session ? `New project from ${session.title}` : 'New project';
