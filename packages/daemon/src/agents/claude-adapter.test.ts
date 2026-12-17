@@ -769,6 +769,17 @@ describe('ClaudeAdapter at the end of a turn', () => {
     expect(store.activityOf(['hosted']).map((entry) => entry.text)).toContain('Merge it?');
   });
 
+  it('shows a done turn as idle with its report, and a new prompt clears the report', () => {
+    const { store, adapter, turns } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    store.updateSession('hosted', { done });
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'One more thing' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', done: null });
+  });
+
   it('keeps the answer options of a question at Stop, and drops them with the next question', () => {
     const { store, adapter, turns } = turnSetup();
     turns.noteCall('hosted', 'end_turn', { ...ask, options: ['Approve', 'Deny'] });

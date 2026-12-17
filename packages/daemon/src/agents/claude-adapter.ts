@@ -269,6 +269,9 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
+        // A new turn ends the done state: the report was about the turn before.
+        if (session.done && !spooled && this.live(session))
+          this.store.updateSession(session.id, { done: null });
         if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
