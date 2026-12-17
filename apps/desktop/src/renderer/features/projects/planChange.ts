@@ -25,7 +25,7 @@ export function describeChange(
     sessions.find((candidate) => candidate.id === sessionId)?.title ?? 'a session that left';
   switch (change.kind) {
     case 'summary':
-      return 'Change the summary';
+      return change.text.trim() ? `Change the summary to: ${change.text}` : 'Clear the summary';
     case 'add':
       return change.sessionId
         ? `Add the step "${change.title}" for ${session(change.sessionId)}`

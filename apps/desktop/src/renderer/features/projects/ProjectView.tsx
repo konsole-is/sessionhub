@@ -81,7 +81,8 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
             <ProjectPlan
               steps={steps}
               sessions={members}
-              onChange={(changes) => void flow.change(changes)}
+              onChange={flow.change}
+              busy={flow.editing.busy}
               onOpenSession={onOpenSession}
             />
             <ErrorText error={flow.editing.error} />

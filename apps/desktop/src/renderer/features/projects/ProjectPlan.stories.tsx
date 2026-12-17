@@ -8,7 +8,7 @@ const meta = {
   args: {
     steps: storyProject.steps,
     sessions: storySessions,
-    onChange: () => {},
+    onChange: async () => true,
     onOpenSession: () => {},
   },
   decorators: [

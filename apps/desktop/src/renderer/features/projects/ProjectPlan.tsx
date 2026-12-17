@@ -1,9 +1,10 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
+import type { PhaseLink, PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
 import { phaseLinks } from '@sessionhub/protocol';
+import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { LinkLabel } from '../overview/Phases.tsx';
+import { LinkLabel, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import styles from './ProjectPlan.module.css';
 
@@ -19,8 +20,10 @@ interface ProjectPlanProps {
   steps: ProjectStep[];
   /** The sessions of the project: the titles of the holders, and the choices of the assign menu. */
   sessions: Session[];
-  /** Gets each edit as the one plan change that makes it. */
-  onChange: (changes: PlanChange[]) => void;
+  /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
+  onChange: (changes: PlanChange[]) => Promise<boolean>;
+  /** True while a change runs: the plan takes no edit until it ends. */
+  busy?: boolean;
   onOpenSession: (sessionId: string) => void;
 }
 
@@ -29,14 +32,21 @@ interface ProjectPlanProps {
  * session that holds it and its links. The owner renames, moves, assigns and removes steps,
  * and adds a step at the end.
  */
-export function ProjectPlan({ steps, sessions, onChange, onOpenSession }: ProjectPlanProps) {
+export function ProjectPlan({
+  steps,
+  sessions,
+  onChange,
+  busy = false,
+  onOpenSession,
+}: ProjectPlanProps) {
   const [title, setTitle] = useState('');
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();
-    if (!text) return;
-    onChange([{ kind: 'add', title: text, after: steps.at(-1)?.id ?? null, sessionId: null }]);
-    setTitle('');
+    if (!text || busy) return;
+    void onChange([
+      { kind: 'add', title: text, after: steps.at(-1)?.id ?? null, sessionId: null },
+    ]).then((ok) => ok && setTitle(''));
   };
   return (
     <>
@@ -53,6 +63,7 @@ export function ProjectPlan({ steps, sessions, onChange, onOpenSession }: Projec
               below={steps[index + 1]?.id}
               sessions={sessions}
               onChange={onChange}
+              busy={busy}
               onOpenSession={onOpenSession}
             />
           ))}
@@ -66,7 +77,7 @@ export function ProjectPlan({ steps, sessions, onChange, onOpenSession }: Projec
           maxLength={200}
           onChange={(event) => setTitle(event.target.value)}
         />
-        <Button type="submit" size="sm" aria-disabled={!title.trim()}>
+        <Button type="submit" size="sm" aria-disabled={busy || !title.trim()}>
           Add step
         </Button>
       </form>
@@ -80,6 +91,7 @@ function StepRow({
   below,
   sessions,
   onChange,
+  busy,
   onOpenSession,
 }: {
   step: ProjectStep;
@@ -88,7 +100,8 @@ function StepRow({
   /** The step below, or undefined for the last step. */
   below: string | undefined;
   sessions: Session[];
-  onChange: (changes: PlanChange[]) => void;
+  onChange: (changes: PlanChange[]) => Promise<boolean>;
+  busy: boolean;
   onOpenSession: (sessionId: string) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -103,10 +116,11 @@ function StepRow({
         {renaming ? (
           <RenameField
             step={step}
+            busy={busy}
             onDone={(next) => {
               setRenaming(false);
               if (next !== null && next !== step.title)
-                onChange([{ kind: 'rename', stepId: step.id, title: next }]);
+                void onChange([{ kind: 'rename', stepId: step.id, title: next }]);
             }}
           />
         ) : (
@@ -124,9 +138,11 @@ function StepRow({
                 </button>
               </>
             )}
-            {phaseLinks(step).map((link, index) => (
-              <LinkLabel key={index} link={link} context={{}} />
-            ))}
+            <StepLinks
+              links={phaseLinks(step)}
+              holderId={holder?.id ?? null}
+              onOpenSession={onOpenSession}
+            />
           </div>
         )}
       </div>
@@ -134,8 +150,11 @@ function StepRow({
         <select
           aria-label={`Session of ${name}`}
           value={holder?.id ?? ''}
+          disabled={busy}
           onChange={(event) =>
-            onChange([{ kind: 'assign', stepId: step.id, sessionId: event.target.value || null }])
+            void onChange([
+              { kind: 'assign', stepId: step.id, sessionId: event.target.value || null },
+            ])
           }
         >
           <option value="">Nobody</option>
@@ -149,24 +168,25 @@ function StepRow({
           variant="ghost"
           size="sm"
           aria-label={`Rename ${name}`}
+          disabled={busy}
           onClick={() => setRenaming(true)}
         >
           Rename
         </Button>
         <IconButton
           label={`Move ${name} up`}
-          disabled={above === undefined}
+          disabled={busy || above === undefined}
           onClick={() =>
-            above !== undefined && onChange([{ kind: 'move', stepId: step.id, after: above }])
+            above !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: above }])
           }
         >
           <Icon name="up" size={14} />
         </IconButton>
         <IconButton
           label={`Move ${name} down`}
-          disabled={below === undefined}
+          disabled={busy || below === undefined}
           onClick={() =>
-            below !== undefined && onChange([{ kind: 'move', stepId: step.id, after: below }])
+            below !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: below }])
           }
         >
           <Icon name="down" size={14} />
@@ -175,7 +195,8 @@ function StepRow({
           variant="ghost"
           size="sm"
           aria-label={`Remove ${name}`}
-          onClick={() => onChange([{ kind: 'remove', stepId: step.id }])}
+          disabled={busy}
+          onClick={() => void onChange([{ kind: 'remove', stepId: step.id }])}
         >
           Remove
         </Button>
@@ -184,12 +205,69 @@ function StepRow({
   );
 }
 
+/**
+ * The links of a step as labels. A file or an artifact belongs to the session that holds the
+ * step, so a click on one opens that session. Without a holder, they do not show.
+ */
+function StepLinks({
+  links,
+  holderId,
+  onOpenSession,
+}: {
+  links: PhaseLink[];
+  holderId: string | null;
+  onOpenSession: (sessionId: string) => void;
+}) {
+  if (holderId === null)
+    return (
+      <LinkLabels
+        links={links.filter((link) => link.kind !== 'file' && link.kind !== 'artifact')}
+        context={{}}
+      />
+    );
+  const open = () => onOpenSession(holderId);
+  if (links.some((link) => link.kind === 'artifact'))
+    return <HolderArtifactLinks links={links} holderId={holderId} open={open} />;
+  return <LinkLabels links={links} context={{ onOpenFile: open }} />;
+}
+
+/** The links of a step with the artifacts of its holder, which name each artifact link. */
+function HolderArtifactLinks({
+  links,
+  holderId,
+  open,
+}: {
+  links: PhaseLink[];
+  holderId: string;
+  open: () => void;
+}) {
+  const { data } = useOverview(holderId);
+  return (
+    <LinkLabels
+      links={links}
+      context={{ artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
+    />
+  );
+}
+
+function LinkLabels({ links, context }: { links: PhaseLink[]; context: PhaseLinkContext }) {
+  return (
+    <>
+      {links.map((link, index) => (
+        <LinkLabel key={index} link={link} context={context} />
+      ))}
+    </>
+  );
+}
+
 /** The title of a step as a field. Enter ends with the new title, Escape with null. */
 function RenameField({
   step,
+  busy,
   onDone,
 }: {
   step: ProjectStep;
+  busy: boolean;
   onDone: (title: string | null) => void;
 }) {
   const [value, setValue] = useState(step.title);
@@ -201,7 +279,7 @@ function RenameField({
     } else if (event.key === 'Enter') {
       event.preventDefault();
       // An empty title is no rename: the field stays open.
-      if (value.trim()) onDone(value.trim());
+      if (value.trim() && !busy) onDone(value.trim());
     }
   };
   return (

@@ -1,8 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectStep } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
 import { projectStep, session } from '../../test/fixtures.ts';
+import { renderWithQueries } from '../../test/render.tsx';
 import { ProjectPlan } from './ProjectPlan.tsx';
 
 const sessions = [
@@ -17,14 +19,15 @@ const steps: ProjectStep[] = [
   projectStep({ id: 'd', title: 'Document the format', state: 'next' }),
 ];
 
-const show = (shown: ProjectStep[] = steps) => {
-  const onChange = vi.fn();
+const show = (shown: ProjectStep[] = steps, { busy = false, ok = true } = {}) => {
+  const onChange = vi.fn(async () => ok);
   const onOpenSession = vi.fn();
   render(
     <ProjectPlan
       steps={shown}
       sessions={sessions}
       onChange={onChange}
+      busy={busy}
       onOpenSession={onOpenSession}
     />,
   );
@@ -142,5 +145,97 @@ describe('ProjectPlan', () => {
     expect(onChange).toHaveBeenCalledWith([
       { kind: 'add', title: 'Agree on the format', after: null, sessionId: null },
     ]);
+  });
+
+  it('keeps the title of a new step when its change fails', async () => {
+    const { onChange, user } = show(steps, { ok: false });
+    await user.type(screen.getByRole('textbox', { name: 'New step' }), 'Release notes{Enter}');
+    expect(onChange).toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'New step' })).toHaveValue('Release notes');
+  });
+
+  it('takes no edit while a change runs, and keeps the title of a new step', async () => {
+    const { onChange, user } = show(steps, { busy: true });
+    expect(screen.getByRole('button', { name: 'Remove "Export command"' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rename "Export command"' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Move "Export command" up' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Session of "Export command"' })).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'New step' }), 'Release notes{Enter}');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'New step' })).toHaveValue('Release notes');
+  });
+
+  it("opens the holder's session from a file link and an artifact link of its step", async () => {
+    installBridge({
+      'overview.get': () => ({
+        session: sessions[1]!,
+        status: null,
+        lastMessage: null,
+        children: [],
+        activity: [],
+        artifacts: [
+          {
+            id: 7,
+            sessionId: 's2',
+            kind: 'other',
+            title: 'Export format',
+            url: null,
+            path: '/work/format.md',
+            savedCopy: false,
+            pr: null,
+            createdAt: 0,
+          },
+        ],
+      }),
+    });
+    const onOpenSession = vi.fn();
+    renderWithQueries(
+      <ProjectPlan
+        steps={[
+          projectStep({
+            id: 'b',
+            title: 'Export command',
+            sessionId: 's2',
+            links: [
+              { kind: 'file', path: 'src/export.ts' },
+              { kind: 'artifact', artifactId: 7 },
+            ],
+          }),
+        ]}
+        sessions={sessions}
+        onChange={vi.fn(async () => true)}
+        onOpenSession={onOpenSession}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('link', { name: 'export.ts' }));
+    expect(onOpenSession).toHaveBeenLastCalledWith('s2');
+    onOpenSession.mockClear();
+    await user.click(await screen.findByRole('link', { name: 'Export format' }));
+    expect(onOpenSession).toHaveBeenLastCalledWith('s2');
+  });
+
+  it('shows no file link of a step that no session holds, as no session has the file', async () => {
+    render(
+      <ProjectPlan
+        steps={[
+          projectStep({
+            id: 'd',
+            title: 'Document the format',
+            links: [
+              { kind: 'file', path: 'docs/format.md' },
+              { kind: 'web', url: 'https://example.com/format' },
+            ],
+          }),
+        ]}
+        sessions={sessions}
+        onChange={vi.fn(async () => true)}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('link', { name: 'format.md' })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'example.com' })).toBeInTheDocument(),
+    );
   });
 });
