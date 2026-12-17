@@ -47,6 +47,7 @@ export class ReviewPoller {
   private readonly log: (line: string) => void;
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
+  private stopped = false;
   private lastPoll = 0;
   /** When each host takes requests again after its rate limit, by host id. */
   private readonly limitedUntil = new Map<string, number>();
@@ -72,9 +73,12 @@ export class ReviewPoller {
     this.timer.unref();
   }
 
-  stop(): void {
+  /** Stops the polls, and resolves when the poll that runs ends. A later poll does nothing. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.running;
   }
 
   /**
@@ -86,6 +90,7 @@ export class ReviewPoller {
    * the poll never rejects. A poll that starts while one runs gives that one.
    */
   poll(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     this.running ??= this.pollNow().finally(() => {
       this.running = null;
     });

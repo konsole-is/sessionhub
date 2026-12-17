@@ -330,11 +330,12 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.reviews.stop();
-        this.reviewPoller.stop();
+        const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
+        await polling;
         this.host.killAll();
         await this.server.close();
         this.store.db.close();

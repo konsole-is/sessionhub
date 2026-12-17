@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sessionhub/protocol';
 import { prNode } from '../../test/github-answers.ts';
-import { reviewDaemon } from '../../test/review-daemon.ts';
+import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import type { ReviewCommentRecord } from '../store/store.ts';
@@ -344,6 +344,33 @@ describe('the review poller', { timeout: 30_000 }, () => {
       const threads = new Map((await get()).threads.map((each) => [each.id, each]));
       expect(threads.get(moves.id)!.outdated ?? false).toBe(false);
       expect(threads.get(stays.id)!.outdated).toBe(true);
+    });
+
+    it('lets a running poll end before the daemon closes its database, and polls no more after stop', async () => {
+      const head = push({ 'added.txt': 'top\nnew\n' });
+      answer(head);
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const read = env.host.fetchItems.bind(env.host);
+      let held = 0;
+      env.host.fetchItems = async (refs) => {
+        held += 1;
+        await gate;
+        return read(refs);
+      };
+      const errors = vi.spyOn(process.stderr, 'write');
+      const order: string[] = [];
+      const polling = env.daemon.reviewPoller.poll().then(() => order.push('poll'));
+      await waitFor(() => held === 1);
+      const stopping = env.daemon.stop().then(() => order.push('stop'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(order).toEqual([]);
+      open();
+      await Promise.all([polling, stopping]);
+      expect(order).toEqual(['poll', 'stop']);
+      expect(errors.mock.calls.map(([line]) => String(line)).join('')).not.toMatch(/review poll/);
+      await env.daemon.reviewPoller.poll();
+      expect(held).toBe(1);
     });
 
     it('stores a proposal of an earlier head only after the change of the review that runs, at the pinned head', async () => {
