@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, type LauncherEntry } from '@sessionhub/protocol';
+import { defaultConfig, type LauncherEntry, type Project } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { Launcher } from './Launcher.tsx';
 
@@ -121,6 +121,69 @@ describe('Launcher', () => {
       cwd: '/work/widgets-api',
       name: 'widgets-api',
       inMainCheckout: true,
+    });
+  });
+
+  const project: Project = {
+    id: 'p1',
+    name: 'Export',
+    summary: '',
+    ownerId: 'm1',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  it('starts outside a project by default, and in the project that the owner picked', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [project] });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    expect(field).toHaveDisplayValue('No project');
+    const user = userEvent.setup();
+    await user.selectOptions(field, 'Export');
+    await user.click(screen.getByRole('option', { name: /widgets-web/ }));
+    expect(onStart).toHaveBeenCalledWith({
+      cwd: '/work/widgets-web',
+      name: 'widgets-web',
+      projectId: 'p1',
+    });
+  });
+
+  it('shows no Project field when there is no project', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [] });
+    show(client());
+    await screen.findByText('widgets-api');
+    expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+  });
+
+  it('moves the focus to the Project field on Alt+J, while Tab still picks the agent', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'projects.list': () => [project],
+      'config.get': () => ({
+        ...defaultConfig(),
+        agents: {
+          claude: defaultConfig().agents.claude!,
+          other: { command: 'other', resume: null },
+        },
+      }),
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    await screen.findByText('Alt J picks a project');
+    const user = userEvent.setup();
+    await user.keyboard('{Tab}');
+    expect(screen.getByRole('combobox', { name: 'Repo name or path' })).toHaveFocus();
+    await user.keyboard('{Alt>}j{/Alt}');
+    expect(field).toHaveFocus();
+    await user.selectOptions(field, 'Export');
+    await user.click(screen.getByRole('option', { name: /widgets-web/ }));
+    expect(onStart).toHaveBeenCalledWith({
+      cwd: '/work/widgets-web',
+      name: 'widgets-web',
+      agent: 'other',
+      projectId: 'p1',
     });
   });
 });

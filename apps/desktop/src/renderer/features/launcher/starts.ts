@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { request } from '../../api/bridge.ts';
 
-/** What the launcher asks for: the folder, its name, the agent, and where in the repository. */
+/** What the launcher asks for: the folder, its name, the agent, where in the repository, and the project. */
 export interface StartRequest {
   cwd: string;
   name: string;
   agent?: string;
   inMainCheckout?: boolean;
+  projectId?: string;
 }
 
 type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true };
@@ -24,6 +25,8 @@ export interface Start {
   name: string;
   cwd: string;
   agent: string | undefined;
+  /** The project that the session joins, if any. */
+  projectId?: string | undefined;
   /** The id of the session once the daemon stored it and launched its agent. */
   sessionId: string | null;
   error: string | null;
@@ -90,6 +93,7 @@ export function useStarts(): Starts {
         cwd: start.cwd,
         ...params,
         ...(start.agent ? { agent: start.agent } : {}),
+        ...(start.projectId ? { projectId: start.projectId } : {}),
       })
         .then(
           (session) => {
@@ -108,10 +112,10 @@ export function useStarts(): Starts {
   );
 
   const begin = useCallback(
-    ({ cwd, name, agent, inMainCheckout }: StartRequest) => {
+    ({ cwd, name, agent, inMainCheckout, projectId }: StartRequest) => {
       count.current += 1;
       const key = `${KEY_PREFIX}${count.current}`;
-      write(key, { key, name, cwd, agent, sessionId: null, error: null, retry: null });
+      write(key, { key, name, cwd, agent, projectId, sessionId: null, error: null, retry: null });
       // Without inMainCheckout, the daemon starts a session in a main checkout in a new
       // session worktree when the repository's setting says so.
       send(key, { ...(inMainCheckout ? { inMainCheckout: true } : {}), warnIfWorktreeInUse: true });
