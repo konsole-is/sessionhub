@@ -96,11 +96,42 @@ describe('groupSessions', () => {
       session('older', { state: 'ended', endedAt: 1, done: { ...report, clearedAt: null } }),
       session('newer', { state: 'ended', endedAt: 3, done: { ...report, clearedAt: null } }),
       session('cleared', { state: 'ended', endedAt: 2, done: { ...report, clearedAt: 9 } }),
-      session('live', { done: { ...report, clearedAt: null } }),
     ]);
     expect(grouped.done.map((item) => item.id)).toEqual(['newer', 'older']);
     expect(grouped.ended.map((item) => item.id)).toEqual(['stopped', 'cleared']);
-    expect(grouped.active.map((group) => group.session.id)).toEqual(['live']);
+  });
+
+  it('lists an open idle session under done, the latest done first', () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', clearedAt: null };
+    const grouped = groupSessions([
+      session('first', { done: { ...report, at: 1 } }),
+      session('ended', { state: 'ended', endedAt: 9, done: { ...report, at: 2 } }),
+      session('latest', { done: { ...report, at: 3 } }),
+      session('plain'),
+    ]);
+    expect(grouped.done.map((item) => item.id)).toEqual(['latest', 'ended', 'first']);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['plain']);
+    expect(navigationOrder(grouped)).toEqual(['plain']);
+  });
+
+  it('keeps a done session under active while it works or needs the owner', () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const grouped = groupSessions([
+      session('working', { state: 'working', done }),
+      session('asking', { state: 'needs_you', done, createdAt: 1 }),
+    ]);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['working', 'asking']);
+    expect(grouped.done).toEqual([]);
+  });
+
+  it('stands the live children of a done session alone under active', () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const grouped = groupSessions([
+      session('parent', { done }),
+      session('child', { parentId: 'parent', state: 'working', createdAt: 1 }),
+    ]);
+    expect(grouped.done.map((item) => item.id)).toEqual(['parent']);
+    expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
   });
 });
 

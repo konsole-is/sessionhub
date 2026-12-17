@@ -93,8 +93,8 @@ export interface DoneReport {
   /** When the agent said it, as milliseconds since the epoch. */
   at: number;
   /**
-   * When the owner cleared the session from the Done group of the sidebar. The session then
-   * shows in the Ended group, and the report stays. Null until then.
+   * When the owner cleared or stopped the session in the Done group of the sidebar. The
+   * session then shows in the Ended group, and the report stays. Null until then.
    */
   clearedAt: number | null;
 }
