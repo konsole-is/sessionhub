@@ -534,7 +534,7 @@ export class ClaudeAdapter {
     const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
       (link) => link.kind !== 'pr',
     );
-    // The pull request of a review session is someone else's work, never the session's own.
+    // The pull request of a review session is never the session's own work.
     const pullRequests =
       opened && !isReviewSession(this.store, session.id) ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);

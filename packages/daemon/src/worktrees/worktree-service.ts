@@ -238,8 +238,7 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
-    // A review session reads the pull request of someone else, so its worktree holds no work
-    // of its own.
+    // A review session only reads the pull request, so its worktree holds no work of its own.
     if (review)
       return this.store.getSession(review.sessionId)?.state === 'archived'
         ? { ...base, state: 'safe', reason: 'The review session is archived.' }
