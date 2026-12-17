@@ -738,8 +738,10 @@ export interface LandedCandidate {
  * or, for a deleted file, no file. This finds work that reached the base branch in another
  * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
  * when a first-parent commit of `ref` after `since` had that state, so a later change on
- * `ref` does not hide work that landed, and a changed file counts when `ref` holds each
- * change that it made since `since`. Empty when git cannot read `ref`.
+ * `ref` does not hide work that landed. With `since`, a modified text file at the same path
+ * and with the same mode also counts when `git merge-file` of the working file into the
+ * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
+ * unchanged. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
