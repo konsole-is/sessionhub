@@ -1,5 +1,6 @@
 import type { Config } from '@sessionhub/protocol';
 import type { Notifier } from '../notifier.ts';
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
@@ -93,6 +94,7 @@ export class AutoFix {
     for (const [sessionId, groups] of due) {
       const session = store.getSession(sessionId);
       if (!session || session.outside || !sessions.agentRunning(sessionId)) continue;
+      if (isReviewSession(store, sessionId)) continue;
       if (!takesInput(session, settings.sendWhen)) continue;
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {

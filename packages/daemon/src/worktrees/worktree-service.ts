@@ -14,7 +14,7 @@ import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isWithin, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
@@ -217,8 +217,10 @@ export class WorktreeService {
 
   private async describe(entry: Claimed, folders: string[]): Promise<Worktree> {
     const { worktree, main, sessionId } = entry;
-    const pr = await this.matchedPullRequest(entry);
+    const review = this.reviewOf(entry);
+    const pr = review ? null : await this.matchedPullRequest(entry);
     const base = {
+      label: review ? `Review of #${review.number}` : null,
       path: worktree.path,
       name: basename(worktree.path),
       branch: worktree.branch,
@@ -236,6 +238,12 @@ export class WorktreeService {
         state: 'in_use',
         reason: `${user} ${user === 1 ? 'process works' : 'processes work'} in this folder.`,
       };
+    // A review session reads the pull request of someone else, so its worktree holds no work
+    // of its own.
+    if (review)
+      return this.store.getSession(review.sessionId)?.state === 'archived'
+        ? { ...base, state: 'safe', reason: 'The review session is archived.' }
+        : { ...base, state: 'in_use', reason: 'A review session reads the pull request here.' };
     const unsaved = await this.unsavedWork(worktree, pr);
     if (unsaved) return { ...base, state: 'unsaved', reason: unsaved };
     if (worktree.locked)
@@ -271,6 +279,12 @@ export class WorktreeService {
     }
     if (count === 0) return null;
     return `${count} ${count === 1 ? 'commit is' : 'commits are'} on no remote branch.`;
+  }
+
+  /** The review of the review session that made the worktree, or null. */
+  private reviewOf(entry: Claimed): ReviewRecord | null {
+    const { madeBy } = entry.worktree;
+    return madeBy ? this.store.review(madeBy) : null;
   }
 
   /** The pull request of the worktree's branch that the session tracks, or null. */
@@ -321,7 +335,7 @@ export class WorktreeService {
     }> = [];
     for (const entry of claimed) {
       const { branch } = entry.worktree;
-      if (!branch || this.trackedPullRequest(entry)) continue;
+      if (!branch || this.trackedPullRequest(entry) || this.reviewOf(entry)) continue;
       const remotes = await hostRemotes(entry.main);
       const repos = new Map(
         [...remotes.values()].map((repo) => [`${repo.host}:${repo.slug}`, repo]),

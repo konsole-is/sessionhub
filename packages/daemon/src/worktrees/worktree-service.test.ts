@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { testRepo } from './test-repo.ts';
 import { WorktreeService } from './worktree-service.ts';
@@ -213,6 +213,25 @@ describe('WorktreeService.list', () => {
     store.updateSession('s', { workspaces: [] });
     await service.list(session());
     expect(graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it('labels the worktree of a review session, in use while it lives and safe once archived', async () => {
+    const { pushCommit, service, session, store, graphql } = setup();
+    store.insertReview(reviewRecord({ sessionId: 's', number: 171 }));
+    pushCommit();
+    const [live] = await service.list(session());
+    expect(live).toMatchObject({ label: 'Review of #171', state: 'in_use', pullRequest: null });
+    expect(graphql).not.toHaveBeenCalled();
+    expect(store.artifactsOf(['s'])).toEqual([]);
+    store.updateSession('s', { state: 'archived' });
+    const [archived] = await service.list(session());
+    expect(archived).toMatchObject({ label: 'Review of #171', state: 'safe' });
+  });
+
+  it('gives no label to a worktree of another session', async () => {
+    const { service, session } = setup();
+    const [worktree] = await service.list(session());
+    expect(worktree!.label ?? null).toBeNull();
   });
 
   it('asks GitHub nothing when GitHub is turned off', async () => {

@@ -8,6 +8,9 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 /** The most file paths that a reminder names. */
 const NAMED_FILES = 5;
 
+const END_TURN_REASON =
+  'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".';
+
 /** How long the end of a turn waits for the work of earlier turns, by default. */
 const EARLIER_WORK_MS = 1200;
 
@@ -51,6 +54,11 @@ export interface TurnReportsOptions {
   earlierWork?: (sessionId: string) => Promise<Map<string, string[]>>;
   /** How long the end of a turn waits for earlierWork before it goes on without it. */
   earlierWorkMs?: number | undefined;
+  /**
+   * True for a session that reads and does not change files, such as a review session. Its
+   * reminder asks only for end_turn, because the files of its folders are not its own work.
+   */
+  readsOnly?: (sessionId: string) => boolean;
 }
 
 function modifiedAt(path: string): number | null {
@@ -209,6 +217,10 @@ export class TurnReports {
     const turn = this.turns.get(sessionId);
     this.turns.delete(sessionId);
     if (!turn || again) return null;
+    if (this.options.readsOnly?.(sessionId))
+      return this.ends.has(sessionId)
+        ? null
+        : `sessionhub: ${END_TURN_REASON} Then end your reply.`;
     const earlierWork = this.earlierWork(sessionId);
     const missing: string[] = [];
     const missingKeys = new Set<string>();
@@ -293,10 +305,7 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
-    if (!this.ends.has(sessionId))
-      reasons.push(
-        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
-      );
+    if (!this.ends.has(sessionId)) reasons.push(END_TURN_REASON);
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }

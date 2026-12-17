@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
-import { Store, type SessionRecord } from '../src/store/store.ts';
+import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
 
 export function memoryStore(): Store {
   return new Store(openDatabase(':memory:'));
@@ -33,6 +33,31 @@ export function sessionRecord(patch: Partial<SessionRecord> = {}): SessionRecord
     createdAt: 1,
     updatedAt: 1,
     endedAt: null,
+    ...patch,
+  };
+}
+
+/** The review of acme/widgets #7 by the session review-1, at the head a…a over the base b…b. */
+export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
+  return {
+    sessionId: 'review-1',
+    slug: 'acme/widgets',
+    number: 7,
+    url: 'https://github.com/acme/widgets/pull/7',
+    title: 'Faster export',
+    author: 'mona',
+    baseRefName: 'main',
+    headRefName: 'faster-export',
+    mainCheckout: '/repos/widgets',
+    head: 'a'.repeat(40),
+    base: 'b'.repeat(40),
+    reviewedHead: null,
+    state: 'open',
+    isOwn: false,
+    proposedOnce: false,
+    pendingReview: false,
+    hostThreads: [],
+    createdAt: 5,
     ...patch,
   };
 }

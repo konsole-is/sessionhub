@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread } from '@sessionhub/protocol';
-import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, reviewRecord as baseRecord, sessionRecord } from '../../test/helpers.ts';
 import type { ReviewRecord } from './store.ts';
 
 const head = 'a'.repeat(40);
-const base = 'b'.repeat(40);
 
 const hostThread: HostReviewThread = {
   id: 'T1',
@@ -17,29 +16,8 @@ const hostThread: HostReviewThread = {
   reviewId: null,
 };
 
-function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
-  return {
-    sessionId: 'review-1',
-    slug: 'acme/widgets',
-    number: 7,
-    url: 'https://github.com/acme/widgets/pull/7',
-    title: 'Faster export',
-    author: 'mona',
-    baseRefName: 'main',
-    headRefName: 'faster-export',
-    mainCheckout: '/repos/widgets',
-    head,
-    base,
-    reviewedHead: null,
-    state: 'open',
-    isOwn: false,
-    proposedOnce: false,
-    pendingReview: false,
-    hostThreads: [hostThread],
-    createdAt: 5,
-    ...patch,
-  };
-}
+const reviewRecord = (patch: Partial<ReviewRecord> = {}) =>
+  baseRecord({ hostThreads: [hostThread], ...patch });
 
 function storeWithReview() {
   const store = memoryStore();

@@ -248,6 +248,28 @@ describe('TurnReports', () => {
     expect(await endSaid(turns)).toBeNull();
   });
 
+  it('asks a session that only reads for end_turn alone, whatever its turn changed', async () => {
+    const { dir } = repo();
+    const turns = new TurnReports({
+      roots: async () => [dir],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+      earlierWork: async () => new Map([[dir, ['earlier.go']]]),
+      readsOnly: (sessionId) => sessionId === 's1',
+    });
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    writeFileSync(join(dir, 'restore_test.go'), 'package app\n');
+    turns.noteCall('s1', 'link_tests', {});
+    turns.notePullRequest('s1', 'https://github.com/acme/widgets/pull/5');
+    const reminder = await turns.end('s1', false);
+    expect(reminder).toBe(
+      'sessionhub: Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing". Then end your reply.',
+    );
+    await turns.start('s1', Date.now());
+    expect(await endSaid(turns)).toBeNull();
+  });
+
   it('is null for a turn that changed nothing', async () => {
     const { dir } = repo();
     const turns = setup(dir);

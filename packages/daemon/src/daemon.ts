@@ -15,6 +15,7 @@ import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { ReviewService } from './review/review-service.ts';
+import { isReviewSession } from './review-sessions/is-review-session.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -229,6 +230,7 @@ export class Daemon {
         ]),
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
+      readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
