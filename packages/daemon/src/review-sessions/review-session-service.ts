@@ -10,7 +10,7 @@ import type {
   Session,
   Workspace,
 } from '@sessionhub/protocol';
-import { RpcError, reviewStartPrompt } from '@sessionhub/protocol';
+import { RpcError, reviewProposeMessage, reviewStartPrompt } from '@sessionhub/protocol';
 import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
@@ -33,10 +33,13 @@ import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
 import { reviewCandidates } from './candidates.ts';
-import { fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
 export const REVIEW_FETCH_TIMEOUT_MS = 60_000;
+
+/** The longest comment body that GitHub takes, in characters. */
+export const MAX_BODY = 65_536;
 
 /** The start of a file that the classification of the file reads, as the Changes tab reads it. */
 const HEAD_BYTES = 2000;
@@ -335,22 +338,142 @@ export class ReviewSessionService {
     return { content: await fileAt(review.mainCheckout, commit, path) };
   }
 
-  addDraft(_params: ParamsOf<'reviews.addDraft'>): Promise<ResultOf<'reviews.addDraft'>> {
-    return notBuilt();
+  /**
+   * Adds a draft of the owner. A line comment refuses with `outdated` a `head` that is not the
+   * pinned head, and with `invalid` lines that are not all on the new side of one hunk of the
+   * pinned diff. A reply copies the path and the lines of the host thread `replyTo`, and refuses
+   * with `invalid` a thread that the review does not have. Both refuse an empty body with
+   * `invalid`, and a session that is no review session.
+   */
+  async addDraft(params: ParamsOf<'reviews.addDraft'>): Promise<ResultOf<'reviews.addDraft'>> {
+    const review = this.reviewOf(params.sessionId);
+    const body = checkedBody(params.body);
+    let place: Pick<ReviewComment, 'path' | 'fromLine' | 'toLine' | 'replyTo'>;
+    if ('replyTo' in params) {
+      const thread = review.hostThreads.find((each) => each.id === params.replyTo);
+      if (!thread) throw new RpcError(`the review has no host thread ${params.replyTo}`, 'invalid');
+      place = {
+        path: thread.path,
+        fromLine: thread.line === null ? null : thread.startLine,
+        toLine: thread.line,
+        replyTo: thread.id,
+      };
+    } else {
+      await this.checkLines(review, params.path, params.fromLine, params.toLine, params.head);
+      place = {
+        path: params.path,
+        fromLine: params.fromLine,
+        toLine: params.toLine,
+        replyTo: null,
+      };
+    }
+    const comment = this.store.insertReviewComment(params.sessionId, {
+      sessionId: params.sessionId,
+      ...place,
+      body,
+      origin: params.origin === 'answer' ? 'answer' : 'you',
+      state: 'draft',
+      outdated: false,
+      writtenAt: review.head,
+    });
+    this.notifier.changed('reviews', params.sessionId);
+    return publicComment(comment);
   }
 
-  updateComment(
-    _params: ParamsOf<'reviews.updateComment'>,
+  /**
+   * Acts on the comment `id` of the review. `accept` and `reject` take only a proposal, and
+   * `delete` only a draft. `edit` takes a proposal or a draft, and leaves a draft. An edit of
+   * the lines refuses a missing `head` with `invalid`, a `head` that is not the pinned head
+   * with `outdated`, and lines that are not in one hunk of the pinned diff with `invalid`.
+   * Every other refusal has the code `invalid`: a submitted comment, any action that the state
+   * of the comment does not take, a comment of another review, and an empty body.
+   */
+  async updateComment(
+    params: ParamsOf<'reviews.updateComment'>,
   ): Promise<ResultOf<'reviews.updateComment'>> {
-    return notBuilt();
+    const review = this.reviewOf(params.sessionId);
+    const comment = this.store
+      .reviewComments(params.sessionId)
+      .find((each) => each.id === params.id);
+    if (!comment) throw new RpcError(`the review has no comment ${params.id}`, 'invalid');
+    const refuse = () => {
+      throw new RpcError(`a ${comment.state} comment cannot take ${params.action}`, 'invalid');
+    };
+    let patch: Partial<ReviewCommentRecord>;
+    switch (params.action) {
+      case 'accept':
+        if (comment.state !== 'proposed') refuse();
+        patch = { state: 'draft' };
+        break;
+      case 'reject':
+        if (comment.state !== 'proposed') refuse();
+        patch = { state: 'rejected' };
+        break;
+      case 'delete':
+        if (comment.state !== 'draft') refuse();
+        this.store.deleteReviewComment(comment.id);
+        this.notifier.changed('reviews', params.sessionId);
+        return null;
+      case 'edit': {
+        if (comment.state !== 'proposed' && comment.state !== 'draft') refuse();
+        patch = { state: 'draft' };
+        if (params.body !== undefined) patch.body = checkedBody(params.body);
+        if (params.toLine !== undefined || params.fromLine !== undefined) {
+          if (comment.replyTo !== null)
+            throw new RpcError('a reply keeps the lines of its host thread', 'invalid');
+          if (params.head === undefined)
+            throw new RpcError(
+              'an edit of the lines needs the head they were picked at',
+              'invalid',
+            );
+          const fromLine = params.fromLine === undefined ? comment.fromLine : params.fromLine;
+          const toLine = params.toLine ?? comment.toLine!;
+          await this.checkLines(review, comment.path, fromLine, toLine, params.head);
+          Object.assign(patch, { fromLine, toLine, writtenAt: review.head, outdated: false });
+        }
+        break;
+      }
+      default:
+        throw new RpcError(`unknown action ${String(params.action)}`, 'invalid');
+    }
+    const updated = this.store.updateReviewComment(comment.id, patch)!;
+    this.notifier.changed('reviews', params.sessionId);
+    return publicComment(updated);
   }
 
-  propose(_sessionId: string): Promise<ResultOf<'reviews.propose'>> {
-    return notBuilt();
+  /**
+   * Asks the review session to propose comments for the whole pull request. False when its
+   * agent does not run; the review then records no request.
+   */
+  async propose(sessionId: string): Promise<ResultOf<'reviews.propose'>> {
+    const review = this.reviewOf(sessionId);
+    await this.sessions.refreshAgents();
+    const message = reviewProposeMessage(pullRequestOf(review), review.hostThreads);
+    if (!this.sessions.sendToAgent(sessionId, message)) return false;
+    if (!review.proposedOnce) {
+      this.store.updateReview(sessionId, { proposedOnce: true });
+      this.notifier.changed('reviews', sessionId);
+    }
+    return true;
   }
 
   submit(_params: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     return notBuilt();
+  }
+
+  /** Refuses lines picked at another `head` than the pinned one, or lines that take no comment. */
+  private async checkLines(
+    review: ReviewRecord,
+    path: string,
+    fromLine: number | null,
+    toLine: number,
+    head: string,
+  ): Promise<void> {
+    if (head !== review.head)
+      throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
+    const files = await pinnedDiff(review.mainCheckout, review.base, review.head);
+    const refusal = diffLinesRefusal(files, path, fromLine, toLine);
+    if (refusal) throw new RpcError(refusal, 'invalid');
   }
 
   private reviewOf(sessionId: string): ReviewRecord {
@@ -377,6 +500,15 @@ function pullRequestOf(review: ReviewRecord): ReviewPullRequest {
 function publicComment(record: ReviewCommentRecord): ReviewComment {
   const { sessionId: _sessionId, writtenAt: _writtenAt, ...comment } = record;
   return comment;
+}
+
+/** The body of a comment, or `invalid` for an empty one or one longer than GitHub takes. */
+function checkedBody(body: unknown): string {
+  if (typeof body !== 'string' || body.trim() === '')
+    throw new RpcError('a comment needs a body', 'invalid');
+  if (body.length > MAX_BODY)
+    throw new RpcError(`a comment holds at most ${MAX_BODY} characters`, 'invalid');
+  return body;
 }
 
 function notBuilt(): Promise<never> {

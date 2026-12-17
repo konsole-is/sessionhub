@@ -29,3 +29,29 @@ export function reviewRefs(sessionId: string): { prefix: string; head: string; b
   const prefix = `refs/sessionhub/reviews/${sessionId}/`;
   return { prefix, head: `${prefix}head`, base: `${prefix}base` };
 }
+
+/**
+ * Why the lines `fromLine` (or `toLine` alone when it is null) to `toLine` of the file at
+ * `path` cannot carry a comment in the diff `files`, or null when they can. They can when they
+ * are all on the new side of one hunk, as GitHub takes a review comment.
+ */
+export function diffLinesRefusal(
+  files: DiffFile[],
+  path: string,
+  fromLine: number | null,
+  toLine: number,
+): string | null {
+  const lines = fromLine === null ? `line ${toLine}` : `lines ${fromLine}-${toLine}`;
+  if (!Number.isSafeInteger(toLine) || toLine < 1)
+    return `${lines} of ${path}: a line is a whole number from 1`;
+  if (fromLine !== null && (!Number.isSafeInteger(fromLine) || fromLine < 1 || fromLine >= toLine))
+    return `${lines} of ${path}: the first line must come before the last`;
+  const file = files.find((each) => each.path === path);
+  if (!file) return `${path} is not in the diff of the pull request`;
+  if (file.binary) return `${path} is a binary file`;
+  const first = fromLine ?? toLine;
+  const inHunk = file.hunks.some(
+    (hunk) => hunk.newStart <= first && toLine < hunk.newStart + hunk.newLines,
+  );
+  return inHunk ? null : `${path} has no hunk of the diff that holds ${lines}`;
+}

@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  reviewStartPrompt,
-  type MethodName,
-  type ParamsOf,
-  type RpcClient,
-} from '@sessionhub/protocol';
+import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
 import { testDaemonPaths } from '../../test/helpers.ts';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
@@ -493,28 +488,6 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(pins()).toBe('');
     expect(readFileSync(join(repo.dir, 'changed.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
   });
-
-  const notBuilt: { [M in MethodName]?: ParamsOf<M> } = {
-    'reviews.addDraft': {
-      sessionId: 's',
-      path: 'a.ts',
-      fromLine: null,
-      toLine: 1,
-      head: 'c'.repeat(40),
-      body: 'b',
-      origin: 'you',
-    },
-    'reviews.updateComment': { sessionId: 's', id: 1, action: 'delete' },
-    'reviews.propose': { sessionId: 's' },
-    'reviews.submit': { sessionId: 's', event: 'comment', body: '', head: 'c'.repeat(40) },
-  };
-
-  for (const [method, params] of Object.entries(notBuilt))
-    it(`answers ${method}, not built yet, with the code unavailable`, async () => {
-      await expect(client.request(method as MethodName, params as never)).rejects.toMatchObject({
-        code: 'unavailable',
-      });
-    });
 });
 
 describe('reviews.candidates', () => {
