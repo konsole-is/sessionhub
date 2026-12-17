@@ -138,6 +138,9 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.end_turn>,
   ): Promise<string> {
+    // A late call of an agent that stopped must not change the report of the session.
+    if (session.state === 'ended' || session.state === 'archived')
+      throw new RpcError('the session has stopped', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
     if ((args.waiting_for === 'answer') !== Boolean(question))
@@ -179,6 +182,13 @@ export class McpTools {
     return 'When the turn ends, the session is idle.';
   }
 
+  /** The agent terminal of the session, which a reopen replaces, or null. */
+  private agentRun(sessionId: string): string | null {
+    return (
+      this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent')?.id ?? null
+    );
+  }
+
   /**
    * Stores the report of end_turn "done", unless open work that no left_out item refers to
    * remains. The refusal names each such item with the text that refers_to takes.
@@ -192,12 +202,13 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const before = folders(session);
+    const run = this.agentRun(session.id);
     try {
-      return await this.checkDone(session, args, call, deadline, before, folders);
+      return await this.checkDone(session, args, call, deadline, before, folders, run);
     } catch (error) {
       // A failed check of the current call leaves no earlier "done" of the turn standing. A
-      // call that a later one replaced leaves the state of the later one alone.
-      if (this.endTurns.get(session.id) === call) {
+      // call that a later one or a new run of the agent replaced leaves their state alone.
+      if (this.endTurns.get(session.id) === call && this.agentRun(session.id) === run) {
         this.dropDone(session.id);
         if (this.store.getSession(session.id)?.done) {
           this.store.updateSession(session.id, { done: null });
@@ -215,6 +226,7 @@ export class McpTools {
     deadline: number,
     before: string | null,
     folders: (record: SessionRecord | null) => string | null,
+    run: string | null,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
     const check = (async () => {
@@ -243,7 +255,12 @@ export class McpTools {
       throw new RpcError('a later end_turn call replaced this one', 'invalid');
     if (Date.now() > deadline) throw new RpcError(TOO_LONG, 'invalid');
     const now = this.store.getSession(session.id);
-    if (!now || now.state === 'ended' || now.state === 'archived')
+    if (
+      !now ||
+      now.state === 'ended' ||
+      now.state === 'archived' ||
+      this.agentRun(session.id) !== run
+    )
       throw new RpcError('the session stopped while the check ran', 'invalid');
     if (folders(now) !== before)
       throw new RpcError(

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { join, relative, isAbsolute } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { gitEntries, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 
@@ -103,12 +103,11 @@ export async function findDoneBlockers(
  * inside it, or null when git cannot read the index.
  */
 async function submodules(root: string): Promise<string[] | null> {
-  if (!existsSync(join(root, '.gitmodules'))) return [];
   const entries = await gitEntries(root, ['ls-files', '--stage', '-z']);
   if (entries === null) return null;
   const inside = (path: string) => {
     const rel = relative(realpathSync(root), path);
-    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
   return entries
     .filter((entry) => entry.startsWith('160000 '))

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -1136,6 +1136,51 @@ describe('end_turn done', () => {
     store.updateSession('a', { workspaces: [repo()] });
     await expect(call).rejects.toThrow('the folders of the session changed');
     expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('refuses end_turn for a stopped session and keeps its report', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).rejects.toThrow(
+      'the session has stopped',
+    );
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('stores nothing and keeps the report when the session was reopened while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const agent = { sessionId: 'a', kind: 'agent' as const, title: '', cwd: '/r' };
+    store.insertTerminal({ ...agent, id: 'run-1' });
+    await tools.call(caller, 'end_turn', report);
+    const earlier = store.getSession('a')!.done;
+    const call = tools.call(caller, 'end_turn', { ...report, summary: 'Later.' });
+    store.deleteTerminal('run-1');
+    store.insertTerminal({ ...agent, id: 'run-2' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).toEqual(earlier);
+  });
+
+  it('reads the submodules of the index when .gitmodules is gone, also one named ..shared', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, '..shared');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    rmSync(join(outer, '.gitmodules'));
+    writeFileSync(join(outer, '..shared', 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    const left = { ...report, left_out: [{ item: 'Parent', reason: 'Later', refers_to: outer }] };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow(
+      `refers_to "${join(outer, '..shared')}"`,
+    );
   });
 
   it('reads no folder of a child session for done', async () => {
