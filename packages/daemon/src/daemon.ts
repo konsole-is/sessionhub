@@ -7,7 +7,7 @@ import { closeOwnFolders } from './private-dir.ts';
 import { RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
-import { TurnReports } from './agents/turn-reports.ts';
+import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
@@ -376,11 +376,14 @@ export class Daemon {
     }
     if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
     // The agent goes on with its work, so a done report of this turn no longer holds.
-    if (reminder && this.store.getSession(session.id)?.done) {
+    const redo = this.turns.dropDone(session.id)
+      ? `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`
+      : null;
+    if (this.store.getSession(session.id)?.done) {
       this.store.updateSession(session.id, { done: null });
       this.notifier.changed('sessions');
     }
-    const reason = [warning, reminder].filter(Boolean).join('\n\n');
+    const reason = [warning, reminder, redo].filter(Boolean).join('\n\n');
     // The form that Claude Code reads from the output of a Stop hook.
     return { stdout: JSON.stringify({ decision: 'block', reason }) };
   }

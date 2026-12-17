@@ -1038,6 +1038,33 @@ describe('end_turn done', () => {
     );
   });
 
+  it('stores nothing when the session stopped while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('stores nothing when a folder joined the session while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { workspaces: [repo()] });
+    await expect(call).rejects.toThrow('the folders of the session changed');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('stores nothing when the check outlived its deadline', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(0);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('took too long');
+    now.mockRestore();
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('numbers a repeated key past a title that already holds that number', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));

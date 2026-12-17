@@ -101,6 +101,12 @@ function repoPath(root: string, path: string): string {
   return normalized;
 }
 
+/**
+ * How long the check of end_turn "done" may take before it stores nothing. The MCP client
+ * gives up on a call after 120 seconds.
+ */
+const DONE_CHECK_MS = 90_000;
+
 export class McpTools {
   private readonly store: Store;
   private readonly sessions: SessionService;
@@ -178,6 +184,10 @@ export class McpTools {
     call: number,
   ): Promise<string> {
     const leftOut = args.left_out ?? [];
+    const deadline = Date.now() + DONE_CHECK_MS;
+    const folders = (record: SessionRecord | null) =>
+      record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
+    const before = folders(session);
     // A folder with a .git entry that git did not take as a repository is a repository whose
     // metadata git cannot read: the check reports it.
     const roots = (await this.changes.roots(session))
@@ -188,9 +198,19 @@ export class McpTools {
     const refersTo = (item: (typeof leftOut)[number]) =>
       item.refers_to === undefined ? [] : [item.refers_to].flat();
     const blockers = await findDoneBlockers(this.store, session, roots);
-    // A later end_turn of the session came while git ran: this call is stale.
+    // Things that changed while git ran make this call stale.
     if (this.endTurns.get(session.id) !== call)
       throw new RpcError('a later end_turn call replaced this one', 'invalid');
+    if (Date.now() > deadline)
+      throw new RpcError('the check of the work took too long. Call end_turn again', 'invalid');
+    const now = this.store.getSession(session.id);
+    if (!now || now.state === 'ended' || now.state === 'archived')
+      throw new RpcError('the session stopped while the check ran', 'invalid');
+    if (folders(now) !== before)
+      throw new RpcError(
+        'the folders of the session changed while the check ran. Call end_turn again',
+        'invalid',
+      );
     const open = unexcused(blockers, leftOut.flatMap(refersTo));
     if (open.length > 0)
       throw new RpcError(

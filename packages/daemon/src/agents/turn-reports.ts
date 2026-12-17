@@ -61,6 +61,10 @@ function modifiedAt(path: string): number | null {
   }
 }
 
+/** The choices of end_turn, as a reminder names them. */
+export const END_TURN_CHOICES =
+  'waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".';
+
 /**
  * What the agent said with end_turn: whether it waits for an answer, on outside work, or
  * for nothing, or finished the work, with the question or the line about the work.
@@ -143,6 +147,16 @@ export class TurnReports {
     this.turns.delete(sessionId);
     this.named.delete(sessionId);
     this.ends.delete(sessionId);
+  }
+
+  /**
+   * Drops a "done" choice of the session, for a Stop that the daemon blocks: the agent goes
+   * on with its work, so it must say "done" again. True when there was one to drop.
+   */
+  dropDone(sessionId: string): boolean {
+    if (this.ends.get(sessionId)?.waitingFor !== 'done') return false;
+    this.ends.delete(sessionId);
+    return true;
   }
 
   /** What the agent said with end_turn since its last turn started, or null. */
@@ -295,13 +309,7 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
-    // The agent goes on after a reminder, and its work can change: "done" must be said again.
-    if (reasons.length > 0 && this.ends.get(sessionId)?.waitingFor === 'done')
-      this.ends.delete(sessionId);
-    if (!this.ends.has(sessionId))
-      reasons.push(
-        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',
-      );
+    if (!this.ends.has(sessionId)) reasons.push(`Call end_turn last: ${END_TURN_CHOICES}`);
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }

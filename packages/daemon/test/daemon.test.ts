@@ -232,6 +232,32 @@ describe('daemon over its socket', () => {
     expect(output.reason).toContain('backup.sh');
   });
 
+  it('clears a done report when it blocks the Stop, and asks for end_turn again', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    await client.request('mcp.call', {
+      caller,
+      tool: 'end_turn',
+      args: {
+        waiting_for: 'done',
+        delivered: [{ item: 'Backup', delivered: 'A backup script' }],
+        left_out: [{ item: 'Commit', reason: 'The owner commits', refers_to: repo }],
+        summary: 'Done.',
+      },
+    });
+    const doneOf = async () =>
+      (await client.request('sessions.list', {})).find((item) => item.id === session.id)!.done;
+    expect(await doneOf()).not.toBeNull();
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.reason).toContain('call end_turn again');
+    expect(await doneOf()).toBeNull();
+  });
+
   it('answers nothing to a Stop that follows a reminder', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
