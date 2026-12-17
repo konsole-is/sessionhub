@@ -1045,6 +1045,14 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(ended.id).state).toBe('archived');
     });
 
+    it('stops every session below for a client that does not send the choice', async () => {
+      const { parent, live, below } = await family();
+      const old = { sessionId: parent.id } as { sessionId: string; running: 'archive' };
+      await client.request('sessions.archive', old);
+      for (const session of [parent, live, below])
+        expect(daemon.sessions.get(session.id).state).toBe('archived');
+    });
+
     it('writes no line about the parent when the archive stops every session below', async () => {
       const { parent, live, below } = await family();
       await client.request('sessions.archive', {

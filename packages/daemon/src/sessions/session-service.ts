@@ -458,7 +458,7 @@ export class SessionService {
     const ids = [
       sessionId,
       ...below
-        .filter((session) => running === 'archive' || session.state === 'ended')
+        .filter((session) => running !== 'keep' || session.state === 'ended')
         .map((session) => session.id),
     ];
     for (const id of ids) this.archiving.add(id);
