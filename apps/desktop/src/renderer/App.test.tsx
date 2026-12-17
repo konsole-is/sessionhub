@@ -213,6 +213,25 @@ describe('App session actions', () => {
     expect(request).toHaveBeenCalledWith('sessions.clearDone', { sessionIds: ['s2'] });
   });
 
+  it('gives the focus to the Ended group after Clear in the Done group removed the button', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Old fix', state: 'ended', endedAt: 2, done }),
+    ];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.clearDone': () => {
+        sessions[1] = { ...sessions[1]!, done: { ...done, clearedAt: 3 } };
+        return 1;
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Clear the done sessions' }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Ended/ })).toHaveFocus());
+  });
+
   it('reopens a stopped session from its row in the Ended group', async () => {
     const { request } = setup(
       [session({ state: 'idle' }), session({ id: 's2', title: 'Stopped fix', state: 'ended' })],
@@ -222,6 +241,22 @@ describe('App session actions', () => {
     await user.click(await screen.findByRole('button', { name: /^Ended/ }));
     await user.click(screen.getByRole('button', { name: 'Reopen Stopped fix' }));
     expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's2' });
+  });
+
+  it('gives the focus to the reopened row after its Reopen button went away', async () => {
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Stopped fix', state: 'ended' }),
+    ];
+    const { client } = setup([], {
+      'sessions.list': () => [...sessions],
+      'sessions.reopen': () => (sessions[1] = { ...sessions[1]!, state: 'idle' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Ended/ }));
+    await user.click(screen.getByRole('button', { name: 'Reopen Stopped fix' }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(document.querySelector('[data-session-id="s2"]')).toHaveFocus());
   });
 
   it('clears nothing when the owner cancels', async () => {

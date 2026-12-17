@@ -3,6 +3,7 @@
   border: 1px solid color-mix(in srgb, var(--done) 35%, transparent);
   border-radius: var(--radius-lg);
   background: var(--done-tint);
+  overflow-wrap: anywhere;
 }
 
 .heading {

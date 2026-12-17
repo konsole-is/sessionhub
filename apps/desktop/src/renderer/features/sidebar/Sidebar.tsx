@@ -71,6 +71,7 @@ function SessionLink({
       className={`${styles.session} ${child ? styles.child : ''}`}
       aria-current={selected ? 'true' : undefined}
       data-switch-target={switchTarget ? 'true' : undefined}
+      data-session-id={session.id}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
       onFocus={onFocus}
@@ -88,7 +89,13 @@ function SessionLink({
  * A row of the Ended group, with a Reopen button that shows on hover or focus. Like the rows,
  * it is no tab stop: the arrow keys reach it, and Alt+S reopens the selected session.
  */
-function StoppedLink(props: Parameters<typeof SessionLink>[0]) {
+function StoppedLink({
+  onReopen,
+  ...props
+}: Parameters<typeof SessionLink>[0] & {
+  /** Called with the Reopen button when the owner clicks it. */
+  onReopen: (button: HTMLElement) => void;
+}) {
   const reopen = useAction();
   return (
     <div className={styles.stopped}>
@@ -100,10 +107,11 @@ function StoppedLink(props: Parameters<typeof SessionLink>[0]) {
         aria-label={`Reopen ${props.session.title}`}
         title="Reopen this session"
         aria-disabled={reopen.busy}
-        onClick={() =>
-          !reopen.busy &&
-          void reopen.run(() => request('sessions.reopen', { sessionId: props.session.id }))
-        }
+        onClick={(event) => {
+          if (reopen.busy) return;
+          onReopen(event.currentTarget);
+          void reopen.run(() => request('sessions.reopen', { sessionId: props.session.id }));
+        }}
       >
         Reopen
       </button>
@@ -167,6 +175,16 @@ export function Sidebar({
   // The zone holds the rows and the buttons below them, so the gear button ends the list.
   const zone = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'sessions' }, zone);
+  // A Clear or Reopen button that the list removes takes the focus with it. The focus then
+  // goes to the control that this selector names, unless the owner moved it.
+  const refocus = useRef<{ from: HTMLElement; selector: string } | null>(null);
+  useEffect(() => {
+    const pending = refocus.current;
+    if (!pending || (pending.from.isConnected && document.activeElement === pending.from)) return;
+    refocus.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    zone.current?.querySelector<HTMLElement>(pending.selector)?.focus();
+  });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const shown = [
@@ -257,14 +275,18 @@ export function Sidebar({
                   aria-label="Clear the done sessions"
                   title="Move every done session to Ended"
                   aria-disabled={clearDone.busy}
-                  onClick={() =>
-                    !clearDone.busy &&
+                  onClick={(event) => {
+                    if (clearDone.busy) return;
+                    refocus.current = {
+                      from: event.currentTarget,
+                      selector: '[data-group="ended"]',
+                    };
                     void clearDone.run(() =>
                       request('sessions.clearDone', {
                         sessionIds: grouped.done.map((session) => session.id),
                       }),
-                    )
-                  }
+                    );
+                  }}
                 >
                   Clear
                 </button>
@@ -280,6 +302,7 @@ export function Sidebar({
                 <button
                   type="button"
                   className={styles.section}
+                  data-group="ended"
                   aria-expanded={showEnded}
                   onClick={() => setShowEnded(!showEnded)}
                 >
@@ -296,7 +319,18 @@ export function Sidebar({
                 </button>
               </div>
               {showEnded &&
-                grouped.ended.map((session) => <StoppedLink key={session.id} {...row(session)} />)}
+                grouped.ended.map((session) => (
+                  <StoppedLink
+                    key={session.id}
+                    {...row(session)}
+                    onReopen={(from) => {
+                      refocus.current = {
+                        from,
+                        selector: `[data-session-id="${CSS.escape(session.id)}"]`,
+                      };
+                    }}
+                  />
+                ))}
             </>
           )}
         </div>
