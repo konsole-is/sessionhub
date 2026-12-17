@@ -41,12 +41,14 @@ None. The work is one sequential PR.
 ### Task 1: Protocol and store
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts`, `packages/protocol/src/methods.ts`
 - Modify: `packages/daemon/src/store/db.ts` (migration), `packages/daemon/src/store/store.ts`
 - Modify: `packages/daemon/src/sessions/session-service.ts` (`clearDone`), `packages/daemon/src/daemon.ts` (handler)
 - Test: `packages/daemon/src/store/store.test.ts`, a session-service test next to `restart-status.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `interface DoneItem { item: string, delivered: string, links?: PhaseLink[] }`
   - `interface LeftOutItem { item: string, reason: string, refersTo?: string }`
@@ -64,6 +66,7 @@ None. The work is one sequential PR.
 ### Task 2: end_turn "done" with the check
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/tool-schemas.ts` (schema, description, `serverInstructions`)
 - Modify: `packages/daemon/src/agents/mcp-tools.ts` (`endTurn` becomes a method)
 - Modify: `packages/daemon/src/agents/turn-reports.ts` (`TurnEnd.waitingFor` adds `'done'`, reminder text)
@@ -71,12 +74,14 @@ None. The work is one sequential PR.
 - Test: `packages/daemon/src/agents/mcp-tools.test.ts`, `packages/daemon/src/agents/turn-reports.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 types and the `done` column.
 - Produces: `findDoneBlockers(session): Promise<Array<{ key: string. why: string }>>` in a new file `packages/daemon/src/agents/done-check.ts`, given the store and a `roots(session)` function.
 
 Schema: `delivered: [{ item (1..200), delivered (1..1000), links? (strings, max 10) }]` max 30, `left_out: [{ item (1..200), reason (1..500), refers_to? (1..2048) }]` max 30, `summary` (1..1000). The tool description says that only `done` takes them. It also says that the daemon refuses `done` while work is open, unless `left_out` names that work with `refers_to`.
 
 Blockers:
+
 - each phase of `store.getStatus(id)` with `state !== 'done'` (key: its title), and each step with `state !== 'done'` (key: its title).
 - each git root of the session (`changes.roots(session)` with `isGit && sessionId === session.id`) where `uncommittedFiles(root)` is not empty (key: the root path).
 - each `store.trackedPullRequests()` item of this session with `pr?.state` `open` or `draft` (key: its URL).
@@ -99,6 +104,7 @@ If a `left_out[].refers_to` equals the key of a blocker, that blocker does not c
 ### Task 3: A new turn clears the report
 
 **Files:**
+
 - Modify: `packages/daemon/src/agents/claude-adapter.ts` (`UserPromptSubmit`)
 - Test: `packages/daemon/src/agents/claude-adapter.test.ts`
 
@@ -110,6 +116,7 @@ If a `left_out[].refers_to` equals the key of a blocker, that blocker does not c
 ### Task 4: The app shows done sessions
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/components/sessionState.ts` (`isDone(session)`, `statusText` returns "Done"), `StateDot.tsx` and `StateDot.module.css` (a `done` look: filled `--done` color with a check mark or ring, distinct from idle)
 - Create: `apps/desktop/src/renderer/features/overview/DoneCard.tsx` and its CSS module. export `LinkLabel` from `Phases.tsx` for its links
 - Modify: `apps/desktop/src/renderer/features/overview/Overview.tsx` (the card first in the main column)
@@ -118,6 +125,7 @@ If a `left_out[].refers_to` equals the key of a blocker, that blocker does not c
 - Test: `sessionState.test.ts`, `grouping.test.ts`, `Overview.test.tsx`, a Sidebar test
 
 **Interfaces:**
+
 - `isDone(session: Pick<Session, 'state' | 'done'>): boolean`: true for `idle` or `ended` with `done` set.
 - `GroupedSessions.done: Session[]`: ended, `done` set, `clearedAt` null, newest end first.
 
@@ -129,6 +137,7 @@ If a `left_out[].refers_to` equals the key of a blocker, that blocker does not c
 ### Task 5: Docs, full checks
 
 **Files:**
+
 - Modify: `docs/architecture.md` ("The agent tools" `end_turn` row, "The reminder at the end of a turn", the sidebar part of "The desktop app")
 
 - [ ] Step 1: Update the docs.

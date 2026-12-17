@@ -128,9 +128,15 @@ export class McpTools {
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
     if ((args.waiting_for === 'answer') !== Boolean(question))
-      throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
+      throw new RpcError(
+        'waiting_for "answer" needs the question, and only it takes one',
+        'invalid',
+      );
     if ((args.waiting_for === 'external') !== Boolean(waitingOn))
-      throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
+      throw new RpcError(
+        'waiting_for "external" needs waiting_on, and only it takes one',
+        'invalid',
+      );
     const options = args.options ?? [];
     if (options.length > 0 && args.waiting_for !== 'answer')
       throw new RpcError('only waiting_for "answer" takes options', 'invalid');
@@ -574,4 +580,3 @@ function modelStep(
     ...(pullRequest === undefined ? {} : { pullRequest }),
   };
 }
-

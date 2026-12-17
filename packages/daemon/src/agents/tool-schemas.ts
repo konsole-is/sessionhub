@@ -254,16 +254,16 @@ export const toolSchemas = {
       )
       .max(30)
       .optional()
-      .describe(
-        'Each item that you did not deliver, with why. Allowed only with "done".',
-      ),
+      .describe('Each item that you did not deliver, with why. Allowed only with "done".'),
     summary: z
       .string()
       .trim()
       .min(1)
       .max(1000)
       .optional()
-      .describe('A short closing summary of the work. Required with "done", not allowed otherwise.'),
+      .describe(
+        'A short closing summary of the work. Required with "done", not allowed otherwise.',
+      ),
   }),
 } as const;
 

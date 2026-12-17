@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (to base) | Status |
-| ----- | ------ | ------------- | ------------ | ------ |
-| #169 | feat/end-turn-done | /home/aegir/Documents/konsole-is/sessionhub-b225c50e | not open yet | in-progress |
+| Issue | Branch             | Worktree path                                        | PR (to base) | Status      |
+| ----- | ------------------ | ---------------------------------------------------- | ------------ | ----------- |
+| #169  | feat/end-turn-done | /home/aegir/Documents/konsole-is/sessionhub-b225c50e | not open yet | in-progress |
 
 ## Bubble-up log
 

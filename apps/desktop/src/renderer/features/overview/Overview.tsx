@@ -311,10 +311,7 @@ export function Overview({
           {status && status.phases.length > 0 && (
             <section className={styles.card} aria-label="Phases">
               <h2 className={styles.heading}>Phases</h2>
-              <Phases
-                phases={status.phases}
-                links={links}
-              />
+              <Phases phases={status.phases} links={links} />
             </section>
           )}
           {children.length > 0 && (
