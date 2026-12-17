@@ -223,9 +223,12 @@ export interface Methods {
   'reviews.start': { params: { repo: string; number: number }; result: Session };
   /** Fails with the code `invalid` for a session that is not a review session. */
   'reviews.get': { params: { sessionId: string }; result: ReviewView };
-  /** The file `path` at the pinned head, or null when it has none there. */
+  /**
+   * The file at `path` at the pinned head, or with `side: 'base'` at the pinned merge base, such
+   * as the old content of a deleted file. Null when that commit has no such file.
+   */
   'reviews.readFile': {
-    params: { sessionId: string; path: string };
+    params: { sessionId: string; path: string; side?: 'head' | 'base' };
     result: { content: string | null };
   };
   /**

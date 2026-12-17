@@ -19,7 +19,11 @@ export class ReviewSessionService {
     return notBuilt();
   }
 
-  readFile(_sessionId: string, _path: string): Promise<ResultOf<'reviews.readFile'>> {
+  readFile(
+    _sessionId: string,
+    _path: string,
+    _side: 'head' | 'base' = 'head',
+  ): Promise<ResultOf<'reviews.readFile'>> {
     return notBuilt();
   }
 

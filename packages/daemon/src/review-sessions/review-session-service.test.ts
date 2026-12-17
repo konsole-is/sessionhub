@@ -29,7 +29,7 @@ describe('reviews requests before the review sessions are built', () => {
     'reviews.candidates': {},
     'reviews.start': { repo: '/nowhere', number: 1 },
     'reviews.get': { sessionId: 's' },
-    'reviews.readFile': { sessionId: 's', path: 'a.ts' },
+    'reviews.readFile': { sessionId: 's', path: 'a.ts', side: 'base' },
     'reviews.addDraft': {
       sessionId: 's',
       path: 'a.ts',

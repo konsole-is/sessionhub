@@ -143,7 +143,8 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 'reviews.candidates': { params: Record<string, never>; result: ReviewCandidates };
 'reviews.start': { params: { repo: string; number: number }; result: Session };
 'reviews.get': { params: { sessionId: string }; result: ReviewView };
-'reviews.readFile': { params: { sessionId: string; path: string }; result: { content: string | null } };
+// side: 'head' (the default) reads the pinned head, 'base' the pinned merge base, such as the old content of a deleted file.
+'reviews.readFile': { params: { sessionId: string; path: string; side?: 'head' | 'base' }; result: { content: string | null } };
 // head: the ReviewView.head that the lines were picked at; the daemon refuses with `outdated`
 // when it is not the pinned head. A reply copies path and lines from the host thread.
 'reviews.addDraft': {
@@ -208,10 +209,10 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 - Produces in `git.ts`: `fetchPullRequest(root: string, number: number, baseBranch: string, timeoutMs: number): Promise<{ head: string; baseTip: string } | null>`. It reuses the scratch-repository steps of `fetchOnce` (shared objects, own config, no prompt), fetches `refs/pull/<n>/head` and `refs/heads/<baseBranch>` in one fetch, moves `origin/<baseBranch>` as `fetchOnce` does, and returns both commits. Null on any failure. Extract the shared part of `fetchOnce` into a helper rather than copying it.
 - Produces in `git.ts`: `pinCommit(root: string, ref: string, commit: string): Promise<void>` (`update-ref`), `unpinCommits(root: string, prefix: string): Promise<void>` (deletes every ref under the prefix), `mergeBase(root: string, a: string, b: string): Promise<string | null>`, `diffCommitsText(root: string, from: string, to: string): Promise<{ text: string; tooLarge: number[] }>`. `diffCommitsText` shares the options and the size limits of `diffText`; refactor `diffText` to call a common function with a list of revisions.
-- Produces in `pinned-diff.ts`: `pinnedDiff(mainCheckout: string, base: string, head: string): Promise<DiffFile[]>` (parse with `parseDiff`, mark `tooLarge`), and `fileAtHead(mainCheckout: string, head: string, path: string): Promise<string | null>` (wraps `showFile`).
+- Produces in `pinned-diff.ts`: `pinnedDiff(mainCheckout: string, base: string, head: string): Promise<DiffFile[]>` (parse with `parseDiff`, mark `tooLarge`), and `fileAt(mainCheckout: string, commit: string, path: string): Promise<string | null>` (wraps `showFile`).
 - Test repositories come from `packages/daemon/src/worktrees/test-repo.ts`; a fake pull request is an `update-ref refs/pull/1/head <commit>` in the origin repository.
 
-- [ ] **Step 1: Failing tests:** `fetchPullRequest` returns the head of `refs/pull/1/head` and the base tip; a head commit that is not on any branch of origin (fork case) still fetches; a missing pull request returns null; `pinnedDiff` lists an added, a changed, a renamed and a binary file between two commits; it ignores uncommitted edits and new commits in any worktree; `fileAtHead` returns the content at the head and null for a missing path.
+- [ ] **Step 1: Failing tests:** `fetchPullRequest` returns the head of `refs/pull/1/head` and the base tip; a head commit that is not on any branch of origin (fork case) still fetches; a missing pull request returns null; `pinnedDiff` lists an added, a changed, a renamed and a binary file between two commits; it ignores uncommitted edits and new commits in any worktree; `fileAt` returns the content at a commit and null for a missing path.
 - [ ] **Step 2: Run, see them fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, see them pass, and run `packages/daemon/src/git/` tests to catch a break in `diffText` or `fetchFromOrigin`.**
@@ -234,11 +235,11 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 - Produces on `CodeHost`: `pullRequestForReview(slug: string, number: number): Promise<{ url; title; author: string; baseRefName; headRefName; state; viewerIsAuthor: boolean } | null>` (one GraphQL query; `viewerIsAuthor` from `viewerDidAuthor`).
 - Produces: `ReviewSessionService.start({ repo, number }): Promise<Session>`. Steps, in order: refuse a `repo` that is not a main checkout from `repositories.list`, with code `not_cloned`; find the slug from `origin` with `matchFetchUrl`; return the live review session of the same slug and number if one exists; serialize starts of the same slug and number (a `Map` of promises), so a double start makes one session; read the pull request with `pullRequestForReview`; `fetchPullRequest`; `mergeBase`; create the session with `SessionService.create({ cwd: repo, prompt: reviewStartPrompt(pr), title: '#<n> <title>' }, 'owner', { worktreeAt: head, alwaysWorktree: true })`; pin head and base; `insertReview`; notify `sessions` and `reviews`.
 - Produces: `ReviewSessionService.get(sessionId): Promise<ReviewView>`. It builds `workspace` with the pinned diff and the session's explanations for the worktree root, through the same grouping code that `ChangesService` uses (extract that grouping into a function both call, so the "Not explained" group and the folds stay the same). `threads` are the session's threads on that root. `comments` excludes `rejected`. Refuses a session without a review with code `invalid`.
-- Produces: `ReviewSessionService.readFile(sessionId, path)`: `fileAtHead` at the pinned head.
+- Produces: `ReviewSessionService.readFile(sessionId, path, side = 'head')`: `fileAt` at the pinned head, or at the pinned base for `side: 'base'`.
 - `isReviewSession(store, sessionId): boolean` in `packages/daemon/src/review-sessions/is-review-session.ts`, used by Task 5.
 - Archive: delete the pinned refs with `unpinCommits(mainCheckout, 'refs/sessionhub/reviews/<id>/')`.
 
-- [ ] **Step 1: Failing tests** with a fake code host and a test repository: start creates a worktree whose HEAD is the pull request head, and a session whose `review` is set and whose title is `#1 <title>`; the start prompt reaches the agent command (`SESSIONHUB_PROMPT`); a second start returns the same session; two starts at once return the same session; a repo path that is not a known main checkout fails with `not_cloned`; `get` returns the pinned diff, also after the test edits and commits in the worktree; `get` groups files from an explanation and lists the rest under "Not explained"; `readFile` returns head content; archiving removes the pinned refs.
+- [ ] **Step 1: Failing tests** with a fake code host and a test repository: start creates a worktree whose HEAD is the pull request head, and a session whose `review` is set and whose title is `#1 <title>`; the start prompt reaches the agent command (`SESSIONHUB_PROMPT`); a second start returns the same session; two starts at once return the same session; a repo path that is not a known main checkout fails with `not_cloned`; `get` returns the pinned diff, also after the test edits and commits in the worktree; `get` groups files from an explanation and lists the rest under "Not explained"; `readFile` returns head content, and the base content of a file that the pull request deletes; archiving removes the pinned refs.
 - [ ] **Step 2: Run, see them fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, see them pass, plus the existing `session-service` and `session-worktree` tests.**
@@ -419,7 +420,7 @@ export type ReviewEvent = 'approve' | 'request_changes' | 'comment';
 
 **Interfaces:**
 
-- Produces: a React context `FileSourceContext` with `read(sessionId, root, path): Promise<string | null>` and a query key prefix. The default reads `files.read`, so the Changes tab is unchanged. The review view provides one that calls `reviews.readFile`.
+- Produces: a React context `FileSourceContext` with `read(sessionId, root, path, side: 'head' | 'base'): Promise<string | null>` and a query key prefix that includes the side. The default reads `files.read` for `'head'`, so the Changes tab is unchanged. The review view provides one that calls `reviews.readFile` with the side; it reads `'base'` for a file that the pull request deletes.
 - Produces: a slot for extra blocks under a line: `FileView` takes an optional `renderLineExtras?: (path: string, line: number) => ReactNode`, drawn after the threads of that line.
 
 - [ ] **Step 1: Failing test:** `FileView` inside a provider reads from it and not from `files.read`; extras render under their line.

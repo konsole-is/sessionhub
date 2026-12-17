@@ -554,7 +554,8 @@ export class Daemon {
       'reviews.candidates': () => this.reviewSessions.candidates(),
       'reviews.start': (params) => this.reviewSessions.start(params),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
-      'reviews.readFile': ({ sessionId, path }) => this.reviewSessions.readFile(sessionId, path),
+      'reviews.readFile': ({ sessionId, path, side }) =>
+        this.reviewSessions.readFile(sessionId, path, side),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
