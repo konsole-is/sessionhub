@@ -295,9 +295,9 @@ function toSession(row: Row): SessionRecord {
   };
 }
 
-// The daemon looks the repository up from the folder, and the review up in its own table; the
-// sessions table stores neither.
-type StoredSession = Omit<SessionRecord, 'id' | 'repository' | 'review'>;
+// The daemon looks the repository up from the folder, and the review and the project up in their
+// own tables; the sessions table stores none of them.
+type StoredSession = Omit<SessionRecord, 'id' | 'repository' | 'review' | 'projectId'>;
 
 const sessionColumns: Record<keyof StoredSession, string> = {
   title: 'title',
