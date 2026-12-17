@@ -95,7 +95,7 @@ The work splits into four phases. Each one is useful on its own.
 
    Phase 1 splits into three parts, each one usable (my call, as the owner allowed on 2026-12-17):
 
-   - **1a, the plan.** The project record and its log, sessions in a project, and the plan with steps. The sidebar, the overview and the Phases column of a project session. The tools `read_project` and `propose_plan_change`, and the `step` link in `report_status`. The project skill and the agent rule come here too.
+   - **1a, the plan.** The project record and its log, sessions in a project, and the plan with steps. The sidebar, the overview and the Phases column of a project session. The tools `read_project` and `propose_plan_change`, and the `step_id` link in `report_status`. The project skill and the agent rule come here too. Built on 2026-12-17 (epic #192), with the end-to-end tests of both levels.
    - **1b, choices and news.** The Proposals list, the decision record and announcements. The change notes during a turn. The tools `propose_decision`, `read_decisions` and `announce`.
    - **1c, the views.** The Story tab with `read_story`, the Git tab with its Activity view, and the Sessions tab.
 
