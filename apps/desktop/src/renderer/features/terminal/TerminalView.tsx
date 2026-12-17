@@ -180,8 +180,8 @@ const noPlacement: Placement = [];
 
 /**
  * The agent terminal of a session, with a column to its right that shows either the phases of
- * the session or its shells, stacked in rows. The placement of the shells and the side that
- * the column shows are kept by the parent, so they stay when the session view closes;
+ * the session, with the project plan for a session in a project, or its shells, stacked in
+ * rows. The placement of the shells and the side that the column shows are kept by the parent, so they stay when the session view closes;
  * onPlacement and onSide get each new one. onSide also gets the side that shows when it differs
  * from side, so side always names what shows once the shells and the phases are known. A shell
  * that opens shows the shells.
@@ -249,11 +249,14 @@ export function TerminalView({
   const overview = useOverview(session.id);
   const gitItems = useGit(session.id).data?.items;
   const phases = overview.data?.status?.phases ?? [];
-  const sideShown = listed ? shownSide(side, shells.length, phases.length > 0) : null;
-  const phasesSection = useRef<HTMLElement>(null);
-  useFocusZone(sideShown === 'phases' ? { kind: 'phases' } : null, phasesSection);
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
+  // A session in a project has the project plan to show, also before it reports phases. The
+  // column waits for the overview, so that it opens at the side that the phases decide.
+  const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
+  const sideShown = listed ? shownSide(side, shells.length, hasPhases) : null;
+  const phasesSection = useRef<HTMLElement>(null);
+  useFocusZone(sideShown === 'phases' ? { kind: 'phases' } : null, phasesSection);
   useEffect(() => {
     if (listed && phasesKnown && sideShown !== side) onSide(sideShown);
   }, [listed, phasesKnown, sideShown, side, onSide]);
@@ -396,7 +399,7 @@ export function TerminalView({
             onReset={() => setWidths(equalSizes(2))}
           />
           <div className={styles.side} style={{ flexGrow: widths[1] }}>
-            {phases.length > 0 && (
+            {hasPhases && (
               <header className={styles.bar}>
                 <div
                   className={`${styles.shellTabs} ${styles.sideTabs}`}
