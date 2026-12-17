@@ -95,6 +95,12 @@ describe('TurnReports', () => {
     });
   });
 
+  it('keeps a turn that ended as done', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
+  });
+
   it('keeps the answer options of a question', () => {
     const turns = setup(repo().dir);
     turns.noteCall('s1', 'end_turn', {

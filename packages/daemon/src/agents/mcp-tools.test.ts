@@ -876,3 +876,151 @@ describe('guidance on CI', () => {
     expect(toolDescriptions.end_turn).toContain(rule);
   });
 });
+
+describe('end_turn done', () => {
+  const caller = { sessionEnv: 'a', parentPid: 0 };
+  const report = {
+    waiting_for: 'done',
+    delivered: [
+      { item: 'Retry failed restores', delivered: 'Restores retry 3 times', links: ['src/r.ts'] },
+    ],
+    summary: 'Restores retry now.',
+  };
+  const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-done-')));
+  const repo = () => {
+    const dir = folder();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    return dir;
+  };
+  const openPr = (state: 'open' | 'draft' | 'merged', number: number) => ({
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    status: {
+      state,
+      reviewDecision: null,
+      checks: { passed: 0, failed: 0, pending: 0 },
+      unresolvedThreads: 0,
+      fetchedAt: 1,
+      baseRefName: 'main',
+      headRefName: 'feat/a',
+    } as const,
+  });
+
+  it('refuses the report fields with another value, and done without them', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    for (const args of [
+      { waiting_for: 'done', summary: 'Done.' },
+      { waiting_for: 'done', delivered: report.delivered },
+      { waiting_for: 'done', delivered: [], summary: 'Done.' },
+      { waiting_for: 'nothing', summary: 'Done.' },
+      { waiting_for: 'nothing', delivered: report.delivered },
+      { waiting_for: 'nothing', left_out: [{ item: 'Docs', reason: 'Later' }] },
+    ])
+      await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
+
+  it('stores the report of a session that has no open work', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const reply = await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Docs', reason: 'Moved to issue #180' }],
+    });
+    expect(reply).toContain('done');
+    expect(store.getSession('a')!.done).toMatchObject({
+      delivered: [
+        {
+          item: 'Retry failed restores',
+          delivered: 'Restores retry 3 times',
+          links: [{ kind: 'file', path: 'src/r.ts' }],
+        },
+      ],
+      leftOut: [{ item: 'Docs', reason: 'Moved to issue #180' }],
+      summary: 'Restores retry now.',
+      clearedAt: null,
+    });
+  });
+
+  it('refuses done while a phase or a step is open, and names each', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Design', state: 'done' },
+        {
+          title: 'Build',
+          state: 'done',
+          items: [
+            { title: 'Store', state: 'done' },
+            { title: 'Sidebar', state: 'next' },
+          ],
+        },
+        { title: 'Review', state: 'doing' },
+      ],
+      null,
+    );
+    const refused = tools.call(caller, 'end_turn', report);
+    await expect(refused).rejects.toMatchObject({ code: 'invalid' });
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message).toContain('refers_to "Sidebar"');
+    expect(message).toContain('refers_to "Review"');
+    expect(message).not.toContain('"Design"');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('lets done through when left_out refers to each open item, in any case or spacing', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus('a', 'Working.', [{ title: 'Review', state: 'next' }], null);
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Review', reason: 'Dropped on the owner call', refers_to: '  REVIEW ' }],
+    });
+    expect(store.getSession('a')!.done!.leftOut).toEqual([
+      { item: 'Review', reason: 'Dropped on the owner call', refersTo: 'REVIEW' },
+    ]);
+  });
+
+  it('refuses done while a folder of the session has uncommitted files', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, 'a.txt'), 'a\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Scratch file', reason: 'Not part of the work', refers_to: dir }],
+    });
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done while a pull request of the session is open or a draft', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const prs = [openPr('open', 1), openPr('draft', 2), openPr('merged', 3)];
+    for (const pr of prs) {
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: pr.url });
+      store.setPullRequest(id, 'PR', pr.status);
+    }
+    // A pull request whose state sessionhub did not read yet does not count.
+    store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 4).url });
+    const refused = tools.call(caller, 'end_turn', report);
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message).toContain(`refers_to "${prs[0]!.url}"`);
+    expect(message).toContain(`refers_to "${prs[1]!.url}"`);
+    expect(message).not.toContain(prs[2]!.url);
+    expect(message).not.toContain(openPr('open', 4).url);
+  });
+
+  it('clears the report when a later end_turn in the turn says something else', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    await tools.call(caller, 'end_turn', { waiting_for: 'nothing' });
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+});

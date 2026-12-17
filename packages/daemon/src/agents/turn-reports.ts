@@ -63,10 +63,10 @@ function modifiedAt(path: string): number | null {
 
 /**
  * What the agent said with end_turn: whether it waits for an answer, on outside work, or
- * for nothing, with the question or the line about the work.
+ * for nothing, or finished the work, with the question or the line about the work.
  */
 export interface TurnEnd {
-  waitingFor: 'answer' | 'nothing' | 'external';
+  waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
   waitingOn: string | null;
   /** The short answers that the owner can pick with a button, or null for none. */
@@ -177,7 +177,9 @@ export class TurnReports {
         options?: unknown;
       };
       const waitingFor =
-        said.waiting_for === 'answer' || said.waiting_for === 'external'
+        said.waiting_for === 'answer' ||
+        said.waiting_for === 'external' ||
+        said.waiting_for === 'done'
           ? said.waiting_for
           : 'nothing';
       this.ends.set(sessionId, {
@@ -295,7 +297,7 @@ export class TurnReports {
       reasons.push('Call report_status with a recap of the session.');
     if (!this.ends.has(sessionId))
       reasons.push(
-        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".',
+        'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',
       );
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;

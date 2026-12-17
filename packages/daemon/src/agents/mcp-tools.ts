@@ -14,6 +14,7 @@ import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-ser
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { keepPhaseHistory } from './phase-history.ts';
+import { findDoneBlockers, unexcused } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
 
@@ -115,6 +116,99 @@ export class McpTools {
     this.notifier = options.notifier;
   }
 
+  /**
+   * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
+   * the turn ends, because the tools that the agent runs after this call show it as working.
+   * A "done" stores its report on the session at once, and any other value clears it.
+   */
+  private async endTurn(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+  ): Promise<string> {
+    const question = args.question ?? '';
+    const waitingOn = args.waiting_on ?? '';
+    if ((args.waiting_for === 'answer') !== Boolean(question))
+      throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
+    if ((args.waiting_for === 'external') !== Boolean(waitingOn))
+      throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
+    const options = args.options ?? [];
+    if (options.length > 0 && args.waiting_for !== 'answer')
+      throw new RpcError('only waiting_for "answer" takes options', 'invalid');
+    if (new Set(options).size !== options.length)
+      throw new RpcError('the options must differ from each other', 'invalid');
+    const done = args.waiting_for === 'done';
+    if (done !== Boolean(args.delivered) || done !== Boolean(args.summary))
+      throw new RpcError(
+        'waiting_for "done" needs delivered and summary, and only it takes them',
+        'invalid',
+      );
+    if (args.left_out && !done)
+      throw new RpcError('only waiting_for "done" takes left_out', 'invalid');
+    if (done) return this.markDone(session, args);
+    if (session.done) {
+      this.store.updateSession(session.id, { done: null });
+      this.notifier.changed('sessions');
+    }
+    if (args.waiting_for === 'answer')
+      return `When the turn ends, the session waits for the owner: ${question}${
+        options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
+      }`;
+    if (args.waiting_for === 'external')
+      return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
+    return 'When the turn ends, the session is idle.';
+  }
+
+  /**
+   * Stores the report of end_turn "done", unless open work that no left_out item refers to
+   * remains. The refusal names each such item with the text that refers_to takes.
+   */
+  private async markDone(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.end_turn>,
+  ): Promise<string> {
+    const leftOut = args.left_out ?? [];
+    const roots = (await this.changes.roots(session))
+      .filter((ref) => ref.isGit && ref.sessionId === session.id)
+      .map((ref) => ref.root);
+    const open = unexcused(
+      await findDoneBlockers(this.store, session, roots),
+      leftOut.flatMap((item) => (item.refers_to ? [item.refers_to] : [])),
+    );
+    if (open.length > 0)
+      throw new RpcError(
+        [
+          'The work is not done:',
+          ...open.map(
+            (blocker) =>
+              `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
+          ),
+        ].join('\n'),
+        'invalid',
+      );
+    const artifacts = this.store.artifactsOf([session.id]);
+    this.store.updateSession(session.id, {
+      done: {
+        delivered: (args.delivered ?? []).map(({ item, delivered, links }) => ({
+          item,
+          delivered,
+          ...(links && links.length > 0
+            ? { links: links.map((text) => readPhaseLink(text, artifacts)) }
+            : {}),
+        })),
+        leftOut: leftOut.map(({ item, reason, refers_to }) => ({
+          item,
+          reason,
+          ...(refers_to ? { refersTo: refers_to } : {}),
+        })),
+        summary: args.summary ?? '',
+        at: Date.now(),
+        clearedAt: null,
+      },
+    });
+    this.notifier.changed('sessions');
+    return 'When the turn ends, the session shows as done with your report, until a new prompt starts the next turn.';
+  }
+
   /** Finds the caller's session by its environment, or by the agent process that started the MCP server. */
   resolveCaller(caller: McpCaller): SessionRecord {
     if (caller.sessionEnv) {
@@ -172,7 +266,7 @@ export class McpTools {
       case 'name_session':
         return this.nameSession(session, args);
       case 'end_turn':
-        return endTurn(args);
+        return this.endTurn(session, args);
     }
   }
 
@@ -481,27 +575,3 @@ function modelStep(
   };
 }
 
-/**
- * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
- * the turn ends, because the tools that the agent runs after this call show it as working.
- */
-function endTurn(args: z.infer<typeof toolSchemas.end_turn>): string {
-  const question = args.question ?? '';
-  const waitingOn = args.waiting_on ?? '';
-  if ((args.waiting_for === 'answer') !== Boolean(question))
-    throw new RpcError('waiting_for "answer" needs the question, and only it takes one', 'invalid');
-  if ((args.waiting_for === 'external') !== Boolean(waitingOn))
-    throw new RpcError('waiting_for "external" needs waiting_on, and only it takes one', 'invalid');
-  const options = args.options ?? [];
-  if (options.length > 0 && args.waiting_for !== 'answer')
-    throw new RpcError('only waiting_for "answer" takes options', 'invalid');
-  if (new Set(options).size !== options.length)
-    throw new RpcError('the options must differ from each other', 'invalid');
-  if (args.waiting_for === 'answer')
-    return `When the turn ends, the session waits for the owner: ${question}${
-      options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
-    }`;
-  if (args.waiting_for === 'external')
-    return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
-  return 'When the turn ends, the session is idle.';
-}
