@@ -232,6 +232,26 @@ describe('the review poller', { timeout: 30_000 }, () => {
     });
   });
 
+  it('clears the marks of the files whose diff a new head and a new base changed together', async () => {
+    const { fork, git, home } = env.repo;
+    // main takes the change of changed.txt, so it leaves the diff, and the head merges main.
+    const other = join(home, 'other');
+    writeFileSync(join(other, 'changed.txt'), 'one\nTWO\nthree\n');
+    git(other, 'commit', '-q', '-am', 'the same change on main');
+    git(other, 'push', '-q', 'origin', 'main');
+    const tip = git(other, 'rev-parse', 'HEAD');
+    git(fork, 'fetch', '-q', 'origin', 'main');
+    git(fork, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    const head = git(fork, 'rev-parse', 'HEAD');
+    for (const path of ['changed.txt', 'added.txt'])
+      env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+    answer(head, { baseRefOid: tip });
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).base).toBe(tip);
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
+  });
+
   it('keeps the old head when the new head cannot be fetched, and tries again at the next poll', async () => {
     answer('0123456789'.repeat(4));
     await env.daemon.reviewPoller.poll();

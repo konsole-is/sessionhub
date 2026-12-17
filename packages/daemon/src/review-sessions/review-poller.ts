@@ -84,8 +84,8 @@ export class ReviewPoller {
   /**
    * Reads the pull request of each review session that is not archived, and brings its review
    * up to date. On a new head, it pins the new head and its merge base, keeps the old head
-   * pinned, clears the reviewed marks of the files that changed between the two heads, moves
-   * the comments, and tells the review session once. A failed fetch keeps the old pins until
+   * pinned, clears the reviewed marks of the files whose diff changed, moves the comments,
+   * and tells the review session once. A failed fetch keeps the old pins until
    * the next poll. A failure of one host or one pull request does not stop the others, and
    * the poll never rejects. A poll that starts while one runs gives that one.
    */
@@ -256,7 +256,10 @@ export class ReviewPoller {
       this.log(`the new head ${head} of ${review.url} has no commit in common with its base`);
       return;
     }
-    const changed = await pinnedDiff(mainCheckout, review.head, head);
+    const changed = filesWithOtherDiff(
+      await pinnedDiff(mainCheckout, review.base, review.head),
+      await pinnedDiff(mainCheckout, base, head),
+    );
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       // Another poll moved the pins first.
@@ -273,10 +276,7 @@ export class ReviewPoller {
         hostThreads,
         ...(baseTip ? { baseRefName } : {}),
       });
-      this.clearReviewed(
-        sessionId,
-        changed.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])]),
-      );
+      this.clearReviewed(sessionId, changed);
       return true;
     });
     if (!moved) return;
