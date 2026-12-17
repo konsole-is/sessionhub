@@ -9,7 +9,8 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
-import { phaseLinkContext, Phases } from '../overview/Phases.tsx';
+import { phaseLinkContext } from '../overview/Phases.tsx';
+import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
@@ -425,7 +426,8 @@ export function TerminalView({
             )}
             {sideShown === 'phases' && (
               <section ref={phasesSection} className={styles.phases} aria-label="Phases">
-                <Phases
+                <SessionPhases
+                  session={session}
                   phases={phases}
                   links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
                     onOpenGitItem,

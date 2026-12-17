@@ -23,8 +23,19 @@ const phaseLabel: Record<Phase['state'], string> = {
  * The phases of a status report. A phase with steps is open while it runs or waits for
  * the owner, until the owner opens or closes it. That choice stays with the title of the
  * phase across reports, also when phases are added or removed above it.
+ *
+ * With `stepTitles`, the titles of the project steps by id, a phase or a step that works on
+ * a project step names it, and a phase that works on none shows as outside the plan.
  */
-export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseLinkContext }) {
+export function Phases({
+  phases,
+  links = {},
+  stepTitles,
+}: {
+  phases: Phase[];
+  links?: PhaseLinkContext;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
+}) {
   const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
   const seen = new Map<string, number>();
   return (
@@ -40,6 +51,7 @@ export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseL
             key={key}
             phase={phase}
             links={links}
+            stepTitles={stepTitles}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
           />
@@ -52,11 +64,13 @@ export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseL
 function PhaseRow({
   phase,
   links,
+  stepTitles,
   open,
   onToggle,
 }: {
   phase: Phase;
   links: PhaseLinkContext;
+  stepTitles: ReadonlyMap<string, string> | undefined;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -75,6 +89,7 @@ function PhaseRow({
           <div className={styles.phaseTitle}>
             {title}
             <LinkLabels step={phase} context={links} />
+            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>
         ) : (
           <>
@@ -89,6 +104,7 @@ function PhaseRow({
               <span className={styles.muted}>· {itemCount(items)}</span>
             </button>
             <LinkLabels step={phase} context={links} />
+            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </>
         )}
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
@@ -107,6 +123,7 @@ function PhaseRow({
                     <span className={styles.muted}> · {phaseLabel[item.state]}</span>
                   )}
                   <LinkLabels step={item} context={links} />
+                  <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
                   {item.note && <div className={styles.muted}>{item.note}</div>}
                 </div>
               </li>
@@ -115,6 +132,32 @@ function PhaseRow({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * The project step that a phase or a step works on, as a line under its title. With
+ * `outside`, a phase whose step is not in the plan, or that has none, says so.
+ */
+function StepLabel({
+  stepId,
+  stepTitles,
+  outside = false,
+}: {
+  stepId: string | undefined;
+  stepTitles: ReadonlyMap<string, string> | undefined;
+  outside?: boolean;
+}) {
+  if (!stepTitles) return null;
+  const title = stepId === undefined ? undefined : stepTitles.get(stepId);
+  if (title === undefined && !outside) return null;
+  return (
+    <>
+      {' '}
+      <span className={styles.stepLabel} data-outside={title === undefined || undefined}>
+        {title === undefined ? 'outside the plan' : `→ ${title}`}
+      </span>
+    </>
   );
 }
 

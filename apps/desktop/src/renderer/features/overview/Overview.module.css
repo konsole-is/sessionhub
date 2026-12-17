@@ -227,6 +227,16 @@
   color: var(--danger);
 }
 
+.stepLabel {
+  display: block;
+  color: var(--accent);
+  font-size: var(--text-xs);
+}
+
+.stepLabel[data-outside] {
+  color: var(--text-faint);
+}
+
 .phaseItems {
   margin: var(--space-1) 0 0;
   padding: 0;
