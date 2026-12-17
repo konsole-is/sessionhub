@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { DEFAULT_AGENT_INSTRUCTIONS, DEFAULT_AUTO_FIX_RULE } from './agent-instructions.ts';
+import {
+  DEFAULT_AGENT_INSTRUCTIONS,
+  DEFAULT_AUTO_FIX_RULE,
+  DEFAULT_CI_INSTRUCTIONS,
+  DEFAULT_CI_RULE,
+} from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
@@ -63,6 +68,12 @@ const reviewsSchema = z
     instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
     /** Added to the instructions of each agent session that starts while auto-fix is on. */
     autoFixRule: z.string().default(DEFAULT_AUTO_FIX_RULE),
+    /** Tell the owning session when all checks on the head commit of its pull request finish. */
+    ciResults: z.boolean().default(true),
+    /** Added to the instructions of each agent session that starts while CI results are on. */
+    ciRule: z.string().default(DEFAULT_CI_RULE),
+    /** The text under each CI result message. */
+    ciInstructions: z.string().default(DEFAULT_CI_INSTRUCTIONS),
     notifications: notificationsSchema,
   })
   // A new object for each parse, so that a change to one configuration reaches no other.
@@ -72,6 +83,9 @@ const reviewsSchema = z
     sendWhen: 'idle' as const,
     instructions: DEFAULT_REVIEW_INSTRUCTIONS,
     autoFixRule: DEFAULT_AUTO_FIX_RULE,
+    ciResults: true,
+    ciRule: DEFAULT_CI_RULE,
+    ciInstructions: DEFAULT_CI_INSTRUCTIONS,
     notifications: { ...defaultNotifications },
   }));
 

@@ -2,6 +2,8 @@ import type { ChangesView, Config, Message, Thread } from '@sessionhub/protocol'
 import {
   DEFAULT_AGENT_INSTRUCTIONS,
   DEFAULT_AUTO_FIX_RULE,
+  DEFAULT_CI_INSTRUCTIONS,
+  DEFAULT_CI_RULE,
 } from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
 
@@ -46,8 +48,8 @@ type Reviews = Config['reviews'];
  * The Review alerts of a configuration that a daemon of an earlier release sends, in part or not
  * at all.
  */
-type OlderReviews = Omit<Reviews, 'notifications' | 'autoFixRule'> &
-  Partial<Pick<Reviews, 'notifications' | 'autoFixRule'>>;
+type OlderKeys = 'notifications' | 'autoFixRule' | 'ciResults' | 'ciRule' | 'ciInstructions';
+type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
 
 /**
  * A configuration with the Review alerts and agent instructions of this release, also from a
@@ -60,7 +62,7 @@ export function configFromOlderDaemon(
     agentInstructions?: string;
   },
 ): Config {
-  const reviews = config.reviews ?? {
+  const reviews: OlderReviews = config.reviews ?? {
     waits: { threads: true, comments: true, conflicts: true },
     autoFix: false,
     sendWhen: 'idle',
@@ -72,6 +74,9 @@ export function configFromOlderDaemon(
     reviews: {
       ...reviews,
       autoFixRule: reviews.autoFixRule ?? DEFAULT_AUTO_FIX_RULE,
+      ciResults: reviews.ciResults ?? true,
+      ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
+      ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,

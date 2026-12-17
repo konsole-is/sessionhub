@@ -1226,7 +1226,9 @@ export class SessionService {
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
-      const text = agentInstructionsText(this.config());
+      const text = agentInstructionsText(this.config(), {
+        tracksTurns: instructions.tracksTurns,
+      });
       if (!text) {
         rmSync(file, { force: true });
         return '';

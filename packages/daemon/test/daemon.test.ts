@@ -2092,7 +2092,7 @@ describe('daemon over its socket', () => {
     });
 
     it('hands Claude a file with the general text, and leaves the auto-fix rule out while auto-fix is off', async () => {
-      await setReviews({ autoFix: false, autoFixRule: 'No review loops.' });
+      await setReviews({ autoFix: false, autoFixRule: 'No review loops.', ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       const file = instructionsFile(session.id);
       expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
@@ -2118,7 +2118,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       await argsOf(session.id);
       await client.request('sessions.stop', { sessionId: session.id });
-      await setReviews({ autoFix: true, autoFixRule: 'No review loops.' });
+      await setReviews({ autoFix: true, autoFixRule: 'No review loops.', ciRule: 'Wait for CI.' });
       daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
       await client.request('sessions.reopen', { sessionId: session.id });
       const file = instructionsFile(session.id);
@@ -2128,12 +2128,14 @@ describe('daemon over its socket', () => {
         '--append-system-prompt-file',
         file,
       ]);
-      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n\nNo review loops.\n');
+      expect(readFileSync(file, 'utf8')).toBe(
+        'Report to the hub.\n\nNo review loops.\n\nWait for CI.\n',
+      );
     });
 
     it('adds nothing when the instructions are empty', async () => {
       await setConfig({ agentInstructions: '  ' });
-      await setReviews({ autoFix: false });
+      await setReviews({ autoFix: false, ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       expect(await argsOf(session.id)).toEqual([]);
       expect(existsSync(instructionsFile(session.id))).toBe(false);
