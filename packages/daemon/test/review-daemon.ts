@@ -15,7 +15,8 @@ const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta
 /**
  * A daemon with the fake agent and a fake GitHub that has the pull request acme/widgets#1 of
  * `testRepoWithPullRequest`, whose clone is on the list of repositories. `start` starts the
- * review session of that pull request. Call `close` after each test. It stubs the git
+ * review session of that pull request, and resolves once its agent runs. Call `close` after
+ * each test. It stubs the git
  * configuration in the environment until then.
  */
 export async function reviewDaemon() {
@@ -66,7 +67,13 @@ export async function reviewDaemon() {
     daemon,
     client,
     host,
-    start: (): Promise<Session> => client.request('reviews.start', { repo: repo.dir, number: 1 }),
+    start: async (): Promise<Session> => {
+      const session = await client.request('reviews.start', { repo: repo.dir, number: 1 });
+      // The shell starts the agent a moment after the session exists, and a message such as a
+      // review question reaches only an agent that runs.
+      await waitFor(() => daemon.sessions.agentRunning(session.id), 10_000);
+      return session;
+    },
     close: async () => {
       client.close();
       await daemon.stop();

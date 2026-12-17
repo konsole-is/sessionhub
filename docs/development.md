@@ -19,6 +19,8 @@ The Makefile is the one entry point, and CI runs the same targets. Run `make` to
 ```sh
 make deps        # install the dependencies from the lockfile
 make check       # lint, typecheck, test and build, as CI does
+make e2e         # the end-to-end flows against a real daemon process
+make e2e-app     # build the app and run its smoke tests with Playwright
 make shellcheck  # check the launcher and the scripts with ShellCheck (CI runs it on Linux)
 make dev         # run the desktop app with hot reload (installs the dependencies if needed)
 make dev-sandbox # once, on Ubuntu 24.04 and later: let Electron use its sandbox (asks for sudo)
@@ -50,6 +52,16 @@ pnpm exec vitest run --coverage --project @sessionhub/daemon
 The Changes tab of sessionhub can show which changed lines the tests run. An agent passes `coverage/lcov.info` to `report_coverage` after a full run, or to `link_tests` as `coverage_file` after a run of only the linked tests.
 
 `packages/daemon/test/daemon.test.ts` starts a real daemon on a temporary socket, with a fake agent (`test/fixtures/fake-agent.mjs`) in a real PTY, and drives it over the socket. The renderer tests run in jsdom with Testing Library.
+
+### End-to-end tests
+
+The end-to-end tests run a whole flow across processes, at two levels. Neither starts a real agent, and neither touches your own daemon, configuration or running app.
+
+`make e2e` runs the flows in `test/e2e` with `vitest.e2e.config.ts`. Each test starts a real daemon process with `startTestDaemon` from `test/e2e/harness.ts`. Its runtime, state and configuration folders and its `HOME` are in one temporary folder. A script plays the agent of a session: `agentScript` calls the sessionhub tools through a real `sessionhub mcp` process, and sends the hook event after a tool call through `sessionhub hook`. The session itself runs the fake agent in a real PTY (`startScriptSession`). The test reads the result over the socket, with the requests that the app sends. When a flow fails, the log of its daemon goes to `test-results/e2e`.
+
+`make e2e-app` builds the app and runs the Playwright specs in `apps/desktop/e2e`. `launchApp` in `apps/desktop/e2e/app.ts` starts the built app with the environment of a test daemon, so the app connects to that daemon, and with a profile folder of its own. On Linux the app needs a display: run `xvfb-run make e2e-app`, as CI does. Without a display, the window draws off screen. When a spec fails, its Playwright trace goes to `test-results/app`. To open a trace, run `pnpm --filter @sessionhub/desktop exec playwright show-trace <trace.zip>`.
+
+CI runs the flows on Ubuntu and macOS, and the app specs on Ubuntu.
 
 ## Storybook
 

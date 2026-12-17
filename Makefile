@@ -38,12 +38,22 @@ format: ## Format every file with Prettier.
 	$(PNPM) exec prettier --write .
 
 .PHONY: typecheck
-typecheck: ## Type-check every package.
+typecheck: ## Type-check every package and the end-to-end tests.
 	$(PNPM) -r typecheck
+	$(PNPM) exec tsc -p test
 
 .PHONY: test
 test: ## Run the tests of every package.
 	$(PNPM) exec vitest run
+
+.PHONY: e2e
+e2e: ## Run the end-to-end flows against a real daemon process.
+	$(PNPM) test:e2e
+
+.PHONY: e2e-app
+e2e-app: build ## Build the app and run its smoke tests (Playwright) against a test daemon.
+	scripts/dev-sandbox.sh --check
+	$(PNPM) --filter @sessionhub/desktop e2e
 
 .PHONY: coverage
 coverage: ## Run the tests with coverage, and write coverage/lcov.info.

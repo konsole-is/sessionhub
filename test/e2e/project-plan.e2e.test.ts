@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PROJECT_CHANGED_NOTE, type Project, type Session } from '@sessionhub/protocol';
+import {
+  agentScript,
+  gitRepo,
+  saveLogOnFailure,
+  startScriptSession,
+  startTestDaemon,
+  waitFor,
+  type AgentScript,
+  type TestDaemon,
+} from './harness.ts';
+
+interface ReadProject {
+  steps: { id: string; title: string; state: string; session: string | null; mine: boolean }[];
+}
+
+describe('the plan of a project, with script agents', () => {
+  let daemon: TestDaemon;
+  let project: Project;
+  let a: Session;
+  let b: Session;
+  let agentA: AgentScript;
+  let agentB: AgentScript;
+  /** What afterEach stops: only what this test started, also when its beforeEach failed. */
+  let started: { daemon?: TestDaemon; agents: AgentScript[] } = { agents: [] };
+
+  beforeEach(async () => {
+    started = { agents: [] };
+    daemon = await startTestDaemon();
+    started.daemon = daemon;
+    const repo = gitRepo(daemon, 'widgets');
+    project = await daemon.client.request('projects.create', { name: 'Export' });
+    a = await startScriptSession(daemon, { cwd: repo, projectId: project.id, title: 'Parser (a)' });
+    b = await startScriptSession(daemon, { cwd: repo, projectId: project.id, title: 'Docs (b)' });
+    agentA = await agentScript(daemon, a.id);
+    started.agents.push(agentA);
+    agentB = await agentScript(daemon, b.id);
+    started.agents.push(agentB);
+  });
+
+  afterEach(async (context) => {
+    saveLogOnFailure(started.daemon, context.task);
+    try {
+      for (const agent of started.agents) await agent.close();
+    } finally {
+      await started.daemon?.stop();
+    }
+  });
+
+  const view = () => daemon.client.request('projects.get', { projectId: project.id });
+
+  /** Session `a` takes the free step "Parser" with a doing phase, and returns its id. */
+  async function takeParserStep(): Promise<string> {
+    const added = await daemon.client.request('projects.changePlan', {
+      projectId: project.id,
+      changes: [{ kind: 'add', title: 'Parser', after: null, sessionId: null }],
+    });
+    expect(added).toEqual({ applied: true, skipped: [] });
+    const read = JSON.parse(await agentA.call('read_project', {})) as ReadProject;
+    const step = read.steps.find((candidate) => candidate.title === 'Parser')!;
+    expect(step).toMatchObject({ state: 'next', session: null, mine: false });
+    await agentA.call('report_status', {
+      summary: 'Writing the parser.',
+      phases: [{ title: 'Write the parser', state: 'doing', step_id: step.id }],
+    });
+    return step.id;
+  }
+
+  it('lets a session take a free step: the step shows doing, held by that session', async () => {
+    const stepId = await takeParserStep();
+
+    expect((await view()).steps).toEqual([
+      { id: stepId, title: 'Parser', state: 'doing', sessionId: a.id, links: [] },
+    ]);
+  });
+
+  it('stops a change to a step that another session holds, and lands it after the confirm', async () => {
+    const stepId = await takeParserStep();
+
+    const answer = await agentB.call('propose_plan_change', {
+      changes: [{ kind: 'remove', step_id: stepId }],
+      reason: 'The docs cover the parser.',
+    });
+    expect(answer).toContain('Step "Parser" is held by Parser (a).');
+    const stopped = await view();
+    expect(stopped.steps.map((step) => step.id)).toEqual([stepId]);
+    expect(stopped.pending).toHaveLength(1);
+    expect(await agentA.toolUsed('Bash')).not.toContain(PROJECT_CHANGED_NOTE);
+
+    const confirmed = await daemon.client.request('projects.confirmChange', {
+      changeId: stopped.pending[0]!.id,
+      reason: 'The parser moves to the next release.',
+    });
+    expect(confirmed).toEqual({ applied: true, skipped: [] });
+    const after = await view();
+    expect(after.steps).toEqual([]);
+    expect(after.pending).toEqual([]);
+
+    // A tool call of the holder tells its agent to read the project again. Off Linux the
+    // daemon learns that the agent runs from a read of the terminal once a second, and it
+    // keeps the note for a later call until then.
+    await waitFor(
+      async () => (await agentA.toolUsed('Bash')).includes(PROJECT_CHANGED_NOTE),
+      'no tool call of the holder got the change note',
+    );
+  });
+});

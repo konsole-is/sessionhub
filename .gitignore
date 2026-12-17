@@ -8,3 +8,5 @@ out/
 .claude/worktrees/
 # Downloaded by scripts/fetch-punctuation-model.sh.
 apps/desktop/resources/punctuation/
+# Logs and traces of failed end-to-end tests.
+/test-results/
