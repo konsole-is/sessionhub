@@ -13,6 +13,7 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { proposeComments } from '../review-sessions/proposals.ts';
 import { keepPhaseHistory } from './phase-history.ts';
 import {
   type DoneBlocker,
@@ -385,6 +386,13 @@ export class McpTools {
         return this.addArtifact(session, args);
       case 'reply_to_comment':
         return this.replyToComment(session, args);
+      case 'propose_review_comments':
+        return proposeComments(
+          this.store,
+          this.notifier,
+          session,
+          (args as z.infer<typeof toolSchemas.propose_review_comments>).comments,
+        );
       case 'ask_owner':
         return this.askOwner(session, args);
       case 'spawn_session':

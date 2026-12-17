@@ -12,6 +12,7 @@ import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
+import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import { McpTools } from './mcp-tools.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
@@ -1430,5 +1431,117 @@ describe('end_turn done', () => {
     await tools.call(caller, 'end_turn', report);
     await tools.call(caller, 'end_turn', { waiting_for: 'nothing' });
     expect(store.getSession('a')!.done).toBeNull();
+  });
+});
+
+describe('propose_review_comments', () => {
+  const caller = { sessionEnv: 'r', parentPid: 0 };
+
+  /** A review session whose worktree is the fork of the pull request, at its head. */
+  function reviewSetup() {
+    const env = setup();
+    const repo = testRepoWithPullRequest();
+    repo.git(repo.dir, 'fetch', '-q', 'origin', 'refs/pull/1/head');
+    env.store.insertSession(sessionRecord({ id: 'r', cwd: repo.fork }));
+    env.store.insertReview({
+      sessionId: 'r',
+      slug: 'acme/widgets',
+      number: 1,
+      url: 'https://github.com/acme/widgets/pull/1',
+      title: 'Faster export',
+      author: 'mona',
+      baseRefName: 'main',
+      headRefName: 'faster-export',
+      mainCheckout: repo.dir,
+      head: repo.head,
+      base: repo.mergeBase,
+      reviewedHead: null,
+      state: 'open',
+      isOwn: false,
+      proposedOnce: false,
+      pendingReview: false,
+      hostThreads: [],
+      createdAt: 1,
+    });
+    const propose = (comments: unknown[]) =>
+      env.tools.call(caller, 'propose_review_comments', { comments });
+    return { ...env, repo, propose, cleanup: () => rmSync(repo.home, { recursive: true }) };
+  }
+
+  it('stores valid comments as proposals of the agent at the pinned head', async () => {
+    const { store, repo, propose, cleanup } = reviewSetup();
+    try {
+      expect(
+        await propose([
+          { path: 'changed.txt', from_line: 1, line: 3, body: 'Why upper case?' },
+          { path: 'added.txt', line: 1, body: 'Name the file.' },
+        ]),
+      ).toBe('Recorded 2 proposals.');
+      expect(store.reviewComments('r')).toMatchObject([
+        { path: 'changed.txt', fromLine: 1, toLine: 3, origin: 'agent', state: 'proposed' },
+        { path: 'added.txt', fromLine: null, toLine: 1, writtenAt: repo.head },
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('names each comment outside the diff or on a binary file, and stores the rest', async () => {
+    const { store, propose, cleanup } = reviewSetup();
+    try {
+      const reply = await propose([
+        { path: 'changed.txt', line: 4, body: 'Past the end.' },
+        { path: 'image.bin', line: 1, body: 'A picture.' },
+        { path: 'README.md', line: 1, body: 'Not changed.' },
+        { path: 'changed.txt', line: 2, body: 'Fine.' },
+      ]);
+      expect(reply.split('\n')).toEqual([
+        'Recorded 1 proposals.',
+        expect.stringMatching(/^Comment 1 refused: .*changed\.txt.*line 4/),
+        expect.stringMatching(/^Comment 2 refused: image\.bin is a binary file/),
+        expect.stringMatching(/^Comment 3 refused: README\.md is not in the diff/),
+      ]);
+      expect(store.reviewComments('r').map((comment) => comment.body)).toEqual(['Fine.']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('refuses a session that is no review session', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    await expect(
+      tools.call(caller, 'propose_review_comments', {
+        comments: [{ path: 'a.ts', line: 1, body: 'x' }],
+      }),
+    ).rejects.toThrow('This tool works only in a review session.');
+  });
+
+  it('refuses all comments of a worktree at a commit that is not the pinned head', async () => {
+    const { store, repo, propose, cleanup } = reviewSetup();
+    try {
+      repo.git(repo.fork, 'checkout', '-q', '--detach', repo.mergeBase);
+      await expect(propose([{ path: 'changed.txt', line: 2, body: 'Fine.' }])).rejects.toThrow(
+        `git checkout --detach ${repo.head}`,
+      );
+      expect(store.reviewComments('r')).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('takes at most 50 comments, each with a body', async () => {
+    const { propose, cleanup } = reviewSetup();
+    try {
+      const comment = { path: 'changed.txt', line: 2, body: 'Fine.' };
+      await expect(propose(Array(51).fill(comment))).rejects.toMatchObject({ code: 'invalid' });
+      await expect(propose([])).rejects.toMatchObject({ code: 'invalid' });
+      await expect(propose([{ ...comment, body: '' }])).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await expect(propose([{ ...comment, line: 0 }])).rejects.toMatchObject({ code: 'invalid' });
+    } finally {
+      cleanup();
+    }
   });
 });
