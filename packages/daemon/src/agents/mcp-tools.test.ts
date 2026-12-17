@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, type PullRequestStatus } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -874,5 +874,561 @@ describe('guidance on CI', () => {
 
   it('the end_turn description names the CI rule', () => {
     expect(toolDescriptions.end_turn).toContain(rule);
+  });
+});
+
+/** Makes `change` run once ownRoots has read the folders of the session, as git starts. */
+function afterOwnRoots(change: () => void) {
+  const original = ChangesService.prototype.ownRoots;
+  const spy = vi.spyOn(ChangesService.prototype, 'ownRoots').mockImplementation(async function (
+    this: ChangesService,
+    session,
+  ) {
+    const result = await original.call(this, session);
+    change();
+    return result;
+  });
+  return () => spy.mockRestore();
+}
+
+describe('end_turn done', () => {
+  const caller = { sessionEnv: 'a', parentPid: 0 };
+  const report = {
+    waiting_for: 'done',
+    delivered: [
+      { item: 'Retry failed restores', delivered: 'Restores retry 3 times', links: ['src/r.ts'] },
+    ],
+    summary: 'Restores retry now.',
+  };
+  const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-done-')));
+  const repo = () => {
+    const dir = folder();
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    return dir;
+  };
+  const openPr = (state: 'open' | 'draft' | 'merged', number: number) => ({
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    status: {
+      state,
+      reviewDecision: null,
+      checks: { total: 0, passed: 0, failed: 0, running: 0, failing: [] },
+      unresolvedThreads: 0,
+      fetchedAt: 1,
+      baseRefName: 'main',
+      headRefName: 'feat/a',
+    } satisfies PullRequestStatus,
+  });
+
+  it('refuses the report fields with another value, and done without them', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    for (const args of [
+      { waiting_for: 'done', summary: 'Done.' },
+      { waiting_for: 'done', delivered: report.delivered },
+      { waiting_for: 'done', delivered: [], summary: 'Done.' },
+      { waiting_for: 'nothing', summary: 'Done.' },
+      { waiting_for: 'nothing', delivered: report.delivered },
+      { waiting_for: 'nothing', left_out: [{ item: 'Docs', reason: 'Later' }] },
+    ])
+      await expect(tools.call(caller, 'end_turn', args)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+  });
+
+  it('stores the report of a session that has no open work', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const reply = await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Docs', reason: 'Moved to issue #180' }],
+    });
+    expect(reply).toContain('done');
+    expect(store.getSession('a')!.done).toMatchObject({
+      delivered: [
+        {
+          item: 'Retry failed restores',
+          delivered: 'Restores retry 3 times',
+          links: [{ kind: 'file', path: 'src/r.ts' }],
+        },
+      ],
+      leftOut: [{ item: 'Docs', reason: 'Moved to issue #180' }],
+      summary: 'Restores retry now.',
+      clearedAt: null,
+    });
+  });
+
+  it('refuses done while a phase or a step is open, and names each', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Design', state: 'done' },
+        {
+          title: 'Build',
+          state: 'done',
+          items: [
+            { title: 'Store', state: 'done' },
+            { title: 'Sidebar', state: 'next' },
+          ],
+        },
+        { title: 'Review', state: 'doing' },
+      ],
+      null,
+    );
+    const refused = tools.call(caller, 'end_turn', report);
+    await expect(refused).rejects.toMatchObject({ code: 'invalid' });
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message).toContain('refers_to "Build / Sidebar"');
+    expect(message).toContain('refers_to "Review"');
+    expect(message).not.toContain('"Design"');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('lets done through when left_out refers to each open item, in any case or spacing', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus('a', 'Working.', [{ title: 'Review', state: 'next' }], null);
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Review', reason: 'Dropped on the owner call', refers_to: '  REVIEW ' }],
+    });
+    expect(store.getSession('a')!.done!.leftOut).toEqual([
+      { item: 'Review', reason: 'Dropped on the owner call', refersTo: ['REVIEW'] },
+    ]);
+  });
+
+  it('gives open items with one title keys of their own, and takes a list in refers_to', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Tests', state: 'next' },
+        { title: 'Tests', state: 'next' },
+      ],
+      null,
+    );
+    const left = (refers_to: string | string[]) => ({
+      ...report,
+      left_out: [{ item: 'Tests', reason: 'Moved to issue #180', refers_to }],
+    });
+    await expect(tools.call(caller, 'end_turn', left('Tests'))).rejects.toThrow(
+      'refers_to "Tests (2)"',
+    );
+    await tools.call(caller, 'end_turn', left(['Tests', 'Tests (2)']));
+    expect(store.getSession('a')!.done!.leftOut[0]!.refersTo).toEqual(['Tests', 'Tests (2)']);
+  });
+
+  it('gives a phase with a blank title a key that refers_to takes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus('a', 'Working.', [{ title: '   ', state: 'next' }], null);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('refers_to "(untitled)"');
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Blank', reason: 'Dropped', refers_to: '(untitled)' }],
+    });
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('counts a status report that came while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    store.setStatus('a', 'Working.', [{ title: 'Late', state: 'doing' }], null);
+    await expect(call).rejects.toThrow('refers_to "Late"');
+  });
+
+  it('refuses done for a folder whose git metadata git cannot read at all', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
+  it('keeps the key of an open phase when a phase of the same title finishes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    store.setStatus(
+      'a',
+      'Working.',
+      [
+        { title: 'Tests', state: 'done' },
+        { title: 'Tests', state: 'next' },
+      ],
+      null,
+    );
+    const left = { ...report, left_out: [{ item: 'Tests', reason: 'Later', refers_to: 'Tests' }] };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow('refers_to "Tests (2)"');
+  });
+
+  it('refuses done while an initialized submodule has uncommitted files', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    writeFileSync(join(outer, 'sub', 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `refers_to "${join(outer, 'sub')}"`,
+    );
+  });
+
+  it('refuses done in a folder below a repository that git cannot read', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    mkdirSync(join(dir, 'pkg'));
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: join(dir, 'pkg') }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
+  it('clears an earlier done report when a later done call is refused', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    store.setStatus('a', 'More.', [{ title: 'Docs', state: 'next' }], null);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('refers_to "Docs"');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('names a submodule that is also a folder of the session once', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    writeFileSync(join(outer, 'sub', 'a.txt'), 'changed\n');
+    const sub = join(outer, 'sub');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer, workspaces: [sub] }));
+    const left = { ...report, left_out: [{ item: 'Sub', reason: 'Later', refers_to: sub }] };
+    await tools.call(caller, 'end_turn', left);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done while a folder of the session is gone', async () => {
+    const { store, tools } = setup();
+    const gone = join(folder(), 'moved');
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder(), workspaces: [gone] }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${gone}"`);
+  });
+
+  it('keeps the report of a later done call when an earlier one is replaced', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const first = tools.call(caller, 'end_turn', report).catch((error: Error) => error.message);
+    await tools.call(caller, 'end_turn', report);
+    expect(await first).toBe('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('clears an earlier done report when the current check finds a folder change', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    await tools.call(caller, 'end_turn', report);
+    const extra = repo();
+    const restore = afterOwnRoots(() => store.updateSession('a', { workspaces: [extra] }));
+    const call = tools.call(caller, 'end_turn', report);
+    await expect(call).rejects.toThrow('the folders of the session changed');
+    restore();
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('refuses end_turn for a stopped session and keeps its report', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).rejects.toThrow(
+      'the session has stopped',
+    );
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('stores nothing and keeps the report when the session was reopened while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const agent = { sessionId: 'a', kind: 'agent' as const, title: '', cwd: '/r' };
+    store.insertTerminal({ ...agent, id: 'run-1' });
+    await tools.call(caller, 'end_turn', report);
+    const earlier = store.getSession('a')!.done;
+    const call = tools.call(caller, 'end_turn', { ...report, summary: 'Later.' });
+    store.deleteTerminal('run-1');
+    store.insertTerminal({ ...agent, id: 'run-2' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).toEqual(earlier);
+  });
+
+  it('reads the submodules of the index when .gitmodules is gone, also one named ..shared', async () => {
+    const { store, tools } = setup();
+    const inner = repo();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    writeFileSync(join(inner, 'a.txt'), 'a\n');
+    git(inner, 'add', '.');
+    git(inner, 'commit', '-q', '-m', 'init');
+    const outer = repo();
+    git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, '..shared');
+    git(outer, 'commit', '-q', '-m', 'sub');
+    rmSync(join(outer, '.gitmodules'));
+    writeFileSync(join(outer, '..shared', 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    const left = { ...report, left_out: [{ item: 'Parent', reason: 'Later', refers_to: outer }] };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow(
+      `refers_to "${join(outer, '..shared')}"`,
+    );
+  });
+
+  it('ends the done state when a later status report adds work that left_out does not name', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const left = { ...report, left_out: [{ item: 'Docs', reason: 'Later', refers_to: 'Docs' }] };
+    await tools.call(caller, 'end_turn', left);
+    const status = (title: string) => ({
+      summary: 'Working.',
+      phases: [{ title, state: 'next' }],
+    });
+    await tools.call(caller, 'report_status', status('Docs'));
+    expect(store.getSession('a')!.done).not.toBeNull();
+    await tools.call(caller, 'report_status', status('Tests'));
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('keeps an earlier report when the session stops during a later check', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    store.insertTerminal({ id: 'run-1', sessionId: 'a', kind: 'agent', title: '', cwd: '/r' });
+    await tools.call(caller, 'end_turn', report);
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('ends the done state when the agent adds a pull request that left_out does not name', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const url = 'https://github.com/acme/widgets/pull/9';
+    const left = { ...report, left_out: [{ item: 'PR', reason: 'Review', refers_to: url }] };
+    await tools.call(caller, 'end_turn', left);
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR', url });
+    expect(store.getSession('a')!.done).not.toBeNull();
+    const listed = 'https://github.com/acme/widgets/pull/8';
+    store.addArtifact('a', { kind: 'pr', title: 'Merged', url: listed });
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'Merged', url: listed });
+    expect(store.getSession('a')!.done).not.toBeNull();
+    const other = 'https://github.com/acme/widgets/pull/10';
+    await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR 2', url: other });
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('accepts done on the first call when the check claims a worktree of the session', async () => {
+    const { store, tools } = setup();
+    const made = folder();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const own = vi.spyOn(ChangesService.prototype, 'ownRoots').mockImplementation(async () => {
+      store.updateSession('a', { workspaces: [made] });
+      return { session: store.getSession('a')!, roots: [] };
+    });
+    try {
+      await tools.call(caller, 'end_turn', report);
+    } finally {
+      own.mockRestore();
+    }
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done for a dirty submodule inside a submodule', async () => {
+    const { store, tools } = setup();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e.st', '-c', 'user.name=T', ...args], { cwd });
+    const add = (into: string, from: string, path: string) => {
+      git(into, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', from, path);
+      git(into, 'commit', '-q', '-m', path);
+    };
+    const leaf = repo();
+    writeFileSync(join(leaf, 'a.txt'), 'a\n');
+    git(leaf, 'add', '.');
+    git(leaf, 'commit', '-q', '-m', 'init');
+    const middle = repo();
+    git(middle, 'commit', '-q', '--allow-empty', '-m', 'init');
+    add(middle, leaf, 'leaf');
+    const outer = repo();
+    add(outer, middle, 'middle');
+    git(
+      outer,
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'update',
+      '-q',
+      '--init',
+      '--recursive',
+    );
+    const nested = join(outer, 'middle', 'leaf');
+    writeFileSync(join(nested, 'a.txt'), 'changed\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: outer }));
+    const left = {
+      ...report,
+      left_out: [{ item: 'Parents', reason: 'Later', refers_to: [outer, join(outer, 'middle')] }],
+    };
+    await expect(tools.call(caller, 'end_turn', left)).rejects.toThrow(
+      `refers_to "${realpathSync(nested)}"`,
+    );
+  });
+
+  it('stores no report from a check that a new prompt made stale', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    tools.newTurn('a');
+    await expect(call).rejects.toThrow('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('checks many folders of a session and names only the dirty one', async () => {
+    const { store, tools } = setup();
+    const folders = Array.from({ length: 20 }, () => repo());
+    writeFileSync(join(folders[13]!, 'dirty.txt'), 'x\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: folders[0]!, workspaces: folders.slice(1) }));
+    const refused = await tools.call(caller, 'end_turn', report).catch((e: Error) => e.message);
+    expect(refused).toContain(`refers_to "${folders[13]}"`);
+    expect(refused.match(/refers_to/g)).toHaveLength(1);
+  });
+
+  it('reads no folder of a child session for done', async () => {
+    const { store, tools } = setup();
+    const child = repo();
+    writeFileSync(join(child, 'wip.txt'), 'wip\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    store.insertSession(sessionRecord({ id: 'c', cwd: child, parentId: 'a' }));
+    const roots = vi.spyOn(ChangesService.prototype, 'roots');
+    await tools.call(caller, 'end_turn', report);
+    expect(roots).not.toHaveBeenCalled();
+    roots.mockRestore();
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('stores nothing when the session stopped while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const call = tools.call(caller, 'end_turn', report);
+    store.updateSession('a', { state: 'ended' });
+    await expect(call).rejects.toThrow('the session stopped while the check ran');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('stores nothing when a folder joined the session while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const extra = repo();
+    const restore = afterOwnRoots(() => store.updateSession('a', { workspaces: [extra] }));
+    const call = tools.call(caller, 'end_turn', report);
+    await expect(call).rejects.toThrow('the folders of the session changed');
+    restore();
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('stores nothing when the check outlived its deadline', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(0);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('took too long');
+    now.mockRestore();
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('numbers a repeated key past a title that already holds that number', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const phases = ['A', 'A (2)', 'a'].map((title) => ({ title, state: 'next' as const }));
+    store.setStatus('a', 'Working.', phases, null);
+    const message = (await tools
+      .call(caller, 'end_turn', report)
+      .catch((error: Error) => error.message)) as string;
+    expect(message).toContain('refers_to "A"');
+    expect(message).toContain('refers_to "A (2)"');
+    expect(message).toContain('refers_to "a (3)"');
+  });
+
+  it('refuses done while a folder of the session has uncommitted files', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, 'a.txt'), 'a\n');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    await tools.call(caller, 'end_turn', {
+      ...report,
+      left_out: [{ item: 'Scratch file', reason: 'Not part of the work', refers_to: dir }],
+    });
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done while git cannot read the status of a folder of the session', async () => {
+    const { store, tools } = setup();
+    const dir = repo();
+    writeFileSync(join(dir, 'a.txt'), 'a\n');
+    writeFileSync(join(dir, '.git', 'index'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `could not read the git status of ${dir}`,
+    );
+  });
+
+  it('refuses done while a pull request of the session is open or a draft', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const prs = [openPr('open', 1), openPr('draft', 2), openPr('merged', 3)];
+    for (const pr of prs) {
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: pr.url });
+      store.setPullRequest(id, 'PR', pr.status);
+    }
+    // A pull request whose state sessionhub did not read yet, such as one just opened, counts.
+    store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 4).url });
+    const refused = tools.call(caller, 'end_turn', report);
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message).toContain(`refers_to "${prs[0]!.url}"`);
+    expect(message).toContain(`refers_to "${prs[1]!.url}"`);
+    expect(message).not.toContain(prs[2]!.url);
+    expect(message).toContain(
+      `did not read the state of the pull request ${openPr('open', 4).url}`,
+    );
+  });
+
+  it('drops a done call that a later end_turn replaced while git ran', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    const first = tools.call(caller, 'end_turn', report);
+    await tools.call(caller, 'end_turn', { waiting_for: 'nothing' });
+    await expect(first).rejects.toThrow('a later end_turn call replaced this one');
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('clears the report when a later end_turn in the turn says something else', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    await tools.call(caller, 'end_turn', report);
+    await tools.call(caller, 'end_turn', { waiting_for: 'nothing' });
+    expect(store.getSession('a')!.done).toBeNull();
   });
 });

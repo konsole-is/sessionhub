@@ -8,9 +8,6 @@ const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 /** The most file paths that a reminder names. */
 const NAMED_FILES = 5;
 
-const END_TURN_REASON =
-  'Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing".';
-
 /** How long the end of a turn waits for the work of earlier turns, by default. */
 const EARLIER_WORK_MS = 1200;
 
@@ -69,12 +66,16 @@ function modifiedAt(path: string): number | null {
   }
 }
 
+/** The choices of end_turn, as a reminder names them. */
+export const END_TURN_CHOICES =
+  'waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".';
+
 /**
  * What the agent said with end_turn: whether it waits for an answer, on outside work, or
- * for nothing, with the question or the line about the work.
+ * for nothing, or finished the work, with the question or the line about the work.
  */
 export interface TurnEnd {
-  waitingFor: 'answer' | 'nothing' | 'external';
+  waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
   waitingOn: string | null;
   /** The short answers that the owner can pick with a button, or null for none. */
@@ -153,6 +154,16 @@ export class TurnReports {
     this.ends.delete(sessionId);
   }
 
+  /**
+   * Drops a "done" choice of the session, for a Stop that the daemon blocks: the agent goes
+   * on with its work, so it must say "done" again. True when there was one to drop.
+   */
+  dropDone(sessionId: string): boolean {
+    if (this.ends.get(sessionId)?.waitingFor !== 'done') return false;
+    this.ends.delete(sessionId);
+    return true;
+  }
+
   /** What the agent said with end_turn since its last turn started, or null. */
   turnEnd(sessionId: string): TurnEnd | null {
     return this.ends.get(sessionId) ?? null;
@@ -185,7 +196,9 @@ export class TurnReports {
         options?: unknown;
       };
       const waitingFor =
-        said.waiting_for === 'answer' || said.waiting_for === 'external'
+        said.waiting_for === 'answer' ||
+        said.waiting_for === 'external' ||
+        said.waiting_for === 'done'
           ? said.waiting_for
           : 'nothing';
       this.ends.set(sessionId, {
@@ -220,7 +233,7 @@ export class TurnReports {
     if (this.options.readsOnly?.(sessionId))
       return this.ends.has(sessionId)
         ? null
-        : `sessionhub: ${END_TURN_REASON} Then end your reply.`;
+        : `sessionhub: Call end_turn last: ${END_TURN_CHOICES} Then end your reply.`;
     const earlierWork = this.earlierWork(sessionId);
     const missing: string[] = [];
     const missingKeys = new Set<string>();
@@ -305,7 +318,7 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
-    if (!this.ends.has(sessionId)) reasons.push(END_TURN_REASON);
+    if (!this.ends.has(sessionId)) reasons.push(`Call end_turn last: ${END_TURN_CHOICES}`);
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }

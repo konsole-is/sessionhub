@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -20,7 +20,7 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
-import { isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
@@ -685,6 +685,24 @@ export class SessionService {
       );
     overviewChanged(this.notifier, this.store, sessionId);
     if (removed) changesChanged(this.notifier, this.store, sessionId);
+  }
+
+  /**
+   * Marks the done report of each ended session as cleared, so that the sidebar lists the
+   * session under Ended and no longer under Done. The report stays. Returns how many it
+   * marked.
+   */
+  clearDone(sessionIds: string[]): number {
+    const now = Date.now();
+    let cleared = 0;
+    for (const id of new Set(sessionIds)) {
+      const session = this.store.getSession(id);
+      if (session?.state !== 'ended' || !session.done || session.done.clearedAt !== null) continue;
+      this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
+      cleared++;
+    }
+    if (cleared > 0) this.notifier.changed('sessions');
+    return cleared;
   }
 
   /**
@@ -1479,16 +1497,5 @@ export class SessionService {
       changesChanged(this.notifier, this.store, terminal.sessionId);
     }
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
-  }
-}
-
-/**
- * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
- * when none does.
- */
-function gitEntryAbove(folder: string): string | null {
-  for (let current = folder; ; current = dirname(current)) {
-    if (existsSync(join(current, '.git'))) return current;
-    if (dirname(current) === current) return null;
   }
 }

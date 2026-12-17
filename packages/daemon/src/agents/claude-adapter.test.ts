@@ -462,6 +462,55 @@ describe('ClaudeAdapter', () => {
     expect(store.artifactsOf(['hosted'])).toEqual([]);
   });
 
+  it('ends the done state when a hook records a new pull request that left_out does not name', () => {
+    const { store, adapter } = setup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+    };
+    store.addArtifact('hosted', {
+      kind: 'pr',
+      title: 'app #7',
+      url: 'https://github.com/acme/app/pull/7',
+    });
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')!.done).toEqual(done);
+    const other = { ...event, tool_response: { stdout: 'https://github.com/acme/app/pull/8' } };
+    adapter.handle(hook('PostToolUse', other, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
+  it('ends the done state of an ended session when a replayed hook records a new pull request', () => {
+    const { store, adapter, agent } = setup();
+    agent.running = false;
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'ended', endedAt: 2, done }));
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+    };
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'ended', done: null });
+  });
+
+  it('keeps a done report that the owner cleared when a replayed hook records a new pull request', () => {
+    const { store, adapter, agent } = setup();
+    agent.running = false;
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: 3 };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'ended', endedAt: 2, done }));
+    const event = {
+      tool_name: 'Bash',
+      tool_input: { command: 'gh pr create --fill' },
+      tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+    };
+    adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')!.done).toEqual(done);
+  });
+
   it('does not track a pull request that a tool only mentions', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
@@ -785,6 +834,44 @@ describe('ClaudeAdapter at the end of a turn', () => {
       attentionKind: 'question',
     });
     expect(store.activityOf(['hosted']).map((entry) => entry.text)).toContain('Merge it?');
+  });
+
+  it('shows a done turn as idle with its report, and a new prompt clears the report', () => {
+    const { store, adapter, turns } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    store.updateSession('hosted', { done });
+    turns.noteCall('hosted', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    adapter.handle(hook('Stop', {}, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'One more thing' }, env));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', done: null });
+  });
+
+  it('clears the report for a prompt that the spool replays, unless the report came after it', () => {
+    const { store, adapter } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 2000, clearedAt: null };
+    store.updateSession('hosted', { done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Old' }, { ...env, at: 1500 }), true);
+    expect(store.getSession('hosted')!.done).toEqual(done);
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'New' }, { ...env, at: 2500 }), true);
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
+  it('clears the report for a live prompt even when the clock moved back', () => {
+    const { store, adapter } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 5000, clearedAt: null };
+    store.updateSession('hosted', { done });
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Next' }, { ...env, at: 4000 }));
+    expect(store.getSession('hosted')!.done).toBeNull();
+  });
+
+  it('clears an older report for a replayed prompt after a later Stop came over the socket', () => {
+    const { store, adapter } = turnSetup();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 2000, clearedAt: null };
+    store.updateSession('hosted', { done });
+    adapter.handle(hook('Stop', {}, { ...env, at: 3000 }));
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'New' }, { ...env, at: 2500 }), true);
+    expect(store.getSession('hosted')!.done).toBeNull();
   });
 
   it('keeps the answer options of a question at Stop, and drops them with the next question', () => {

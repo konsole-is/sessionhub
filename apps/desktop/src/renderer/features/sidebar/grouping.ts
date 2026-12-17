@@ -8,6 +8,9 @@ export interface SessionGroup {
 
 export interface GroupedSessions {
   active: SessionGroup[];
+  /** Ended sessions whose agent said that the work is done, until the owner clears them. */
+  done: Session[];
+  /** The other ended sessions: stopped before the work was done, or cleared from done. */
   ended: Session[];
   /** The review sessions, live and ended, in the order they started. */
   reviews: Session[];
@@ -56,13 +59,16 @@ export function groupSessions(all: Session[]): GroupedSessions {
     visit(top.id);
     return found;
   };
+  const ended = sessions
+    .filter((session) => session.state === 'ended')
+    .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+  const listedDone = (session: Session) => !!session.done && session.done.clearedAt === null;
   const tops = sessions.filter((session) => isLive(session) && !hasLiveAncestor(session));
   const order = (a: Session, b: Session) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
   return {
     active: tops.sort(order).map((session) => ({ session, children: liveDescendants(session) })),
-    ended: sessions
-      .filter((session) => session.state === 'ended')
-      .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)),
+    done: ended.filter(listedDone),
+    ended: ended.filter((session) => !listedDone(session)),
     reviews: all.filter((session) => session.review && session.state !== 'archived').sort(order),
   };
 }

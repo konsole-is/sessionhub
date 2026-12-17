@@ -344,6 +344,82 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('clears a done report when it blocks the Stop, and asks for end_turn again', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    await client.request('mcp.call', {
+      caller,
+      tool: 'end_turn',
+      args: {
+        waiting_for: 'done',
+        delivered: [{ item: 'Backup', delivered: 'A backup script' }],
+        left_out: [{ item: 'Commit', reason: 'The owner commits', refers_to: repo }],
+        summary: 'Done.',
+      },
+    });
+    const doneOf = async () =>
+      (await client.request('sessions.list', {})).find((item) => item.id === session.id)!.done;
+    expect(await doneOf()).not.toBeNull();
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.reason).toContain('call end_turn again');
+    expect(await doneOf()).toBeNull();
+  });
+
+  it('keeps the done report of a session that the owner stops while the Stop waits', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    const caller = { sessionEnv: session.id, parentPid: 0 };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    await client.request('mcp.call', {
+      caller,
+      tool: 'end_turn',
+      args: {
+        waiting_for: 'done',
+        delivered: [{ item: 'Fix', delivered: 'The fix' }],
+        summary: 'Done.',
+      },
+    });
+    const watch = (daemon as unknown as { checkoutWatch: { check: () => Promise<string | null> } })
+      .checkoutWatch;
+    const check = vi.spyOn(watch, 'check').mockImplementation(async () => {
+      daemon.store.updateSession(session.id, { state: 'ended' });
+      return 'A warning.';
+    });
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    check.mockRestore();
+    expect(JSON.parse(answer!.stdout).reason).not.toContain('call end_turn again');
+    expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
+  });
+
+  it('leaves a reopened session alone when the Stop of its old run returns', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
+    await new Promise((done) => setTimeout(done, 300));
+    const agent = { sessionId: session.id, kind: 'agent' as const, title: '', cwd: repo };
+    daemon.store.insertTerminal({ ...agent, id: 'old-run' });
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const watch = (daemon as unknown as { checkoutWatch: { check: () => Promise<string | null> } })
+      .checkoutWatch;
+    const check = vi.spyOn(watch, 'check').mockImplementation(async () => {
+      for (const terminal of daemon.store.terminalsOf(session.id))
+        daemon.store.deleteTerminal(terminal.id);
+      daemon.store.insertTerminal({ ...agent, id: 'new-run' });
+      daemon.store.updateSession(session.id, { state: 'idle' });
+      return 'A warning.';
+    });
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    check.mockRestore();
+    expect(answer).toBeNull();
+    expect(daemon.store.getSession(session.id)!.state).toBe('idle');
+  });
+
   it('answers nothing to a Stop that follows a reminder', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
@@ -1002,6 +1078,24 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(child.id).state).not.toBe('archived');
     expect(daemon.sessions.get(child.id).state).not.toBe('ended');
     expect(daemon.sessions.get(live.id).state).not.toBe('archived');
+  });
+
+  it('moves ended sessions with a done report to the Ended group, and keeps the report', async () => {
+    const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const done = await client.request('sessions.create', { cwd: repo });
+    const plain = await client.request('sessions.create', { cwd: repo });
+    const live = await client.request('sessions.create', { cwd: repo });
+    for (const session of [done, live]) daemon.store.updateSession(session.id, { done: report });
+    await daemon.sessions.stop(done.id);
+    await daemon.sessions.stop(plain.id);
+    const moved = await client.request('sessions.clearDone', {
+      sessionIds: [done.id, done.id, plain.id, live.id, 'gone'],
+    });
+    expect(moved).toBe(1);
+    expect(daemon.sessions.get(done.id).done).toMatchObject({ summary: 'All done.' });
+    expect(daemon.sessions.get(done.id).done!.clearedAt).toEqual(expect.any(Number));
+    expect(daemon.sessions.get(live.id).done!.clearedAt).toBeNull();
+    expect(daemon.sessions.get(plain.id).done).toBeNull();
   });
 
   it('does not clear an ended session that a reopen sent first starts again', async () => {

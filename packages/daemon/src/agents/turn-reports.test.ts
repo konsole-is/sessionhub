@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TurnReports } from './turn-reports.ts';
+import { END_TURN_CHOICES, TurnReports } from './turn-reports.ts';
 
 function repo(): { dir: string; git: (...args: string[]) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-turn-'));
@@ -56,6 +56,28 @@ describe('TurnReports', () => {
     expect(reminder.indexOf('report_status')).toBeLessThan(reminder.indexOf('end_turn'));
   });
 
+  it('drops a done choice for a blocked Stop, and no other choice', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+    expect(turns.dropDone('s1')).toBe(false);
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'external' });
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(turns.dropDone('s1')).toBe(true);
+    expect(turns.turnEnd('s1')).toBeNull();
+  });
+
+  it('keeps done through a reminder, for the daemon to drop', async () => {
+    const { dir } = repo();
+    const turns = setup(dir);
+    await turns.start('s1', Date.now());
+    writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {}\n');
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(await turns.end('s1', false)).toContain('report_status');
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
+  });
+
   it('keeps the choice of a call after the turn ended, until the next turn starts', async () => {
     const { dir } = repo();
     const turns = setup(dir);
@@ -93,6 +115,12 @@ describe('TurnReports', () => {
       waitingOn: 'CI on #120',
       options: null,
     });
+  });
+
+  it('keeps a turn that ended as done', () => {
+    const turns = setup(repo().dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'done', summary: 'All done.' });
+    expect(turns.turnEnd('s1')).toMatchObject({ waitingFor: 'done' });
   });
 
   it('keeps the answer options of a question', () => {
@@ -264,7 +292,7 @@ describe('TurnReports', () => {
     turns.notePullRequest('s1', 'https://github.com/acme/widgets/pull/5');
     const reminder = await turns.end('s1', false);
     expect(reminder).toBe(
-      'sessionhub: Call end_turn last: waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, else "nothing". Then end your reply.',
+      `sessionhub: Call end_turn last: ${END_TURN_CHOICES} Then end your reply.`,
     );
     await turns.start('s1', Date.now());
     expect(await endSaid(turns)).toBeNull();

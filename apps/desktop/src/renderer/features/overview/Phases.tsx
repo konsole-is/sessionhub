@@ -219,7 +219,8 @@ function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkCont
   );
 }
 
-function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
+/** One link as a label that opens it, as LinkLabels shows each. */
+export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
   let icon: IconName;
   let text: string;
   let href: string | undefined;

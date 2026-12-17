@@ -10,6 +10,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -102,13 +103,20 @@ function runGit(
     /** Exit codes other than 0 that count as success. */
     alsoSucceeds?: readonly number[];
     signal?: AbortSignal;
+    /**
+     * For NUL-separated output: keeps only the records that pass, as it reads them, so that
+     * `maxBuffer` limits only the records that it keeps. Each kept record ends with a NUL.
+     */
+    keepRecord?: (record: string) => boolean;
   } = {},
 ): Promise<string> {
   const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
+  const keep = options.keepRecord;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
     const child = spawnGit(args, cwd, env, timeout, input !== undefined);
     let stdout = '';
+    let pending = '';
     let stderr = '';
     let failure: Error | undefined;
     const stop = () => {
@@ -119,7 +127,11 @@ function runGit(
     child.on('close', () => signal?.removeEventListener('abort', stop));
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (chunk: string) => {
-      stdout += chunk;
+      if (keep) {
+        const records = (pending + chunk).split('\0');
+        pending = records.pop()!;
+        for (const record of records) if (keep(record)) stdout += `${record}\0`;
+      } else stdout += chunk;
       if (stdout.length > maxBuffer && !failure) {
         failure = new Error('git wrote more output than the limit');
         killGroup(child);
@@ -138,7 +150,7 @@ function runGit(
       else if (timedOut.has(child)) reject(new GitTimeout(`git ${args.join(' ')} timed out`));
       else if (code !== 0 && !options.alsoSucceeds?.includes(code ?? -1))
         reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`));
-      else resolve(stdout);
+      else resolve(keep && pending && keep(pending) ? `${stdout}${pending}\0` : stdout);
     });
   });
 }
@@ -237,6 +249,24 @@ export async function tryGit(
   }
 }
 
+/**
+ * The NUL-separated records of a `-z` output that `keep` passes, untrimmed, read as git
+ * writes them. Rejects when git fails or after `timeout` ms.
+ */
+export async function gitRecords(
+  cwd: string,
+  args: string[],
+  keep: (record: string) => boolean,
+  timeout = GIT_TIMEOUT,
+): Promise<string[]> {
+  const output = await runGit([...NO_REPO_COMMANDS, ...args], cwd, {
+    env: gitEnv(),
+    timeout,
+    keepRecord: keep,
+  });
+  return output.split('\0').filter(Boolean);
+}
+
 /** The NUL-separated entries of a `-z` output, untrimmed. Null when git fails. */
 async function gitEntries(
   cwd: string,
@@ -251,8 +281,13 @@ async function gitEntries(
 }
 
 /** The top folder of the git repository that holds `dir`, or null outside a repository. */
-export function repoRoot(dir: string): Promise<string | null> {
-  return tryGit(dir, ['rev-parse', '--show-toplevel']);
+export async function repoRoot(dir: string): Promise<string | null> {
+  try {
+    // Only the newline that ends the output: a folder name can end with a space.
+    return (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -792,7 +827,10 @@ export interface LandedCandidate {
  * or, for a deleted file, no file. This finds work that reached the base branch in another
  * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
  * when a first-parent commit of `ref` after `since` had that state, so a later change on
- * `ref` does not hide work that landed. Empty when git cannot read `ref`.
+ * `ref` does not hide work that landed. With `since`, a modified text file at the same path
+ * and with the same mode also counts when `git merge-file` of the working file into the
+ * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
+ * unchanged. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
@@ -807,6 +845,7 @@ export async function filesOnRef(
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
   const onRef = new Map<string, string>();
+  const modeOnRef = new Map<string, string>();
   for (let index = 0; index < paths.length; index += 500) {
     const entries = await gitEntries(
       mirror ?? root,
@@ -816,12 +855,14 @@ export async function filesOnRef(
     if (entries === null) return landed;
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
-      const hash = entry.slice(0, tab).split(' ')[2];
+      const [mode, , hash] = entry.slice(0, tab).split(' ');
       if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
+      if (tab > 0 && mode) modeOnRef.set(entry.slice(tab + 1), mode);
     }
   }
   const working = new Map<string, string>();
   const regular: string[] = [];
+  const modeHere = new Map<string, string>();
   for (const file of files) {
     if (file.status === 'deleted') continue;
     const full = join(root, file.path);
@@ -831,8 +872,10 @@ export async function filesOnRef(
     } catch {
       continue;
     }
-    if (stat.isFile()) regular.push(file.path);
-    else if (stat.isSymbolicLink()) {
+    if (stat.isFile()) {
+      regular.push(file.path);
+      modeHere.set(file.path, stat.mode & 0o100 ? '100755' : '100644');
+    } else if (stat.isSymbolicLink()) {
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
@@ -861,8 +904,79 @@ export async function filesOnRef(
       const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
       if (history.get(file.path)?.has(want)) landed.add(file.path);
     }
+    for (const file of pending) {
+      const hash = onRef.get(file.path);
+      if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
+      if (!modeHere.has(file.path) || modeHere.get(file.path) !== modeOnRef.get(file.path))
+        continue;
+      if (file.oldPath && file.oldPath !== file.path) continue;
+      if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
+    }
   }
   return landed;
+}
+
+/**
+ * True when the blob `hash` holds each change that the working file at `path` made since
+ * `since`, so that a merge of the working file into it changes nothing. A squash merge
+ * gives such a blob when the base branch changed other lines of the file too. False when
+ * the repository does not have the blob, as for a tip that only a mirror holds. `env`
+ * must turn off the filters of the repository, as withoutRepoFilters gives it.
+ */
+async function holdsChange(
+  root: string,
+  since: string,
+  path: string,
+  hash: string,
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<boolean> {
+  // The blobs go through the conversions of a checkout, such as eol=crlf, so that all
+  // three inputs of the merge have the form of the working file.
+  const base = await gitBytes(root, ['cat-file', '--filters', `${since}:${path}`], env);
+  const theirs = await gitBytes(root, ['cat-file', '--filters', `--path=${path}`, hash], env);
+  if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
+  const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
+  try {
+    writeFileSync(join(dir, 'base'), base);
+    writeFileSync(join(dir, 'theirs'), theirs);
+    const merged = await gitBytes(dir, [
+      'merge-file',
+      '-p',
+      '-q',
+      join(dir, 'theirs'),
+      join(dir, 'base'),
+      join(root, path),
+    ]);
+    return merged !== null && merged.equals(theirs);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The output of git as bytes. Null when git fails, exits with a code other than 0, or
+ * writes more than MAX_FILE_DIFF bytes.
+ */
+function gitBytes(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = gitEnv(),
+): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const child = spawnGit([...NO_REPO_COMMANDS, ...args], cwd, env);
+    const chunks: Buffer[] = [];
+    let length = 0;
+    child.stdout!.on('data', (chunk: Buffer) => {
+      length += chunk.length;
+      if (length > MAX_FILE_DIFF) killGroup(child);
+      else chunks.push(chunk);
+    });
+    child.stderr!.resume();
+    child.on('error', () => resolve(null));
+    child.on('close', (code) =>
+      resolve(code === 0 && length <= MAX_FILE_DIFF ? Buffer.concat(chunks) : null),
+    );
+  });
 }
 
 const DELETED = 'deleted';
@@ -1312,5 +1426,16 @@ export async function showFile(root: string, ref: string, path: string): Promise
     return await git(root, ['show', `${ref}:${path}`]);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The folder `folder` or the nearest folder above it that holds a `.git` entry, or null
+ * when none does.
+ */
+export function gitEntryAbove(folder: string): string | null {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return current;
+    if (dirname(current) === current) return null;
   }
 }

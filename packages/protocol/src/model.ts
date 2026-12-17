@@ -43,6 +43,12 @@ export interface Session {
    * every other state. An older daemon leaves it out.
    */
   waitingSince?: number | null;
+  /**
+   * What the agent delivered when it ended its last turn with end_turn "done". A new turn
+   * clears it. A live session with a report is done while it is idle, and an ended one
+   * stays done. Null when the last turn did not end with "done". An older daemon leaves it out.
+   */
+  done?: DoneReport | null;
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
@@ -58,6 +64,35 @@ export interface Session {
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
+}
+
+/** One item that the owner asked for, and what the agent delivered for it. */
+export interface DoneItem {
+  item: string;
+  delivered: string;
+  links?: PhaseLink[];
+}
+
+/** One item that the agent did not deliver, and why. */
+export interface LeftOutItem {
+  item: string;
+  reason: string;
+  /** The open phases, steps, pull requests or folders that this item accounts for. */
+  refersTo?: string[];
+}
+
+/** The report of a session whose agent said with end_turn that the work is done. */
+export interface DoneReport {
+  delivered: DoneItem[];
+  leftOut: LeftOutItem[];
+  summary: string;
+  /** When the agent said it, as milliseconds since the epoch. */
+  at: number;
+  /**
+   * When the owner cleared the session from the Done group of the sidebar. The session then
+   * shows in the Ended group, and the report stays. Null until then.
+   */
+  clearedAt: number | null;
 }
 
 export type TerminalKind = 'agent' | 'shell';
