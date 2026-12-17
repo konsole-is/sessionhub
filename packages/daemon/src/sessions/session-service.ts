@@ -471,14 +471,21 @@ export class SessionService {
     for (const id of ids) await this.removeCreatedWorktree(id, ids);
   }
 
-  /** Deletes the CI logs that sessionhub saved in the folder of the session. */
+  /**
+   * Deletes the CI logs that sessionhub saved in the folder of the session, unless a session
+   * that is not archived works in the same folder and still needs them.
+   */
   private removeCiLogs(sessionId: string): void {
+    const { cwd } = this.get(sessionId);
+    const shared = this.store
+      .listSessions()
+      .some((other) => other.id !== sessionId && other.cwd === cwd && other.state !== 'archived');
+    if (shared) return;
     try {
-      removeAllCiLogs(this.get(sessionId).cwd);
+      removeAllCiLogs(cwd);
     } catch (error) {
       process.stderr.write(
-        `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}
-`,
+        `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}\n`,
       );
     }
   }

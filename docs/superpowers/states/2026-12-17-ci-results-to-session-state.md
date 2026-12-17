@@ -19,10 +19,10 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch                       | Worktree path                                            | PR (→ base) | Status      |
-| ----- | ---------------------------- | -------------------------------------------------------- | ----------- | ----------- |
-| #163  | feat/ci-results-to-session   | /home/aegir/Documents/konsole-is/sessionhub-f0bf82e5     | → main      | not-started |
-| #164  | feat/ci-results-hook-note    | (created after #163 merges)                              | → main      | not-started |
+| Issue | Branch                     | Worktree path                                        | PR (→ base) | Status      |
+| ----- | -------------------------- | ---------------------------------------------------- | ----------- | ----------- |
+| #163  | feat/ci-results-to-session | /home/aegir/Documents/konsole-is/sessionhub-f0bf82e5 | → main      | not-started |
+| #164  | feat/ci-results-hook-note  | (created after #163 merges)                          | → main      | not-started |
 
 ## Contracts
 

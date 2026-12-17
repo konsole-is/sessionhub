@@ -859,6 +859,15 @@ describe('daemon over its socket', () => {
     expect(existsSync(join(daemon.sessions.get(child.id).cwd, '.sessionhub'))).toBe(false);
   });
 
+  it('keeps the saved CI logs that a live session in the same folder needs', async () => {
+    const parent = await client.request('sessions.create', { cwd: repo });
+    const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
+    expect(daemon.sessions.get(child.id).cwd).toBe(daemon.sessions.get(parent.id).cwd);
+    mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });
+    await daemon.sessions.archive(child.id);
+    expect(existsSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'))).toBe(true);
+  });
+
   it('deletes the saved CI logs of an ended session that it clears', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     mkdirSync(join(repo, '.sessionhub', 'ci-logs', '5-abcdef1'), { recursive: true });

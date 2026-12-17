@@ -38,6 +38,7 @@
 ### Task 1: Configuration and agent instructions
 
 **Files:**
+
 - Modify: `packages/protocol/src/agent-instructions.ts`
 - Modify: `packages/protocol/src/config.ts` (the `reviewsSchema` and its default)
 - Modify: `packages/daemon/src/agents/launch-instructions.ts`, `packages/daemon/src/agents/claude-instructions.ts`
@@ -45,6 +46,7 @@
 - Test: `packages/protocol/src/agent-instructions.test.ts`, `packages/protocol/src/config.test.ts`
 
 **Interfaces:**
+
 - Produces: `DEFAULT_CI_RULE: string`, `DEFAULT_CI_INSTRUCTIONS: string` in `agent-instructions.ts`.
 - Produces: `AgentInstructionSettings.reviews` gains `ciResults: boolean; ciRule: string`.
 - Produces: `agentInstructionsText(settings, agent: { tracksTurns: boolean }): string`.
@@ -76,6 +78,7 @@ Expected: FAIL on the missing exports and keys.
 ### Task 2: Checks commit and log ids from GitHub
 
 **Files:**
+
 - Modify: `packages/protocol/src/model.ts` (`PullRequestDetail`, `HostCheck`)
 - Modify: `packages/daemon/src/hosts/code-host.ts` (`CodeHost`)
 - Modify: `packages/daemon/src/hosts/github/pull-requests.ts` (query fields, `toCheck`, detail)
@@ -84,6 +87,7 @@ Expected: FAIL on the missing exports and keys.
 - Test: `packages/daemon/src/hosts/github/pull-requests.test.ts`, `packages/daemon/src/hosts/github/github-host.test.ts`
 
 **Interfaces:**
+
 - Produces: `PullRequestDetail.checksCommit?: string | null` (the oid of the commit whose checks were read; missing in older stored data).
 - Produces: `HostCheck.logId?: string | null` (an opaque id that `checkLog` takes; null when the host has no log).
 - Produces: `CodeHost.checkLog(slug: string, logId: string): Promise<string>` (rejects when the download fails).
@@ -103,20 +107,25 @@ A fixture `commits(last: 1)` node with `commit.oid: 'c9'` maps to `detail.checks
 ### Task 3: Finding a CI result
 
 **Files:**
+
 - Create: `packages/daemon/src/review/ci-results.ts`
 - Test: `packages/daemon/src/review/ci-results.test.ts`
 
 **Interfaces:**
+
 - Produces:
 
 ```ts
 export interface CiResult {
-  commit: string;                 // full oid
+  commit: string; // full oid
   outcome: 'passed' | 'failed';
   total: number;
-  failed: HostCheck[];            // in the order of the read
+  failed: HostCheck[]; // in the order of the read
 }
-export function ciResultOf(previous: PullRequestDetail | null, current: PullRequestDetail): CiResult | null;
+export function ciResultOf(
+  previous: PullRequestDetail | null,
+  current: PullRequestDetail,
+): CiResult | null;
 export function checksRun(detail: PullRequestDetail): boolean; // a check runs on the head commit
 ```
 
@@ -134,11 +143,13 @@ export function checksRun(detail: PullRequestDetail): boolean; // a check runs o
 ### Task 4: The `ci_results` table
 
 **Files:**
+
 - Modify: `packages/daemon/src/store/db.ts` (append one migration)
 - Modify: `packages/daemon/src/store/store.ts`
 - Test: `packages/daemon/src/store/store.test.ts`
 
 **Interfaces:**
+
 - Produces:
 
 ```ts
@@ -163,12 +174,14 @@ Table: `ci_results (key TEXT PRIMARY KEY, commit_oid TEXT NOT NULL, outcome TEXT
 ### Task 5: Record results in the review service
 
 **Files:**
+
 - Modify: `packages/daemon/src/review/review-service.ts` (`keepRead`, `apply`, new methods)
 - Modify: `packages/daemon/src/sessions/session-service.ts` (`expireWaits`)
 - Modify: `packages/daemon/src/daemon.ts` (pass the predicate to `expireWaits`)
 - Test: `packages/daemon/src/review/review-service.test.ts`, `packages/daemon/src/sessions/session-service.test.ts`
 
 **Interfaces:**
+
 - Consumes: `ciResultOf`, `checksRun` (Task 3); store methods (Task 4).
 - Produces: `ReviewService.ciDue(): Array<{ sessionId: string; key: string; ref: PullRequestRef; record: CiResultRecord; result: CiResult }>` (owning session of each due row; the `result` is recomputed from the stored detail).
 - Produces: `ReviewService.baselineCi(): void` (records the result of every tracked pull request as sent).
@@ -191,20 +204,32 @@ Table: `ci_results (key TEXT PRIMARY KEY, commit_oid TEXT NOT NULL, outcome TEXT
 ### Task 6: Log files of failed checks
 
 **Files:**
+
 - Create: `packages/daemon/src/review/ci-logs.ts`
 - Modify: `packages/daemon/src/sessions/session-service.ts` (`archive`: delete the logs of each archived session)
 - Test: `packages/daemon/src/review/ci-logs.test.ts`
 
 **Interfaces:**
+
 - Produces:
 
 ```ts
-export interface SavedLog { check: HostCheck; path: string | null; bytes: number } // path relative to the session folder; null: not available
+export interface SavedLog {
+  check: HostCheck;
+  path: string | null;
+  bytes: number;
+} // path relative to the session folder; null: not available
 export const CI_LOG_LIMIT = 5 * 1024 * 1024;
-export async function saveCiLogs(folder: string, number: number, commit: string, failed: HostCheck[], fetchLog: (logId: string) => Promise<string>): Promise<SavedLog[]>;
+export async function saveCiLogs(
+  folder: string,
+  number: number,
+  commit: string,
+  failed: HostCheck[],
+  fetchLog: (logId: string) => Promise<string>,
+): Promise<SavedLog[]>;
 export function removeOldCiLogs(folder: string, number: number, keepCommit: string | null): void; // null removes every folder of that number
-export function removeAllCiLogs(folder: string): void;   // also .sessionhub/ when empty
-export function logFileName(checkName: string): string;  // safe file name
+export function removeAllCiLogs(folder: string): void; // also .sessionhub/ when empty
+export function logFileName(checkName: string): string; // safe file name
 ```
 
 - [ ] **Step 1: Failing tests** (temp dirs, `fetchLog` fakes):
@@ -222,12 +247,14 @@ export function logFileName(checkName: string): string;  // safe file name
 ### Task 7: The CI sender
 
 **Files:**
+
 - Create: `packages/protocol/src/ci-messages.ts` (export it from the package index)
 - Create: `packages/daemon/src/review/ci-sender.ts`
 - Modify: `packages/daemon/src/daemon.ts` (construct and start it next to `AutoFix`; call `reviews.baselineCi()` when the setting turns on)
 - Test: `packages/protocol/src/ci-messages.test.ts`, `packages/daemon/src/review/ci-sender.test.ts`
 
 **Interfaces:**
+
 - Consumes: `ReviewService.ciDue`, `baselineCi`; `saveCiLogs`, `removeOldCiLogs`; `SessionService.sendToAgent`, `agentRunning`, `refreshAgents`; `CodeHost.checkLog`.
 - Produces: `ciBlock(label: string, commit: string, result: { outcome; total; logs: SavedLog[] }): string` and `ciMessages(blocks: Array<{ label: string; blocks: string[] }>, instructions: string): string[]` (reuses `autoFixMessages` splitting; the first line says how many results and which pull requests).
 - Produces: `class CiSender { constructor(options: CiSenderOptions); start(): void; run(): Promise<void> }`, and the exported pure rule `ciDelivery(session: SessionRecord, outcome: 'passed' | 'failed', sendWhen: 'idle' | 'now'): 'send' | 'keep' | 'drop'`.
@@ -253,6 +280,7 @@ Block format, exact:
 ### Task 8: Settings, skill and end_turn text
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/settings/ReviewAlertsSection.tsx` (+ its test and story)
 - Modify: `packages/daemon/src/agents/skill.ts`, `packages/daemon/src/agents/tool-schemas.ts` (`end_turn` description)
 - Modify: `docs/` user docs that list the review alert settings, if any (`grep -rln "auto-fix" docs README.md`)
@@ -275,12 +303,14 @@ Block format, exact:
 ### Task 10: Hook delivery for a working session
 
 **Files:**
+
 - Modify: `packages/daemon/src/review/ci-sender.ts` (a `take(sessionId, at: 'tool' | 'stop', endedWithWait: boolean): string | null` that returns the due message and marks it sent)
 - Modify: `packages/daemon/src/agents/claude-adapter.ts` (declare `hookNotes: true`)
 - Modify: `packages/daemon/src/daemon.ts` (`answerHook`: `PostToolUse` answers with `{ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }`; `Stop` joins the CI text with the warning and reminder in `reason`)
 - Test: `packages/daemon/src/review/ci-sender.test.ts`, `packages/daemon/src/daemon.test.ts` (or the existing hook test file)
 
 **Interfaces:**
+
 - Consumes: `CiSender` (Task 7); the `TurnEnd.waitingFor` of `turn-reports.ts` to know `endedWithWait` at `Stop`.
 - Produces: `CiSender.take(...)`. `ciDelivery` returns `send` for a working session whose adapter has `hookNotes` and a failure; the sender's typing loop skips sessions whose adapter has `hookNotes` while they work.
 
