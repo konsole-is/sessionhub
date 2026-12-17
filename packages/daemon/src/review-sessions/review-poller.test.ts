@@ -115,6 +115,75 @@ describe('the review poller', { timeout: 30_000 }, () => {
     expect(sent[0]).toContain(`git checkout --detach ${head}`);
   });
 
+  describe('a new base branch', () => {
+    const baseRef = () =>
+      env.repo.git(env.repo.dir, 'rev-parse', `refs/sessionhub/reviews/${session.id}/base`);
+    /**
+     * Pushes a pull request of two commits: the first changes line 3 of changed.txt, the
+     * second adds the file fresh.txt. Pins it, and pushes the first commit as the branch
+     * develop. Returns both commits.
+     */
+    const twoCommits = async () => {
+      const { fork, git } = env.repo;
+      writeFileSync(join(fork, 'changed.txt'), 'one\nTWO\nTHREE\n');
+      git(fork, 'commit', '-q', '-am', 'first');
+      const first = git(fork, 'rev-parse', 'HEAD');
+      git(fork, 'push', '-q', 'origin', 'HEAD:refs/heads/develop');
+      const head = push({ 'fresh.txt': 'fresh\n' });
+      answer(head);
+      await env.daemon.reviewPoller.poll();
+      return { first, head };
+    };
+
+    it('pins the new merge base of the same head, outdates the drafts that left the diff, and sends no message', async () => {
+      const { first, head } = await twoCommits();
+      const sent = sends().length;
+      const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
+      const kept = draft({ path: 'fresh.txt', toLine: 1, writtenAt: head });
+      for (const path of ['changed.txt', 'fresh.txt'])
+        env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+      answer(head, { baseRefName: 'develop', baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
+      const view = await get();
+      expect(view).toMatchObject({ head, base: first });
+      expect(env.daemon.store.review(session.id)?.baseRefName).toBe('develop');
+      expect(baseRef()).toBe(first);
+      expect(view.workspace.diff.map((file) => file.path)).toEqual(['fresh.txt']);
+      const byId = new Map(comments().map((each) => [each.id, each]));
+      expect(byId.get(left.id)).toMatchObject({ outdated: true, toLine: 3 });
+      expect(byId.get(kept.id)).toMatchObject({ outdated: false, toLine: 1 });
+      expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['fresh.txt']);
+      expect(sends()).toHaveLength(sent);
+    });
+
+    it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
+      const { git } = env.repo;
+      const other = join(env.repo.home, 'other');
+      writeFileSync(join(other, 'later.txt'), 'even later\n');
+      git(other, 'commit', '-q', '-am', 'even later on main');
+      git(other, 'push', '-q', 'origin', 'main');
+      answer(env.repo.head, { baseRefOid: git(other, 'rev-parse', 'HEAD') });
+      const changed = vi.spyOn(env.daemon.notifier, 'changed');
+      await env.daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(env.repo.mergeBase);
+      expect(env.daemon.store.review(session.id)).toMatchObject({
+        base: env.repo.mergeBase,
+        baseRefName: 'main',
+      });
+      expect(changed).not.toHaveBeenCalledWith('reviews', session.id);
+    });
+
+    it('keeps the old base when the new base cannot be fetched', async () => {
+      answer(env.repo.head, { baseRefName: 'develop', baseRefOid: '0123456789'.repeat(4) });
+      await env.daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(env.repo.mergeBase);
+      expect(env.daemon.store.review(session.id)).toMatchObject({
+        base: env.repo.mergeBase,
+        baseRefName: 'main',
+      });
+    });
+  });
+
   it('keeps the old head when the new head cannot be fetched, and tries again at the next poll', async () => {
     answer('0123456789'.repeat(4));
     await env.daemon.reviewPoller.poll();

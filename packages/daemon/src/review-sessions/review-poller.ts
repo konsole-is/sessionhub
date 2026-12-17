@@ -1,5 +1,5 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread } from '@sessionhub/protocol';
+import type { Config, DiffFile, HostReviewThread } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
@@ -186,8 +186,51 @@ export class ReviewPoller {
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
     const open = detail.state === 'open' || detail.state === 'draft';
+    const baseTip = commit(detail.baseRefOid);
     if (open && head && head !== review.head)
-      await this.repin(review, head, commit(detail.baseRefOid), detail.threads);
+      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads);
+    else if (open && head === review.head && baseTip)
+      await this.retarget(review, baseTip, detail.baseRefName);
+  }
+
+  /**
+   * Pins the merge base of the pinned head with `baseTip`, the tip of the base branch
+   * `baseRefName`, when the base branch or that merge base changed. The drafts and proposals
+   * whose lines left the diff turn outdated.
+   */
+  private async retarget(review: ReviewRecord, baseTip: string, baseRefName: string) {
+    const { sessionId, mainCheckout, head } = review;
+    if (!(await fetchCommits(mainCheckout, [baseTip], this.fetchTimeoutMs))) {
+      this.log(`could not fetch the base ${baseTip} of ${review.url}; the next poll tries again`);
+      return;
+    }
+    const base = await mergeBase(mainCheckout, head, baseTip);
+    if (!base) {
+      this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
+      return;
+    }
+    if (base === review.base && baseRefName === review.baseRefName) return;
+    const changed = filesWithOtherDiff(
+      await pinnedDiff(mainCheckout, review.base, head),
+      await pinnedDiff(mainCheckout, base, head),
+    );
+    const moved = await this.reviews.inTurn(sessionId, async () => {
+      const current = this.store.review(sessionId);
+      // Another poll moved the pins first.
+      if (!current || current.head !== head || current.base !== review.base) return false;
+      // An archived session pins nothing.
+      if (!(await this.reviews.pinNow(current, reviewRefs(sessionId).base, base))) return false;
+      this.store.updateReview(sessionId, { base, baseRefName });
+      this.clearReviewed(sessionId, changed);
+      await this.reviews.outdateOutsideDiffNow(sessionId);
+      return true;
+    });
+    if (moved) this.notifier.changed('reviews', sessionId);
+  }
+
+  private clearReviewed(sessionId: string, paths: Iterable<string>): void {
+    const root = this.store.getSession(sessionId)?.cwd;
+    if (root) for (const path of paths) this.store.setReviewed(sessionId, root, path, false);
   }
 
   /**
@@ -199,6 +242,7 @@ export class ReviewPoller {
     review: ReviewRecord,
     head: string,
     baseTip: string | null,
+    baseRefName: string,
     hostThreads: HostReviewThread[],
   ): Promise<void> {
     const { sessionId, mainCheckout } = review;
@@ -223,12 +267,16 @@ export class ReviewPoller {
         return false;
       await this.reviews.pinNow(current, refs.base, base);
       await this.reviews.pinNow(current, refs.head, head);
-      this.store.updateReview(sessionId, { head, base, hostThreads });
-      const root = this.store.getSession(sessionId)?.cwd;
-      if (root)
-        for (const file of changed)
-          for (const path of [file.path, file.oldPath])
-            if (path) this.store.setReviewed(sessionId, root, path, false);
+      this.store.updateReview(sessionId, {
+        head,
+        base,
+        hostThreads,
+        ...(baseTip ? { baseRefName } : {}),
+      });
+      this.clearReviewed(
+        sessionId,
+        changed.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])]),
+      );
       return true;
     });
     if (!moved) return;
@@ -249,6 +297,19 @@ export class ReviewPoller {
     if (this.sessions.sendToAgent(sessionId, message))
       this.store.updateReview(sessionId, { notifiedHead: review.head });
   }
+}
+
+/** The paths of the files whose diff in `before` differs from their diff in `after`. */
+function filesWithOtherDiff(before: DiffFile[], after: DiffFile[]): Set<string> {
+  const text = (files: DiffFile[]) =>
+    new Map(files.map((file) => [file.path, JSON.stringify(file)]));
+  const [old, now] = [text(before), text(after)];
+  const paths = new Set<string>();
+  for (const [path, diff] of old) if (now.get(path) !== diff) paths.add(path);
+  for (const [path, diff] of now) if (old.get(path) !== diff) paths.add(path);
+  for (const file of [...before, ...after])
+    if (file.oldPath && paths.has(file.path)) paths.add(file.oldPath);
+  return paths;
 }
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */

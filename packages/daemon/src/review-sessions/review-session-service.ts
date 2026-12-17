@@ -664,6 +664,26 @@ export class ReviewSessionService {
     });
   }
 
+  /**
+   * Marks outdated each draft and proposal of the review session `sessionId` whose lines are no
+   * longer in one hunk of the pinned diff. Call it only in a turn of the review, after the pins
+   * moved.
+   */
+  async outdateOutsideDiffNow(sessionId: string): Promise<void> {
+    const review = this.reviewOf(sessionId);
+    const pinned = await pinnedDiff(review.mainCheckout, review.base, review.head);
+    for (const comment of this.store.reviewComments(sessionId))
+      if (
+        (comment.state === 'draft' || comment.state === 'proposed') &&
+        !comment.outdated &&
+        comment.replyTo === null &&
+        comment.toLine !== null &&
+        comment.writtenAt === review.head &&
+        diffLinesRefusal(pinned, comment.path, comment.fromLine, comment.toLine) !== null
+      )
+        this.store.updateReviewComment(comment.id, { outdated: true });
+  }
+
   /** True when a comment or a private thread of the review waits to move to the pinned head. */
   private behindHead(review: ReviewRecord): boolean {
     return (
