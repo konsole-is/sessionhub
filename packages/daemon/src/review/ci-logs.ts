@@ -22,14 +22,22 @@ export interface SavedLog {
 
 const shortSha = (commit: string) => commit.slice(0, 7);
 
-/** A file name for the log of the check called checkName, without a path separator. */
-export function logFileName(checkName: string): string {
-  const safe = checkName
+/** `name` with only letters, digits, dots, dashes and underscores, or `fallback`. */
+function safeName(name: string, fallback: string): string {
+  const safe = name
     .replaceAll(/[^A-Za-z0-9._-]+/g, '-')
     .replaceAll(/-+/g, '-')
     .replaceAll(/^[-.]+|[-.]+$/g, '');
-  return `${safe || 'check'}.log`;
+  return safe || fallback;
 }
+
+/** A file name for the log of the check called checkName, without a path separator. */
+export function logFileName(checkName: string): string {
+  return `${safeName(checkName, 'check')}.log`;
+}
+
+/** The folder, relative to the session folder, of the logs of the repository `slug`. */
+const repoDir = (slug: string) => join(LOGS, safeName(slug.replace('/', '-'), 'repo'));
 
 /** The last CI_LOG_LIMIT bytes of `log`, from a line start, after a line that says it was cut. */
 function limited(log: string): string {
@@ -52,18 +60,20 @@ async function excludeFromGit(folder: string): Promise<void> {
 }
 
 /**
- * Saves the log of each failed check of the pull request `number` on the commit `commit`
- * in the session folder `folder`, where git does not see it. A check without a `logId`, or
- * whose download fails, gets no file. Gives one entry per check, in order.
+ * Saves the log of each failed check of the pull request `number` of the repository `slug`
+ * ("owner/repo") on the commit `commit` in the session folder `folder`, where git does not
+ * see it. A check without a `logId`, or whose download fails, gets no file. Gives one entry
+ * per check, in order.
  */
 export async function saveCiLogs(
   folder: string,
+  slug: string,
   number: number,
   commit: string,
   failed: HostCheck[],
   fetchLog: (logId: string) => Promise<string>,
 ): Promise<SavedLog[]> {
-  const dir = join(LOGS, `${number}-${shortSha(commit)}`);
+  const dir = join(repoDir(slug), `${number}-${shortSha(commit)}`);
   const used = new Set<string>();
   const saved: SavedLog[] = [];
   let excluded = false;
@@ -95,11 +105,16 @@ export async function saveCiLogs(
 }
 
 /**
- * Removes the saved logs of the pull request `number` in the session folder `folder`, but
- * those of the commit `keepCommit`. Null removes them all.
+ * Removes the saved logs of the pull request `number` of the repository `slug` in the session
+ * folder `folder`, but those of the commit `keepCommit`. Null removes them all.
  */
-export function removeOldCiLogs(folder: string, number: number, keepCommit: string | null): void {
-  const logs = join(folder, LOGS);
+export function removeOldCiLogs(
+  folder: string,
+  slug: string,
+  number: number,
+  keepCommit: string | null,
+): void {
+  const logs = join(folder, repoDir(slug));
   if (!existsSync(logs)) return;
   const keep = keepCommit ? `${number}-${shortSha(keepCommit)}` : null;
   for (const name of readdirSync(logs))

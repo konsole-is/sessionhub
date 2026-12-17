@@ -196,11 +196,20 @@ describe('toSnapshot detail', () => {
 
   it('names the commit whose checks it read', () => {
     expect(detail().checksCommit).toBe('c3');
+    expect(detail().checksTruncated).toBe(false);
+  });
+
+  it('says when the commit has more checks than one page holds', () => {
+    const node = prNode() as PullRequestNode;
+    node.commits.nodes[0]!.commit.statusCheckRollup!.contexts.pageInfo = { hasNextPage: true };
+    const read = toSnapshot(node, 1, { owner: 'acme', repo: 'widgets' }).detail;
+    expect(read.checksTruncated).toBe(true);
   });
 
   it('asks GitHub for the commit of the checks and the job id of each check run', () => {
     const query = buildQuery([{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' }]);
     expect(query).toContain('commit { oid statusCheckRollup');
+    expect(query).toContain('contexts(first: 100) { pageInfo { hasNextPage }');
     expect(query).toContain('databaseId checkSuite { app { slug } }');
   });
 

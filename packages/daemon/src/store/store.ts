@@ -75,6 +75,8 @@ export interface CiResultRecord {
   /** "due" until the owning session gets it, then "sent", or "dropped" unsent. */
   status: 'due' | 'sent' | 'dropped';
   foundAt: number;
+  /** False while the last read did not find this result again, such as during a rerun. */
+  confirmed: boolean;
 }
 
 export interface TerminalRecord {
@@ -202,6 +204,7 @@ function toCiResult(row: Row): CiResultRecord {
     outcome: row.outcome as CiResultRecord['outcome'],
     status: row.status as CiResultRecord['status'],
     foundAt: row.found_at as number,
+    confirmed: row.confirmed === 1,
   };
 }
 
@@ -800,9 +803,11 @@ export class Store {
     if (known && known.commit === commit && known.outcome === outcome) return false;
     this.db
       .prepare(
-        `INSERT INTO ci_results (key, commit_oid, outcome, status, found_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO ci_results (key, commit_oid, outcome, status, found_at, confirmed)
+         VALUES (?, ?, ?, ?, ?, 1)
          ON CONFLICT (key) DO UPDATE SET commit_oid = excluded.commit_oid,
-           outcome = excluded.outcome, status = excluded.status, found_at = excluded.found_at`,
+           outcome = excluded.outcome, status = excluded.status, found_at = excluded.found_at,
+           confirmed = 1`,
       )
       .run(key, commit, outcome, status, at);
     return true;
@@ -822,6 +827,12 @@ export class Store {
 
   setCiResultStatus(key: string, status: 'sent' | 'dropped'): void {
     this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);
+  }
+
+  setCiResultConfirmed(key: string, confirmed: boolean): void {
+    this.db
+      .prepare('UPDATE ci_results SET confirmed = ? WHERE key = ?')
+      .run(confirmed ? 1 : 0, key);
   }
 
   /** A value that the daemon keeps for itself, or null. */

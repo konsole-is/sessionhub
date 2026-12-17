@@ -45,16 +45,34 @@ describe('saveCiLogs', () => {
   it('saves the log of a failed check under the folder of its pull request and commit', async () => {
     const dir = folder();
     const { fetchLog } = fetcher(() => 'error: lint\n');
-    const saved = await saveCiLogs(dir, 120, COMMIT, [check('lint', '7')], fetchLog);
+    const saved = await saveCiLogs(
+      dir,
+      'acme/widgets',
+      120,
+      COMMIT,
+      [check('lint', '7')],
+      fetchLog,
+    );
     expect(saved).toEqual([
-      { check: check('lint', '7'), path: '.sessionhub/ci-logs/120-3f2a9c1/lint.log', bytes: 12 },
+      {
+        check: check('lint', '7'),
+        path: '.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/lint.log',
+        bytes: 12,
+      },
     ]);
     expect(readFileSync(join(dir, saved[0]!.path!), 'utf8')).toBe('error: lint\n');
   });
 
   it('gives no path and asks for no log for a check without a log', async () => {
     const { asked, fetchLog } = fetcher();
-    const saved = await saveCiLogs(folder(), 120, COMMIT, [check('deploy', null)], fetchLog);
+    const saved = await saveCiLogs(
+      folder(),
+      'acme/widgets',
+      120,
+      COMMIT,
+      [check('deploy', null)],
+      fetchLog,
+    );
     expect(saved).toEqual([{ check: check('deploy', null), path: null, bytes: 0 }]);
     expect(asked).toEqual([]);
   });
@@ -66,17 +84,22 @@ describe('saveCiLogs', () => {
     };
     const saved = await saveCiLogs(
       folder(),
+      'acme/widgets',
       120,
       COMMIT,
       [check('a', '1'), check('b', '2')],
       fetchLog,
     );
-    expect(saved.map((log) => log.path)).toEqual([null, '.sessionhub/ci-logs/120-3f2a9c1/b.log']);
+    expect(saved.map((log) => log.path)).toEqual([
+      null,
+      '.sessionhub/ci-logs/acme-widgets/120-3f2a9c1/b.log',
+    ]);
   });
 
   it('gives two checks with the same file name two files', async () => {
     const saved = await saveCiLogs(
       folder(),
+      'acme/widgets',
       120,
       COMMIT,
       [check('test', '1'), check('test', '2')],
@@ -91,6 +114,7 @@ describe('saveCiLogs', () => {
     const long = line.repeat(6 * 1024) + 'the error\n';
     const [saved] = await saveCiLogs(
       dir,
+      'acme/widgets',
       120,
       COMMIT,
       [check('test', '1')],
@@ -106,8 +130,8 @@ describe('saveCiLogs', () => {
 
   it('keeps the logs out of git with one line in the exclude file of the repository', async () => {
     const dir = gitRepo();
-    await saveCiLogs(dir, 120, COMMIT, [check('lint', '1')], fetcher().fetchLog);
-    await saveCiLogs(dir, 121, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    await saveCiLogs(dir, 'acme/widgets', 120, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    await saveCiLogs(dir, 'acme/widgets', 121, COMMIT, [check('lint', '1')], fetcher().fetchLog);
     const exclude = readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8');
     expect(exclude.split('\n').filter((entry) => entry === '.sessionhub/')).toHaveLength(1);
     expect(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' })).toBe(
@@ -128,7 +152,14 @@ describe('saveCiLogs', () => {
     });
     const worktree = join(folder(), 'wt');
     execFileSync('git', ['-C', main, 'worktree', 'add', '-q', worktree]);
-    await saveCiLogs(worktree, 120, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    await saveCiLogs(
+      worktree,
+      'acme/widgets',
+      120,
+      COMMIT,
+      [check('lint', '1')],
+      fetcher().fetchLog,
+    );
     expect(readFileSync(join(main, '.git', 'info', 'exclude'), 'utf8')).toContain('.sessionhub/');
     expect(
       execFileSync('git', ['-C', worktree, 'status', '--porcelain'], { encoding: 'utf8' }),
@@ -137,7 +168,14 @@ describe('saveCiLogs', () => {
 
   it('saves the logs in a folder that is not in a git repository', async () => {
     const dir = folder();
-    const [saved] = await saveCiLogs(dir, 120, COMMIT, [check('lint', '1')], fetcher().fetchLog);
+    const [saved] = await saveCiLogs(
+      dir,
+      'acme/widgets',
+      120,
+      COMMIT,
+      [check('lint', '1')],
+      fetcher().fetchLog,
+    );
     expect(existsSync(join(dir, saved!.path!))).toBe(true);
   });
 });
@@ -153,7 +191,7 @@ describe('logFileName', () => {
 });
 
 describe('removeOldCiLogs', () => {
-  const logsOf = (dir: string) => join(dir, '.sessionhub', 'ci-logs');
+  const logsOf = (dir: string) => join(dir, '.sessionhub', 'ci-logs', 'acme-widgets');
 
   function withLogs(): string {
     const dir = folder();
@@ -166,7 +204,7 @@ describe('removeOldCiLogs', () => {
 
   it('removes the log folders of the other commits of the pull request only', () => {
     const dir = withLogs();
-    removeOldCiLogs(dir, 120, 'bbbbbbbcafe');
+    removeOldCiLogs(dir, 'acme/widgets', 120, 'bbbbbbbcafe');
     expect(existsSync(join(logsOf(dir), '120-aaaaaaa'))).toBe(false);
     expect(existsSync(join(logsOf(dir), '120-bbbbbbb'))).toBe(true);
     expect(existsSync(join(logsOf(dir), '121-aaaaaaa'))).toBe(true);
@@ -174,13 +212,19 @@ describe('removeOldCiLogs', () => {
 
   it('removes every log folder of the pull request without a commit to keep', () => {
     const dir = withLogs();
-    removeOldCiLogs(dir, 120, null);
+    removeOldCiLogs(dir, 'acme/widgets', 120, null);
     expect(existsSync(join(logsOf(dir), '120-bbbbbbb'))).toBe(false);
     expect(existsSync(join(logsOf(dir), '121-aaaaaaa'))).toBe(true);
   });
 
+  it('keeps the logs of a pull request with the same number in another repository', () => {
+    const dir = withLogs();
+    removeOldCiLogs(dir, 'acme/gadgets', 120, null);
+    expect(existsSync(join(logsOf(dir), '120-aaaaaaa'))).toBe(true);
+  });
+
   it('does nothing in a folder without logs', () => {
-    expect(() => removeOldCiLogs(folder(), 120, null)).not.toThrow();
+    expect(() => removeOldCiLogs(folder(), 'acme/widgets', 120, null)).not.toThrow();
   });
 });
 

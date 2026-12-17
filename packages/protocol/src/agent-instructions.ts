@@ -27,7 +27,8 @@ export const DEFAULT_CI_RULE = [
 export const DEFAULT_CI_INSTRUCTIONS = [
   'For a failed check, search its log file with grep or a similar tool. Do not read the whole file.',
   'Fix the cause and push. If the failure needs the owner, such as a broken runner or a check that',
-  'your change does not touch, call ask_owner. A pass needs no answer: go on with the work.',
+  'your change does not touch, end the turn with end_turn, waiting_for "answer", and a question.',
+  'A pass needs no answer: go on with the work.',
 ].join(' ');
 
 /** The settings that make up the instructions. */

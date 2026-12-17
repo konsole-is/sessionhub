@@ -249,7 +249,17 @@ describe('Store CI results', () => {
       outcome: 'failed',
       status: 'due',
       foundAt: 10,
+      confirmed: true,
     });
+  });
+
+  it('marks a result as not confirmed and confirms it again', () => {
+    const store = memoryStore();
+    store.recordCiResult(key, 'c1', 'failed', 'due', 10);
+    store.setCiResultConfirmed(key, false);
+    expect(store.ciResult(key)?.confirmed).toBe(false);
+    store.setCiResultConfirmed(key, true);
+    expect(store.ciResult(key)?.confirmed).toBe(true);
   });
 
   it('keeps the record and its status for the same commit and outcome', () => {

@@ -285,8 +285,7 @@ export class ReviewService {
           );
       }
     }
-    if (read.kind === 'pr' && !member.linkedOnly && this.config().reviews.ciResults)
-      this.keepCiResult(member, previous, read.detail);
+    if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
       for (const entry of member.artifacts) this.apply(entry, member, read);
       await this.mirror(
@@ -403,15 +402,23 @@ export class ReviewService {
     const known = this.store.ciResult(member.key);
     if (isFinal(detail)) {
       if (known?.status === 'due') this.store.setCiResultStatus(member.key, 'dropped');
+      // Logs saved before the setting was turned off are deleted too.
       if (!isFinal(before))
         this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
+    if (!this.config().reviews.ciResults) return;
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
     const result = ciResultOf(before, detail);
     if (result)
       this.store.recordCiResult(member.key, result.commit, result.outcome, 'due', Date.now());
+    const now = this.store.ciResult(member.key);
+    if (now?.status === 'due')
+      this.store.setCiResultConfirmed(
+        member.key,
+        result?.commit === now.commit && result.outcome === now.outcome,
+      );
     const owner = this.store.getSession(member.ownerSessionId);
     if (before && checksRun(before) && !checksRun(detail) && owner?.state === 'waiting')
       this.store.updateSession(owner.id, { waitingSince: Date.now() });
@@ -430,6 +437,7 @@ export class ReviewService {
     );
     const due: DueCiResult[] = [];
     for (const record of this.store.dueCiResults()) {
+      if (!record.confirmed) continue;
       const member = members.get(record.key);
       if (!member || member.linkedOnly) {
         this.store.setCiResultStatus(record.key, 'dropped');
@@ -488,7 +496,8 @@ export class ReviewService {
     for (const member of members.values()) {
       const row = rows.get(member.key);
       if (member.linkedOnly || !member.sessions.has(sessionId) || row?.kind !== 'pr') continue;
-      if (row.detail && checksRun(row.detail as PullRequestDetail)) return true;
+      const detail = row.detail as PullRequestDetail | null;
+      if (detail && !isFinal(detail) && checksRun(detail)) return true;
     }
     return false;
   }

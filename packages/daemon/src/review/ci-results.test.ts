@@ -31,6 +31,11 @@ describe('ciResultOf', () => {
     expect(ciResultOf(read(done), read(done, { checksCommit: undefined }))).toBeNull();
   });
 
+  it('finds no result when the host has more checks than the read holds', () => {
+    const cut = read(done, { checksTruncated: true });
+    expect(ciResultOf(cut, cut)).toBeNull();
+  });
+
   it('finds no result for a pull request without checks', () => {
     expect(ciResultOf(read([]), read([]))).toBeNull();
   });

@@ -227,7 +227,9 @@ const migrations: string[] = [
     commit_oid TEXT NOT NULL,
     outcome TEXT NOT NULL,
     status TEXT NOT NULL,
-    found_at INTEGER NOT NULL
+    found_at INTEGER NOT NULL,
+    -- 0 while the last read did not find this result again, such as during a rerun.
+    confirmed INTEGER NOT NULL DEFAULT 1
   );`,
 ];
 

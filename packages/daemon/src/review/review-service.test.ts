@@ -1007,6 +1007,33 @@ describe('ReviewService CI results', () => {
     expect(store.ciResult(KEY)).toMatchObject({ commit: 'c4', outcome: 'passed', status: 'due' });
   });
 
+  it('holds back a due result during a rerun until two reads agree on it again', async () => {
+    const { reviews, poll } = ciSetup();
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    await poll(ciRead(running));
+    expect(reviews.ciDue()).toEqual([]);
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toEqual([]);
+    await poll(ciRead(failing));
+    expect(reviews.ciDue()).toHaveLength(1);
+  });
+
+  it('says that no checks run on a merged pull request whose last read had running checks', async () => {
+    const { reviews, poll } = ciSetup();
+    await poll(ciRead(running, 'c3', 'MERGED'));
+    expect(reviews.ciRunning('own')).toBe(false);
+  });
+
+  it('lists a pull request that merges while CI results are off for the cleanup of its logs', async () => {
+    const { reviews, poll } = ciSetup(false);
+    await poll(ciRead(failing));
+    await poll(ciRead(failing, 'c3', 'MERGED'));
+    expect(reviews.takeEndedCi()).toEqual([
+      { sessionId: 'own', ref: expect.objectContaining({ number: 5 }) },
+    ]);
+  });
+
   it('logs a failed check of the owning session without asking the owner while its agent gets CI results', async () => {
     const { store, agents, poll } = ciSetup();
     agents.add('own');

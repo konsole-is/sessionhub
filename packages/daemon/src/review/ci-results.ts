@@ -11,9 +11,11 @@ export interface CiResult {
   failed: HostCheck[];
 }
 
-/** The checks of `detail` were read on its head commit. */
+/** All checks of `detail` were read, on its head commit. */
 function onHead(detail: PullRequestDetail): boolean {
-  return !!detail.checksCommit && detail.checksCommit === detail.headRefOid;
+  return (
+    !!detail.checksCommit && detail.checksCommit === detail.headRefOid && !detail.checksTruncated
+  );
 }
 
 const names = (detail: PullRequestDetail) =>

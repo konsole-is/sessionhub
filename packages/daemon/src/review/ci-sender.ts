@@ -117,6 +117,8 @@ export class CiSender {
       const session = store.getSession(sessionId);
       const send: DueCiResult[] = [];
       for (const entry of results) {
+        // A newer result makes the logs of older commits useless, whether it is sent or not.
+        this.removeLogs(sessionId, entry.ref, entry.result.commit);
         const action = session
           ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
           : 'drop';
@@ -141,20 +143,35 @@ export class CiSender {
     const { store, sessions, notifier } = this.options;
     const blocks = new Map<string, string>();
     for (const { key, ref, result } of results) {
-      this.removeLogs(session.id, ref, result.commit);
       const host = this.options.hosts.get(ref.host);
-      const logs = await saveCiLogs(session.cwd, ref.number, result.commit, result.failed, (id) =>
-        host ? host.checkLog(slugOf(ref), id) : Promise.reject(new Error('no code host')),
+      const logs = await saveCiLogs(
+        session.cwd,
+        slugOf(ref),
+        ref.number,
+        result.commit,
+        result.failed,
+        (id) => (host ? host.checkLog(slugOf(ref), id) : Promise.reject(new Error('no code host'))),
       );
       blocks.set(key, ciBlock(labelOf(ref), result.commit, { ...result, logs }));
     }
-    // A download can take long, and the session may no longer take the text.
+    // During a slow download, the session, the due results and the setting can all change.
     await sessions.refreshAgents();
     const now = store.getSession(session.id);
-    if (!now || !sessions.agentRunning(session.id)) return;
-    const sent = results.filter(
-      (entry) => ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send',
-    );
+    if (!now || now.state === 'archived') {
+      for (const { ref } of results) this.removeLogs(session.id, ref, null);
+      return;
+    }
+    if (!this.options.config().reviews.ciResults || !sessions.agentRunning(session.id)) return;
+    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+    const sent = results.filter((entry) => {
+      const still = current.get(entry.key);
+      return (
+        still?.sessionId === session.id &&
+        still.record.commit === entry.record.commit &&
+        still.record.outcome === entry.record.outcome &&
+        ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send'
+      );
+    });
     if (sent.length === 0) return;
     const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
       label: labelOf(ref),
@@ -181,7 +198,7 @@ export class CiSender {
     const folder = this.options.store.getSession(sessionId)?.cwd;
     if (!folder) return;
     try {
-      removeOldCiLogs(folder, ref.number, keep);
+      removeOldCiLogs(folder, slugOf(ref), ref.number, keep);
     } catch (error) {
       process.stderr.write(`cannot delete old CI logs in ${folder}: ${(error as Error).message}\n`);
     }

@@ -330,6 +330,8 @@ export interface PullRequestDetail {
    */
   checksCommit?: string | null;
   checks: HostCheck[];
+  /** True when the host has more checks than `checks` holds. Missing in older stored data. */
+  checksTruncated?: boolean;
   /** Comments on the pull request as a whole, oldest first, at most the last 100. */
   comments: HostComment[];
   commentCount: number;

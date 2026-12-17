@@ -65,7 +65,7 @@ const fields = `
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
   latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename
     ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { slug } } }
     ... on StatusContext { context state targetUrl }
@@ -168,7 +168,12 @@ export interface PullRequestNode {
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
     nodes: Array<{
-      commit: { oid?: string; statusCheckRollup: { contexts: { nodes: CheckNode[] } } | null };
+      commit: {
+        oid?: string;
+        statusCheckRollup: {
+          contexts: { pageInfo?: { hasNextPage: boolean }; nodes: CheckNode[] };
+        } | null;
+      };
     }>;
   };
   reviewThreads: { pageInfo?: PageInfo; nodes: ThreadNode[] };
@@ -376,6 +381,7 @@ export function toSnapshot(
         .reverse(),
       commitCount: node.history?.totalCount ?? history.length,
       checksCommit: checksCommit?.oid ?? null,
+      checksTruncated: checksCommit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
       checks: contexts.map(toCheck),
       ...toConversation(node.comments),
       reviews: (node.reviews?.nodes ?? [])
