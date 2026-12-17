@@ -1,0 +1,189 @@
+import { ciBlock, ciMessages, type AutoFixItem, type Config } from '@sessionhub/protocol';
+import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
+import type { HostRegistry } from '../hosts/registry.ts';
+import { overviewChanged, type Notifier } from '../notifier.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
+import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
+import type { DueCiResult, ReviewService } from './review-service.ts';
+
+/**
+ * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
+ * A failure goes to each session that takes typed input; a pass only to a session that waits
+ * on outside work, and it stays due while a turn runs, which can end with such a wait.
+ * Nothing is typed while a prompt for a permission or a question waits, because the typed
+ * text would answer it.
+ */
+export function ciDelivery(
+  session: SessionRecord,
+  outcome: 'passed' | 'failed',
+  sendWhen: 'idle' | 'now',
+): 'send' | 'keep' | 'drop' {
+  const { state, attentionKind } = session;
+  if (state === 'ended' || state === 'archived') return 'drop';
+  const turnRuns = state === 'working' || state === 'starting' || attentionKind === 'permission';
+  if (outcome === 'passed') {
+    if (state === 'waiting' || (state === 'needs_you' && attentionKind === 'overdue'))
+      return 'send';
+    return turnRuns ? 'keep' : 'drop';
+  }
+  if (state === 'idle' || state === 'waiting') return 'send';
+  if (state === 'needs_you')
+    return attentionKind === 'review' || attentionKind === 'overdue' ? 'send' : 'keep';
+  return state === 'working' && sendWhen === 'now' ? 'send' : 'keep';
+}
+
+const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
+
+export interface CiSenderOptions {
+  store: Store;
+  reviews: ReviewService;
+  sessions: SessionService;
+  notifier: Notifier;
+  config: () => Config;
+  /** The code hosts that give the logs of failed checks. */
+  hosts: HostRegistry;
+}
+
+/**
+ * Types the due CI results into the sessions that own their pull requests, while CI results
+ * are on. It looks again whenever the Git data or a session changes, so that a new read, the
+ * end of an agent's turn and a change of the setting all count. A result found before the
+ * setting was turned on is never sent. A session whose agent does not run keeps its results
+ * until it runs.
+ */
+export class CiSender {
+  private readonly options: CiSenderOptions;
+  private scheduled = false;
+  private running = false;
+  private again = false;
+
+  constructor(options: CiSenderOptions) {
+    this.options = options;
+  }
+
+  /** Starts to watch the changes of the daemon. */
+  start(): void {
+    this.options.notifier.on('changed', ({ topic }) => {
+      if (topic === 'git' || topic === 'sessions') this.schedule();
+    });
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    setImmediate(() => {
+      this.scheduled = false;
+      this.run().catch((error: Error) => {
+        process.stderr.write(`CI results failed: ${error.message}\n`);
+      });
+    });
+  }
+
+  /** Sends what is due now. A call while a run is busy makes that run look once more. */
+  async run(): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    this.running = true;
+    try {
+      do {
+        this.again = false;
+        await this.sendDue();
+      } while (this.again);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async sendDue(): Promise<void> {
+    const { store, reviews, sessions, config } = this.options;
+    const settings = config().reviews;
+    if (settings.ciResults !== (store.value('ciResults') === 'on')) {
+      store.setValue('ciResults', settings.ciResults ? 'on' : null);
+      if (settings.ciResults) reviews.baselineCi();
+    }
+    for (const { sessionId, ref } of reviews.takeEndedCi()) this.removeLogs(sessionId, ref, null);
+    if (!settings.ciResults) {
+      for (const record of store.dueCiResults()) store.setCiResultStatus(record.key, 'dropped');
+      return;
+    }
+    const due = reviews.ciDue();
+    if (due.length === 0) return;
+    await sessions.refreshAgents();
+    for (const [sessionId, results] of Map.groupBy(due, (entry) => entry.sessionId)) {
+      const session = store.getSession(sessionId);
+      const send: DueCiResult[] = [];
+      for (const entry of results) {
+        const action = session
+          ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
+          : 'drop';
+        if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
+          store.setCiResultStatus(entry.key, 'dropped');
+        else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
+          send.push(entry);
+      }
+      if (send.length > 0) await this.send(session!, send, settings);
+    }
+  }
+
+  /**
+   * Saves the logs of the failures of `results`, then types those that the session still
+   * takes after the downloads into it. The others stay due.
+   */
+  private async send(
+    session: SessionRecord,
+    results: DueCiResult[],
+    settings: Config['reviews'],
+  ): Promise<void> {
+    const { store, sessions, notifier } = this.options;
+    const blocks = new Map<string, string>();
+    for (const { key, ref, result } of results) {
+      this.removeLogs(session.id, ref, result.commit);
+      const host = this.options.hosts.get(ref.host);
+      const logs = await saveCiLogs(session.cwd, ref.number, result.commit, result.failed, (id) =>
+        host ? host.checkLog(slugOf(ref), id) : Promise.reject(new Error('no code host')),
+      );
+      blocks.set(key, ciBlock(labelOf(ref), result.commit, { ...result, logs }));
+    }
+    // A download can take long, and the session may no longer take the text.
+    await sessions.refreshAgents();
+    const now = store.getSession(session.id);
+    if (!now || !sessions.agentRunning(session.id)) return;
+    const sent = results.filter(
+      (entry) => ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send',
+    );
+    if (sent.length === 0) return;
+    const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
+      label: labelOf(ref),
+      blocks: [blocks.get(key)!],
+    }));
+    // Recorded before the typing, so that a crash in between sends nothing twice.
+    for (const { key } of sent) store.setCiResultStatus(key, 'sent');
+    for (const text of ciMessages(items, settings.ciInstructions))
+      sessions.sendToAgent(session.id, text);
+    for (const { ref, result } of sent) {
+      const count = result.failed.length;
+      store.addActivity(
+        session.id,
+        result.outcome === 'failed'
+          ? `Told the agent: ${count} ${count === 1 ? 'check' : 'checks'} failed on #${ref.number}`
+          : `Told the agent: checks passed on #${ref.number}`,
+      );
+    }
+    overviewChanged(notifier, store, session.id);
+  }
+
+  /** Removes the saved logs of the pull request `ref` in the folder of the session, but those of `keep`. */
+  private removeLogs(sessionId: string, ref: PullRequestRef, keep: string | null): void {
+    const folder = this.options.store.getSession(sessionId)?.cwd;
+    if (!folder) return;
+    try {
+      removeOldCiLogs(folder, ref.number, keep);
+    } catch (error) {
+      process.stderr.write(`cannot delete old CI logs in ${folder}: ${(error as Error).message}\n`);
+    }
+  }
+}

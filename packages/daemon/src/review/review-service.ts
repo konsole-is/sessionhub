@@ -420,7 +420,8 @@ export class ReviewService {
   /**
    * The due CI results whose pull request a session still owns, each with its owning session
    * and the result as the last read gives it. A result that the last read no longer gives,
-   * such as during a rerun of a check, is left out and stays due.
+   * such as during a rerun of a check, is left out and stays due. A result whose pull request
+   * no session owns any more, such as after an archive, is dropped.
    */
   ciDue(): DueCiResult[] {
     const rows = this.store.hostItems();
@@ -430,8 +431,12 @@ export class ReviewService {
     const due: DueCiResult[] = [];
     for (const record of this.store.dueCiResults()) {
       const member = members.get(record.key);
+      if (!member || member.linkedOnly) {
+        this.store.setCiResultStatus(record.key, 'dropped');
+        continue;
+      }
       const detail = rows.get(record.key)?.detail as PullRequestDetail | null | undefined;
-      if (!member || member.linkedOnly || !detail) continue;
+      if (!detail) continue;
       const result = ciResultOf(detail, detail);
       if (result?.commit !== record.commit || result.outcome !== record.outcome) continue;
       due.push({

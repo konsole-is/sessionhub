@@ -1,0 +1,291 @@
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
+import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
+import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { SessionService } from '../sessions/session-service.ts';
+import type { TerminalHost } from '../pty/terminal-host.ts';
+import type { SessionRecord } from '../store/store.ts';
+import { CiSender, ciDelivery } from './ci-sender.ts';
+import { ReviewService } from './review-service.ts';
+
+const url = (number: number) => `https://github.com/acme/widgets/pull/${number}`;
+const key = (number: number) => `github:acme/widgets#${number}`;
+
+/** A terminal host whose agent runs in each terminal of `alive`, and that records what is typed. */
+class FakeTerminals extends EventEmitter {
+  readonly alive = new Set<string>(['term-A']);
+  readonly written: string[] = [];
+  isAlive(id: string): boolean {
+    return this.alive.has(id);
+  }
+  runsJob(id: string): boolean | null {
+    return this.alive.has(id) ? true : null;
+  }
+  async refreshForeground(): Promise<void> {}
+  foreground(id: string): string | null {
+    return this.alive.has(id) ? 'claude' : null;
+  }
+  write(_id: string, data: string): void {
+    this.written.push(data);
+  }
+}
+
+/** A check run of GitHub Actions whose log id is the length of its name. */
+const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE') => ({
+  __typename: 'CheckRun',
+  name,
+  status: 'COMPLETED',
+  conclusion,
+  detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+  databaseId: name.length,
+  checkSuite: { app: { slug: 'github-actions' } },
+});
+
+const failing = [run('lint', 'FAILURE'), run('test', 'SUCCESS')];
+const passing = [run('lint', 'SUCCESS'), run('test', 'SUCCESS')];
+
+/** A read of a pull request whose head is `oid`, with `checks` on that commit. */
+const ciRead = (
+  checks: Array<ReturnType<typeof run>>,
+  oid = '3f2a9c1d0e',
+  state: 'OPEN' | 'MERGED' = 'OPEN',
+) =>
+  prRead({
+    state,
+    headRefOid: oid,
+    commits: { nodes: [{ commit: { oid, statusCheckRollup: { contexts: { nodes: checks } } } }] },
+  } as never);
+
+/**
+ * The session A in a folder of its own, whose agent runs, with the pull requests `numbers`.
+ * The sender ran once before any result, so that its turn-on found nothing.
+ */
+async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
+  const store = memoryStore();
+  const cwd = mkdtempSync(join(tmpdir(), 'sessionhub-ci-sender-'));
+  store.insertSession(sessionRecord({ id: 'A', cwd, state: 'idle', ...patch }));
+  store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd });
+  for (const number of numbers)
+    store.addArtifact('A', { kind: 'pr', title: `#${number}`, url: url(number) });
+  const terminals = new FakeTerminals();
+  const code = new FakeCodeHost();
+  code.login = null;
+  code.logs.set('4', 'error: lint\n');
+  const notifier = quietNotifier();
+  const settings: Config = defaultConfig();
+  settings.hosts.github.enabled = true;
+  const config = () => settings;
+  const sessions = new SessionService({
+    store,
+    host: terminals as unknown as TerminalHost,
+    notifier,
+    config,
+  });
+  const hosts = new HostRegistry([code]);
+  const reviews = new ReviewService({ store, notifier, config, hosts });
+  const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts });
+  await sender.run();
+  /** Lets the host give `reads` by pull request number, and reads twice, so that the reads agree. */
+  const settle = async (reads: Record<number, ReturnType<typeof ciRead>>) => {
+    code.answer = (ref) => (ref.kind === 'pr' ? reads[ref.number]! : issueRead());
+    await reviews.poll(true);
+    await reviews.poll(true);
+  };
+  const typed = () => terminals.written.join('');
+  const activity = () => store.activityOf(['A']).map((entry) => entry.text);
+  return { store, cwd, terminals, code, settings, sender, settle, typed, activity };
+}
+
+describe('ciDelivery', () => {
+  const session = (
+    state: SessionRecord['state'],
+    attentionKind: SessionRecord['attentionKind'] = null,
+  ) => sessionRecord({ state, attentionKind });
+
+  it('sends a failure to a session that takes input', () => {
+    expect(ciDelivery(session('idle'), 'failed', 'idle')).toBe('send');
+    expect(ciDelivery(session('waiting'), 'failed', 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'review'), 'failed', 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'overdue'), 'failed', 'idle')).toBe('send');
+    expect(ciDelivery(session('working'), 'failed', 'now')).toBe('send');
+  });
+
+  it('keeps a failure for a session that works or waits for a permission or an answer', () => {
+    expect(ciDelivery(session('working'), 'failed', 'idle')).toBe('keep');
+    expect(ciDelivery(session('needs_you', 'permission'), 'failed', 'idle')).toBe('keep');
+    expect(ciDelivery(session('needs_you', 'question'), 'failed', 'idle')).toBe('keep');
+  });
+
+  it('sends a pass only to a session that waits on outside work', () => {
+    expect(ciDelivery(session('waiting'), 'passed', 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'overdue'), 'passed', 'now')).toBe('send');
+  });
+
+  it('keeps a pass until the turn that runs ends', () => {
+    expect(ciDelivery(session('working'), 'passed', 'now')).toBe('keep');
+    expect(ciDelivery(session('needs_you', 'permission'), 'passed', 'idle')).toBe('keep');
+  });
+
+  it('drops a pass for a session that waits for nothing', () => {
+    expect(ciDelivery(session('idle'), 'passed', 'idle')).toBe('drop');
+    expect(ciDelivery(session('needs_you', 'review'), 'passed', 'idle')).toBe('drop');
+    expect(ciDelivery(session('needs_you', 'question'), 'passed', 'idle')).toBe('drop');
+  });
+
+  it('drops every result for an ended or archived session', () => {
+    for (const outcome of ['passed', 'failed'] as const) {
+      expect(ciDelivery(session('ended'), outcome, 'now')).toBe('drop');
+      expect(ciDelivery(session('archived'), outcome, 'now')).toBe('drop');
+    }
+  });
+});
+
+describe('CiSender', () => {
+  it('types a failure with the path of its saved log, and the instructions of the owner', async () => {
+    const { store, cwd, sender, settle, typed, activity, settings } = await setup();
+    settings.reviews.ciInstructions = 'Grep the log.';
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    // Each line is typed on its own, with a soft line break between.
+    expect(typed()).toContain(
+      '[sessionhub checks · acme/widgets #5 · 3f2a9c1] 1 of 2 checks failed:',
+    );
+    expect(typed()).toContain(
+      '  lint  https://github.com/acme/widgets/actions/runs/1/job/lint  log: .sessionhub/ci-logs/5-3f2a9c1/lint.log (12 B)',
+    );
+    expect(typed()).toMatch(/The owner's instructions:\W+Grep the log\.\W*$/);
+    expect(readFileSync(join(cwd, '.sessionhub/ci-logs/5-3f2a9c1/lint.log'), 'utf8')).toBe(
+      'error: lint\n',
+    );
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(activity()).toContain('Told the agent: 1 check failed on #5');
+  });
+
+  it('types nothing, and keeps the result due, when a permission prompt shows during the log download', async () => {
+    const { store, code, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    code.checkLog = async () => {
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Allow?',
+        attentionKind: 'permission',
+      });
+      return 'error: lint\n';
+    };
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('drops a result for a session whose agent does not report its turns', async () => {
+    const { store, sender, settle, typed } = await setup([5], { agent: 'codex' });
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('sends each result once', async () => {
+    const { sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    const sent = typed();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe(sent);
+  });
+
+  it('removes the saved logs of older commits of the pull request when it saves new ones', async () => {
+    const { cwd, sender, settle } = await setup();
+    mkdirSync(join(cwd, '.sessionhub/ci-logs/5-0000000'), { recursive: true });
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/5-0000000'))).toBe(false);
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/5-3f2a9c1'))).toBe(true);
+  });
+
+  it('puts the results of two pull requests of one session in one message', async () => {
+    const { sender, settle, typed } = await setup([5, 6]);
+    await settle({ 5: ciRead(failing), 6: ciRead(failing, 'abcdef01') });
+    await sender.run();
+    expect(typed().match(/CI results: /g)).toHaveLength(1);
+    expect(typed()).toContain('CI results: 2 results on acme/widgets #5, acme/widgets #6.');
+  });
+
+  it('keeps a result due while the agent of the session does not run', async () => {
+    const { store, terminals, sender, settle, typed } = await setup();
+    terminals.alive.clear();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('drops a pass for an idle session without typing it', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('sends a pass to a session that waits on outside work', async () => {
+    const { store, sender, settle, typed, activity } = await setup([5], {
+      state: 'waiting',
+      waitingSince: Date.now(),
+    });
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain(
+      '[sessionhub checks · acme/widgets #5 · 3f2a9c1] All 2 checks passed.',
+    );
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(activity()).toContain('Told the agent: checks passed on #5');
+  });
+
+  it('types nothing for a session that was archived while its result was due', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    store.updateSession('A', { state: 'archived' });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('sends nothing while CI results are off, and drops what is due', async () => {
+    const { store, settings, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(failing) });
+    settings.reviews.ciResults = false;
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
+  });
+
+  it('records the results found when CI results are turned on as sent, and types none', async () => {
+    const { store, settings, sender, settle, typed } = await setup();
+    settings.reviews.ciResults = false;
+    await sender.run();
+    await settle({ 5: ciRead(failing) });
+    settings.reviews.ciResults = true;
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it('removes the saved logs of a pull request once it merges', async () => {
+    const { cwd, sender, settle } = await setup();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    await settle({ 5: ciRead(failing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/5-3f2a9c1'))).toBe(false);
+    mkdirSync(join(cwd, '.sessionhub/ci-logs/5-3f2a9c1'), { recursive: true });
+    await sender.run();
+    expect(existsSync(join(cwd, '.sessionhub/ci-logs/5-3f2a9c1'))).toBe(true);
+  });
+});

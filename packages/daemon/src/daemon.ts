@@ -27,6 +27,7 @@ import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix } from './review/auto-fix.ts';
+import { CiSender } from './review/ci-sender.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
 import { drainSpool } from './spool.ts';
@@ -78,6 +79,7 @@ export class Daemon {
   readonly sessions: SessionService;
   readonly threads: ThreadService;
   private readonly autoFix: AutoFix;
+  private readonly ciSender: CiSender;
   private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
@@ -161,6 +163,14 @@ export class Daemon {
       sessions: this.sessions,
       notifier: this.notifier,
       config: () => this.config,
+    });
+    this.ciSender = new CiSender({
+      store: this.store,
+      reviews: this.reviews,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      config: () => this.config,
+      hosts,
     });
     this.alerts = new Alerts({
       store: this.store,
@@ -268,6 +278,7 @@ export class Daemon {
     if (this.pollHosts) {
       this.reviews.start();
       this.autoFix.start();
+      this.ciSender.start();
       this.alerts.start();
     }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
