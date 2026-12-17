@@ -78,6 +78,7 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
             error={flow.stop ? null : flow.answering.error}
             onConfirm={flow.review}
             onDrop={flow.drop}
+            part
           />
           <section className={overview.card} aria-label="Summary" data-part>
             <Summary projectId={projectId} text={project.summary} reserve={planRef} />

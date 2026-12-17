@@ -22,7 +22,8 @@ const current = '[aria-current="true"], [aria-current="page"], [aria-selected="t
  */
 export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowListOptions) {
   const optionsRef = useRef(options);
-  useEffect(() => {
+  // Before markStop below, which reads the selector of this render.
+  useLayoutEffect(() => {
     optionsRef.current = options;
   });
   const last = useRef<HTMLElement | null>(null);

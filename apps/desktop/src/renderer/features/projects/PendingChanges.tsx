@@ -21,6 +21,8 @@ interface PendingChangesProps {
   /** Opens the stop dialog for the change, where the owner gives the reason. */
   onConfirm: (pending: PendingPlanChange) => void;
   onDrop: (pending: PendingPlanChange) => void;
+  /** Makes the box a part for Shift and an arrow, in a view whose column is no part itself. */
+  part?: boolean;
 }
 
 /** The plan changes that stopped and wait for the owner, each with what it touches. */
@@ -32,10 +34,15 @@ export function PendingChanges({
   error,
   onConfirm,
   onDrop,
+  part = false,
 }: PendingChangesProps) {
   if (pending.length === 0) return null;
   return (
-    <section className={styles.box} aria-label="Plan changes that wait for you" data-part>
+    <section
+      className={styles.box}
+      aria-label="Plan changes that wait for you"
+      data-part={part || undefined}
+    >
       <h2 className={styles.heading}>
         {pending.length === 1
           ? 'A plan change waits for you'

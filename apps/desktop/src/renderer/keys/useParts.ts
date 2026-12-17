@@ -2,8 +2,16 @@ import type { RefObject } from 'react';
 import type { Move } from './focus-map.ts';
 import { useOwnMoves } from './FocusZones.tsx';
 
-const focusable =
-  'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+const focusable = [
+  'button',
+  'input',
+  'select',
+  'textarea',
+  '[href]',
+  '[tabindex]:not([tabindex="-1"])',
+]
+  .map((selector) => `${selector}:not(:disabled)`)
+  .join(', ');
 const current =
   '[aria-current="true"], [aria-current="page"], [aria-selected="true"], [aria-checked="true"]';
 
@@ -13,16 +21,20 @@ const shown = (element: Element) => !element.closest('[hidden]');
  * Puts the focus in a part. A part marked `data-part-self` takes it itself, such as a column
  * that scrolls. Any other part focuses its current item, the first element in it with
  * `aria-current`, `aria-selected` or `aria-checked`, else its first focusable control, else
- * the part itself when it has a `tabindex`. False when nothing in the part took the focus.
+ * the part itself when it has a `tabindex`. A candidate that does not take the focus is passed
+ * over for the next one. False when nothing in the part took the focus.
  */
 export function focusPart(part: HTMLElement): boolean {
-  const target =
-    (part.hasAttribute('data-part-self') ? part : null) ??
-    [...part.querySelectorAll<HTMLElement>(current)].find(shown) ??
-    [...part.querySelectorAll<HTMLElement>(focusable)].find(shown) ??
-    (part.hasAttribute('tabindex') ? part : null);
-  target?.focus();
-  return !!target && document.activeElement === target;
+  const candidates = [
+    ...(part.hasAttribute('data-part-self') ? [part] : []),
+    ...[...part.querySelectorAll<HTMLElement>(current)].filter(shown),
+    ...[...part.querySelectorAll<HTMLElement>(focusable)].filter(shown),
+    ...(part.hasAttribute('tabindex') ? [part] : []),
+  ];
+  return candidates.some((candidate) => {
+    candidate.focus();
+    return document.activeElement === candidate;
+  });
 }
 
 // The parts of a column: its `data-part` elements that hold no other part, in page order. A
@@ -57,8 +69,10 @@ export function focusFirstPart(view: HTMLElement): boolean {
  * outside `hidden`.
  * Up and Down go to the part above or below in the column. Left and Right go to the column
  * beside, to its `data-part-start` part, else its first part. A move skips a part with
- * nothing to focus (see focusPart). A move from outside every part, or past the first or the
- * last part in its direction, goes on to the zones of the window.
+ * nothing to focus (see focusPart). Up or Down from a column outside its parts, such as a
+ * column that takes the focus itself and holds parts, goes to the part after or before the
+ * focus. A move from outside every column, or past the first or the last part in its direction, goes
+ * on to the zones of the window.
  */
 export function useParts(ref: RefObject<HTMLElement | null>) {
   useOwnMoves(ref, (move: Move, target: HTMLElement) => {
@@ -69,9 +83,12 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
     if (!column) return false;
     const parts = partsOf(column);
     const index = parts.findIndex((part) => part.contains(target));
-    if (index === -1) return false;
-    if (move === 'up') return focusFirstOf(parts.slice(0, index).reverse());
-    if (move === 'down') return focusFirstOf(parts.slice(index + 1));
+    const after = (part: HTMLElement) =>
+      !!(target.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const before = index === -1 ? parts.filter((part) => !after(part)) : parts.slice(0, index);
+    if (move === 'up') return focusFirstOf(before.reverse());
+    if (move === 'down')
+      return focusFirstOf(index === -1 ? parts.filter(after) : parts.slice(index + 1));
     const next = columns[columns.indexOf(column) + (move === 'right' ? 1 : -1)];
     if (!next) return false;
     const nextParts = partsOf(next);

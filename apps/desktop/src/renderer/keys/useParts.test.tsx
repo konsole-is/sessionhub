@@ -126,6 +126,68 @@ describe('useParts', () => {
     expect(move('right')).toBe(false);
   });
 
+  it('moves from a column that holds parts into its parts and to the column beside', () => {
+    function Columns() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <div data-part-column>
+            <div data-part data-part-start>
+              <button type="button" aria-current="true">
+                Selected row
+              </button>
+            </div>
+          </div>
+          <div data-part-column data-part data-part-self tabIndex={-1} aria-label="Main">
+            <header data-part>
+              <button type="button">Header</button>
+            </header>
+            <section data-part>
+              <button type="button">Body</button>
+            </section>
+          </div>
+        </div>
+      );
+    }
+    render(<Columns />);
+    const main = screen.getByLabelText('Main');
+    focus(main);
+    expect(move('down')).toBe(true);
+    expect(button('Header')).toHaveFocus();
+    focus(main);
+    expect(move('up')).toBe(false);
+    expect(move('left')).toBe(true);
+    expect(button('Selected row')).toHaveFocus();
+  });
+
+  it('passes over a disabled control to the next one that takes the focus', () => {
+    function WithDisabled() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <div data-part>
+            <button type="button">Top</button>
+          </div>
+          <div data-part>
+            <button type="button" disabled tabIndex={0}>
+              Stale stop
+            </button>
+            <select disabled aria-label="Session">
+              <option>None</option>
+            </select>
+            <input aria-label="New step" />
+          </div>
+        </div>
+      );
+    }
+    render(<WithDisabled />);
+    focus(button('Top'));
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('textbox', { name: 'New step' })).toHaveFocus();
+  });
+
   it('takes no move from outside its parts', () => {
     render(
       <>

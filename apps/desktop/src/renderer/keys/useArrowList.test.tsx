@@ -42,6 +42,32 @@ const stops = () =>
     .map((item) => item.textContent);
 
 describe('useArrowList', () => {
+  it('keeps one Tab stop when a render changes the item selector and the items', () => {
+    function Switching({ kind }: { kind: 'a' | 'b' }) {
+      const ref = useRef<HTMLUListElement>(null);
+      useArrowList(ref, { items: `[data-${kind}]` });
+      const names = kind === 'a' ? ['A1', 'A2'] : ['B1', 'B2', 'B3'];
+      return (
+        <ul ref={ref}>
+          {names.map((name) => (
+            <li key={name}>
+              <button
+                type="button"
+                {...{ [`data-${kind}`]: '' }}
+                aria-current={name === 'B2' ? 'true' : undefined}
+              >
+                {name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    const { rerender } = render(<Switching kind="a" />);
+    rerender(<Switching kind="b" />);
+    expect(screen.getAllByRole('button').map((item) => item.tabIndex)).toEqual([-1, 0, -1]);
+  });
+
   it('moves between the items with Down and Up', async () => {
     render(<List names={['One', 'Two', 'Three']} />);
     const user = userEvent.setup();

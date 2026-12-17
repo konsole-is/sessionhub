@@ -484,6 +484,27 @@ describe('Overview of a project session', () => {
     expect(dropChange).toHaveBeenCalledWith({ changeId: 'c1' });
   });
 
+  it('keeps Shift Left and Right between the main column and the side panel with a plan change', async () => {
+    installBridge({
+      'overview.get': () => overview({ session: session({ projectId: 'p1' }) }),
+      'projects.get': () => projectView({ pending: [own] }),
+    });
+    show();
+    const waiting = await screen.findByRole('region', { name: 'Plan changes that wait for you' });
+    const main = waiting.closest<HTMLElement>('[data-main-scroller]')!;
+    act(() => main.focus());
+    let claimed = false;
+    act(() => {
+      claimed = claimMove(document.activeElement!, 'right');
+    });
+    expect(claimed).toBe(true);
+    expect(main).not.toContainElement(document.activeElement as HTMLElement);
+    act(() => {
+      claimMove(document.activeElement!, 'left');
+    });
+    expect(main).toHaveFocus();
+  });
+
   it('shows no plan change that another session asked', async () => {
     installBridge({
       'overview.get': () =>
