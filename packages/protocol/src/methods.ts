@@ -91,13 +91,19 @@ export interface ReadFileParams {
  * The daemon and the clients share this map, so both sides type-check each call.
  */
 export interface Methods {
-  hello: { params: { client: string }; result: { version: string; pid: number } };
+  /** A daemon from before the features sends no `features`. */
+  hello: {
+    params: { client: string };
+    result: { version: string; pid: number; features?: string[] };
+  };
   'sessions.list': { params: Record<string, never>; result: Session[] };
   'sessions.create': { params: CreateSessionParams; result: Session };
   'sessions.rename': { params: { sessionId: string; title: string }; result: null };
   /**
    * Archives the session and the ended sessions below it. With 'archive' for running, it also
-   * stops and archives the sessions below that still run. With 'keep', it leaves them.
+   * stops and archives the sessions below that still run. With 'keep', it leaves them. A daemon
+   * that does not name the feature 'archive-keeps-running' in its hello ignores `running` and
+   * stops and archives them.
    */
   'sessions.archive': {
     params: { sessionId: string; running: 'keep' | 'archive' };

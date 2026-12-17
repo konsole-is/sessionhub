@@ -11,10 +11,14 @@ import type {
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 
-/** The version of the app, and of the daemon that answered last (null before one did). */
+/**
+ * The version of the app, and of the daemon that answered last (null before one did), with the
+ * features that this daemon named. A daemon from before the features names none.
+ */
 export interface DaemonInfo {
   app: string;
   daemon: string | null;
+  features: string[];
 }
 
 /**

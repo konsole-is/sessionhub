@@ -2,13 +2,13 @@
 
 ## Intent
 
-A session can start other sessions. Today an archive of a session stops and archives every session below it, also one that still does useful work. The owner wants to archive a parent and keep its running sessions. So the archive dialog asks, and a kept session moves to the top level of the sidebar.
+A session can start other sessions. Today an archive of a session stops and archives every session below it, also one that still does useful work. The owner wants to archive a parent and keep its running sessions. So the archive dialog asks, and a kept session stays in the sidebar without the archived session.
 
 ## Goals
 
 - When a session below the archived one still runs, the archive dialog asks what to do with the running sessions: keep them, or stop and archive them too.
 - "Keep them" is the default, because sessionhub cannot undo an archive, and the owner can still archive a kept session later.
-- A kept session stays as it is, with the sessions below it. In the sidebar it is a top-level row, with its own running sessions under it.
+- A kept session stays as it is, with the sessions below it. If a session above the archived one still runs, the kept session stays under that session in the sidebar. If none does, the kept session is a top-level row, with its own running sessions under it.
 - The activity log of each kept session that lost its parent gets the line `The parent session "<title>" was archived`.
 
 ## Non-goals
@@ -20,6 +20,7 @@ A session can start other sessions. Today an archive of a session stops and arch
 ## Constraints
 
 - "Below" counts every level. An ended child can have a child of its own that still runs, and the dialog asks for that one too.
+- A daemon from before this change ignores `running`, and stops and archives every session below. The daemon keeps running when the app is updated, so the app can talk to such a daemon. The app must not offer a choice that the daemon does not keep.
 - If the state of a session is not `ended` and not `archived`, the session runs. The app calls this "live" (`isLive`).
 - If the parent of a starting session is archived or being archived, the daemon refuses the start. A kept session is neither, so it can still start sessions.
 - A kept session can work in the worktree that sessionhub created for an archived session. The worktree then stays. The existing check does this, because it looks at every session that is not archived.
@@ -40,7 +41,7 @@ If at least one session below the selected one runs, the dialog shows the choice
 Archive "Retry failed restores"?
 
 2 sessions that this session started still run.
-(•) Keep them running. They move to the top level of the sidebar.
+(•) Keep them running. They stay in the sidebar without this session.
 ( ) Stop and archive them too.
 
 An archived session leaves the sidebar, and sessionhub cannot undo this.
@@ -49,6 +50,12 @@ An archived session leaves the sidebar, and sessionhub cannot undo this.
 ```
 
 Without a running session below, the dialog is the one of today, and the app sends `running: 'archive'`.
+
+The answer of the daemon to `hello` has a list `features`, and this daemon names `archive-keeps-running` in it. A daemon from before this change sends no list. If the connected daemon does not name the feature, the dialog shows no choice. It then says that the archive stops and archives the running sessions too, and the app sends `running: 'archive'`.
+
+If `sessions.archive` comes without `running`, the daemon does what it does for `'archive'`, because a client from before this change expects that.
+
+A reopen of an ended session below can be in the queue of that session before the archive. With `'keep'`, the daemon marks such a session as being archived only when its turn comes and the session is still ended. So the earlier reopen starts its agent, and the archive then leaves that session.
 
 ## Left to the builder
 

@@ -1,4 +1,5 @@
 import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
+import { FEATURES } from '@sessionhub/protocol';
 import type { Bridge, SaveConfigResult, SpeechModelInfo } from '../../shared/bridge.ts';
 
 export type StoryHandlers = {
@@ -45,7 +46,7 @@ export function installStoryBridge({
       listener('connected');
       return () => {};
     },
-    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0' }),
+    daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0', features: [...FEATURES] }),
     restartDaemon: async () => false,
     clipboard: {
       readText: async () => '',

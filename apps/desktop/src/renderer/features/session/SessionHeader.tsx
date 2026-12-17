@@ -1,6 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import type { Session } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
+import type { Feature, Session } from '@sessionhub/protocol';
+import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
@@ -33,14 +33,33 @@ function ArchiveDialog({
   const archive = useAction();
   const effectId = useId();
   const [choice, setChoice] = useState<'keep' | 'archive'>('keep');
-  const asks = runningBelow > 0;
+  // Null until the main process answers. A daemon from before the choice stops the sessions
+  // below whatever the app sends, so the dialog offers the choice only when the daemon keeps it.
+  const [keeps, setKeeps] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    const feature: Feature = 'archive-keeps-running';
+    void bridge()
+      .daemonInfo()
+      .then((info) => live && setKeeps(info.features.includes(feature)));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const asks = runningBelow > 0 && keeps === true;
+  const waits = runningBelow > 0 && keeps === null;
+  const blocked = archive.busy || waits;
+  const count =
+    runningBelow === 1
+      ? '1 session that this session started still runs.'
+      : `${runningBelow} sessions that this session started still run.`;
   const own = active ? 'Archiving stops this session and archives it.' : 'This session ended.';
   const effect =
-    asks || childCount === 0
+    runningBelow > 0 || childCount === 0
       ? own
       : `${own} Archiving also archives the ended sessions that this session started.`;
   const options = [
-    ['keep', 'Keep them running. They move to the top level of the sidebar.'],
+    ['keep', 'Keep them running. They stay in the sidebar without this session.'],
     ['archive', 'Stop and archive them too.'],
   ] as const;
   return (
@@ -58,11 +77,7 @@ function ArchiveDialog({
         </p>
         {asks && (
           <fieldset className={styles.confirmChoice} disabled={archive.busy}>
-            <legend>
-              {runningBelow === 1
-                ? '1 session that this session started still runs.'
-                : `${runningBelow} sessions that this session started still run.`}
-            </legend>
+            <legend>{count}</legend>
             {options.map(([value, label]) => (
               <label key={value}>
                 <input
@@ -76,6 +91,12 @@ function ArchiveDialog({
             ))}
           </fieldset>
         )}
+        {runningBelow > 0 && keeps === false && (
+          <p>
+            {count} Archiving stops and archives them too, because the daemon that runs is older
+            than the app and cannot keep them.
+          </p>
+        )}
         <div className={styles.confirmActions}>
           <Button
             variant="ghost"
@@ -86,8 +107,9 @@ function ArchiveDialog({
           </Button>
           <Button
             variant="danger"
-            aria-disabled={archive.busy}
+            aria-disabled={blocked}
             onClick={() =>
+              !blocked &&
               void archive
                 .run(() =>
                   request('sessions.archive', {

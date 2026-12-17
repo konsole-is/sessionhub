@@ -188,8 +188,8 @@ describe('App session actions', () => {
     await screen.findByRole('heading', { name: 'Add retries' });
     press({ code: 'KeyA', key: 'a', altKey: true });
     const dialog = screen.getByRole('dialog', { name: 'Archive Add retries?' });
+    expect(await within(dialog).findAllByRole('radio')).toHaveLength(2);
     expect(dialog).toHaveTextContent('1 session that this session started still runs.');
-    expect(within(dialog).getAllByRole('radio')).toHaveLength(2);
   });
 
   it('asks before it clears the ended sessions, and clears only the ones it asked about', async () => {

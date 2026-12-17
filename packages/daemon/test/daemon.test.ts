@@ -789,6 +789,11 @@ describe('daemon over its socket', () => {
       });
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
+  it('names in its hello that an archive can keep the sessions that still run', async () => {
+    expect(await client.request('hello', { client: 'test' })).toMatchObject({
+      features: ['archive-keeps-running'],
+    });
+  });
   it('survives frames that are not requests and only calls its own methods', async () => {
     const socket = connect(paths.socket);
     socket.setEncoding('utf8');

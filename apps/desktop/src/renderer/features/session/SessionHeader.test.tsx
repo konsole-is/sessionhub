@@ -47,7 +47,7 @@ describe('SessionHeader', () => {
         onOpenSettings={vi.fn()}
       />
     );
-    const keep = 'Keep them running. They move to the top level of the sidebar.';
+    const keep = 'Keep them running. They stay in the sidebar without this session.';
     const stop = 'Stop and archive them too.';
 
     it('says how many run and offers to keep them, which is the default', async () => {
@@ -55,8 +55,8 @@ describe('SessionHeader', () => {
       renderWithQueries(header(2));
       await choose(userEvent.setup(), 'Archive');
       const dialog = screen.getByRole('dialog');
+      expect(await within(dialog).findByRole('radio', { name: keep })).toBeChecked();
       expect(dialog).toHaveTextContent('2 sessions that this session started still run.');
-      expect(within(dialog).getByRole('radio', { name: keep })).toBeChecked();
       expect(within(dialog).getByRole('radio', { name: stop })).not.toBeChecked();
     });
 
@@ -64,6 +64,7 @@ describe('SessionHeader', () => {
       installBridge();
       renderWithQueries(header(1));
       await choose(userEvent.setup(), 'Archive');
+      await screen.findByRole('radio', { name: keep });
       expect(screen.getByRole('dialog')).toHaveTextContent(
         '1 session that this session started still runs.',
       );
@@ -74,11 +75,40 @@ describe('SessionHeader', () => {
       renderWithQueries(header(2));
       const user = userEvent.setup();
       await choose(user, 'Archive');
+      await screen.findByRole('radio', { name: keep });
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }));
       expect(request).toHaveBeenCalledWith('sessions.archive', {
         sessionId: 's1',
         running: 'keep',
       });
+    });
+
+    it('offers no choice, and says that it stops them, when the daemon cannot keep them', async () => {
+      const { request } = installBridge({ 'sessions.archive': () => null });
+      window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features: [] });
+      renderWithQueries(header(2));
+      const user = userEvent.setup();
+      await choose(user, 'Archive');
+      const dialog = screen.getByRole('dialog');
+      await within(dialog).findByText(
+        '2 sessions that this session started still run. Archiving stops and archives them too, because the daemon that runs is older than the app and cannot keep them.',
+      );
+      expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+      expect(request).toHaveBeenCalledWith('sessions.archive', {
+        sessionId: 's1',
+        running: 'archive',
+      });
+    });
+
+    it('does not archive before it knows whether the daemon can keep them', async () => {
+      const { request } = installBridge({ 'sessions.archive': () => null });
+      window.sessionhub!.daemonInfo = () => new Promise(() => {});
+      renderWithQueries(header(2));
+      const user = userEvent.setup();
+      await choose(user, 'Archive');
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }));
+      expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
     });
 
     it('stops and archives them when the owner chooses that', async () => {
@@ -87,7 +117,7 @@ describe('SessionHeader', () => {
       const user = userEvent.setup();
       await choose(user, 'Archive');
       const dialog = screen.getByRole('dialog');
-      await user.click(within(dialog).getByRole('radio', { name: stop }));
+      await user.click(await within(dialog).findByRole('radio', { name: stop }));
       await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
       expect(request).toHaveBeenCalledWith('sessions.archive', {
         sessionId: 's1',

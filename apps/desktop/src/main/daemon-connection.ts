@@ -74,7 +74,7 @@ export class DaemonConnection extends EventEmitter<{
   private lastStart = -Infinity;
   private retry: NodeJS.Timeout | null = null;
   private closed = false;
-  private info: DaemonInfo = { app: VERSION, daemon: null };
+  private info: DaemonInfo = { app: VERSION, daemon: null, features: [] };
   private readonly attachments = new TerminalAttachments();
   /** Window id to the number of page ends, so a late answer for an old page is ignored. */
   private readonly pages = new Map<number, number>();
@@ -96,7 +96,7 @@ export class DaemonConnection extends EventEmitter<{
     return this.current;
   }
 
-  /** The version of the app and of the daemon that answered last; `daemon` is null before one did. */
+  /** The app version, and the version and features of the daemon that answered last; `daemon` is null before one did. */
   get daemonInfo(): DaemonInfo {
     return this.info;
   }
@@ -170,12 +170,12 @@ export class DaemonConnection extends EventEmitter<{
     let client: RpcClient | null = null;
     try {
       client = await connectToDaemon(this.socket, 1000);
-      const { version } = await client.request(
+      const { version, features } = await client.request(
         'hello',
         { client: 'desktop' },
         { timeoutMs: this.helloTimeoutMs },
       );
-      this.checkVersion(version);
+      this.checkVersion(version, features ?? []);
       this.attachments.clear();
       this.client = client;
       for (const name of NOTIFICATIONS)
@@ -199,8 +199,8 @@ export class DaemonConnection extends EventEmitter<{
 
   // A daemon of another version can lack methods that this app calls, or answer in
   // another shape.
-  private checkVersion(version: string): void {
-    this.info = { app: VERSION, daemon: version };
+  private checkVersion(version: string, features: string[]): void {
+    this.info = { app: VERSION, daemon: version, features };
     if (version !== VERSION)
       console.warn(
         `sessionhub: the daemon runs version ${version} and the app ${VERSION}. ` +
