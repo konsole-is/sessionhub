@@ -208,6 +208,35 @@ describe('filesOnRef', () => {
     ]).toEqual([]);
   });
 
+  it('finds a change that the base branch holds together with a change of other lines', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    const candidates = [{ path: 'a.txt', status: 'modified' }];
+    expect([...(await filesOnRef(dir, 'main', candidates))]).toEqual([]);
+    expect([...(await filesOnRef(dir, 'main', candidates, null, since))]).toEqual(['a.txt']);
+  });
+
+  it('does not count a change that the base branch does not hold', async () => {
+    const { dir, git } = repo();
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-q', '-c', 'feat/b');
+    commit(git, dir, 'a.txt', 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+    git('switch', '-q', 'feat/b');
+    expect([
+      ...(await filesOnRef(dir, 'main', [{ path: 'a.txt', status: 'modified' }], null, since)),
+    ]).toEqual([]);
+  });
+
   it('counts a deletion as landed when the base branch deleted the file and added it back later', async () => {
     const { dir, git } = repo();
     const since = git('rev-parse', 'HEAD');
