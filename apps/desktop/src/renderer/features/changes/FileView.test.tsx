@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
@@ -72,9 +72,12 @@ describe('FileView group review', () => {
 
   it('marks every file of the group reviewed that is not yet, and checks the box at once', async () => {
     const calls: Array<{ path: string; reviewed: boolean }> = [];
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
     installBridge({
       'files.read': () => ({ content: fileContent }),
-      'files.setReviewed': (params: { path: string; reviewed: boolean }) => {
+      'files.setReviewed': async (params: { path: string; reviewed: boolean }) => {
+        await gate;
         calls.push({ path: params.path, reviewed: params.reviewed });
         return null;
       },
@@ -88,10 +91,15 @@ describe('FileView group review', () => {
     );
     await userEvent.setup().click(groupBox());
     expect(groupBox()).toBeChecked();
-    expect(calls).toEqual([
-      { path: 'backoff.go', reviewed: true },
-      { path: 'clock.go', reviewed: true },
-    ]);
+    open();
+    await waitFor(() =>
+      expect(calls).toEqual([
+        { path: 'backoff.go', reviewed: true },
+        { path: 'clock.go', reviewed: true },
+      ]),
+    );
+    // The files still say not reviewed once the marks landed, as after a new base cleared them.
+    await waitFor(() => expect(groupBox()).toHaveAttribute('aria-checked', 'mixed'));
   });
 
   it('clears every file of a fully reviewed group', async () => {

@@ -396,6 +396,14 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('unticks Reviewed when the review read after the mark still says not reviewed', async () => {
+    bridge(reviewView(), { 'files.setReviewed': () => null });
+    show();
+    const box = await screen.findByRole('checkbox', { name: 'Reviewed' });
+    await userEvent.setup().click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
   it('reads the review again when a Reviewed click comes after a new head', async () => {
     let gets = 0;
     installBridge({
