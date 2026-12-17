@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -23,23 +23,32 @@ const phaseLabel: Record<Phase['state'], string> = {
  * The phases of a status report. A phase with steps is open while it runs or waits for
  * the owner, until the owner opens or closes it. That choice stays with the title of the
  * phase across reports, also when phases are added or removed above it.
+ *
+ * With `stepTitles`, the titles of the project steps by id, a phase or a step that works on
+ * a project step names it, and a phase that works on none shows as outside the plan.
  */
-export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseLinkContext }) {
+export function Phases({
+  phases,
+  links = {},
+  stepTitles,
+}: {
+  phases: Phase[];
+  links?: PhaseLinkContext;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
+}) {
   const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
-  const seen = new Map<string, number>();
+  const keys = phaseKeys(phases);
   return (
     <ol className={styles.phases}>
-      {phases.map((phase) => {
-        // Two phases with one title stay apart by how many came before.
-        const count = seen.get(phase.title) ?? 0;
-        seen.set(phase.title, count + 1);
-        const key = `${count}:${phase.title}`;
+      {phases.map((phase, index) => {
+        const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
             key={key}
             phase={phase}
             links={links}
+            stepTitles={stepTitles}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
           />
@@ -49,14 +58,29 @@ export function Phases({ phases, links = {} }: { phases: Phase[]; links?: PhaseL
   );
 }
 
+/**
+ * A key for each phase that stays with it across reports, also when phases are added or
+ * removed above it. Two phases with one title stay apart by how many came before.
+ */
+export function phaseKeys(phases: Phase[]): string[] {
+  const seen = new Map<string, number>();
+  return phases.map((phase) => {
+    const count = seen.get(phase.title) ?? 0;
+    seen.set(phase.title, count + 1);
+    return `${count}:${phase.title}`;
+  });
+}
+
 function PhaseRow({
   phase,
   links,
+  stepTitles,
   open,
   onToggle,
 }: {
   phase: Phase;
   links: PhaseLinkContext;
+  stepTitles: ReadonlyMap<string, string> | undefined;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -75,6 +99,7 @@ function PhaseRow({
           <div className={styles.phaseTitle}>
             {title}
             <LinkLabels step={phase} context={links} />
+            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>
         ) : (
           <>
@@ -89,32 +114,79 @@ function PhaseRow({
               <span className={styles.muted}>· {itemCount(items)}</span>
             </button>
             <LinkLabels step={phase} context={links} />
+            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </>
         )}
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
         {items.length > 0 && open && (
           <ol id={listId} className={styles.phaseItems}>
             {items.map((item, index) => (
-              <li
+              <PhaseItemRow
                 key={`${index}:${item.title}`}
-                className={styles.phaseItem}
-                data-state={item.state}
-              >
-                <span className={styles.phaseItemMark} aria-hidden="true" />
-                <div>
-                  {item.title}
-                  {item.state !== 'done' && item.state !== 'next' && (
-                    <span className={styles.muted}> · {phaseLabel[item.state]}</span>
-                  )}
-                  <LinkLabels step={item} context={links} />
-                  {item.note && <div className={styles.muted}>{item.note}</div>}
-                </div>
-              </li>
+                item={item}
+                links={links}
+                stepTitles={stepTitles}
+              />
             ))}
           </ol>
         )}
       </div>
     </li>
+  );
+}
+
+/** One step of a phase, as a row of a list of steps. `label` shows after its links. */
+export function PhaseItemRow({
+  item,
+  links,
+  stepTitles,
+  label,
+}: {
+  item: PhaseItem;
+  links: PhaseLinkContext;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
+  label?: ReactNode;
+}) {
+  return (
+    <li className={styles.phaseItem} data-state={item.state}>
+      <span className={styles.phaseItemMark} aria-hidden="true" />
+      <div>
+        {item.title}
+        {item.state !== 'done' && item.state !== 'next' && (
+          <span className={styles.muted}> · {phaseLabel[item.state]}</span>
+        )}
+        <LinkLabels step={item} context={links} />
+        {label}
+        <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
+        {item.note && <div className={styles.muted}>{item.note}</div>}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * The project step that a phase or a step works on, as a line under its title. With
+ * `outside`, a phase whose step is not in the plan, or that has none, says so.
+ */
+function StepLabel({
+  stepId,
+  stepTitles,
+  outside = false,
+}: {
+  stepId: string | undefined;
+  stepTitles: ReadonlyMap<string, string> | undefined;
+  outside?: boolean;
+}) {
+  if (!stepTitles) return null;
+  const title = stepId === undefined ? undefined : stepTitles.get(stepId);
+  if (title === undefined && !outside) return null;
+  return (
+    <>
+      {' '}
+      <span className={styles.stepLabel} data-outside={title === undefined || undefined}>
+        {title === undefined ? 'outside the plan' : `→ ${title}`}
+      </span>
+    </>
   );
 }
 

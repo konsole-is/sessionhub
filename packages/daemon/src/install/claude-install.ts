@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { RpcError, type InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
@@ -207,22 +208,30 @@ function readSettings(file: string): Settings {
   return value as Settings;
 }
 
-/** The file of the sessionhub skill in a Claude configuration folder. */
-export function skillFile(configDir: string): string {
-  return join(configDir, 'skills', SKILL_NAME, 'SKILL.md');
+/** The skills that `install` writes, by name. */
+const SKILLS: ReadonlyMap<string, string> = new Map([
+  [SKILL_NAME, SKILL_MARKDOWN],
+  [PROJECT_SKILL_NAME, PROJECT_SKILL_MARKDOWN],
+]);
+
+/** The file of a skill in a Claude configuration folder, by default of the sessionhub skill. */
+export function skillFile(configDir: string, name: string = SKILL_NAME): string {
+  return join(configDir, 'skills', name, 'SKILL.md');
 }
 
 /**
- * Installs the hooks, the sessionhub skill and the MCP server for one Claude
- * configuration folder. The skill file is replaced on each install, so it follows
+ * Installs the hooks, the sessionhub skills and the MCP server for one Claude
+ * configuration folder. The skill files are replaced on each install, so they follow
  * the installed version of sessionhub.
  */
 export async function install(configDirInput: string, cli: CliCommand): Promise<InstallStatus> {
   const configDir = expandHome(configDirInput);
   const settingsFile = settingsFileOf(configDir);
   const settings = readSettings(settingsFile);
-  mkdirSync(dirname(skillFile(configDir)), { recursive: true });
-  writeFileSync(skillFile(configDir), SKILL_MARKDOWN);
+  for (const [name, markdown] of SKILLS) {
+    mkdirSync(dirname(skillFile(configDir, name)), { recursive: true });
+    writeFileSync(skillFile(configDir, name), markdown);
+  }
   writeAtomically(settingsFile, JSON.stringify(withHooks(settings, cli), null, 2) + '\n');
 
   if (!installStatus(configDir, cli).mcp) await registerMcpServer(configDir, cli);
@@ -230,7 +239,7 @@ export async function install(configDirInput: string, cli: CliCommand): Promise<
 }
 
 /**
- * Removes the hooks, the sessionhub skill and the MCP server from one Claude
+ * Removes the hooks, the sessionhub skills and the MCP server from one Claude
  * configuration folder, and reports what it removed. Hooks of other tools stay, and a
  * settings.json without sessionhub hooks is not written. A failed `claude mcp remove`
  * is reported in the result, after the rest is removed.
@@ -255,10 +264,12 @@ export async function uninstall(configDirInput: string): Promise<UninstallResult
       result.hooks = true;
     }
   }
-  const skillDir = dirname(skillFile(configDir));
-  if (existsSync(skillDir)) {
-    rmSync(skillDir, { recursive: true, force: true });
-    result.skill = true;
+  for (const name of SKILLS.keys()) {
+    const skillDir = dirname(skillFile(configDir, name));
+    if (existsSync(skillDir)) {
+      rmSync(skillDir, { recursive: true, force: true });
+      result.skill = true;
+    }
   }
   if (!registeredServer(configDir)) return result;
   try {
@@ -278,6 +289,7 @@ export interface UninstallResult {
   /** False when the folder does not exist. Then nothing else was done. */
   found: boolean;
   hooks: boolean;
+  /** True when it removed at least one of the skills. */
   skill: boolean;
   mcp: boolean;
   /** The file that still registers the MCP server, because `claude` failed or was not found. */
