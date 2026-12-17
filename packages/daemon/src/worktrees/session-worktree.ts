@@ -39,6 +39,11 @@ export interface SessionWorktreeOptions {
   configDir: string | null;
   fetchTimeoutMs?: number;
   /**
+   * The commit to start the branch at, in place of the default branch. The creation then
+   * fetches nothing, and `baseRef` of the result is this commit.
+   */
+  startAt?: string;
+  /**
    * Stops the creation when it aborts: the git command that runs is killed, and the
    * creation removes what it made and throws `worktree_failed`.
    */
@@ -77,7 +82,7 @@ const SHORT_FILE_BYTES = 4096;
  * Creates a session worktree for the session `sessionId` in the repository whose main
  * checkout is `mainCheckout`: a new branch `session/<id>` without upstream, from
  * `origin/<default branch>` after a fetch, else the local default branch, else HEAD of the
- * main checkout. The id is the session's short id, made longer until the folder and the
+ * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the session marker, copies the ignored files that
  * `settings.copyFiles` and the agent's preparer name, and lets the preparer trust the
  * worktree; a failed trust does not fail the creation. Throws an RpcError with the code
@@ -90,7 +95,9 @@ export async function createSessionWorktree(
   let made: { path: string; branch: string; baseCommit: string } | null = null;
   try {
     const { signal } = options;
-    const base = await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
+    const base = options.startAt
+      ? { commit: options.startAt, ref: options.startAt, note: `the commit ${options.startAt}` }
+      : await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
     signal?.throwIfAborted();
     made = await inTurn(mainCheckout, async () => {
       const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);

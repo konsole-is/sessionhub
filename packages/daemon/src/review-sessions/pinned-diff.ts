@@ -23,3 +23,9 @@ export async function pinnedDiff(
 export function fileAt(mainCheckout: string, commit: string, path: string): Promise<string | null> {
   return showFile(mainCheckout, commit, path);
 }
+
+/** The refs in the main checkout that pin the commits of the review of the session `sessionId`. */
+export function reviewRefs(sessionId: string): { prefix: string; head: string; base: string } {
+  const prefix = `refs/sessionhub/reviews/${sessionId}/`;
+  return { prefix, head: `${prefix}head`, base: `${prefix}base` };
+}

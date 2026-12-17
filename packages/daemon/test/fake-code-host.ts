@@ -5,6 +5,7 @@ import {
   type CodeHost,
   type ItemRead,
   type ItemRef,
+  type PullRequestForReview,
 } from '../src/hosts/code-host.ts';
 import { toIssueSnapshot, type IssueNode } from '../src/hosts/github/issues.ts';
 import { githubLinks } from '../src/hosts/github/links.ts';
@@ -74,6 +75,14 @@ export class FakeCodeHost implements CodeHost {
     const log = this.logs.get(logId);
     if (log === undefined) throw new Error(`no log ${logId}`);
     return log;
+  }
+  /** The pull requests that `pullRequestForReview` finds, by "slug#number". */
+  readonly reviewable = new Map<string, PullRequestForReview>();
+  /** The reads of `pullRequestForReview`, as "slug#number". */
+  readonly reviewReads: string[] = [];
+  async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
+    this.reviewReads.push(`${slug}#${number}`);
+    return this.reviewable.get(`${slug}#${number}`) ?? null;
   }
   /** The description of each item on the host, by key; the read's when not set. */
   readonly bodies = new Map<string, string>();

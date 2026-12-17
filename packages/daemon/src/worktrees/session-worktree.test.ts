@@ -124,6 +124,23 @@ describe('createSessionWorktree', () => {
     expect(result.baseNote).toMatch(/\bmain\b/);
   });
 
+  it('starts at the given commit without a fetch, also one that no branch holds', async () => {
+    const repo = testRepo();
+    repo.git(repo.dir, 'remote', 'add', 'origin', join(repo.home, 'nowhere.git'));
+    repo.git(repo.dir, 'checkout', '-q', '--detach');
+    commit(repo, { 'review.txt': 'review\n' });
+    const head = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    repo.git(repo.dir, 'checkout', '-q', 'main');
+    const result = await create(repo, { startAt: head });
+    expect(result.created).toMatchObject({
+      branch: 'session/3f9a2c1d',
+      baseCommit: head,
+      baseRef: head,
+    });
+    expect(repo.git(result.created.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(result.created.path, 'review.txt'), 'utf8')).toBe('review\n');
+  });
+
   it('falls back to HEAD of the main checkout without origin and without main', async () => {
     const repo = testRepo();
     repo.git(repo.dir, 'branch', '-m', 'main', 'trunk');

@@ -1,20 +1,79 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MethodName, ParamsOf, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import { FakeCodeHost } from '../../test/fake-code-host.ts';
 import { Daemon } from '../daemon.ts';
+import { HostRegistry } from '../hosts/registry.ts';
+import { gitTestEnv, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 
-describe('reviews requests before the review sessions are built', () => {
-  let home: string;
+const fakeAgent = fileURLToPath(new URL('../../test/fixtures/fake-agent.mjs', import.meta.url));
+
+function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const tick = () => {
+      if (check()) resolve();
+      else if (Date.now() - started > timeoutMs) reject(new Error('timed out'));
+      else setTimeout(tick, 20);
+    };
+    tick();
+  });
+}
+
+describe('review sessions', { timeout: 30_000 }, () => {
+  let repo: ReturnType<typeof testRepoWithPullRequest>;
   let daemon: Daemon;
   let client: RpcClient;
+  let host: FakeCodeHost;
 
   beforeEach(async () => {
-    home = mkdtempSync(join(tmpdir(), 'sessionhub-reviews-'));
+    repo = testRepoWithPullRequest();
+    // The origin is on GitHub for the daemon, and git fetches it from the bare repository.
+    repo.git(repo.dir, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+    const gitConfig = join(repo.home, 'gitconfig');
+    writeFileSync(
+      gitConfig,
+      `[url "${repo.origin}"]\n\tinsteadOf = https://github.com/acme/widgets.git\n`,
+    );
+    vi.stubEnv('GIT_CONFIG_GLOBAL', gitConfig);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    const home = join(repo.home, 'home');
+    mkdirSync(home);
     const paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
-    daemon = new Daemon({ paths, env: { PATH: process.env.PATH, HOME: home }, pollHosts: false });
+    mkdirSync(paths.configDir, { recursive: true });
+    writeFileSync(
+      paths.config,
+      JSON.stringify({
+        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+        defaultAgent: 'fake',
+        hosts: { github: { enabled: false } },
+        roots: [repo.home],
+        scanDepth: 1,
+        // A review session starts in a worktree whatever this says.
+        worktrees: { startSessionsInWorktree: false },
+      }),
+    );
+    host = new FakeCodeHost();
+    host.reviewable.set('acme/widgets#1', {
+      url: 'https://github.com/acme/widgets/pull/1',
+      title: 'Faster export',
+      author: 'mona',
+      baseRefName: 'main',
+      headRefName: 'faster-export',
+      state: 'open',
+      viewerIsAuthor: false,
+    });
+    daemon = new Daemon({
+      paths,
+      env: { PATH: process.env.PATH, HOME: home, SHELL: '/bin/sh' },
+      pollHosts: false,
+      hosts: new HostRegistry([host]),
+    });
     await daemon.start();
     client = await connectToDaemon(paths.socket, 2000);
   });
@@ -22,14 +81,154 @@ describe('reviews requests before the review sessions are built', () => {
   afterEach(async () => {
     client.close();
     await daemon.stop();
-    rmSync(home, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+    rmSync(repo.home, { recursive: true, force: true });
   });
 
-  const requests: { [M in MethodName]?: ParamsOf<M> } = {
+  const start = () => client.request('reviews.start', { repo: repo.dir, number: 1 });
+  const worktreeGit = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, env: gitTestEnv, encoding: 'utf8' }).trim();
+
+  it('starts a review session in a worktree at the head of the pull request', async () => {
+    const session = await start();
+    expect(session.title).toBe('#1 Faster export');
+    expect(session.review).toEqual({
+      slug: 'acme/widgets',
+      number: 1,
+      title: 'Faster export',
+      author: 'mona',
+    });
+    expect(session.cwd).not.toBe(repo.dir);
+    expect(worktreeGit(session.cwd, 'rev-parse', 'HEAD')).toBe(repo.head);
+    const listed = await client.request('sessions.list', {});
+    expect(listed.find((each) => each.id === session.id)!.review).toMatchObject({ number: 1 });
+  });
+
+  it('gives the start prompt to the agent', async () => {
+    const session = await start();
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() =>
+      daemon.host.buffer(terminal!.id).includes('[sessionhub review · acme/widgets #1]'),
+    );
+  });
+
+  it('gives the same session to a second start, and to two starts at once', async () => {
+    const [first, second] = await Promise.all([start(), start()]);
+    expect(second.id).toBe(first.id);
+    expect((await start()).id).toBe(first.id);
+    const reviews = (await client.request('sessions.list', {})).filter((each) => each.review);
+    expect(reviews).toHaveLength(1);
+    expect(host.reviewReads).toHaveLength(1);
+  });
+
+  it('refuses a folder that is not a main checkout of the repository list with not_cloned', async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), 'sessionhub-elsewhere-'));
+    try {
+      execFileSync('git', ['init', '-q', elsewhere], { env: gitTestEnv });
+      await expect(
+        client.request('reviews.start', { repo: elsewhere, number: 1 }),
+      ).rejects.toMatchObject({ code: 'not_cloned' });
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+    await expect(
+      client.request('reviews.start', { repo: join(repo.home, 'nowhere'), number: 1 }),
+    ).rejects.toMatchObject({ code: 'not_cloned' });
+    const linked = join(repo.home, 'linked');
+    repo.git(repo.dir, 'worktree', 'add', '-q', linked);
+    await expect(
+      client.request('reviews.start', { repo: linked, number: 1 }),
+    ).rejects.toMatchObject({ code: 'not_cloned' });
+  });
+
+  it('refuses a pull request that the host does not have with not_found', async () => {
+    await expect(
+      client.request('reviews.start', { repo: repo.dir, number: 2 }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('gives the diff of the pinned commits, also after edits and commits in the worktree', async () => {
+    const session = await start();
+    const before = await client.request('reviews.get', { sessionId: session.id });
+    expect(before.head).toBe(repo.head);
+    expect(before.base).toBe(repo.mergeBase);
+    expect(before.workspace.root).toBe(session.cwd);
+    expect(before.workspace.diff.map((file) => file.path).sort()).toEqual([
+      'added.txt',
+      'changed.txt',
+      'gone.txt',
+      'image.bin',
+      'new-name.txt',
+    ]);
+    writeFileSync(join(session.cwd, 'added.txt'), 'and committed this\n');
+    worktreeGit(session.cwd, 'commit', '-q', '-m', 'agent', 'added.txt');
+    worktreeGit(session.cwd, 'checkout', '-q', '--detach', repo.mergeBase);
+    writeFileSync(join(session.cwd, 'changed.txt'), 'edited after the checkout\n');
+    const after = await client.request('reviews.get', { sessionId: session.id });
+    expect(after.workspace.diff).toEqual(before.workspace.diff);
+    expect(after.head).toBe(repo.head);
+  });
+
+  it('groups the files of an explanation, and lists the rest under Not explained', async () => {
+    const session = await start();
+    daemon.store.replaceExplanations(session.id, session.cwd, [
+      {
+        title: 'Rename and change',
+        summary: 'Moves a file and changes a line.',
+        files: [{ path: 'new-name.txt' }, { path: 'changed.txt', note: 'The main change' }],
+      },
+    ]);
+    const view = await client.request('reviews.get', { sessionId: session.id });
+    const groups = view.workspace.changes.map((change) => ({
+      title: change.title,
+      files: change.files.map((file) => file.path).sort(),
+    }));
+    expect(groups).toEqual([
+      { title: 'Not explained', files: ['added.txt', 'gone.txt', 'image.bin'] },
+      { title: 'Rename and change', files: ['changed.txt', 'new-name.txt'] },
+    ]);
+  });
+
+  it('reads a file at the pinned head, and a deleted file at the pinned merge base', async () => {
+    const session = await start();
+    writeFileSync(join(session.cwd, 'changed.txt'), 'the agent edited this\n');
+    const read = (path: string, side?: 'head' | 'base') =>
+      client.request('reviews.readFile', {
+        sessionId: session.id,
+        path,
+        ...(side ? { side } : {}),
+      });
+    expect(await read('changed.txt')).toEqual({ content: 'one\nTWO\nthree\n' });
+    expect(await read('changed.txt', 'base')).toEqual({ content: 'one\ntwo\nthree\n' });
+    expect(await read('gone.txt')).toEqual({ content: null });
+    expect(await read('gone.txt', 'base')).toEqual({ content: 'deleted by the pull request\n' });
+  });
+
+  it('refuses get and readFile for a session that is no review session', async () => {
+    const plain = await client.request('sessions.create', { cwd: repo.dir });
+    await expect(client.request('reviews.get', { sessionId: plain.id })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await expect(
+      client.request('reviews.readFile', { sessionId: plain.id, path: 'changed.txt' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('pins the commits while the session lives, and deletes the pins when it is archived', async () => {
+    const session = await start();
+    const pins = () =>
+      repo.git(repo.dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/sessionhub/');
+    expect(pins().split('\n').sort()).toEqual([
+      `refs/sessionhub/reviews/${session.id}/base ${repo.mergeBase}`,
+      `refs/sessionhub/reviews/${session.id}/head ${repo.head}`,
+    ]);
+    await client.request('sessions.archive', { sessionId: session.id });
+    expect(pins()).toBe('');
+    expect(readFileSync(join(repo.dir, 'changed.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+  });
+
+  const notBuilt: { [M in MethodName]?: ParamsOf<M> } = {
     'reviews.candidates': {},
-    'reviews.start': { repo: '/nowhere', number: 1 },
-    'reviews.get': { sessionId: 's' },
-    'reviews.readFile': { sessionId: 's', path: 'a.ts', side: 'base' },
     'reviews.addDraft': {
       sessionId: 's',
       path: 'a.ts',
@@ -44,8 +243,8 @@ describe('reviews requests before the review sessions are built', () => {
     'reviews.submit': { sessionId: 's', event: 'comment', body: '', head: 'c'.repeat(40) },
   };
 
-  for (const [method, params] of Object.entries(requests))
-    it(`answers ${method} with the code unavailable`, async () => {
+  for (const [method, params] of Object.entries(notBuilt))
+    it(`answers ${method}, not built yet, with the code unavailable`, async () => {
       await expect(client.request(method as MethodName, params as never)).rejects.toMatchObject({
         code: 'unavailable',
       });

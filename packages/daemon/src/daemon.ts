@@ -84,7 +84,7 @@ export class Daemon {
   private readonly alerts: Alerts;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
-  readonly reviewSessions = new ReviewSessionService();
+  readonly reviewSessions: ReviewSessionService;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
@@ -245,6 +245,13 @@ export class Daemon {
       startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
+    this.reviewSessions = new ReviewSessionService({
+      store: this.store,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      hosts,
+      repositories: () => this.launcher.repositories(),
+    });
     this.server = new SocketServer(this.handlers());
 
     this.notifier.on('changed', (event) => this.server.broadcast('changed', event));

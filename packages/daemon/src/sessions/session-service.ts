@@ -20,7 +20,8 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate } from '../config.ts';
-import { isSeparateMainCheckout, repository } from '../git/git.ts';
+import { isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
   overviewChanged,
@@ -155,6 +156,22 @@ export function publicSession(record: SessionRecord): Session {
   return session;
 }
 
+/** Options of a session start that only the daemon gives, not a client. */
+export interface InternalCreateOptions {
+  /** The commit at which the new session worktree starts, in place of the default branch. */
+  worktreeAt?: string;
+  /**
+   * Starts the session in a new session worktree, whatever the settings of the repository
+   * say. The start fails with `worktree_failed` for a folder that is not in a main checkout.
+   */
+  alwaysWorktree?: boolean;
+  /**
+   * Runs after the session is stored and before its agent starts. When it rejects, the
+   * session is archived and the start rejects with its error.
+   */
+  beforeLaunch?: (session: SessionRecord) => Promise<void>;
+}
+
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
@@ -239,6 +256,7 @@ export class SessionService {
   async create(
     params: CreateSessionParams,
     titleBy: 'owner' | 'agent' = 'owner',
+    internal: InternalCreateOptions = {},
   ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
@@ -274,7 +292,7 @@ export class SessionService {
       const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
       // From the check of the linked worktree's holders until the insert, one start at a time.
       return this.inAdmission(linked, async () => {
-        const placed = await this.placeSession(id, folder, repo, agent, params);
+        const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         // From the last wait to the insert, nothing awaits, so a cleanup that starts later
         // sees the new session.
         await this.waitForCleanup(realOrSame(placed.cwd));
@@ -305,6 +323,14 @@ export class SessionService {
         releasePlace();
       }
       await firstSnapshot;
+      if (internal.beforeLaunch) {
+        try {
+          await internal.beforeLaunch(this.get(record.id));
+        } catch (error) {
+          await this.archive(record.id);
+          throw error;
+        }
+      }
       const now = this.get(record.id);
       // The parent can be archived, or the daemon stopped, while the start waited.
       if (!this.mayLaunch(record.id)) return publicSession(now);
@@ -467,6 +493,7 @@ export class SessionService {
     }
     this.notifier.changed('sessions');
     for (const id of ids) this.removeCiLogs(id);
+    for (const id of ids) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of ids) await this.removeCreatedWorktree(id, ids);
   }
@@ -486,6 +513,19 @@ export class SessionService {
     } catch (error) {
       process.stderr.write(
         `cannot delete the CI logs of session ${sessionId}: ${(error as Error).message}\n`,
+      );
+    }
+  }
+
+  /** Deletes the refs that pin the commits of the review of a review session. */
+  private async unpinReview(sessionId: string): Promise<void> {
+    const review = this.store.review(sessionId);
+    if (!review) return;
+    try {
+      await unpinCommits(review.mainCheckout, reviewRefs(sessionId).prefix);
+    } catch (error) {
+      process.stderr.write(
+        `cannot delete the pinned commits of review session ${sessionId}: ${(error as Error).message}\n`,
       );
     }
   }
@@ -664,6 +704,7 @@ export class SessionService {
     }
     this.notifier.changed('sessions');
     for (const id of archived) this.removeCiLogs(id);
+    for (const id of archived) await this.unpinReview(id);
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
     return archived.length;
   }
@@ -1182,8 +1223,14 @@ export class SessionService {
     repo: { main: string; worktree: string | null } | null,
     agent: string,
     params: CreateSessionParams,
+    internal: InternalCreateOptions = {},
   ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
+    if (internal.alwaysWorktree && (!repo || repo.worktree))
+      throw new RpcError(
+        `could not create a worktree for the session: ${folder} is not in a main checkout`,
+        'worktree_failed',
+      );
     if (!repo) {
       if (params.inMainCheckout === true) return inPlace;
       // Git fails, for example on a broken configuration, in a folder of a repository.
@@ -1206,11 +1253,12 @@ export class SessionService {
       if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
       return inPlace;
     }
-    if (params.inMainCheckout === true) return inPlace;
+    if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
     const mainCheckout = realpathSync(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
-    if (!settings.startSessionsInWorktree) return inPlace;
+    if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const made = await createSessionWorktree({
+      ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       sessionId,
       startFolder: folder,
       mainCheckout,

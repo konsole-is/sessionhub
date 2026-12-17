@@ -216,3 +216,58 @@ describe('GithubHost.checkLog', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('GithubHost.pullRequestForReview', () => {
+  const answer = (patch: Record<string, unknown> = {}) => ({
+    repository: {
+      pullRequest: {
+        url: 'https://github.com/acme/widgets/pull/7',
+        title: 'Faster export',
+        state: 'OPEN',
+        isDraft: false,
+        baseRefName: 'main',
+        headRefName: 'faster-export',
+        viewerDidAuthor: false,
+        author: { login: 'mona' },
+        ...patch,
+      },
+    },
+  });
+
+  it('reads the pull request with one query, and tells whether the owner wrote it', async () => {
+    const queries: string[] = [];
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      return answer({ viewerDidAuthor: true });
+    });
+    expect(await host.pullRequestForReview('acme/widgets', 7)).toEqual({
+      url: 'https://github.com/acme/widgets/pull/7',
+      title: 'Faster export',
+      author: 'mona',
+      baseRefName: 'main',
+      headRefName: 'faster-export',
+      state: 'open',
+      viewerIsAuthor: true,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('repository(owner: "acme", name: "widgets")');
+    expect(queries[0]).toContain('pullRequest(number: 7)');
+    expect(queries[0]).not.toMatch(/^mutation/);
+  });
+
+  it('gives the state of a draft, a merged and a closed pull request', async () => {
+    const state = async (patch: Record<string, unknown>) =>
+      (await new GithubHost(async () => answer(patch)).pullRequestForReview('acme/widgets', 7))!
+        .state;
+    expect(await state({ isDraft: true })).toBe('draft');
+    expect(await state({ state: 'MERGED' })).toBe('merged');
+    expect(await state({ state: 'CLOSED' })).toBe('closed');
+  });
+
+  it('gives null for a pull request that GitHub does not have', async () => {
+    const host = new GithubHost(async () => ({ repository: { pullRequest: null } }));
+    expect(await host.pullRequestForReview('acme/widgets', 7)).toBeNull();
+    const noRepo = new GithubHost(async () => ({ repository: null }));
+    expect(await noRepo.pullRequestForReview('acme/widgets', 7)).toBeNull();
+  });
+});

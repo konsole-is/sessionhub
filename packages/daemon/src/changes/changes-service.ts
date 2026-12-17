@@ -31,7 +31,13 @@ import {
 } from '../git/git.ts';
 import { slugOf } from '../hosts/code-host.ts';
 import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
-import type { CoverageRecord, SessionRecord, Store, TestLinkRecord } from '../store/store.ts';
+import type {
+  CoverageRecord,
+  Explanation,
+  SessionRecord,
+  Store,
+  TestLinkRecord,
+} from '../store/store.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 
 /** More core files than this in one change is more than one person can review well. */
@@ -412,10 +418,6 @@ export class ChangesService {
     );
     const coverage = this.store.latestCoverage(ref.sessionId, ref.root);
     const links = this.store.testLinksOf(ref.sessionId, ref.root);
-    const reviewed = this.store.reviewedOf(ref.sessionId, ref.root);
-    const testPaths = new Set(links.map((link) => link.testPath));
-    const linksByCode = Map.groupBy(links, (link) => link.codePath);
-    const byPath = new Map(files.map((file) => [file.path, file]));
     const wanted = files.flatMap((file) => importCandidates(file) ?? []);
     const before = [...new Set(wanted.flatMap((paths) => paths.before))];
     const after = [...new Set(wanted.flatMap((paths) => paths.after))];
@@ -424,106 +426,20 @@ export class ChangesService {
       before.length > 0 ? await filesAt(ref.root, base.commit!, before) : new Set(),
       new Set(after.filter((path) => isFile(join(ref.root, path)))),
     );
-
-    const describe = (
-      file: DiffFile,
-      extra?: { readOrder?: number | undefined; note?: string | undefined },
-    ): ChangeFile => {
-      const head =
-        file.status === 'deleted' || file.binary ? null : readHead(join(ref.root, file.path));
-      const classification = classifyFile(file, head, generated.has(file.path), moves);
-      const role: FileRole = testPaths.has(file.path) ? 'test' : classification.role;
-      return {
-        path: file.path,
-        role,
-        foldReason: role === 'test' ? null : classification.reason,
-        readOrder: extra?.readOrder ?? null,
-        note: extra?.note ?? (classification.reason ? classification.reason : null),
-        noteBy: extra?.note ? 'agent' : classification.reason ? 'sessionhub' : null,
-        tests: (linksByCode.get(file.path) ?? []).map((link) => toTestLink(ref.root, link)),
-        uncovered: role === 'core' ? uncoveredRanges(file, coverage) : null,
-        reviewed: reviewed.has(file.path),
-      };
-    };
-
-    const claimed = new Set<string>();
-    const explained: Array<{
-      explanation: ReturnType<Store['explanationsOf']>[number];
-      files: ChangeFile[];
-    }> = [];
-    for (const explanation of this.store.explanationsOf(ref.sessionId, ref.root)) {
-      const changeFiles: ChangeFile[] = [];
-      for (const entry of explanation.files) {
-        const file = byPath.get(entry.path);
-        if (!file || claimed.has(file.path) || landed.has(file.path)) continue;
-        claimed.add(file.path);
-        changeFiles.push(describe(file, entry));
-      }
-      if (changeFiles.length > 0) explained.push({ explanation, files: changeFiles });
-    }
-    // A changed test file that no change claims joins the group of the code file that it tests,
-    // so that it is reviewed with that code. Every explanation claims its files first.
-    const withTests = (groupFiles: ChangeFile[]) => {
-      for (const file of [...groupFiles]) {
-        for (const link of linksByCode.get(file.path) ?? []) {
-          const test = byPath.get(link.testPath);
-          if (!test || claimed.has(test.path) || landed.has(test.path)) continue;
-          claimed.add(test.path);
-          groupFiles.push(describe(test));
-        }
-      }
-      return groupFiles;
-    };
-    const changes = explained.map(({ explanation, files: groupFiles }): Change => {
-      const changeFiles = withTests(groupFiles);
-      return {
-        id: `explained-${explanation.id}`,
-        title: explanation.title,
-        summary: explanation.summary,
-        kind: 'explained',
-        tooBig: changeFiles.filter((file) => file.role === 'core').length > TOO_BIG,
-        files: sortFiles(changeFiles),
-      };
+    const changes = groupChanges({
+      root: ref.root,
+      files,
+      landed,
+      landedRef: base.ref,
+      generated,
+      moves,
+      coverage,
+      links,
+      reviewed: this.store.reviewedOf(ref.sessionId, ref.root),
+      explanations: this.store.explanationsOf(ref.sessionId, ref.root),
+      headOf: (file) =>
+        file.status === 'deleted' || file.binary ? null : readHead(join(ref.root, file.path)),
     });
-
-    const unexplained = withTests(
-      files
-        .filter(
-          (file) => !claimed.has(file.path) && !testPaths.has(file.path) && !landed.has(file.path),
-        )
-        .map((file) => {
-          claimed.add(file.path);
-          return describe(file);
-        }),
-    );
-    // Files that no change claims come first, so the reviewer does not miss them.
-    if (unexplained.length > 0) {
-      changes.unshift({
-        id: 'unexplained',
-        title: 'Not explained',
-        summary:
-          changes.length === 0
-            ? 'The session has not explained its changes yet. Ask it to, or read the files below.'
-            : 'No change claims these files. Comment on them to ask the session why, or check them yourself.',
-        kind: 'unexplained',
-        tooBig: unexplained.filter((file) => file.role === 'core').length > TOO_BIG,
-        files: sortFiles(unexplained),
-      });
-    }
-
-    if (landed.size > 0) {
-      const branch = base.ref!.replace(/^origin\//, '');
-      changes.push({
-        id: 'landed',
-        title: `On ${branch} already`,
-        summary: `${branch} has or had these files as they are here.`,
-        kind: 'landed',
-        tooBig: false,
-        files: sortFiles(
-          files.filter((file) => landed.has(file.path)).map((file) => describe(file)),
-        ),
-      });
-    }
 
     return {
       sessionId: ref.sessionId,
@@ -540,6 +456,131 @@ export class ChangesService {
       pullRequest: found && { number: found.number, url: found.url, state: found.pr.state },
     };
   }
+}
+
+/** What groupChanges reads about the changed files of one folder. */
+export interface ChangeInputs {
+  root: string;
+  files: DiffFile[];
+  /** The paths of the files that the base branch has as they are here. */
+  landed: Set<string>;
+  /** The branch of the base, such as "origin/main". Needed when `landed` is not empty. */
+  landedRef: string | null;
+  /** The paths that `.gitattributes` marks as generated. */
+  generated: Set<string>;
+  moves: ReturnType<typeof fileMoves>;
+  coverage: CoverageRecord | null;
+  links: TestLinkRecord[];
+  reviewed: Set<string>;
+  explanations: Explanation[];
+  /** The start of the new content of a file, or null for a deleted or binary file. */
+  headOf: (file: DiffFile) => string | null;
+}
+
+/**
+ * The changes of a folder, as the Changes view shows them: the files that no explanation
+ * claims first, under "Not explained", then one change per explanation that claims a file,
+ * then the files that the base branch already has. Each file is in one change.
+ */
+export function groupChanges(inputs: ChangeInputs): Change[] {
+  const { root, files, landed, generated, moves, coverage, links, reviewed } = inputs;
+  const testPaths = new Set(links.map((link) => link.testPath));
+  const linksByCode = Map.groupBy(links, (link) => link.codePath);
+  const byPath = new Map(files.map((file) => [file.path, file]));
+
+  const describe = (
+    file: DiffFile,
+    extra?: { readOrder?: number | undefined; note?: string | undefined },
+  ): ChangeFile => {
+    const classification = classifyFile(file, inputs.headOf(file), generated.has(file.path), moves);
+    const role: FileRole = testPaths.has(file.path) ? 'test' : classification.role;
+    return {
+      path: file.path,
+      role,
+      foldReason: role === 'test' ? null : classification.reason,
+      readOrder: extra?.readOrder ?? null,
+      note: extra?.note ?? (classification.reason ? classification.reason : null),
+      noteBy: extra?.note ? 'agent' : classification.reason ? 'sessionhub' : null,
+      tests: (linksByCode.get(file.path) ?? []).map((link) => toTestLink(root, link)),
+      uncovered: role === 'core' ? uncoveredRanges(file, coverage) : null,
+      reviewed: reviewed.has(file.path),
+    };
+  };
+
+  const claimed = new Set<string>();
+  const explained: Array<{ explanation: Explanation; files: ChangeFile[] }> = [];
+  for (const explanation of inputs.explanations) {
+    const changeFiles: ChangeFile[] = [];
+    for (const entry of explanation.files) {
+      const file = byPath.get(entry.path);
+      if (!file || claimed.has(file.path) || landed.has(file.path)) continue;
+      claimed.add(file.path);
+      changeFiles.push(describe(file, entry));
+    }
+    if (changeFiles.length > 0) explained.push({ explanation, files: changeFiles });
+  }
+  // A changed test file that no change claims joins the group of the code file that it tests,
+  // so that it is reviewed with that code. Every explanation claims its files first.
+  const withTests = (groupFiles: ChangeFile[]) => {
+    for (const file of [...groupFiles]) {
+      for (const link of linksByCode.get(file.path) ?? []) {
+        const test = byPath.get(link.testPath);
+        if (!test || claimed.has(test.path) || landed.has(test.path)) continue;
+        claimed.add(test.path);
+        groupFiles.push(describe(test));
+      }
+    }
+    return groupFiles;
+  };
+  const changes = explained.map(({ explanation, files: groupFiles }): Change => {
+    const changeFiles = withTests(groupFiles);
+    return {
+      id: `explained-${explanation.id}`,
+      title: explanation.title,
+      summary: explanation.summary,
+      kind: 'explained',
+      tooBig: changeFiles.filter((file) => file.role === 'core').length > TOO_BIG,
+      files: sortFiles(changeFiles),
+    };
+  });
+
+  const unexplained = withTests(
+    files
+      .filter(
+        (file) => !claimed.has(file.path) && !testPaths.has(file.path) && !landed.has(file.path),
+      )
+      .map((file) => {
+        claimed.add(file.path);
+        return describe(file);
+      }),
+  );
+  // Files that no change claims come first, so the reviewer does not miss them.
+  if (unexplained.length > 0) {
+    changes.unshift({
+      id: 'unexplained',
+      title: 'Not explained',
+      summary:
+        changes.length === 0
+          ? 'The session has not explained its changes yet. Ask it to, or read the files below.'
+          : 'No change claims these files. Comment on them to ask the session why, or check them yourself.',
+      kind: 'unexplained',
+      tooBig: unexplained.filter((file) => file.role === 'core').length > TOO_BIG,
+      files: sortFiles(unexplained),
+    });
+  }
+
+  if (landed.size > 0) {
+    const branch = inputs.landedRef!.replace(/^origin\//, '');
+    changes.push({
+      id: 'landed',
+      title: `On ${branch} already`,
+      summary: `${branch} has or had these files as they are here.`,
+      kind: 'landed',
+      tooBig: false,
+      files: sortFiles(files.filter((file) => landed.has(file.path)).map((file) => describe(file))),
+    });
+  }
+  return changes;
 }
 
 const roleOrder: Record<FileRole, number> = { core: 0, test: 1, generated: 2, mechanical: 3 };

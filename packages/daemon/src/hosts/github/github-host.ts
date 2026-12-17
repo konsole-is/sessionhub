@@ -9,6 +9,7 @@ import {
   type ItemRead,
   type ItemRef,
   type PullRequestCandidate,
+  type PullRequestForReview,
   DescriptionChangedError,
   slugOf,
 } from '../code-host.ts';
@@ -275,6 +276,46 @@ export class GithubHost implements CodeHost {
       `mutation { deleteRef(input: { refId: ${JSON.stringify(remote.id)} }) { clientMutationId } }`,
     );
     return 'deleted';
+  }
+
+  async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
+    const [owner, name] = slug.split('/');
+    if (!Number.isSafeInteger(number) || number <= 0) return null;
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } } } }`,
+    )) as {
+      repository: {
+        pullRequest: {
+          url: string;
+          title: string;
+          state: 'OPEN' | 'CLOSED' | 'MERGED';
+          isDraft: boolean;
+          baseRefName: string;
+          headRefName: string;
+          viewerDidAuthor: boolean;
+          author: { login: string } | null;
+        } | null;
+      } | null;
+    };
+    const pr = data.repository?.pullRequest;
+    if (!pr) return null;
+    return {
+      url: pr.url,
+      title: pr.title,
+      // GitHub gives no author for a deleted account.
+      author: pr.author?.login ?? 'ghost',
+      baseRefName: pr.baseRefName,
+      headRefName: pr.headRefName,
+      state:
+        pr.state === 'MERGED'
+          ? 'merged'
+          : pr.state === 'CLOSED'
+            ? 'closed'
+            : pr.isDraft
+              ? 'draft'
+              : 'open',
+      viewerIsAuthor: pr.viewerDidAuthor,
+    };
   }
 
   async checkLog(slug: string, logId: string): Promise<string> {
