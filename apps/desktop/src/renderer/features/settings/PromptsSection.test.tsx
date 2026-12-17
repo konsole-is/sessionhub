@@ -48,7 +48,7 @@ describe('PromptsSection', () => {
     await user.type(text, '{Enter}Then merge.');
     await user.tab();
     await waitFor(() =>
-      expect(lastSaved(saveConfig)[1].text).toBe('Run the review loop.\nThen merge.'),
+      expect(lastSaved(saveConfig)[1]!.text).toBe('Run the review loop.\nThen merge.'),
     );
   });
 

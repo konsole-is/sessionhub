@@ -33,6 +33,7 @@
 ### Task 1: Config entry and `sessions.sendPrompt`
 
 **Files:**
+
 - Modify: `packages/protocol/src/config.ts` (new `prompts` entry, after `shortcuts`)
 - Modify: `packages/protocol/src/methods.ts` (beside `sessions.choose`)
 - Modify: `packages/daemon/src/sessions/session-service.ts` (`sendToAgent`, new `sendPrompt`)
@@ -41,6 +42,7 @@
 - Test: `packages/protocol/src/config.test.ts`, `packages/daemon/test/daemon.test.ts`
 
 **Interfaces:**
+
 - Produces: `Config['prompts']: Array<{ name: string; text: string }>`. The default is `[]`.
 - Produces: `'sessions.sendPrompt': { params: { sessionId: string; text: string; submit: boolean }; result: boolean }`.
 - Produces: `SessionService.sendToAgent(sessionId: string, text: string, options?: { submit?: boolean }): boolean` (submit defaults to true).
@@ -57,12 +59,14 @@
 ### Task 2: The `prompts` shortcut action
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/keys/shortcuts-map.ts` (`ActionId`, `defaultShortcuts`)
 - Modify: `apps/desktop/src/renderer/shortcuts.ts` (`appActions`)
 - Modify: `apps/desktop/src/renderer/features/settings/ShortcutsSection.tsx` (label `Open the saved prompts`)
 - Test: `apps/desktop/src/renderer/keys/shortcuts-map.test.ts`, `apps/desktop/src/renderer/shortcuts.test.ts`
 
 **Interfaces:**
+
 - Produces: `appShortcut` returns `'prompts'` for Alt+P from the terminal. `ActionId` includes `'prompts'`.
 
 - [ ] **Step 1: Write the failing tests.** Default is `Alt+P` on `other` and `Ctrl+Alt+P` on `mac`. If a test checks that no two defaults share a key, it covers the new action too. `appShortcut` gives `'prompts'` for Alt+P with `inTextField` false, and null with `inTextField` true.
@@ -74,10 +78,12 @@
 ### Task 3: The keys of the bar, as pure functions
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/prompts/prompt-bar.ts`
 - Test: `apps/desktop/src/renderer/features/prompts/prompt-bar.test.ts`
 
 **Interfaces:**
+
 - Produces: `type SavedPrompt = { name: string; text: string }`.
 - Produces: `shownPrompts(prompts: SavedPrompt[]): SavedPrompt[]`: drops a prompt whose name or text is empty after trim.
 - Produces: `promptBarKey(input: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }, index: number, count: number): { kind: 'pick'; index: number } | { kind: 'send'; submit: boolean } | { kind: 'close' } | null`.
@@ -91,6 +97,7 @@
 ### Task 4: The prompt bar in the terminal view
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/prompts/PromptBar.tsx`, `PromptButton.tsx`, `Prompts.module.css`
 - Modify: `apps/desktop/src/renderer/features/terminal/TerminalView.tsx` (header button beside `SpeechControls`, bar under the agent `TerminalPane`)
 - Modify: `apps/desktop/src/renderer/features/session/SessionView.tsx` (pass the props through)
@@ -99,6 +106,7 @@
 - Test: `apps/desktop/src/renderer/features/prompts/PromptBar.test.tsx`
 
 **Interfaces:**
+
 - Consumes: Task 1 `sessions.sendPrompt`, Task 2 `'prompts'`, Task 3 `shownPrompts`, `promptBarKey`.
 - Produces: `PromptBar({ sessionId, prompts, onClose, onOpenSettings }: { sessionId: string; prompts: SavedPrompt[]; onClose: () => void; onOpenSettings: () => void })`.
 - Produces: `TerminalView` props `promptsOpen: boolean` and `onPrompts: (open: boolean) => void`. App keeps the id of the session whose bar is open. When another session opens, the bar closes.
@@ -119,11 +127,13 @@
 ### Task 5: The Prompts section in Settings
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/features/settings/PromptsSection.tsx`
 - Modify: `apps/desktop/src/renderer/features/settings/SettingsView.tsx` (section `prompts` after `shortcuts`)
 - Test: `apps/desktop/src/renderer/features/settings/PromptsSection.test.tsx`
 
 **Interfaces:**
+
 - Produces: `PromptsSection({ prompts, error, onSave }: { prompts: SavedPrompt[]; error?: string; onSave: (prompts: SavedPrompt[]) => void })`.
 
 - [ ] **Step 1: Write the failing tests.** Typing in a name or text field calls `onSave` with the changed list. "Add prompt" adds `{ name: '', text: '' }` at the end. Move up and move down swap rows, and the first row has no enabled move up. Delete removes the row. The section shows the key of the `prompts` shortcut.
