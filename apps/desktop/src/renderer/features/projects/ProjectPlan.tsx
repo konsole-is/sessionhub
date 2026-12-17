@@ -44,9 +44,11 @@ export function ProjectPlan({
     event.preventDefault();
     const text = title.trim();
     if (!text || busy) return;
+    const sent = title;
+    // The field stays open during the request: a title typed since then is a new draft.
     void onChange([
       { kind: 'add', title: text, after: steps.at(-1)?.id ?? null, sessionId: null },
-    ]).then((ok) => ok && setTitle(''));
+    ]).then((ok) => ok && setTitle((current) => (current === sent ? '' : current)));
   };
   return (
     <>
@@ -272,6 +274,8 @@ function RenameField({
 }) {
   const [value, setValue] = useState(step.title);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // An Enter or an Escape of an input method ends its composition, not the rename.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

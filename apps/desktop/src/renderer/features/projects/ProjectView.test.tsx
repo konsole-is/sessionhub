@@ -126,6 +126,26 @@ describe('ProjectView', () => {
     );
   });
 
+  it('keeps the summary editor open with edits typed while the save ran', async () => {
+    let finish: () => void = () => {};
+    const { user } = show({
+      'projects.get': () => heldPlan(),
+      'projects.changePlan': () =>
+        new Promise<PlanChangeResult>(
+          (resolve) => (finish = () => resolve({ applied: true, skipped: [] })),
+        ),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit the summary' }));
+    const field = screen.getByRole('textbox', { name: 'Summary' });
+    await user.type(field, ' More.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.type(field, ' Even more.');
+    await act(async () => finish());
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue(
+      'Export a session to one JSON file. More. Even more.',
+    );
+  });
+
   it('opens the stop dialog for a change that touches a held step, and confirms it with a reason', async () => {
     const confirmChange = vi.fn((): PlanChangeResult => ({ applied: true, skipped: [] }));
     const { user } = show({

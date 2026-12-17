@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectStep } from '@sessionhub/protocol';
@@ -237,5 +237,29 @@ describe('ProjectPlan', () => {
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'example.com' })).toBeInTheDocument(),
     );
+  });
+
+  it('keeps a title that the owner typed while the add of the last one ran', async () => {
+    let finish: (ok: boolean) => void = () => {};
+    const onChange = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    render(
+      <ProjectPlan steps={steps} sessions={sessions} onChange={onChange} onOpenSession={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    const field = screen.getByRole('textbox', { name: 'New step' });
+    await user.type(field, 'Release notes{Enter}');
+    await user.type(field, ' and docs');
+    await act(async () => finish(true));
+    expect(field).toHaveValue('Release notes and docs');
+  });
+
+  it('leaves the rename open on an Enter or an Escape that ends an IME composition', async () => {
+    const { onChange, user } = show();
+    await user.click(screen.getByRole('button', { name: 'Rename "Export button"' }));
+    const field = screen.getByRole('textbox', { name: 'Title of "Export button"' });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Title of "Export button"' })).toBeInTheDocument();
   });
 });

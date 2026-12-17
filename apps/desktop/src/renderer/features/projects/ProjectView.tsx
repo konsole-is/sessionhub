@@ -132,7 +132,11 @@ function Summary({
     event.preventDefault();
     if (draft === null || flow.editing.busy) return;
     if (draft === text) return setDraft(null);
-    void flow.change([{ kind: 'summary', text: draft }]).then((ok) => ok && setDraft(null));
+    const sent = draft;
+    // The editor stays open during the request: text typed since then is not saved yet.
+    void flow
+      .change([{ kind: 'summary', text: sent }])
+      .then((ok) => ok && setDraft((current) => (current === sent ? null : current)));
   };
   if (draft !== null)
     return (
