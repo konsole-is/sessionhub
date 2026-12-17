@@ -20,12 +20,12 @@ Settings came from standing instructions: the owner merges every pull request (a
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (to base) | Status |
-| --- | --- | --- | --- | --- |
-| #237 | feat/keyboard-parts-and-page-zone | /home/aegir/Documents/konsole-is/sessionhub-b4aa8b1a | not opened | in-progress |
-| #238 | feat/keyboard-git-tab | same | not opened | not-started |
-| #239 | feat/keyboard-changes-review | same | not opened | not-started |
-| #240 | feat/keyboard-phases-and-headers | same | not opened | not-started |
+| Issue | Branch                            | Worktree path                                        | PR (to base) | Status      |
+| ----- | --------------------------------- | ---------------------------------------------------- | ------------ | ----------- |
+| #237  | feat/keyboard-parts-and-page-zone | /home/aegir/Documents/konsole-is/sessionhub-b4aa8b1a | not opened   | in-progress |
+| #238  | feat/keyboard-git-tab             | same                                                 | not opened   | not-started |
+| #239  | feat/keyboard-changes-review      | same                                                 | not opened   | not-started |
+| #240  | feat/keyboard-phases-and-headers  | same                                                 | not opened   | not-started |
 
 ## Stacks
 
@@ -37,11 +37,11 @@ Settings came from standing instructions: the owner merges every pull request (a
 
 ## Contracts
 
-| Name | Realization | Realized in | Status |
-| --- | --- | --- | --- |
-| `useParts` | code in the bottom layer | #237 | pending |
-| part attributes | data-only | n/a | locked |
-| `useArrowList` | code in the bottom layer | #237 | pending |
+| Name            | Realization              | Realized in | Status  |
+| --------------- | ------------------------ | ----------- | ------- |
+| `useParts`      | code in the bottom layer | #237        | pending |
+| part attributes | data-only                | n/a         | locked  |
+| `useArrowList`  | code in the bottom layer | #237        | pending |
 
 ## Bubble-up log
 

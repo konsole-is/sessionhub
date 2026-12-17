@@ -49,6 +49,7 @@ describe('defaultShortcuts', () => {
       prevShellTab: 'Mod+PageUp',
       pushToTalk: 'Alt+V',
       prompts: 'Alt+P',
+      resizePane: 'Mod+Shift+R',
       letterTerminal: 'T',
       letterRename: 'R',
       letterStop: 'S',
@@ -135,6 +136,9 @@ describe('buildShortcutMap and matchShortcut', () => {
       'closeShell',
     );
     expect(matchShortcut(linux, key({ code: 'Comma', ctrlKey: true }))).toBe('settings');
+    expect(matchShortcut(linux, key({ code: 'KeyR', ctrlKey: true, shiftKey: true }))).toBe(
+      'resizePane',
+    );
     expect(matchShortcut(linux, key({ code: 'KeyT' }))).toBe('letterTerminal');
   });
 

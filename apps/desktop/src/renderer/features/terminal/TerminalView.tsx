@@ -393,6 +393,7 @@ export function TerminalView({
           <PaneResizer
             orientation="vertical"
             label="Agent terminal width"
+            handle="side"
             sizes={widths}
             value={widths[0]! * 100}
             onMove={moveWidth}
@@ -453,6 +454,7 @@ export function TerminalView({
                       <PaneResizer
                         orientation="horizontal"
                         label={`Shell row ${index} height`}
+                        handle={`row-${index}`}
                         sizes={heights}
                         value={heights[index - 1]! * 100}
                         onMove={moveHeight(index - 1)}

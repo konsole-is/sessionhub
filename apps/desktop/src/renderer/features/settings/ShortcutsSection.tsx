@@ -42,6 +42,7 @@ const actionLabels: Record<ActionId, string> = {
   moveDown: 'Move the focus down',
   pushToTalk: 'Push to talk (hold)',
   prompts: 'Open the saved prompts',
+  resizePane: 'Focus the handle next to the focused pane',
 };
 
 const letterLabels: Record<LetterId, string> = {

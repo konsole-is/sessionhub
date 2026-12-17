@@ -33,11 +33,11 @@
 
 The pull requests run in order, each stacked on the one before, so no contract needs a stub. PR 2 to PR 4 consume these names from PR 1.
 
-| Name | Producer | Consumer | Shape | Realization |
-| --- | --- | --- | --- | --- |
-| `useParts` | #237 | #238, #239, #240 | `useParts(ref: RefObject<HTMLElement \| null>): void` | code in PR 1 |
-| part attributes | #237 | #238, #239, #240 | `data-part-column` on a column, `data-part` on a part, `data-part-start` on the part a column move lands on | data-only |
-| `useArrowList` | #237 | #238, #239, #240 | `useArrowList(ref, { items: string; orientation?: 'vertical' \| 'horizontal'; onStep?: (item: HTMLElement) => void }): void` | code in PR 1 |
+| Name            | Producer | Consumer         | Shape                                                                                                                        | Realization  |
+| --------------- | -------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `useParts`      | #237     | #238, #239, #240 | `useParts(ref: RefObject<HTMLElement \| null>): void`                                                                        | code in PR 1 |
+| part attributes | #237     | #238, #239, #240 | `data-part-column` on a column, `data-part` on a part, `data-part-start` on the part a column move lands on                  | data-only    |
+| `useArrowList`  | #237     | #238, #239, #240 | `useArrowList(ref, { items: string; orientation?: 'vertical' \| 'horizontal'; onStep?: (item: HTMLElement) => void }): void` | code in PR 1 |
 
 ## Conventions
 
@@ -54,15 +54,18 @@ Branch `feat/keyboard-parts-and-page-zone` off `main`.
 ### Task 1: `useParts`
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/keys/useParts.ts`
 - Test: `apps/desktop/src/renderer/keys/useParts.test.tsx`
 - Modify: `apps/desktop/src/renderer/features/overview/Overview.tsx:230-258` (Columns moves to the hook)
 
 **Interfaces:**
+
 - Consumes: `useOwnMoves(ref, handler)` and `Move` from `keys/FocusZones.tsx` and `keys/focus-map.ts`.
 - Produces: `useParts(ref)`, `focusPart(part: HTMLElement): boolean`.
 
 Rules the hook implements:
+
 - Columns are the `[data-part-column]` elements inside ref, in document order. With none, ref is the one column.
 - The parts of a column are its `[data-part]` elements that hold no other `[data-part]`, in document order, outside `[hidden]`.
 - The current part is the innermost part that holds the target.
@@ -80,10 +83,12 @@ Rules the hook implements:
 ### Task 2: `useArrowList`
 
 **Files:**
+
 - Create: `apps/desktop/src/renderer/keys/useArrowList.ts`
 - Test: `apps/desktop/src/renderer/keys/useArrowList.test.tsx`
 
 **Interfaces:**
+
 - Produces: `useArrowList(ref, { items, orientation = 'vertical', onStep })`.
 
 Rules: the items are `ref.querySelectorAll(items)` outside `[hidden]`. The plain Down and Up (or Right and Left) focus the next or previous item and call `onStep(item)`. Home and End focus the first and last. No wrap. Exactly one item has `tabindex="0"`: the last focused one while it is in the list, else the `aria-current` or `aria-selected` one, else the first. The others get `tabindex="-1"`. The hook sets the attributes in a layout effect after each render and on `focusin`. A key with a modifier is not its key.
@@ -97,12 +102,14 @@ Rules: the items are `ref.querySelectorAll(items)` outside `[hidden]`. The plain
 ### Task 3: the `page` zone
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/keys/focus-map.ts` (Zone, Layout, nextZone)
 - Modify: `apps/desktop/src/renderer/App.tsx` (layout `page: zones.has({ kind: 'page' })`. A move from the body with a page goes to it. The empty view registers the zone)
 - Modify: `features/settings/SettingsView.tsx`, `features/projects/ProjectView.tsx`, `features/session/StartingView.tsx`
 - Test: `keys/focus-map.test.ts`, `App.test.tsx`, `features/projects/ProjectView.test.tsx`
 
 **Interfaces:**
+
 - Produces: `Zone` gains `{ kind: 'page' }`. `Layout` gains `page: boolean`.
 
 Moves: If `layout.page` is true, `sessions` Right goes to `page`. Else it goes to `agent`. `page` Left goes to `sessions`. Every other move from `page` is null. Settings registers its `main` with a focus function that focuses its heading. The project view registers its section. Its main scroller column and its side are `data-part-column`, the summary, the plan and the repositories are parts, and it calls `useParts`. The starting view registers its `main`. The empty view in `App` registers its div.
@@ -116,6 +123,7 @@ Moves: If `layout.page` is true, `sessions` Right goes to `page`. Else it goes t
 ### Task 4: the whole sidebar is the sessions zone
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/sidebar/Sidebar.tsx` (register the `nav`, keep `zone` for the refocus queries)
 - Test: `features/sidebar/Sidebar.test.tsx`
 
@@ -130,10 +138,12 @@ The zone gets a focus function: the `aria-current="true"` button, else the row w
 ### Task 5: pane handles
 
 **Files:**
+
 - Modify: `keys/shortcuts-map.ts` (`resizePane`), `shortcuts.ts` (`appActions`), `features/settings/ShortcutsSection.tsx` (label), `App.tsx` (the action), `features/terminal/PaneResizer.tsx`, `components/WidthResizer.tsx`, `features/terminal/TerminalView.tsx` (`data-pane-handle`)
 - Test: `keys/shortcuts-map.test.ts`, `shortcuts.test.ts`, `features/terminal/TerminalView.test.tsx`, `features/sidebar/SidebarResizer.test.tsx`
 
 **Interfaces:**
+
 - Produces: `ActionId` gains `resizePane`. `PaneResizer` and `WidthResizer` reset on Enter.
 
 The vertical handle gets `data-pane-handle="side"`. The handle above shell row `n` gets `data-pane-handle="row-n"`. The action reads the zone of the focus: `agent` and `phases` focus `side`. `shell` row 0 focuses `side`. `shell` row n > 0 focuses `row-n`. Any other zone does nothing. It only runs in the session view.
@@ -209,6 +219,7 @@ The phase toggles and links get `data-phase-control` and the phase list uses `us
 **Files:** `keys/focus-map.ts`, `App.tsx`, `features/terminal/TerminalView.tsx`. Tests `keys/focus-map.test.ts`, `features/terminal/TerminalView.test.tsx`.
 
 **Interfaces:**
+
 - Produces: `Zone` gains `{ kind: 'agentBar' }`, `{ kind: 'shellBar'. Row: number }`, `{ kind: 'sideTabs' }`. `Layout` gains `sideTabs: boolean`. `itemStep` steps Left and Right in the three new zones.
 
 Moves: `agent` Up goes to `agentBar`. `agentBar` Up goes to `tabs`, Down to `agent`, Left to `sessions`. `shell` row n Up goes to `shellBar` n. `shellBar` n Down goes to `shell` n. If `sideTabs` shows, `shellBar` 0 Up goes to it. Else it goes to `tabs`. `shellBar` n > 0 Up goes to `shell` n - 1. `shellBar` Left goes to `agent`. If `sideTabs` shows, `phases` Up goes to it. Else it goes to `tabs`. `sideTabs` Up goes to `tabs`, and Left goes to `agentBar`. If `phases` shows, `sideTabs` Down goes to it. Else it goes to `shellBar` 0. The agent header, each shell row header and the side tab list register these zones.

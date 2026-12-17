@@ -56,6 +56,17 @@ function selectionAt(target: Element): boolean {
   return target === document.body || target.contains(selection.anchorNode);
 }
 
+/**
+ * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
+ * first, else the handle between the agent terminal and the side column. Nothing for a zone
+ * that is no terminal pane or the phases.
+ */
+function focusPaneHandle(zone: Zone | null) {
+  if (zone?.kind !== 'agent' && zone?.kind !== 'shell' && zone?.kind !== 'phases') return;
+  const handle = zone.kind === 'shell' && zone.row > 0 ? `row-${zone.row}` : 'side';
+  document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
+}
+
 /** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
 function closeFocusedShell() {
   document.activeElement
@@ -343,6 +354,7 @@ export function App() {
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') closeFocusedShell();
+      else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
       else if (action === 'prompts' && hosted) {
         const closing = promptsFor === selected.id;
         setTab('terminal');

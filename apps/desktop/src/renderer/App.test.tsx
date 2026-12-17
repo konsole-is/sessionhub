@@ -1510,6 +1510,20 @@ describe('App focus zones', () => {
     expect(row(/Fix login/)).toHaveAttribute('tabindex', '-1');
   });
 
+  it('focuses the handle next to the focused pane on Ctrl+Shift+R, and Escape goes back', async () => {
+    setup(twoSessions, liveTerminals(2));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Agent terminal width' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(agent).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowDown}{/Shift}');
+    await user.keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
+  });
+
   it('marks the zone that has the focus, and only that zone', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
