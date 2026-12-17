@@ -83,6 +83,26 @@ describe('PromptsSection', () => {
     );
   });
 
+  it('does not save a read-only field again when it loses the focus during a move', async () => {
+    const { saveConfig, user } = await setup();
+    let finish!: () => void;
+    saveConfig.mockImplementationOnce(
+      (config) => new Promise((resolve) => (finish = () => resolve({ saved: true, config }))),
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Text of prompt 1' }), ' now');
+    await user.click(screen.getByRole('button', { name: 'Move prompt 1 down' }));
+    await user.click(screen.getByRole('textbox', { name: 'Text of prompt 1' }));
+    await user.click(document.body);
+    await act(async () => finish());
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(saveConfig).toHaveBeenCalledTimes(2);
+    expect(lastSaved(saveConfig)).toEqual([
+      saved[1],
+      { ...saved[0], text: `${saved[0]!.text} now` },
+    ]);
+  });
+
   it('adds an empty prompt at the end', async () => {
     const { saveConfig, user } = await setup();
     await user.click(screen.getByRole('button', { name: 'Add prompt' }));

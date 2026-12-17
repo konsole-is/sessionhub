@@ -951,11 +951,11 @@ export class SessionService {
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     await this.refreshAgents();
     if (!this.sendToAgent(sessionId, text, { submit })) return false;
-    await this.typing.get(this.agentTerminal(sessionId)!.id);
     if (submit) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
     }
+    await this.typing.get(this.agentTerminal(sessionId)!.id);
     return true;
   }
 

@@ -66,7 +66,7 @@ export function TextSetting({
   const saving = useRef<string | null>(null);
   const description = useDescription(hint, error);
   const commit = () => {
-    if (draft === value || draft === saving.current) return;
+    if (readOnly || draft === value || draft === saving.current) return;
     saving.current = draft;
     void onSave(draft).then((outcome) => {
       saving.current = null;
@@ -137,7 +137,7 @@ export function TextAreaSetting({
   }
   const description = useDescription(hint, error);
   const save = (text: string) => {
-    if (text === value) return;
+    if (readOnly || text === value) return;
     void onSave(text).then((outcome) => {
       if (outcome === 'cancelled') setDraft(value);
     });

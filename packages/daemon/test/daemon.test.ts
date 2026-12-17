@@ -1161,6 +1161,22 @@ describe('daemon over its socket', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps a question that comes while a submitted saved prompt is still typing', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+
+    const sent = daemon.sessions.sendPrompt(session.id, 'ship it', true);
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('ship it'));
+    daemon.store.updateSession(session.id, {
+      state: 'needs_you',
+      attention: 'Which branch?',
+      attentionKind: 'question',
+    });
+    expect(await sent).toBe(true);
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'needs_you' });
+  });
+
   it('answers a permission prompt whose choices stand inside a box', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
