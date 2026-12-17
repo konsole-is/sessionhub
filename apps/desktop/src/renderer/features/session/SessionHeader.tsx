@@ -3,6 +3,7 @@ import type { Feature, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { useConnection } from '../../api/useConnection.ts';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -36,17 +37,20 @@ function ArchiveDialog({
   const [choice, setChoice] = useState<'keep' | 'archive'>('keep');
   // Null until the main process answers. A daemon from before the choice stops the sessions
   // below whatever the app sends, so the dialog offers the choice only when the daemon keeps it.
-  const [keeps, setKeeps] = useState<boolean | null>(null);
+  // A new connection can be to another daemon, so the dialog asks again after each one.
+  const { epoch } = useConnection();
+  const [answer, setAnswer] = useState<{ epoch: number; keeps: boolean } | null>(null);
+  const keeps = answer?.epoch === epoch ? answer.keeps : null;
   useEffect(() => {
     let live = true;
     const feature: Feature = 'archive-keeps-running';
     void bridge()
       .daemonInfo()
-      .then((info) => live && setKeeps(info.features.includes(feature)));
+      .then((info) => live && setAnswer({ epoch, keeps: info.features.includes(feature) }));
     return () => {
       live = false;
     };
-  }, []);
+  }, [epoch]);
   const asks = runningBelow > 0 && keeps === true;
   const waits = runningBelow > 0 && keeps === null;
   const count =

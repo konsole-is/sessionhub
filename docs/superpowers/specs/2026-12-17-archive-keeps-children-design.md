@@ -55,7 +55,9 @@ The answer of the daemon to `hello` has a list `features`, and this daemon names
 
 If `sessions.archive` comes without `running`, the daemon does what it does for `'archive'`, because a client from before this change expects that.
 
-A reopen of an ended session below can be in the queue of that session before the archive. With `'keep'`, the daemon marks such a session as being archived only when its turn comes and the session is still ended. So the earlier reopen starts its agent, and the archive then leaves that session.
+A stop or a reopen of a session below can be in the queue of that session before the archive. With `'keep'`, the daemon decides in the turn of each session below whether the session is ended, and marks it as being archived only then. So a session that an earlier stop ended is archived. An earlier reopen starts its agent, and the archive then leaves that session.
+
+The dialog asks the main process for the features again after each new connection, because the new connection can be to another daemon.
 
 ## Left to the builder
 

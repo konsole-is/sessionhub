@@ -77,6 +77,26 @@ describe('Dialog', () => {
     expect(close).toHaveFocus();
   });
 
+  it('keeps Shift+Tab inside it from the chosen radio button, which Tab reaches first', async () => {
+    render(
+      <>
+        <button type="button">Behind</button>
+        <Dialog label="Archive" onClose={vi.fn()}>
+          <input type="radio" name="running" aria-label="Keep" defaultChecked />
+          <input type="radio" name="running" aria-label="Stop" />
+        </Dialog>
+      </>,
+    );
+    const user = userEvent.setup();
+    const stop = screen.getByRole('radio', { name: 'Stop' });
+    await user.click(stop);
+    expect(stop).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.tab();
+    expect(stop).toHaveFocus();
+  });
+
   it('gives the focus back when it closes', () => {
     render(<button type="button">Open</button>);
     const opener = screen.getByRole('button', { name: 'Open' });

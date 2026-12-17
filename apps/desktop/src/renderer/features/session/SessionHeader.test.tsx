@@ -211,6 +211,25 @@ describe('SessionHeader', () => {
       expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
     });
 
+    it('asks the daemon again after a new connection, and offers the choice when it can keep them', async () => {
+      installBridge();
+      let connection: (state: 'connected' | 'disconnected') => void = () => {};
+      window.sessionhub!.onConnection = (listener) => {
+        connection = listener;
+        return () => {};
+      };
+      let features: string[] = [];
+      window.sessionhub!.daemonInfo = async () => ({ app: '0.1.0', daemon: '0.1.0', features });
+      renderWithQueries(header(2));
+      await choose(userEvent.setup(), 'Archive');
+      const dialog = screen.getByRole('dialog');
+      await within(dialog).findByText(/the daemon that runs is older than the app/);
+      features = ['archive-keeps-running'];
+      act(() => connection('disconnected'));
+      act(() => connection('connected'));
+      expect(await within(dialog).findByRole('radio', { name: keep })).toBeChecked();
+    });
+
     it('stops and archives them when the owner chooses that', async () => {
       const { request } = installBridge({ 'sessions.archive': () => null });
       renderWithQueries(header(2));
