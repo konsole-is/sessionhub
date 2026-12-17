@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { HostItem, Message, Thread } from '@sessionhub/protocol';
+import { isAutoFixNote, type HostItem, type Message, type Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -67,6 +67,8 @@ export function SessionChat({
     setDraft(next);
   };
   const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
+  // The note of auto-fix shows on the entry, since the owner did not write it.
+  const chat = messages.filter((message) => !isAutoFixNote(message));
   const send = (body: string, fix: boolean) =>
     request('git.ask', { key: item.key, sessionId, entry, body, fix });
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
@@ -74,93 +76,130 @@ export function SessionChat({
   const canPost = (message: Message) =>
     entry.kind !== 'conflict' && !fixing && message.author === 'agent';
 
+  // The chat opens by itself only when the owner has something to do in it.
+  const needsYou = Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
+  const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
+  const open = chosenOpen ?? needsYou;
+  const Name = name.charAt(0).toUpperCase() + name.slice(1);
+  const status = question
+    ? `${Name} asks you`
+    : waitingId
+      ? 'Waits for you'
+      : waiting
+        ? `${Name} works on it`
+        : 'Nothing to answer';
+  const last = chat.at(-1);
+
   return (
-    <section className={styles.chat} aria-label={`With ${name}, only you see this`}>
-      <p className={styles.chatHead}>
+    <section
+      className={styles.chat}
+      data-needs-you={needsYou || undefined}
+      aria-label={`With ${name}, only you see this`}
+    >
+      <div className={styles.chatHead}>
         <span className={styles.chatTitle}>With {name}</span>
-        <span className={styles.muted}>a private chat, only you see this</span>
-      </p>
-      {question && !asked && (
+        <span className={styles.chatStatus}>{status}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={styles.chatToggle}
+          aria-expanded={open}
+          onClick={() => setChosenOpen(!open)}
+        >
+          {open ? 'Close chat' : chat.length > 0 ? `Open chat (${chat.length})` : 'Open chat'}
+        </Button>
+      </div>
+      {!open && last && (
+        <p className={styles.chatPreview}>
+          <span className={styles.muted}>{last.authorName}:</span> {last.body}
+        </p>
+      )}
+      {open && <p className={styles.muted}>A private chat, only you see this.</p>}
+      {open && question && !asked && (
         <p className={styles.chatQuestion}>
           <span className={styles.muted}>{name} asks you</span> {question}
         </p>
       )}
-      {messages.length > 0 && (
+      {open && chat.length > 0 && (
         <MessageList
-          messages={messages}
+          messages={chat}
           hostName={item.hostName}
           canPost={canPost}
           onPostToHost={(message) => request('threads.postToHost', { messageId: message.id })}
           {...(asked ? { waitingId: asked.id } : {})}
         />
       )}
-      {waiting && (
-        <p className={styles.muted} role="status">
-          {fixing
-            ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
-            : `Waiting for ${name} to answer.`}
-        </p>
-      )}
-      <div className={styles.entryActions}>
-        {question ? (
-          <>
-            <Button
-              size="sm"
-              disabled={action.busy}
-              onClick={() => run(() => send(GO_AHEAD, true))}
-            >
-              Go ahead
-            </Button>
-            {waitingId && (
-              <Button
-                size="sm"
-                disabled={action.busy}
-                onClick={() =>
-                  run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
-                }
-              >
-                Close without answering
-              </Button>
+      {open && (
+        <>
+          {waiting && (
+            <p className={styles.muted} role="status">
+              {fixing
+                ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
+                : `Waiting for ${name} to answer.`}
+            </p>
+          )}
+          <div className={styles.entryActions}>
+            {question ? (
+              <>
+                <Button
+                  size="sm"
+                  disabled={action.busy}
+                  onClick={() => run(() => send(GO_AHEAD, true))}
+                >
+                  Go ahead
+                </Button>
+                {waitingId && (
+                  <Button
+                    size="sm"
+                    disabled={action.busy}
+                    onClick={() =>
+                      run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
+                    }
+                  >
+                    Close without answering
+                  </Button>
+                )}
+              </>
+            ) : (
+              !fixing && (
+                <Button
+                  size="sm"
+                  disabled={action.busy}
+                  onClick={() =>
+                    run(async () => {
+                      const sent = draft;
+                      await send(sent.trim(), true);
+                      if (latestDraft.current === sent) changeDraft('');
+                    })
+                  }
+                >
+                  Send to fix
+                </Button>
+              )
             )}
-          </>
-        ) : (
-          !fixing && (
-            <Button
-              size="sm"
-              disabled={action.busy}
-              onClick={() =>
-                run(async () => {
-                  const sent = draft;
-                  await send(sent.trim(), true);
-                  if (latestDraft.current === sent) changeDraft('');
-                })
-              }
-            >
-              Send to fix
-            </Button>
-          )
-        )}
-      </div>
-      <ErrorText error={action.error} />
-      <Composer
-        placeholder={
-          question
-            ? `Answer ${name}`
-            : fixing
-              ? `Add to the fix`
-              : entry.kind === 'conflict'
-                ? `Message ${name} about the conflicts`
-                : `Message ${name}`
-        }
-        value={draft}
-        onChange={changeDraft}
-        // A conflict can only be sent to fix, so a message about it is a note for the fix.
-        onSend={async (body) => {
-          const fix = Boolean(question) || fixing || entry.kind === 'conflict';
-          // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
-          if (!(await action.run(() => send(body, fix)))) throw new Error();
-        }}
-      />
+          </div>
+          <ErrorText error={action.error} />
+          <Composer
+            placeholder={
+              question
+                ? `Answer ${name}`
+                : fixing
+                  ? `Add to the fix`
+                  : entry.kind === 'conflict'
+                    ? `Message ${name} about the conflicts`
+                    : `Message ${name}`
+            }
+            value={draft}
+            onChange={changeDraft}
+            // A conflict can only be sent to fix, so a message about it is a note for the fix.
+            onSend={async (body) => {
+              const fix = Boolean(question) || fixing || entry.kind === 'conflict';
+              // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
+              if (!(await action.run(() => send(body, fix)))) throw new Error();
+            }}
+          />
+        </>
+      )}
     </section>
   );
 }

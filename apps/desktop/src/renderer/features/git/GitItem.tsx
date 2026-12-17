@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
 import { SessionChat, askedThread } from './SessionChat.tsx';
 import { Conversation } from './Conversation.tsx';
+import { CountBadge } from './CountBadge.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
 import type { ConversationFilter } from './conversation.ts';
 import {
@@ -226,7 +227,13 @@ function Summary({
               onClick={() => run(row)}
             >
               <span className={styles.actionLabel}>{row.label}</span>
-              <span className={styles.actionValue}>{row.value}</span>
+              <span className={styles.actionValue}>
+                {row.count !== undefined && (row.tone === 'waiting' || row.tone === 'fixed') ? (
+                  <CountBadge kind={row.tone} count={row.count} />
+                ) : (
+                  row.value
+                )}
+              </span>
               {row.hint && (
                 <span className={styles.actionHint}>
                   {row.hint}
