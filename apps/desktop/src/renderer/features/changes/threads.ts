@@ -1,5 +1,6 @@
 import { createContext, type ReactNode } from 'react';
-import type { Thread } from '@sessionhub/protocol';
+import type { CreateThreadParams, Thread } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
 
 /** One empty list for every file or line without threads, so props compare equal between renders. */
 export const noThreads: Thread[] = [];
@@ -22,3 +23,13 @@ export interface ThreadLook {
 }
 
 export const ThreadLookContext = createContext<ThreadLook | null>(null);
+
+/**
+ * Starts a thread of the owner on a file of the view. A view whose files are at a pinned
+ * commit adds that commit, so that the daemon refuses lines of an older commit.
+ */
+export type CreateThread = (params: Omit<CreateThreadParams, 'head'>) => Promise<Thread>;
+
+export const CreateThreadContext = createContext<CreateThread>((params) =>
+  request('threads.create', params),
+);

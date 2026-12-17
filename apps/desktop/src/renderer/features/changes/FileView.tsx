@@ -15,6 +15,7 @@ import { useTokens } from './highlight.ts';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
+import { CreateThreadContext } from './threads.ts';
 import styles from './Changes.module.css';
 
 export type ViewMode = 'diff' | 'file';
@@ -75,8 +76,9 @@ function CommentableCode({
   const fileThreads = threads.filter((thread) => thread.toLine === null);
   const hidden = threads.filter((thread) => thread.toLine !== null && !shown.has(thread.toLine));
 
+  const createThread = use(CreateThreadContext);
   const create = (fromLine: number | null, toLine: number | null, body: string) =>
-    request('threads.create', { sessionId, root, path, fromLine, toLine, body });
+    createThread({ sessionId, root, path, fromLine, toLine, body });
 
   return (
     <>

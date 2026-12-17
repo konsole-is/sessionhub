@@ -895,6 +895,40 @@ describe('ReviewView tests of a file', () => {
     return { ...base.workspace, changes: [{ ...base.workspace.changes[0]!, files: [code] }] };
   };
 
+  it('asks about lines of a linked test at the pinned head, and reads the review again after a new head', async () => {
+    let gets = 0;
+    const { request } = installBridge({
+      'reviews.get': () => {
+        gets += 1;
+        return reviewView({ workspace: withTest() });
+      },
+      'reviews.readFile': () => ({ content: fileContent }),
+      'threads.create': () => {
+        throw new RpcError('The pinned head moved.', 'outdated');
+      },
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 2' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Comment to the session on line 2' }),
+      'Is three enough?{Enter}',
+    );
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('threads.create', {
+        sessionId: 's1',
+        root: '/work/widgets-api',
+        path: 'retry_test.go',
+        fromLine: 2,
+        toLine: 2,
+        body: 'Is three enough?',
+        head: '0123456789abcdef',
+      }),
+    );
+    await waitFor(() => expect(gets).toBe(2));
+  });
+
   it('shows a question on an unchanged linked test in the test, not at the bottom', async () => {
     const question = thread({
       id: 8,
