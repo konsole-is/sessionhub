@@ -107,7 +107,7 @@ function CommentableCode({
         <ErrorText error={openInEditor.error} />
       </div>
       {(fileThreads.length > 0 || commentOnFile) && (
-        <div className={styles.fileThreads}>
+        <div className={styles.fileThreads} data-part>
           {fileThreads.map((thread) => (
             <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
           ))}
@@ -125,7 +125,7 @@ function CommentableCode({
         </div>
       )}
       {hidden.length > 0 && (
-        <div className={styles.fileThreads}>
+        <div className={styles.fileThreads} data-part>
           <div className={styles.muted}>
             Comments on lines that the diff does not show.{' '}
             {onShowWholeFile && (

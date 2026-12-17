@@ -266,4 +266,28 @@ describe('useParts', () => {
     expect(move('down')).toBe(true);
     expect(button('Inner')).toHaveFocus();
   });
+
+  it('passes over a part that takes the focus itself once it holds parts', () => {
+    function Column() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <nav data-part-column data-part>
+            <button type="button">File</button>
+          </nav>
+          <div data-part-column data-part data-part-self tabIndex={-1} aria-label="Column">
+            <button type="button">Loose</button>
+            <header data-part>
+              <button type="button">Header</button>
+            </header>
+          </div>
+        </div>
+      );
+    }
+    render(<Column />);
+    focus(button('File'));
+    expect(move('right')).toBe(true);
+    expect(button('Header')).toHaveFocus();
+  });
 });
