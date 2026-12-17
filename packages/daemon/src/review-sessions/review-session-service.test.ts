@@ -413,11 +413,22 @@ describe('review sessions', { timeout: 30_000 }, () => {
       (terminal) => terminal.kind === 'agent',
     );
     expect(agents).toHaveLength(1);
-    await waitFor(() => daemon.host.buffer(agents[0]!.id).includes('args: '));
-    const lines = daemon.host
-      .buffer(agents[0]!.id)
-      .split('\n')
-      .filter((text) => text.startsWith('args: '));
+    const argLines = () =>
+      daemon.host
+        .buffer(agents[0]!.id)
+        .split('\n')
+        .filter((text) => text.startsWith('args: '));
+    const parses = (text: string) => {
+      try {
+        JSON.parse(text.slice('args: '.length).trim());
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // The terminal can hold half of the line for a moment, so wait until it is whole.
+    await waitFor(() => argLines().some(parses));
+    const lines = argLines();
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]!.slice('args: '.length).trim())).toContain('--strict-mcp-config');
   });
