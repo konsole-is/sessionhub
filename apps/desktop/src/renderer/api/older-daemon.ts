@@ -48,7 +48,8 @@ type Reviews = Config['reviews'];
  * The Review alerts of a configuration that a daemon of an earlier release sends, in part or not
  * at all.
  */
-type OlderKeys = 'notifications' | 'autoFixRule' | 'ciResults' | 'ciRule' | 'ciInstructions';
+type OlderKeys =
+  'notifications' | 'autoFixRule' | 'ciResults' | 'ciRule' | 'ciInstructions' | 'waitingBots';
 type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
 
 /**
@@ -73,6 +74,7 @@ export function configFromOlderDaemon(
     agentInstructions: config.agentInstructions ?? DEFAULT_AGENT_INSTRUCTIONS,
     reviews: {
       ...reviews,
+      waitingBots: reviews.waitingBots ?? [],
       autoFixRule: reviews.autoFixRule ?? DEFAULT_AUTO_FIX_RULE,
       ciResults: reviews.ciResults ?? true,
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,

@@ -8,12 +8,68 @@ import {
   type WaitingEntry,
 } from '@sessionhub/protocol';
 
-import type { ReviewService } from '../review/review-service.ts';
+import { lastHostText, type ReviewService } from '../review/review-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
+
+/** What a block of a review and its threads tells the agent, before the first reference. */
+const REVIEW_GUIDE = [
+  'Answer each sessionhub comment below with reply_to_comment and its comment id. An answer to a thread goes into that thread, and resolved: true resolves it.',
+  'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
+].join('\n');
+
+/** The blocks of auto-fix for one item. */
+function groupReviewBlocks(
+  item: HostItem,
+  parts: Array<{ entry: WaitingEntry; block: string }>,
+): string[] {
+  const threads = item.pullRequest?.threads ?? [];
+  const reviews = new Set((item.pullRequest?.reviews ?? []).map((review) => review.id));
+  const waitingReviews = new Set(
+    parts.filter(({ entry }) => entry.kind === 'review').map(({ entry }) => entry.id),
+  );
+  type Group = { head: string | null; author: string; threads: string[] };
+  const groups = new Map<string, Group>();
+  const slots: Array<string | Group> = [];
+  const groupOf = (id: string, author: string): Group => {
+    let group = groups.get(id);
+    if (!group) {
+      group = { head: null, author, threads: [] };
+      groups.set(id, group);
+      slots.push(group);
+    }
+    return group;
+  };
+  for (const { entry, block } of parts) {
+    if (entry.kind === 'review') {
+      groupOf(entry.id, '').head = block;
+      continue;
+    }
+    const thread =
+      entry.kind === 'thread' ? threads.find((other) => other.id === entry.threadId) : undefined;
+    const reviewId = thread?.reviewId ?? null;
+    if (reviewId !== null && (waitingReviews.has(reviewId) || !reviews.has(reviewId))) {
+      const author = thread?.comments[0]?.author.login ?? '';
+      groupOf(reviewId, author).threads.push(block);
+      continue;
+    }
+    slots.push(block);
+  }
+  return slots.flatMap((slot) => {
+    if (typeof slot === 'string') return [slot];
+    if (slot.threads.length === 0) return [slot.head!];
+    const count = `${slot.threads.length} thread${slot.threads.length === 1 ? '' : 's'}`;
+    const head = slot.head
+      ? `${slot.head}\n\nIts threads:`
+      : `Review by ${slot.author} with ${count}:`;
+    // Each thread is a block of its own, so that autoFixMessages can split a long group
+    // between its threads.
+    return [`${REVIEW_GUIDE}\n\n${head}`, ...slot.threads];
+  });
+}
 
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
@@ -169,6 +225,8 @@ export class ThreadService {
     );
     return this.store.transaction(() => {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
+      if (kind !== 'conflict')
+        this.refreshQuote(threadId, this.entryText(item, { kind, id: params.entry.id }));
       this.store.updateThread(threadId, { fix: params.fix, resolved: false });
       return this.addAndSend(threadId, body, instruction);
     });
@@ -233,16 +291,22 @@ export class ThreadService {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
       for (const { item, entries } of due) {
-        const blocks: string[] = [];
+        const parts: Array<{ entry: WaitingEntry; block: string }> = [];
         for (const entry of entries) {
           const threadId =
             entry.kind === 'thread'
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
+          // The agent still owes an answer to the text that it got, and that answer would
+          // count for this edit too. The edit waits until then.
+          if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
+            continue;
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
-          blocks.push(formatComment(this.get(threadId), '', quote));
+          if (entry.kind === 'comment' || entry.kind === 'review')
+            this.refreshQuote(threadId, quote);
+          parts.push({ entry, block: formatComment(this.get(threadId), '', quote) });
           this.store.addMessage({
             threadId,
             author: 'you',
@@ -251,6 +315,7 @@ export class ThreadService {
           });
           sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
         }
+        const blocks = groupReviewBlocks(item, parts);
         if (blocks.length > 0) items.push({ label: `${item.repo} #${item.number}`, blocks });
       }
       return { texts: autoFixMessages(items, instructions), sent };
@@ -261,6 +326,24 @@ export class ThreadService {
     for (const text of texts) this.sessions.sendToAgent(sessionId, text);
     if (sent.size > 0) this.changed(sessionId);
     return sent;
+  }
+
+  /** Adds the text of an edited comment to its thread, so that an answer quotes it. */
+  private refreshQuote(
+    threadId: number,
+    quote: { author: string; text: string; at: number },
+  ): void {
+    const last = lastHostText(this.get(threadId).messages);
+    // An edit back to the earlier text is a new revision, with the time of its edit.
+    if (last?.body === quote.text && last.at === quote.at) return;
+    this.store.addMessage({
+      threadId,
+      author: 'host',
+      authorName: quote.author,
+      body: quote.text,
+      at: quote.at,
+      posted: true,
+    });
   }
 
   /**
@@ -330,7 +413,11 @@ export class ThreadService {
     }
     const comment = detail?.comments.find((c) => c.id === entry.id);
     if (!comment) throw new RpcError('this comment is not on the item', 'not_found');
-    return { author: comment.author.login, text: comment.body, at: comment.createdAt };
+    return {
+      author: comment.author.login,
+      text: comment.body,
+      at: comment.editedAt ?? comment.createdAt,
+    };
   }
 
   /**
@@ -340,15 +427,21 @@ export class ThreadService {
    */
   private addAndSend(threadId: number, body: string, instruction?: string): Thread {
     const thread = this.get(threadId);
-    const firstToAgent = !thread.messages.some((message) => message.author === 'you');
-    const reviewer = thread.host
-      ? thread.messages.find((message) => message.author === 'host')
-      : undefined;
+    const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
+    const reviewer = !thread.host
+      ? undefined
+      : edits
+        ? lastHostText(thread.messages)
+        : thread.messages.find((message) => message.author === 'host');
+    // The agent gets the first text of the host, and each edit of a comment after it.
+    const unsent =
+      reviewer &&
+      !thread.messages.some((message) => message.author === 'you' && message.id > reviewer.id);
     this.checkReply(thread, body);
     const text = formatComment(
       thread,
       body,
-      reviewer && firstToAgent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
       instruction,
     );
     this.store.addMessage({
@@ -394,8 +487,12 @@ export class ThreadService {
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
-    if (resolve && key && (entry === 'comment' || entry === 'review'))
-      this.reviews.markRead(key, [host!.threadId]);
+    if (resolve && key && (entry === 'comment' || entry === 'review')) {
+      // markRead settles the session, so the question goes first.
+      this.store.clearHostQuestion(key, host!.threadId);
+      // An edit after the text that the agent got still waits.
+      this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
+    }
     if (thread.fix && host) {
       const reply = this.get(threadId)
         .messages.filter((m) => m.author === 'agent')
@@ -411,6 +508,7 @@ export class ThreadService {
           key,
           entry === 'conflict' ? 'conflict' : host.threadId,
           entry ? null : host.threadId,
+          entry === 'comment' ? lastHostText(thread.messages)?.at : undefined,
         );
         this.store.updateThread(threadId, { fix: false });
       }

@@ -616,6 +616,11 @@ export class Store {
       .run(key, entryId, threadId, at);
   }
 
+  /** Forgets the fix of the entry `entryId` of the item `key`. */
+  removeHostFix(key: string, entryId: string): void {
+    this.db.prepare('DELETE FROM host_fixes WHERE key = ? AND entry_id = ?').run(key, entryId);
+  }
+
   /** Marks the fix of an entry as reviewed by the owner, or as reopened when `reopen` is true. */
   reviewHostFix(key: string, entryId: string, at: number, reopen: boolean): void {
     this.db
@@ -886,7 +891,7 @@ export class Store {
   private insertMarks(key: string, ids: string[], at: number): void {
     const mark = this.db.prepare(
       `INSERT INTO host_item_marks (key, entry_id, read_at) VALUES (?, ?, ?)
-       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = excluded.read_at`,
+       ON CONFLICT (key, entry_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)`,
     );
     for (const id of ids) mark.run(key, id, at);
   }

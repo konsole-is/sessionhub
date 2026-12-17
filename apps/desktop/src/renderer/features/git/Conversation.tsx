@@ -3,6 +3,7 @@ import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
 import { AskSession, askedThread, type AskEntry } from './AskSession.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
+import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
@@ -149,7 +150,14 @@ function Entry({
       {comments.map((comment, index) => (
         <div key={comment.id} className={index > 0 ? styles.replyComment : styles.firstComment}>
           <p className={styles.muted}>
-            {comment.author.login} · {when(comment.editedAt ?? comment.createdAt)}
+            {comment.author.login}
+            {comment.author.bot && (
+              <>
+                {' '}
+                <Badge title="Written by a bot">bot</Badge>
+              </>
+            )}{' '}
+            · {when(comment.editedAt ?? comment.createdAt)}
             {comment.editedAt && ' · edited'}
           </p>
           {comment.body.trim() ? (

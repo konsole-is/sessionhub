@@ -304,6 +304,8 @@ export interface HostReviewThread {
   resolved: boolean;
   outdated: boolean;
   comments: HostComment[];
+  /** The review that the first comment of the thread belongs to, or null for none. */
+  reviewId: string | null;
 }
 
 export interface HostCommit {

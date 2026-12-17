@@ -57,7 +57,8 @@ export class GraphqlError extends Error {
 
 const page = 'pageInfo { hasNextPage endCursor }';
 const threadFields = `id isResolved isOutdated path line startLine
-  comments(first: 50) { ${page} nodes { ${commentFields} } }`;
+  comments(first: 50) { ${page} nodes { ${commentFields} } }
+  reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const fields = `
   id title state isDraft reviewDecision baseRefName headRefName headRefOid
@@ -114,7 +115,7 @@ interface PageInfo {
   endCursor: string | null;
 }
 
-interface ThreadNode {
+export interface ThreadNode {
   id: string;
   isResolved: boolean;
   isOutdated: boolean;
@@ -122,6 +123,8 @@ interface ThreadNode {
   line: number | null;
   startLine: number | null;
   comments: { pageInfo?: PageInfo; nodes: CommentNode[] };
+  /** The first comment of the thread, for the review that it belongs to. */
+  reviewOf?: { nodes: Array<{ pullRequestReview: { id: string } | null }> };
 }
 
 export interface PullRequestNode {
@@ -334,6 +337,7 @@ export function toSnapshot(
     resolved: thread.isResolved,
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
+    reviewId: thread.reviewOf?.nodes[0]?.pullRequestReview?.id ?? null,
   }));
   const reviewDecision = node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null;
   const history = node.history?.nodes ?? [];

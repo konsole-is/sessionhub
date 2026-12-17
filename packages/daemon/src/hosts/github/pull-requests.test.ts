@@ -6,6 +6,7 @@ import {
   summarizeChecks,
   toSnapshot,
   type PullRequestNode,
+  type ThreadNode,
 } from './pull-requests.ts';
 
 describe('parsePullRequestUrl', () => {
@@ -112,6 +113,41 @@ describe('toSnapshot', () => {
       author: { login: 'octocat', bot: false },
       body: 'Why?',
     });
+  });
+
+  it('reads the review that started each thread, or none', () => {
+    const thread = (id: string, reviewOf: ThreadNode['reviewOf']) => ({
+      id,
+      isResolved: false,
+      isOutdated: false,
+      path: 'a.go',
+      line: 1,
+      startLine: null,
+      comments: { nodes: [] },
+      reviewOf,
+    });
+    const snapshot = toSnapshot(
+      {
+        title: 'Add restore',
+        state: 'OPEN',
+        isDraft: false,
+        baseRefName: 'main',
+        headRefName: 'feat/restore',
+        headRefOid: 'c9',
+        reviewDecision: null,
+        commits: { nodes: [] },
+        reviewThreads: {
+          nodes: [
+            thread('T1', { nodes: [{ pullRequestReview: { id: 'R1' } }] }),
+            thread('T2', { nodes: [{ pullRequestReview: null }] }),
+            thread('T3', { nodes: [] }),
+            thread('T4', undefined),
+          ],
+        },
+      },
+      99,
+    );
+    expect(snapshot.detail.threads.map((t) => t.reviewId)).toEqual(['R1', null, null, null]);
   });
 });
 

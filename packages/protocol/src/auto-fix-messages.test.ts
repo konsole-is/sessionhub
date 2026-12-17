@@ -21,6 +21,21 @@ describe('autoFixMessages', () => {
     expect(message!.match(/The owner's instructions/g)).toHaveLength(1);
   });
 
+  it('counts the comment references, so that a heading block is no entry', () => {
+    const [message] = autoFixMessages(
+      [
+        {
+          label: 'acme/widgets #5',
+          blocks: ['Review by octocat with 2 threads:', block(1), block(2)],
+        },
+      ],
+      'Go.',
+    );
+    expect(message!.split('\n')[0]).toBe(
+      'Auto-fix: 2 new entries of review feedback on acme/widgets #5.',
+    );
+  });
+
   it('says entry for one entry', () => {
     expect(autoFixMessages([{ label: 'acme/widgets #5', blocks: [block(1)] }], 'Go.')[0]).toMatch(
       /^Auto-fix: 1 new entry of review feedback on acme\/widgets #5\./,

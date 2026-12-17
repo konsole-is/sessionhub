@@ -4,6 +4,7 @@ import type {
   HostItem,
   HostState,
   IssueDetail,
+  Message,
   PullRequestDetail,
   Thread,
   WaitingEntry,
@@ -111,6 +112,11 @@ export class ReviewService {
     this.config = options.config;
     this.hosts = options.hosts;
     this.fetchBase = options.fetchBase ?? (async () => 'skipped');
+    // Bot reviews did not wait before this value existed, so those already on an item were
+    // never read by the owner. Without it, an update would make them all wait, and auto-fix
+    // would send them all.
+    if (this.store.value('botReviewsFrom') === null)
+      this.store.setValue('botReviewsFrom', String(Date.now()));
     this.getsCiResults = options.getsCiResults ?? (() => false);
   }
 
@@ -247,6 +253,17 @@ export class ReviewService {
     }
     const viewer = this.viewers.get(host.id);
     const marks = this.store.hostItemMarks().get(member.key) ?? new Map<string, number>();
+    // Auto-fix sends from the stored read, so a comment that changed since that read is a
+    // revision that it neither sent nor skipped.
+    const editedBefore = new Map(previous?.detail?.comments.map((c) => [c.id, c.editedAt]));
+    for (const comment of read.detail.comments) {
+      const before = editedBefore.get(comment.id);
+      if (before !== undefined && comment.editedAt !== before) {
+        this.store.removeHostSend(member.key, comment.id);
+        // A fix answered the earlier text.
+        this.store.removeHostFix(member.key, comment.id);
+      }
+    }
     const options = this.waitingOptions(member.key);
     const waitingBefore =
       viewer && previous?.baselined && previous.detail
@@ -558,6 +575,8 @@ export class ReviewService {
     return {
       reopened: reopenedOf(this.store.hostFixes().get(key)),
       waits: this.config().reviews.waits,
+      waitingBots: this.config().reviews.waitingBots,
+      botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       sent: this.store.hostSends().get(key) ?? new Set(),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
     };
@@ -640,6 +659,8 @@ export class ReviewService {
       const entries = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
+        waitingBots: this.config().reviews.waitingBots,
+        botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       });
       if (entries.length > 0) found.push({ member, entries });
     }
@@ -691,12 +712,13 @@ export class ReviewService {
   }
 
   /**
-   * Marks comments and reviews of the item `key` as read. When nothing waits for its
+   * Marks comments and reviews of the item `key` as read at the time `at`, which keeps a
+   * later read mark. An edit after the time `at` waits again. When nothing waits for its
    * owning session any more, the session stops showing review feedback as wanting the
    * owner.
    */
-  markRead(key: string, ids: string[]): void {
-    this.store.markHostItemRead(key, ids, Date.now());
+  markRead(key: string, ids: string[], at = Date.now()): void {
+    this.store.markHostItemRead(key, ids, at);
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }
@@ -792,10 +814,19 @@ export class ReviewService {
 
   /**
    * Records that the session fixed the entry `entryId` of the item `key` on its own, so that
-   * it shows as Auto-fixed until the owner reviews it.
+   * it shows as Auto-fixed until the owner reviews it. When the session fixed the comment
+   * text of the time `answeredAt`, and the comment changed after that, it records nothing.
    */
-  recordFix(key: string, entryId: string, threadId: string | null): void {
-    this.store.recordHostFix(key, entryId, threadId, Date.now());
+  recordFix(key: string, entryId: string, threadId: string | null, answeredAt?: number): void {
+    const comment = this.store
+      .hostItems()
+      .get(key)
+      ?.detail?.comments.find((c) => c.id === entryId);
+    const changed =
+      answeredAt !== undefined &&
+      comment !== undefined &&
+      (comment.editedAt ?? comment.createdAt) > answeredAt;
+    if (!changed) this.store.recordHostFix(key, entryId, threadId, Date.now());
     const member = this.memberOf(key);
     if (member) this.settle(member);
   }
@@ -1022,7 +1053,7 @@ export class ReviewService {
       if (thread.host.entry) {
         // A comment or a review text cannot hold replies, so the answer is a new comment
         // that quotes it.
-        const answered = thread.messages.find((entry) => entry.author === 'host');
+        const answered = lastHostText(thread.messages, messageId);
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
         posted = await host.addComment(
           ref,
@@ -1078,6 +1109,17 @@ function reopenedOf(fixes: HostFix[] | undefined): Map<string, number> {
   for (const fix of fixes ?? [])
     if (fix.threadId && fix.reopenedAt !== null) reopened.set(fix.threadId, fix.reopenedAt);
   return reopened;
+}
+
+/**
+ * The newest text of the code host in a thread, of the messages before the message `before`
+ * when it is given. The thread holds each revision of an edited comment that the agent got.
+ */
+export function lastHostText(messages: readonly Message[], before?: number): Message | undefined {
+  return messages
+    .filter((m) => m.author === 'host' && (before === undefined || m.id < before))
+    .sort((a, b) => a.id - b.id)
+    .at(-1);
 }
 
 /**
