@@ -24,6 +24,7 @@ const thread = {
   line: 12,
   resolved: false,
   outdated: false,
+  reviewId: null,
   comments: [
     comment('C1', 'Name the constant.', 20),
     { ...comment('C2', 'Which one?', 30), author: { login: 'alice', bot: false } },
