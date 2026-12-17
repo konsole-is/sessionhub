@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { useArrowList } from './useArrowList.ts';
 
@@ -31,6 +31,29 @@ function List({
       </ul>
       <button type="button">After</button>
     </>
+  );
+}
+
+// A link that a row loads by itself, after the list rendered.
+function LateLink({ name, ready }: { name: string; ready: Promise<void> }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    void ready.then(() => setShown(true));
+  }, [ready]);
+  return shown ? <a href={`#${name}`}>{`${name} link`}</a> : null;
+}
+
+function Rows({ names, ready }: { names: string[]; ready: Promise<void> }) {
+  const ref = useRef<HTMLUListElement>(null);
+  useArrowList(ref, { items: '[data-row]', rows: true });
+  return (
+    <ul ref={ref}>
+      {names.map((name) => (
+        <li key={name} data-row aria-label={name}>
+          <LateLink name={name} ready={ready} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -103,6 +126,15 @@ describe('useArrowList', () => {
     const { rerender } = render(<Switching kind="a" />);
     rerender(<Switching kind="b" />);
     expect(screen.getAllByRole('button').map((item) => item.tabIndex)).toEqual([-1, 0, -1]);
+  });
+
+  it('keeps a control that a row adds later out of the Tab order of the rows that are not the stop', async () => {
+    let load!: () => void;
+    const ready = new Promise<void>((resolve) => (load = resolve));
+    render(<Rows names={['One', 'Two']} ready={ready} />);
+    await act(async () => load());
+    expect(screen.getByRole('link', { name: 'One link' })).not.toHaveAttribute('tabindex');
+    expect(screen.getByRole('link', { name: 'Two link' })).toHaveAttribute('tabindex', '-1');
   });
 
   it('moves between the items with Down and Up', async () => {

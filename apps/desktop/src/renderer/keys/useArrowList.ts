@@ -11,7 +11,7 @@ export interface ArrowListOptions {
   /**
    * Items are rows that hold controls. The controls of every row but the Tab stop leave the Tab
    * order, so Tab goes from the stop into its own controls and then out of the list. A focus on
-   * a control makes its row the stop.
+   * a control makes its row the stop. This holds also for controls that a row adds later.
    */
   rows?: boolean;
 }
@@ -75,6 +75,16 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
   useLayoutEffect(markStop);
 
   const element = useRefElement(ref);
+  const rows = !!options.rows;
+  // A row can render controls of its own, such as links it loads, with no render of the list.
+  useEffect(() => {
+    if (!element || !rows) return;
+    const observer = new MutationObserver(markStop);
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [element, rows]);
+
   useEffect(() => {
     if (!element) return;
     const onFocusIn = (event: FocusEvent) => {
