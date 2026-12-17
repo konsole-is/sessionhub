@@ -142,7 +142,7 @@ A project starts in one of two ways (owner, 2026-12-17). It starts empty, or fro
 
 If its owner removes it, or archives it, a session leaves the project. Its events stay in the Story.
 
-### Who may do what
+### Who can do what
 
 | Act | Project owner | Member | Agent of a member |
 | --- | --- | --- | --- |
@@ -382,6 +382,26 @@ From the ProjectReview board. This builds on the in-app review design:
 
 Each member gets a desktop notification for: a decision that waits for them (project owner), a review request, a message that waits in their session, and a member who joined. The existing notification settings get a Projects group.
 
+## Testing
+
+The feature is made of flows that cross many parts: a tool call of an agent changes the plan, the change lands in the log, and a session's Phases column shows it. Unit tests do not cover such a flow. So Projects gets end-to-end tests at two levels (owner, 2026-12-17). The repository has neither level today.
+
+No test starts a real agent. A small script plays the agent: it makes the same tool calls through the real `sessionhub mcp` path.
+
+**Unit tests.** The rules table of "Who can do what", the plan changes, and how the log builds the tables.
+
+**Daemon level, from phase 1a on.** A test starts a real daemon with a temporary state folder and database. The script plays the agent. The test reads the result through the same socket requests that the app uses. Each phase adds its flows:
+
+- 1a: a session joins a project, links a phase to a step, and the step shows Doing. An owner's change touches a step that another session holds: it stops for the confirmation, and after the yes it lands.
+- 1b: a proposal waits, and Accept applies its plan diff. A decision is proposed, accepted and found again with `read_decisions`. An announcement reaches a second session as a change note.
+- 1c: the events of a flow show in the Story in order, and `read_story` returns the reason of a change.
+- Phase 2: two daemons on one machine connect over Hyperswarm. An invite adds a member. A member's proposal reaches the host, the owner accepts, and both copies hold the same log. Requests wait in the outbox while the host is down, and go out after it starts again. A handover moves the host, and the member follows. A second device joins the same member.
+- Phase 3: `request_review` waits for its owner, and the confirmation makes the GitHub calls. The test replaces `gh` with a script that records the calls.
+
+**App level, a few smoke tests.** Playwright drives the Electron app against a test daemon. This is new for the repository, so phase 1a adds the setup as a pull request of its own, and later phases reuse it. Two or three flows per phase are enough, such as: create a project from a session and see its plan, or accept a proposal and see the plan change.
+
+**By hand.** The connection across two real networks, as on 2026-12-17. A test machine cannot stand in for two home routers.
+
 ## Gaps found in the review
 
 I went through the boards and the rules and looked for what they leave open, and a builder review read the doc after me. The gaps marked "owner, decided" carry the owner's answers of 2026-12-17. The rest are my calls, marked in the text above.
@@ -410,4 +430,4 @@ I went through the boards and the rules and looked for what they leave open, and
 - The wire format between daemons, with a version field from the first message.
 - How the host batches and rate-limits session updates from members.
 - Where in the app code the project view lives, and how it reuses the overview, phases, Git and Changes components.
-- Test layers: the rules table as unit tests on the host, and two daemons on one machine over Hyperswarm as an integration test. No test starts a real agent.
+- The test files and helpers for the levels in "Testing", and which app flows get a smoke test.
