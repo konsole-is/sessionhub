@@ -23,6 +23,13 @@ const stateLabel: Record<ProjectStep['state'], string> = {
   next: 'Next',
 };
 
+const arrowSteps: Partial<Record<string, number>> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+};
+
 const sideKey = (sessionId: string) => `phases.side.${sessionId}`;
 
 function readSide(sessionId: string): PhasesSide {
@@ -115,7 +122,7 @@ function SideSwitch({
 }) {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const onKeyDown = (event: KeyboardEvent, index: number) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    const step = arrowSteps[event.key];
     if (!step) return;
     event.preventDefault();
     const next = (index + step + sides.length) % sides.length;
