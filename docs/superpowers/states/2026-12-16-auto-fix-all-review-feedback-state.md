@@ -3,7 +3,7 @@ feature: auto-fix-all-review-feedback
 spec: docs/superpowers/specs/2026-12-16-auto-fix-all-review-feedback-design.md
 plan: docs/superpowers/plans/2026-12-16-auto-fix-all-review-feedback-plan.md
 tracking_issue: #156
-status: planning
+status: review
 ---
 
 # Auto-fix sends all review feedback — orchestration state
@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch                            | Worktree path                                        | PR (→ base) | Status      |
-| ----- | --------------------------------- | ---------------------------------------------------- | ----------- | ----------- |
-| #156  | feat/auto-fix-all-review-feedback | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | → main      | not-started |
+| Issue | Branch                            | Worktree path                                        | PR (→ base) | Status |
+| ----- | --------------------------------- | ---------------------------------------------------- | ----------- | ------ |
+| #156  | feat/auto-fix-all-review-feedback | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | #160 → main | ready  |
 
 ## Bubble-up log
 
@@ -24,5 +24,5 @@ status: planning
 
 ## Pending snapshot
 
-- Next: Task 1 of the plan (`reviewId` on review threads).
+- Next: wait for CI and review on #160, then remove the plan and this file.
 - After this PR merges: the Settings redesign, with mockups first.
