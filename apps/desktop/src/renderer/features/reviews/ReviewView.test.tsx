@@ -573,3 +573,83 @@ describe('ReviewView comments on code that changed', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('ReviewView tests of a file', () => {
+  const withTest = () => {
+    const base = reviewView();
+    const code = {
+      ...base.workspace.changes[0]!.files[0]!,
+      tests: [
+        {
+          testPath: 'retry_test.go',
+          notes: [],
+          check: 'confirmed' as const,
+          checkedAt: null,
+        },
+      ],
+    };
+    return { ...base.workspace, changes: [{ ...base.workspace.changes[0]!, files: [code] }] };
+  };
+
+  it('shows a question on an unchanged linked test in the test, not at the bottom', async () => {
+    const question = thread({
+      id: 8,
+      path: 'retry_test.go',
+      fromLine: 2,
+      toLine: 2,
+      messages: [
+        {
+          id: 1,
+          threadId: 8,
+          author: 'you',
+          authorName: 'you',
+          body: 'Is three enough?',
+          at: 0,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    bridge(reviewView({ workspace: withTest(), threads: [question] }));
+    show();
+    const bottom = await screen.findByRole('region', { name: 'Questions about the pull request' });
+    expect(within(bottom).queryByText('Is three enough?')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open the test code' }));
+    expect(await screen.findByText('Is three enough?')).toBeInTheDocument();
+  });
+
+  it('opens an unchanged linked test at the pinned head, and goes back to the code file', async () => {
+    const base = reviewView();
+    const code = {
+      ...base.workspace.changes[0]!.files[0]!,
+      tests: [
+        {
+          testPath: 'retry_test.go',
+          notes: [{ line: 2, text: 'Retries three times.' }],
+          check: 'confirmed' as const,
+          checkedAt: null,
+        },
+      ],
+    };
+    const { request } = bridge(
+      reviewView({
+        workspace: {
+          ...base.workspace,
+          changes: [{ ...base.workspace.changes[0]!, files: [code] }],
+        },
+      }),
+    );
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    expect(await screen.findByText('retry_test.go', { selector: 'code' })).toBeInTheDocument();
+    expect(await screen.findByText('Retries three times.')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('reviews.readFile', {
+      sessionId: 's1',
+      path: 'retry_test.go',
+      side: 'head',
+    });
+    await user.click(screen.getByRole('button', { name: 'Back to retry.go' }));
+    expect(await screen.findByRole('button', { name: 'Open the test code' })).toBeInTheDocument();
+  });
+});

@@ -17,7 +17,8 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
 import { FileNav, type FileRef } from '../changes/FileNav.tsx';
-import { FileView, type ViewMode } from '../changes/FileView.tsx';
+import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
+import { basename } from '../../components/format.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
 import {
   noThreads,
@@ -204,6 +205,8 @@ export function ReviewView({
 }) {
   const { data: view, error } = useReview(sessionId, visible);
   const [selected, setSelected] = useState<string | null>(null);
+  // A linked test that the pull request does not change, open in full over its code file.
+  const [testPath, setTestPath] = useState<string | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [editing, setEditing] = useState<number | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
@@ -215,13 +218,15 @@ export function ReviewView({
     () => view?.workspace.diff.map((diff) => diff.path).sort()[0] ?? null,
     [view?.workspace.diff],
   );
-  const inDiff = useMemo(
-    () => new Set(view?.workspace.diff.map((diff) => diff.path)),
-    [view?.workspace.diff],
-  );
-  /** A question about the whole pull request, or a thread whose file left the diff. */
+  const openable = useMemo(() => {
+    const paths = new Set(view?.workspace.diff.map((diff) => diff.path));
+    for (const change of view?.workspace.changes ?? [])
+      for (const file of change.files) for (const test of file.tests) paths.add(test.testPath);
+    return paths;
+  }, [view?.workspace]);
+  /** A question about the whole pull request, or a thread on a file that the view cannot open. */
   const isAboutAll = (thread: Thread) =>
-    (thread.path === firstPath && thread.toLine === null) || !inDiff.has(thread.path);
+    (thread.path === firstPath && thread.toLine === null) || !openable.has(thread.path);
 
   const byLine = useMemo(() => {
     const comments = new Map<string, ReviewComment[]>();
@@ -342,7 +347,10 @@ export function ReviewView({
                     workspaces={[shown]}
                     threads={view.threads}
                     selected={path ? { root: shown.root, path } : null}
-                    onSelect={(file: FileRef) => setSelected(file.path)}
+                    onSelect={(file: FileRef) => {
+                      setSelected(file.path);
+                      setTestPath(null);
+                    }}
                     fileBadge={(file) => {
                       const count = proposals.get(file.path);
                       return count ? <Badge tone="attention">{count} proposed</Badge> : null;
@@ -360,7 +368,21 @@ export function ReviewView({
                       ))}
                     </div>
                   )}
-                  {located ? (
+                  {located && testPath ? (
+                    <TestFileView
+                      key={`${testPath}@${view.head}`}
+                      workspace={view.workspace}
+                      testPath={testPath}
+                      notes={
+                        located.file.tests.find((test) => test.testPath === testPath)?.notes ?? []
+                      }
+                      threads={threadsOf(testPath)}
+                      backLabel={basename(located.file.path)}
+                      onBack={() => setTestPath(null)}
+                      focusedThread={null}
+                      visible={visible}
+                    />
+                  ) : located ? (
                     <FileView
                       // Lines picked at an older head name other code at the new one.
                       key={`${located.file.path}@${view.head}`}
@@ -371,7 +393,10 @@ export function ReviewView({
                       mode={mode}
                       onModeChange={setMode}
                       focusedThread={null}
-                      onOpenTest={(testPath) => setSelected(testPath)}
+                      onOpenTest={(path) => {
+                        if (allFiles.some((entry) => entry.file.path === path)) setSelected(path);
+                        else setTestPath(path);
+                      }}
                       visible={visible}
                       renderLineExtras={renderLineExtras}
                       renderLineForm={(filePath, range, close) => (
@@ -389,7 +414,7 @@ export function ReviewView({
                     >
                       {aboutAll.map((thread) => (
                         <div key={thread.id}>
-                          {!inDiff.has(thread.path) && (
+                          {!openable.has(thread.path) && (
                             <p className={changesStyles.muted}>
                               <code>{thread.path}</code>, no longer in the pull request
                             </p>
