@@ -95,7 +95,7 @@ export function GitItem({
     else void bridge().openUrl(link.url);
   };
   const onTabKey = (event: KeyboardEvent, index: number) => {
-    const next = step(event.key, index, tabs.length, 'ArrowLeft', 'ArrowRight');
+    const next = step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
     setChosen(tabs[next]!);

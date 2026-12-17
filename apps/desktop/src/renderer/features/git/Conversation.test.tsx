@@ -858,4 +858,19 @@ describe('Conversation with the keyboard', () => {
     expect(move('up')).toBe(true);
     expect(entry('carol requested changes')).toHaveFocus();
   });
+
+  it('leaves the filter as it is on Shift Right', async () => {
+    show(item());
+    await openConversation();
+    const radios = within(screen.getByRole('radiogroup', { name: 'Show entries' })).getAllByRole(
+      'radio',
+    );
+    const last = radios.at(-1)!;
+    const user = userEvent.setup();
+    await user.click(radios[0]!);
+    act(() => radios[0]!.focus());
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+    expect(last).toHaveAttribute('aria-checked', 'false');
+  });
 });

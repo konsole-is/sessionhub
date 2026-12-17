@@ -116,14 +116,14 @@ export function GitView({
   const focusRow = (index: number) =>
     rows.current?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus();
   const onRowKey = (event: KeyboardEvent, index: number) => {
-    const next = step(event.key, index, shown.length, 'ArrowUp', 'ArrowDown');
+    const next = step(event, index, shown.length, 'ArrowUp', 'ArrowDown');
     if (next === null) return;
     event.preventDefault();
     setSelectedKey(shown[next]!.key);
     focusRow(next);
   };
   const onFilterKey = (event: KeyboardEvent, index: number) => {
-    const next = step(event.key, index, gitFilters.length, 'ArrowLeft', 'ArrowRight');
+    const next = step(event, index, gitFilters.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
     setFilter(gitFilters[next]!);

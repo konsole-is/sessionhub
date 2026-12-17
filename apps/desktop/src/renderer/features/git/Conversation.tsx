@@ -45,7 +45,7 @@ export function Conversation({
   const filterRow = useRef<HTMLDivElement>(null);
   const entries = filterConversation(conversation(item), filter);
   const onFilterKey = (event: KeyboardEvent, index: number) => {
-    const next = step(event.key, index, filters.length, 'ArrowLeft', 'ArrowRight');
+    const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
     onFilter(filters[next]!);

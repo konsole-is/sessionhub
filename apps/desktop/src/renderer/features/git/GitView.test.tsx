@@ -380,6 +380,15 @@ describe('GitView with the keyboard', () => {
     expect(row).toHaveFocus();
   });
 
+  it('keeps the open item on Shift Down from a row that no part move takes', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    act(() => row.focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute('aria-current', 'true');
+  });
+
   it('goes from the filters to the selected row with Shift Down', async () => {
     show(view([prItem(5), issueItem(7)]));
     const user = userEvent.setup();
