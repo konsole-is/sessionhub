@@ -33,10 +33,12 @@
 ### Task 1: New controls in one row layout
 
 **Files:**
+
 - Modify: `apps/desktop/src/renderer/features/settings/fields.tsx`, `FolderList.tsx`, `Settings.module.css`
 - Test: `apps/desktop/src/renderer/features/settings/fields.test.tsx` (new), and each test that finds a checkbox or radio
 
 **Interfaces:**
+
 - Produces: `SettingRow({ label, labelFor?, labelId?, hint, error, wide?, faded?, children })`. Every field renders through it. `wide` puts the control under the text. `faded` sets the class `faded` (opacity 0.45) and nothing else.
 - Every field component gains the optional prop `faded?: boolean`.
 - `CheckSetting` renders `<button type="button" role="switch" aria-checked aria-labelledby aria-describedby>`. A click saves `!checked`.
@@ -52,11 +54,13 @@
 ### Task 2: Tabs, groups and the Auto-fix, Git and Notifications tabs
 
 **Files:**
+
 - Create: `tabs.ts`, `SettingsGroup.tsx`, `GitSection.tsx`, `AutoFixSection.tsx`, `NotificationsSection.tsx` and their tests (`GitSection.test.tsx`, `AutoFixSection.test.tsx`, `NotificationsSection.test.tsx`)
 - Delete: `ReviewAlertsSection.tsx`, `ReviewAlertsSection.test.tsx` (their tests move to the new files)
 - Modify: `SettingsView.tsx`, `SettingsView.test.tsx`, `SettingsView.stories.tsx`, `RepositoriesSection.tsx`, `SpeechSection.tsx`, `ShortcutsSection.tsx`, `PromptsSection.tsx`, `Settings.module.css`, `App.tsx` only if a section id it uses changes
 
 **Interfaces:**
+
 - `tabs.ts` exports `type SectionId = 'general' | 'agents' | 'terminal' | 'speech' | 'windows' | 'notifications' | 'git' | 'autofix' | 'repositories' | 'prompts' | 'shortcuts'`, `type GroupId`, and `settingsTabs: ReadonlyArray<{ id: SectionId. Label: string. Description: string. Groups: ReadonlyArray<{ id: GroupId. Title: string. Description?: string. Words?: readonly string[] }> }>`. The groups and their order follow the table of the spec. `words` is set for the groups that match as a whole (spec, Details).
 - `SettingsGroup({ id: GroupId, children, card = true })` renders `<section id={'settings-' + id} aria-labelledby>` with an `h3` title and its description from `settingsTabs`, and the children in a card when `card`.
 - `SettingsView` re-exports `SectionId` from `tabs.ts`. The page shows the tab's label as an `h2` and its description under it.
@@ -71,10 +75,12 @@
 ### Task 3: Collapsed agent providers
 
 **Files:**
+
 - Modify: `SettingsView.tsx` (the Agents section), `Settings.module.css`
 - Test: `SettingsView.test.tsx`
 
 **Interfaces:**
+
 - The Providers group is a card of rows. Each row is a `button` with `aria-expanded`, named by the agent, showing its name, a "Default" mark on the default agent, its start command, and "cannot resume" when `resume` is null. Open, it shows the three text fields and the Remove button of today. All rows start closed. The add form ends the card.
 
 - [ ] **Step 1: Write failing tests**: the provider rows start closed and show the start command. A click opens the row and shows Start command, Resume command and Prompt arguments. An edit there saves as before. Gemini with no resume command shows "cannot resume".
@@ -86,10 +92,12 @@
 ### Task 4: Sidebar groups and search
 
 **Files:**
+
 - Create: `search.ts` (the context and the match rule), `SettingsSearch.test.tsx`
 - Modify: `fields.tsx` (`SettingRow` reads the search), `SettingsGroup.tsx`, `SettingsView.tsx`, `SettingsView.test.tsx`, `Settings.module.css`
 
 **Interfaces:**
+
 - The sidebar is `<nav aria-label="Settings sections">` with a search box (`type="search"`, label "Search settings") and a list of tab buttons. The selected tab has `aria-current="page"`. Arrow keys, Home and End move the selection as today. Under the selected tab, a list of links (`href="#settings-<group>"`) to its groups. A click scrolls the panel to the group. The tab Auto-fix shows an On or Off mark, by the rule of the card.
 - `search.ts`: `matches(query: string, ...texts: Array<string | undefined>): boolean` (case-insensitive substring of any text) and `SearchContext` with `{ query: string. Whole: boolean }`.
 - During a search the panel renders every tab, each under its label as a button that opens it. `SettingsGroup` provides `whole` when its title, description, words or tab label match. A group with `words` never filters its rows. `SettingRow` sets `hidden` and `data-setting` when it does not match by label or hint and the group is not whole. A group with no visible row and not whole is hidden. After each render the panel counts, per tab, the visible `[data-setting]` rows plus the visible groups with `words`, and the sidebar shows each count. No match shows "No setting matches.". Ctrl F on the page focuses the search box.

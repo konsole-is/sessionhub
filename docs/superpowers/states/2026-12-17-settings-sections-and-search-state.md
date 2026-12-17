@@ -14,9 +14,9 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR (→ base) | Status |
-| --- | --- | --- | --- | --- |
-| #179 | feat/settings-sections-and-search | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | not opened | in-progress |
+| Issue | Branch                            | Worktree path                                        | PR (→ base) | Status      |
+| ----- | --------------------------------- | ---------------------------------------------------- | ----------- | ----------- |
+| #179  | feat/settings-sections-and-search | /home/aegir/Documents/konsole-is/sessionhub-7cfc87c6 | not opened  | in-progress |
 
 ## Grants of the owner
 

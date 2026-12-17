@@ -32,30 +32,30 @@ The owner wants a page that is easy to scan and to search. It looks like the res
 
 Every setting of today, in its new place. Labels and hints stay as they are unless the row says otherwise.
 
-| Tab | Subsection | Settings |
-| --- | --- | --- |
-| General | Launcher | Folders that the launcher searches, Search depth, Pinned folders |
-| General | Apps | Editor command, External terminal command |
-| General | Claude Code | Claude configuration folders |
-| Agents | Providers | One collapsed line for each agent, which opens to Start command, Resume command, Prompt arguments and Remove. Add an agent below the list |
-| Agents | New sessions | Default agent, Remind the agent to report its work at the end of a turn |
-| Agents | Instructions | Instructions for each session |
-| Terminal | Text | Font size, Lines kept to scroll back |
-| Terminal | Mouse | Right click |
-| Terminal | Shells | Most shell rows |
-| Speech | Model | Speech model, with the downloaded models and their Delete buttons |
-| Windows | Floating panel | Show the floating panel when the window is minimized, Run under XWayland |
-| Notifications | Desktop notifications | Show desktop notifications, Not while I look at this session, and the preview of a notification |
-| Notifications | Sound | Play a sound, Sound with its Play button |
-| Git | Pull requests | Check GitHub for the status of pull requests, the two intervals |
-| Git | What waits for you | Review threads on changed lines, Comments and review texts, Merge conflicts, Bots whose comments wait |
-| Git | Auto-fix | The Auto-fix card |
-| Auto-fix | Review feedback | Send new review feedback to the session to fix, Send it, Your instructions with the preview of a message, Rule for sessions while auto-fix is on |
-| Auto-fix | CI results | Tell the session about CI results, Your instructions for CI results |
-| Repositories | New sessions | Start new sessions in a worktree, Folder of a new session worktree, Files to copy into a new worktree |
-| Repositories | Each repository | The list of repositories with their overrides |
-| Prompts | Saved prompts | The prompt editor |
-| Shortcuts | Shortcuts | The shortcut editor |
+| Tab           | Subsection            | Settings                                                                                                                                         |
+| ------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| General       | Launcher              | Folders that the launcher searches, Search depth, Pinned folders                                                                                 |
+| General       | Apps                  | Editor command, External terminal command                                                                                                        |
+| General       | Claude Code           | Claude configuration folders                                                                                                                     |
+| Agents        | Providers             | One collapsed line for each agent, which opens to Start command, Resume command, Prompt arguments and Remove. Add an agent below the list        |
+| Agents        | New sessions          | Default agent, Remind the agent to report its work at the end of a turn                                                                          |
+| Agents        | Instructions          | Instructions for each session                                                                                                                    |
+| Terminal      | Text                  | Font size, Lines kept to scroll back                                                                                                             |
+| Terminal      | Mouse                 | Right click                                                                                                                                      |
+| Terminal      | Shells                | Most shell rows                                                                                                                                  |
+| Speech        | Model                 | Speech model, with the downloaded models and their Delete buttons                                                                                |
+| Windows       | Floating panel        | Show the floating panel when the window is minimized, Run under XWayland                                                                         |
+| Notifications | Desktop notifications | Show desktop notifications, Not while I look at this session, and the preview of a notification                                                  |
+| Notifications | Sound                 | Play a sound, Sound with its Play button                                                                                                         |
+| Git           | Pull requests         | Check GitHub for the status of pull requests, the two intervals                                                                                  |
+| Git           | What waits for you    | Review threads on changed lines, Comments and review texts, Merge conflicts, Bots whose comments wait                                            |
+| Git           | Auto-fix              | The Auto-fix card                                                                                                                                |
+| Auto-fix      | Review feedback       | Send new review feedback to the session to fix, Send it, Your instructions with the preview of a message, Rule for sessions while auto-fix is on |
+| Auto-fix      | CI results            | Tell the session about CI results, Your instructions for CI results                                                                              |
+| Repositories  | New sessions          | Start new sessions in a worktree, Folder of a new session worktree, Files to copy into a new worktree                                            |
+| Repositories  | Each repository       | The list of repositories with their overrides                                                                                                    |
+| Prompts       | Saved prompts         | The prompt editor                                                                                                                                |
+| Shortcuts     | Shortcuts             | The shortcut editor                                                                                                                              |
 
 The order of the tabs: General, Agents, Terminal, Speech, Windows, Notifications, Git, Auto-fix, Repositories, Prompts, Shortcuts.
 
@@ -70,15 +70,15 @@ The order of the tabs: General, Agents, Terminal, Speech, Windows, Notifications
 
 ## Settings that depend on a switch
 
-| Setting | Switch |
-| --- | --- |
-| The two intervals | Check GitHub for the status of pull requests |
-| Sound | Play a sound |
-| Not while I look at this session | Show desktop notifications |
-| Run under XWayland | Show the floating panel when the window is minimized |
-| Folder of a new session worktree, Files to copy into a new worktree | Start new sessions in a worktree |
-| Send it, Your instructions, Rule for sessions while auto-fix is on | Send new review feedback to the session to fix |
-| Your instructions for CI results | Tell the session about CI results |
+| Setting                                                             | Switch                                               |
+| ------------------------------------------------------------------- | ---------------------------------------------------- |
+| The two intervals                                                   | Check GitHub for the status of pull requests         |
+| Sound                                                               | Play a sound                                         |
+| Not while I look at this session                                    | Show desktop notifications                           |
+| Run under XWayland                                                  | Show the floating panel when the window is minimized |
+| Folder of a new session worktree, Files to copy into a new worktree | Start new sessions in a worktree                     |
+| Send it, Your instructions, Rule for sessions while auto-fix is on  | Send new review feedback to the session to fix       |
+| Your instructions for CI results                                    | Tell the session about CI results                    |
 
 ## Details
 
