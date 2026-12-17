@@ -64,7 +64,8 @@ function SessionLink({
   child?: boolean;
   /** Whether Tab reaches this row. One row of the list is reachable at a time. */
   tabStop: boolean;
-  onFocus: () => void;
+  /** Called with the row when it gets the focus. */
+  onFocus: (row: HTMLElement) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -80,7 +81,7 @@ function SessionLink({
       data-session-id={session.id}
       tabIndex={tabStop ? 0 : -1}
       onClick={onSelect}
-      onFocus={onFocus}
+      onFocus={(event) => onFocus(event.currentTarget)}
     >
       <StateDot state={session.state} done={isDone(session)} />
       <span className={styles.text}>
@@ -203,6 +204,20 @@ export function Sidebar({
   });
   // The row that Tab reaches: the one that has the focus, else the selected one, else the first.
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  // The last row that had the focus. When it moves into the Done group, the focus follows
+  // it, or goes to the Done heading while the group is folded, so the arrow keys still work.
+  const lastFocused = useRef<{ id: string; row: HTMLElement } | null>(null);
+  useEffect(() => {
+    const last = lastFocused.current;
+    if (!last || last.row.isConnected) return;
+    lastFocused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (!grouped.done.some((session) => session.id === last.id)) return;
+    const selector = showDone
+      ? `[data-session-id="${CSS.escape(last.id)}"]`
+      : '[data-group="done"]';
+    zone.current?.querySelector<HTMLElement>(selector)?.focus();
+  });
   const shown = [
     ...starts.map((start) => start.key),
     ...[
@@ -218,7 +233,10 @@ export function Sidebar({
     selected: session.id === selectedId,
     onSelect: () => onSelect(session.id),
     tabStop: session.id === tabStopId,
-    onFocus: () => setFocusedId(session.id),
+    onFocus: (element: HTMLElement) => {
+      setFocusedId(session.id);
+      lastFocused.current = { id: session.id, row: element };
+    },
     switchTarget: session.id === switchTargetId,
   });
 
@@ -281,6 +299,7 @@ export function Sidebar({
                 <button
                   type="button"
                   className={styles.section}
+                  data-group="done"
                   aria-expanded={showDone}
                   onClick={() => setShowDone(!showDone)}
                 >

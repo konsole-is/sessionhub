@@ -273,6 +273,25 @@ describe('App session actions', () => {
     expect(screen.queryByRole('button', { name: 'Stop Terminal fix' })).toBeNull();
   });
 
+  it('gives the focus to the folded Done group when the focused row becomes done', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    const sessions = [
+      session({ state: 'idle' }),
+      session({ id: 's2', title: 'Fix', state: 'working' }),
+    ];
+    const { client } = setup([], { 'sessions.list': () => [...sessions] });
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-session-id="s2"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    act(() => row.focus());
+    sessions[1] = { ...sessions[1]!, state: 'idle', done };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Done/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('reopens a stopped session from its row in the Ended group', async () => {
     const { request } = setup(
       [session({ state: 'idle' }), session({ id: 's2', title: 'Stopped fix', state: 'ended' })],
