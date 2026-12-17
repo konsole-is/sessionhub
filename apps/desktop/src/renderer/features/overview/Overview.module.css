@@ -234,7 +234,7 @@
 }
 
 .stepLabel[data-outside] {
-  color: var(--text-faint);
+  color: var(--text-dim);
 }
 
 .phaseItems {
