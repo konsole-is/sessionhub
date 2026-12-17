@@ -7,6 +7,7 @@ import {
   type BranchQuery,
   type CodeHost,
   type HostPullRequestRow,
+  type HostRepositoryPullRequests,
   type ItemRead,
   type ItemRef,
   type PullRequestCandidate,
@@ -287,10 +288,10 @@ export class GithubHost implements CodeHost {
     return stdout;
   }
 
-  async openPullRequests(slugs: string[]): Promise<Map<string, HostPullRequestRow[]>> {
-    const { rows, viewer } = await openPullRequests(this.graphql, slugs);
+  async openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>> {
+    const { read, viewer } = await openPullRequests(this.graphql, slugs);
     if (viewer) this.login = viewer;
-    return rows;
+    return read;
   }
 
   reviewRequested(): Promise<HostPullRequestRow[]> {

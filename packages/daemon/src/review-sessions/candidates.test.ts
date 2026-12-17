@@ -123,4 +123,37 @@ describe('reviewCandidates', () => {
     expect(result.error).toBe('gh is not logged in to GitHub. Run: gh auth login');
     expect(result.pullRequests).toEqual([]);
   });
+
+  it('files the pull requests of a renamed repository under its current name', async () => {
+    const host = new FakeCodeHost();
+    host.renamed.set('acme/old-widgets', 'acme/widgets');
+    host.open.set('acme/widgets', [pr('acme/widgets', 1)]);
+    host.requested = [pr('acme/widgets', 1, true), pr('acme/widgets', 2, true)];
+    const result = await reviewCandidates(
+      host,
+      [repository('/code/old-widgets')],
+      async () => 'git@github.com:acme/old-widgets.git',
+    );
+    expect(result.repositories).toEqual([
+      { slug: 'acme/widgets', name: 'old-widgets', path: '/code/old-widgets' },
+    ]);
+    expect(result.pullRequests).toEqual([
+      { ...pr('acme/widgets', 1, true), repoPath: '/code/old-widgets' },
+      { ...pr('acme/widgets', 2, true), repoPath: '/code/old-widgets' },
+    ]);
+  });
+
+  it('reads at most 16 origins at a time', async () => {
+    let active = 0;
+    let most = 0;
+    const slowOrigin = async () => {
+      most = Math.max(most, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active--;
+      return null;
+    };
+    const many = Array.from({ length: 40 }, (_, index) => repository(`/code/r${index}`));
+    await reviewCandidates(new FakeCodeHost(), many, slowOrigin);
+    expect(most).toBe(16);
+  });
 });

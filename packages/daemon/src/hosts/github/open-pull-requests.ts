@@ -1,4 +1,4 @@
-import type { HostPullRequestRow } from '../code-host.ts';
+import type { HostPullRequestRow, HostRepositoryPullRequests } from '../code-host.ts';
 import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
 
 /** Open pull requests per repository, and per page of the search. */
@@ -6,6 +6,12 @@ const FIRST = 50;
 
 /** Pages of the search that one read asks for at most. */
 const MAX_PAGES = 10;
+
+/**
+ * Repositories per query. GitHub refuses a query that can give more than 500,000 nodes, and
+ * each repository can give 50 pull requests with 20 review requests each.
+ */
+const REPOSITORIES_PER_QUERY = 25;
 
 const FIELDS =
   'number url title author { login } headRefName baseRefName isDraft ' +
@@ -24,7 +30,7 @@ interface Node {
 
 type Result = { viewer?: { login: string } } & Record<
   string,
-  { pullRequests: { nodes: Node[] } } | null | undefined
+  { nameWithOwner: string; pullRequests: { nodes: Node[] } } | null | undefined
 >;
 
 function toRow(slug: string, node: Node, reviewRequested: boolean): HostPullRequestRow {
@@ -43,49 +49,69 @@ function toRow(slug: string, node: Node, reviewRequested: boolean): HostPullRequ
 }
 
 /**
- * The newest open pull requests of each repository `slugs`, by slug, in one GraphQL query,
- * and the login of the viewer. A pull request is `reviewRequested` when it asks the viewer
- * by name. A repository that GitHub does not find or does not let the viewer read gives no
- * rows. Rejects when the query gives no data.
+ * The newest open pull requests of each repository `slugs`, by the slug that was asked
+ * for, with the name that GitHub gives the repository, and the login of the viewer. A pull
+ * request is `reviewRequested` when it asks the viewer by name. A repository that GitHub
+ * gives no data for, or whose query failed, gives no entry. Rejects only when every query
+ * fails.
  */
 export async function openPullRequests(
   graphql: GraphqlRunner,
   slugs: string[],
-): Promise<{ rows: Map<string, HostPullRequestRow[]>; viewer: string | null }> {
-  const rows = new Map<string, HostPullRequestRow[]>();
-  if (slugs.length === 0) return { rows, viewer: null };
+): Promise<{ read: Map<string, HostRepositoryPullRequests>; viewer: string | null }> {
+  const read = new Map<string, HostRepositoryPullRequests>();
+  let viewer: string | null = null;
+  let failure: unknown = null;
+  let answered = false;
+  for (let start = 0; start < slugs.length; start += REPOSITORIES_PER_QUERY) {
+    const batch = slugs.slice(start, start + REPOSITORIES_PER_QUERY);
+    let data: Result;
+    try {
+      data = await queryRepositories(graphql, batch);
+    } catch (error) {
+      failure = error;
+      continue;
+    }
+    answered = true;
+    viewer = data.viewer?.login ?? viewer;
+    const isViewer = (login: string | undefined) =>
+      !!viewer && login?.toLowerCase() === viewer.toLowerCase();
+    batch.forEach((asked, r) => {
+      const repository = data[`r${r}`];
+      if (!repository) return;
+      const slug = repository.nameWithOwner.toLowerCase();
+      read.set(asked, {
+        slug,
+        pullRequests: repository.pullRequests.nodes.map((node) =>
+          toRow(
+            slug,
+            node,
+            node.reviewRequests.nodes.some((request) => isViewer(request.requestedReviewer?.login)),
+          ),
+        ),
+      });
+    });
+  }
+  if (!answered && failure) throw failure;
+  return { read, viewer };
+}
+
+/** One query for the repositories `slugs`. Keeps the partial data of a GraphQL error. */
+async function queryRepositories(graphql: GraphqlRunner, slugs: string[]): Promise<Result> {
   const parts = slugs.map((slug, r) => {
     const [owner, name] = slug.split('/');
     return (
       `r${r}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) ` +
-      `{ pullRequests(states: OPEN, first: ${FIRST}, orderBy: { field: UPDATED_AT, direction: DESC }) ` +
+      `{ nameWithOwner pullRequests(states: OPEN, first: ${FIRST}, orderBy: { field: UPDATED_AT, direction: DESC }) ` +
       `{ nodes { ${FIELDS} } } }`
     );
   });
-  let data: Result;
   try {
-    data = (await graphql(`query { viewer { login } ${parts.join('\n')} }`)) as Result;
+    return (await graphql(`query { viewer { login } ${parts.join('\n')} }`)) as Result;
   } catch (error) {
     if (!(error instanceof GraphqlError) || !error.data) throw error;
-    data = error.data as Result;
+    return error.data as Result;
   }
-  const viewer = data.viewer?.login ?? null;
-  const isViewer = (login: string | undefined) =>
-    !!viewer && login?.toLowerCase() === viewer.toLowerCase();
-  slugs.forEach((slug, r) => {
-    const nodes = data[`r${r}`]?.pullRequests.nodes ?? [];
-    rows.set(
-      slug,
-      nodes.map((node) =>
-        toRow(
-          slug,
-          node,
-          node.reviewRequests.nodes.some((request) => isViewer(request.requestedReviewer?.login)),
-        ),
-      ),
-    );
-  });
-  return { rows, viewer };
 }
 
 /**

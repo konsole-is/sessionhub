@@ -27,6 +27,21 @@ const row = (number: number, patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
+/** A repository of the answer, with its current name and its open pull requests. */
+const repo = (nameWithOwner: string, nodes: unknown[]) => ({
+  nameWithOwner,
+  pullRequests: { nodes },
+});
+
+/** The answer to a query, with each repository that it asks for found, and no pull request. */
+const emptyAnswer = (query: string) =>
+  Object.fromEntries(
+    [...query.matchAll(/(r\d+): repository\(owner: "(.*?)", name: "(.*?)"\)/g)].map((m) => [
+      m[1],
+      repo(`${m[2]}/${m[3]}`, []),
+    ]),
+  );
+
 describe('GithubHost.openPullRequests', () => {
   it('reads the open pull requests of several repositories in one request', async () => {
     const queries: string[] = [];
@@ -34,35 +49,63 @@ describe('GithubHost.openPullRequests', () => {
       queries.push(query);
       return {
         viewer: { login: 'Owner' },
-        r0: {
-          pullRequests: {
-            nodes: [
-              node(7, {
-                isDraft: true,
-                reviewRequests: {
-                  nodes: [
-                    { requestedReviewer: { login: 'someone' } },
-                    { requestedReviewer: { login: 'owner' } },
-                  ],
-                },
-              }),
-              node(8, { author: null, reviewRequests: { nodes: [{ requestedReviewer: {} }] } }),
-            ],
-          },
-        },
+        r0: repo('acme/widgets', [
+          node(7, {
+            isDraft: true,
+            reviewRequests: {
+              nodes: [
+                { requestedReviewer: { login: 'someone' } },
+                { requestedReviewer: { login: 'owner' } },
+              ],
+            },
+          }),
+          node(8, { author: null, reviewRequests: { nodes: [{ requestedReviewer: {} }] } }),
+        ]),
         r1: null,
       };
     });
-    const rows = await host.openPullRequests(['acme/widgets', 'acme/gone']);
+    const read = await host.openPullRequests(['acme/widgets', 'acme/gone']);
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain('repository(owner: "acme", name: "widgets")');
     expect(queries[0]).toContain('repository(owner: "acme", name: "gone")');
-    expect(rows.get('acme/widgets')).toEqual([
-      row(7, { draft: true, reviewRequested: true }),
-      row(8, { author: 'ghost' }),
-    ]);
-    expect(rows.get('acme/gone')).toEqual([]);
+    expect(read.get('acme/widgets')).toEqual({
+      slug: 'acme/widgets',
+      pullRequests: [row(7, { draft: true, reviewRequested: true }), row(8, { author: 'ghost' })],
+    });
+    expect(read.has('acme/gone')).toBe(false);
     expect(host.viewer()).toBe('Owner');
+  });
+
+  it('gives the rows of a renamed repository its current name', async () => {
+    const host = new GithubHost(async () => ({
+      viewer: { login: 'owner' },
+      r0: repo('Acme/Widgets', [node(3)]),
+    }));
+    const read = await host.openPullRequests(['acme/old-widgets']);
+    expect(read.get('acme/old-widgets')).toEqual({ slug: 'acme/widgets', pullRequests: [row(3)] });
+  });
+
+  it('asks for at most 25 repositories per query', async () => {
+    const queries: string[] = [];
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      return { viewer: { login: 'owner' }, ...emptyAnswer(query) };
+    });
+    const slugs = Array.from({ length: 30 }, (_, index) => `acme/repo${index}`);
+    const read = await host.openPullRequests(slugs);
+    expect(queries.map((query) => query.match(/repository\(/g)?.length)).toEqual([25, 5]);
+    expect([...read.keys()]).toEqual(slugs);
+  });
+
+  it('keeps the other batches when one batch fails', async () => {
+    let calls = 0;
+    const host = new GithubHost(async (query) => {
+      if (calls++ === 0) throw new Error('gh failed');
+      return { viewer: { login: 'owner' }, ...emptyAnswer(query) };
+    });
+    const slugs = Array.from({ length: 30 }, (_, index) => `acme/repo${index}`);
+    const read = await host.openPullRequests(slugs);
+    expect([...read.keys()]).toEqual(slugs.slice(25));
   });
 
   it('asks nothing for no repositories', async () => {
@@ -77,19 +120,20 @@ describe('GithubHost.openPullRequests', () => {
       throw new GraphqlError('Could not resolve to a Repository', {
         viewer: { login: 'owner' },
         r0: null,
-        r1: { pullRequests: { nodes: [node(3)] } },
+        r1: repo('acme/widgets', [node(3)]),
       });
     });
-    const rows = await host.openPullRequests(['acme/private', 'acme/widgets']);
-    expect(rows.get('acme/private')).toEqual([]);
-    expect(rows.get('acme/widgets')).toEqual([row(3)]);
+    const read = await host.openPullRequests(['acme/private', 'acme/widgets']);
+    expect(read.has('acme/private')).toBe(false);
+    expect(read.get('acme/widgets')?.pullRequests).toEqual([row(3)]);
   });
 
-  it('rejects when GitHub gives no data', async () => {
+  it('rejects when every batch fails', async () => {
     const host = new GithubHost(async () => {
       throw new Error('gh failed');
     });
-    await expect(host.openPullRequests(['acme/widgets'])).rejects.toThrow('gh failed');
+    const slugs = Array.from({ length: 30 }, (_, index) => `acme/repo${index}`);
+    await expect(host.openPullRequests(slugs)).rejects.toThrow('gh failed');
   });
 });
 
