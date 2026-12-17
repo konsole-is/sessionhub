@@ -106,7 +106,11 @@ export const ghGraphql: GraphqlRunner = async (query, variables = {}) => {
     throw new RateLimitError(message, await rateLimitReset());
   }
   if (parsed.errors?.length) {
-    throw new GraphqlError(parsed.errors.map((error) => error.message).join('; '), parsed.data);
+    throw new GraphqlError(
+      parsed.errors.map((error) => error.message).join('; '),
+      parsed.data,
+      parsed.errors.flatMap((error) => (error.type ? [error.type] : [])),
+    );
   }
   if (parsed.data) return parsed.data;
   throw failure ?? new Error('gh returned no data');
@@ -284,9 +288,19 @@ export class GithubHost implements CodeHost {
   async pullRequestForReview(slug: string, number: number): Promise<PullRequestForReview | null> {
     const [owner, name] = slug.split('/');
     if (!Number.isSafeInteger(number) || number <= 0) return null;
-    const data = (await this.graphql(
+    const answer = await this.graphql(
       `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } } } }`,
-    )) as {
+    ).catch((error: unknown) => {
+      // GitHub answers a missing repository or pull request with a NOT_FOUND error.
+      if (
+        error instanceof GraphqlError &&
+        error.types.length > 0 &&
+        error.types.every((type) => type === 'NOT_FOUND')
+      )
+        return null;
+      throw error;
+    });
+    const data = answer as {
       repository: {
         pullRequest: {
           url: string;
@@ -299,8 +313,8 @@ export class GithubHost implements CodeHost {
           author: { login: string } | null;
         } | null;
       } | null;
-    };
-    const pr = data.repository?.pullRequest;
+    } | null;
+    const pr = data?.repository?.pullRequest;
     if (!pr) return null;
     return {
       url: pr.url,

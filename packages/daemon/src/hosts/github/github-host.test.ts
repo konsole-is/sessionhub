@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { issueNode, prNode } from '../../../test/github-answers.ts';
 import { HostUnavailableError, RateLimitError, type ItemRef } from '../code-host.ts';
 import { GithubHost, ghGraphql, unavailableReason } from './github-host.ts';
+import { GraphqlError } from './pull-requests.ts';
 
 const ref = (number: number, kind: ItemRef['kind']): ItemRef => ({
   host: 'github',
@@ -124,6 +125,7 @@ describe('ghGraphql', () => {
     expect(error).not.toBeInstanceOf(HostUnavailableError);
     expect(error).not.toBeInstanceOf(RateLimitError);
     expect((error as Error).message).toBe('gone');
+    expect((error as GraphqlError).types).toEqual(['NOT_FOUND']);
   });
 });
 
@@ -262,6 +264,23 @@ describe('GithubHost.pullRequestForReview', () => {
     expect(await state({ isDraft: true })).toBe('draft');
     expect(await state({ state: 'MERGED' })).toBe('merged');
     expect(await state({ state: 'CLOSED' })).toBe('closed');
+  });
+
+  it('gives null when GitHub answers NOT_FOUND, and rejects on any other error', async () => {
+    const notFound = new GithubHost(async () => {
+      throw new GraphqlError(
+        'Could not resolve to a PullRequest with the number of 7.',
+        { repository: { pullRequest: null } },
+        ['NOT_FOUND'],
+      );
+    });
+    expect(await notFound.pullRequestForReview('acme/widgets', 7)).toBeNull();
+    const forbidden = new GithubHost(async () => {
+      throw new GraphqlError('Resource not accessible', null, ['FORBIDDEN']);
+    });
+    await expect(forbidden.pullRequestForReview('acme/widgets', 7)).rejects.toThrow(
+      'Resource not accessible',
+    );
   });
 
   it('gives null for a pull request that GitHub does not have', async () => {

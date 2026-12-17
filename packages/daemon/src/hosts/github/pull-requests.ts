@@ -48,10 +48,13 @@ export type GraphqlRunner = (query: string, variables?: Record<string, string>) 
 /** GitHub's error messages, and the `data` that came with them, which can be partial. */
 export class GraphqlError extends Error {
   readonly data: unknown;
+  /** The `type` of each error of the answer, such as "NOT_FOUND". Empty when it gave none. */
+  readonly types: string[];
 
-  constructor(message: string, data: unknown) {
+  constructor(message: string, data: unknown, types: string[] = []) {
     super(message);
     this.data = data;
+    this.types = types;
   }
 }
 
