@@ -252,6 +252,16 @@ describe('the review poller', { timeout: 30_000 }, () => {
     expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
   });
 
+  it('clears the mark of a binary file that changed again', async () => {
+    writeFileSync(join(env.repo.fork, 'image.bin'), Buffer.from([9, 0, 8, 0, 7]));
+    const head = push({});
+    for (const path of ['image.bin', 'added.txt'])
+      env.daemon.store.setReviewed(session.id, session.cwd, path, true);
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    expect([...env.daemon.store.reviewedOf(session.id, session.cwd)]).toEqual(['added.txt']);
+  });
+
   it('keeps the old head when the new head cannot be fetched, and tries again at the next poll', async () => {
     answer('0123456789'.repeat(4));
     await env.daemon.reviewPoller.poll();

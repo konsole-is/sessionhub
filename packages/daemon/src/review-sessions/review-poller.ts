@@ -1,5 +1,5 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, DiffFile, HostReviewThread } from '@sessionhub/protocol';
+import type { Config, HostReviewThread } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
@@ -11,7 +11,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
-import { pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import { pinnedDiffChanges, reviewRefs } from './pinned-diff.ts';
 import {
   pullRequestOf,
   REVIEW_FETCH_TIMEOUT_MS,
@@ -210,9 +210,10 @@ export class ReviewPoller {
       return;
     }
     if (base === review.base && baseRefName === review.baseRefName) return;
-    const changed = filesWithOtherDiff(
-      await pinnedDiff(mainCheckout, review.base, head),
-      await pinnedDiff(mainCheckout, base, head),
+    const changed = await pinnedDiffChanges(
+      mainCheckout,
+      { base: review.base, head },
+      { base, head },
     );
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
@@ -256,10 +257,7 @@ export class ReviewPoller {
       this.log(`the new head ${head} of ${review.url} has no commit in common with its base`);
       return;
     }
-    const changed = filesWithOtherDiff(
-      await pinnedDiff(mainCheckout, review.base, review.head),
-      await pinnedDiff(mainCheckout, base, head),
-    );
+    const changed = await pinnedDiffChanges(mainCheckout, review, { base, head });
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       // Another poll moved the pins first.
@@ -297,19 +295,6 @@ export class ReviewPoller {
     if (this.sessions.sendToAgent(sessionId, message))
       this.store.updateReview(sessionId, { notifiedHead: review.head });
   }
-}
-
-/** The paths of the files whose diff in `before` differs from their diff in `after`. */
-function filesWithOtherDiff(before: DiffFile[], after: DiffFile[]): Set<string> {
-  const text = (files: DiffFile[]) =>
-    new Map(files.map((file) => [file.path, JSON.stringify(file)]));
-  const [old, now] = [text(before), text(after)];
-  const paths = new Set<string>();
-  for (const [path, diff] of old) if (now.get(path) !== diff) paths.add(path);
-  for (const [path, diff] of now) if (old.get(path) !== diff) paths.add(path);
-  for (const file of [...before, ...after])
-    if (file.oldPath && paths.has(file.path)) paths.add(file.oldPath);
-  return paths;
 }
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */

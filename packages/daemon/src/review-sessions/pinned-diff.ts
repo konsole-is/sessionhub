@@ -1,6 +1,6 @@
 import type { DiffFile } from '@sessionhub/protocol';
 import { parseDiff } from '../git/diff-parser.ts';
-import { diffCommitsText, showFile, tryGit } from '../git/git.ts';
+import { diffCommitsText, gitRecords, isCommitId, showFile, tryGit } from '../git/git.ts';
 
 /**
  * The files that changed from the commit `base` to the commit `head`, as the Changes tab
@@ -16,6 +16,70 @@ export async function pinnedDiff(
   const { text, tooLarge } = await diffCommitsText(mainCheckout, base, head);
   const files = parseDiff(text);
   for (const index of tooLarge) files[index]!.tooLarge = true;
+  return files;
+}
+
+/** A base and a head of a review. */
+export interface Pins {
+  base: string;
+  head: string;
+}
+
+/**
+ * The paths of the files whose diff from `before.base` to `before.head` differs from their
+ * diff from `after.base` to `after.head`, with the old path of each renamed one. A binary
+ * file, or a file too large to show, whose content changed is in it too. Rejects for a value
+ * that is no full commit id, and when git fails.
+ */
+export async function pinnedDiffChanges(
+  mainCheckout: string,
+  before: Pins,
+  after: Pins,
+): Promise<Set<string>> {
+  const [old, now] = [await fileIds(mainCheckout, before), await fileIds(mainCheckout, after)];
+  const paths = new Set<string>();
+  const compare = (ids: FileIds, other: FileIds) => {
+    for (const [path, entry] of ids)
+      if (other.get(path)?.id !== entry.id) {
+        paths.add(path);
+        if (entry.from) paths.add(entry.from);
+      }
+  };
+  compare(old, now);
+  compare(now, old);
+  return paths;
+}
+
+type FileIds = Map<string, { id: string; from: string | null }>;
+
+/** Each file of the diff from `pins.base` to `pins.head`, by path, with its ids and its old path. */
+async function fileIds(mainCheckout: string, pins: Pins): Promise<FileIds> {
+  if (!isCommitId(pins.base) || !isCommitId(pins.head))
+    throw new Error(`not a pair of commit ids: ${pins.base} ${pins.head}`);
+  const records = await gitRecords(
+    mainCheckout,
+    [
+      'diff',
+      '--raw',
+      '-z',
+      '--no-abbrev',
+      '--find-renames',
+      '--no-ext-diff',
+      pins.base,
+      pins.head,
+      '--',
+    ],
+    () => true,
+  );
+  const files: FileIds = new Map();
+  for (let index = 0; index < records.length;) {
+    // `:<old mode> <new mode> <old blob> <new blob> <status>`, then one path, or two for a rename or copy.
+    const meta = records[index++]!;
+    const status = meta.split(' ')[4] ?? '';
+    const from = /^[RC]/.test(status) ? records[index++]! : null;
+    const path = records[index++]!;
+    files.set(path, { id: `${meta}\0${from ?? ''}`, from });
+  }
   return files;
 }
 
