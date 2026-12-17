@@ -119,4 +119,43 @@ describe('reviews.submit', { timeout: 30_000 }, () => {
     expect(await first).toEqual({ submitted: 1 });
     expect(env.host.submitted).toHaveLength(1);
   });
+
+  it('makes an edit, a delete and a new draft wait for a running Submit', async () => {
+    const sent = comment({ body: 'Sent as written.' });
+    const other = comment({ body: 'Also sent.' });
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const first = submit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const update = (params: Omit<ParamsOf<'reviews.updateComment'>, 'sessionId'>) =>
+      env.client.request('reviews.updateComment', { sessionId: session.id, ...params });
+    const edit = update({ id: sent.id, action: 'edit', body: 'Changed while it went out.' });
+    const remove = update({ id: other.id, action: 'delete' });
+    const added = env.client.request('reviews.addDraft', {
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      head: env.repo.head,
+      body: 'Written while it went out.',
+      origin: 'you',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    expect(await first).toEqual({ submitted: 2 });
+    await expect(edit).rejects.toMatchObject({ code: 'invalid' });
+    await expect(remove).rejects.toMatchObject({ code: 'invalid' });
+    expect(await added).toMatchObject({ state: 'draft' });
+    expect(env.host.submitted[0]!.threads.map((thread) => thread.body)).toEqual([
+      'Sent as written.',
+      'Also sent.',
+    ]);
+    expect(
+      env.daemon.store.reviewComments(session.id).map(({ body, state }) => ({ body, state })),
+    ).toEqual([
+      { body: 'Sent as written.', state: 'submitted' },
+      { body: 'Also sent.', state: 'submitted' },
+      { body: 'Written while it went out.', state: 'draft' },
+    ]);
+  });
 });
