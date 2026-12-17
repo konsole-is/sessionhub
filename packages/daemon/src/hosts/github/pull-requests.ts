@@ -83,21 +83,31 @@ const fields = `
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
+// The last 100 reviews of a busy pull request can leave out those of the owner.
+const ownReviewFields = `
+  ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { commit { oid } } }
+  ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
+`;
+
 /** The field of a repository that reads an item of each kind, with its own fields. */
-function itemField(ref: ItemRef): string {
-  if (ref.kind === 'pr') return `pullRequest(number: ${ref.number}) { ${fields} }`;
+function itemField(ref: ItemRef, own: boolean): string {
+  const pr = own ? fields + ownReviewFields : fields;
+  if (ref.kind === 'pr') return `pullRequest(number: ${ref.number}) { ${pr} }`;
   if (ref.kind === 'issue') return `issue: issue(number: ${ref.number}) { ${issueFields} }`;
   return `item: issueOrPullRequest(number: ${ref.number}) { __typename
-    ... on PullRequest { ${fields} } ... on Issue { ${issueFields} } }`;
+    ... on PullRequest { ${pr} } ... on Issue { ${issueFields} } }`;
 }
 
-/** One GraphQL query for several pull requests and issues, one alias each. */
-export function buildQuery(refs: ItemRef[]): string {
+/**
+ * One GraphQL query for several pull requests and issues, one alias each. With `own`, it also
+ * reads the reviews of the owner, whose login it takes in the variable `viewer`.
+ */
+export function buildQuery(refs: ItemRef[], own = false): string {
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref)} }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { ${itemField(ref, own)} }`,
   );
-  return `query { viewer { login }\n${parts.join('\n')} }`;
+  return `query${own ? '($viewer: String!)' : ''} { viewer { login }\n${parts.join('\n')} }`;
 }
 
 interface CheckNode {
@@ -168,6 +178,10 @@ export interface PullRequestNode {
     }>;
   };
   closingIssuesReferences?: { nodes: LinkNode[] };
+  /** The newest submitted review of the owner, when the query asked for it. */
+  ownReviews?: { nodes: Array<{ commit: { oid: string } | null }> };
+  /** The pending reviews of the owner, when the query asked for them. */
+  ownPending?: { totalCount: number };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
   baseRefName: string;
@@ -410,8 +424,12 @@ export function toSnapshot(
           submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
           commitOid: review.commit?.oid ?? null,
         })),
-      viewerReviewCommit: ownSubmitted.at(-1)?.commit?.oid ?? null,
-      viewerHasPendingReview: ownReviews.some((review) => review.state === 'PENDING'),
+      viewerReviewCommit: node.ownReviews
+        ? (node.ownReviews.nodes[0]?.commit?.oid ?? null)
+        : (ownSubmitted.at(-1)?.commit?.oid ?? null),
+      viewerHasPendingReview: node.ownPending
+        ? node.ownPending.totalCount > 0
+        : ownReviews.some((review) => review.state === 'PENDING'),
       threads,
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },

@@ -140,7 +140,11 @@ export class GithubHost implements CodeHost {
       const batch = refs.slice(start, start + BATCH);
       let data: QueryResult;
       try {
-        data = (await this.graphql(buildQuery(batch))) as QueryResult;
+        // The login of an earlier read; the first read has none and gives it.
+        const viewer = this.login;
+        data = (await (viewer
+          ? this.graphql(buildQuery(batch, true), { viewer })
+          : this.graphql(buildQuery(batch)))) as QueryResult;
       } catch (error) {
         if (error instanceof GraphqlError && error.data) {
           data = error.data as QueryResult;

@@ -268,6 +268,17 @@ describe('toSnapshot detail', () => {
     ]);
   });
 
+  it('asks for the newest submitted review and the pending review of the owner by a variable', () => {
+    const refs = [{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' as const }];
+    const query = buildQuery(refs, true);
+    expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
+    expect(query).toContain(
+      'ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
+    );
+    expect(query).toContain('ownPending: reviews(first: 1, author: $viewer, states: [PENDING])');
+    expect(buildQuery(refs)).not.toContain('$viewer');
+  });
+
   it('asks GitHub for the commit and the author of each review, and the base tip', () => {
     const query = buildQuery([{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' }]);
     expect(query).toContain('baseRefOid');
@@ -314,6 +325,31 @@ describe('toSnapshot detail', () => {
         read([review('R_4', 'PENDING', 'c3', '2026-12-13T13:00:00Z', false)])
           .viewerHasPendingReview,
       ).toBe(false);
+    });
+
+    it('takes the review of the owner that GitHub gives apart, also when the last 100 lack it', () => {
+      const detail = toSnapshot(
+        {
+          ...prNode(),
+          reviews: { nodes: [review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)] },
+          ownReviews: { nodes: [{ commit: { oid: 'c0' } }] },
+          ownPending: { totalCount: 1 },
+        } as PullRequestNode,
+        1,
+      ).detail;
+      expect(detail.viewerReviewCommit).toBe('c0');
+      expect(detail.viewerHasPendingReview).toBe(true);
+      const none = toSnapshot(
+        {
+          ...prNode(),
+          reviews: { nodes: [review('R_1', 'APPROVED', 'c1', '2026-12-13T10:00:00Z', true)] },
+          ownReviews: { nodes: [] },
+          ownPending: { totalCount: 0 },
+        } as PullRequestNode,
+        1,
+      ).detail;
+      expect(none.viewerReviewCommit).toBeNull();
+      expect(none.viewerHasPendingReview).toBe(false);
     });
 
     it('gives no commit before the first review of the owner', () => {
