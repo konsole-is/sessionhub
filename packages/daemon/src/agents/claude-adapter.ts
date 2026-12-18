@@ -261,6 +261,7 @@ export class ClaudeAdapter {
     if (!parsed.success) return null;
     const payload = parsed.data;
     if (codex && payload.hook_event_name && payload.hook_event_name !== event.event) return null;
+    if (codex && payload.tool_name === 'request_user_input') payload.tool_name = 'AskUserQuestion';
     if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
       delete payload.session_id;
     const session = this.resolveSession(event, payload);

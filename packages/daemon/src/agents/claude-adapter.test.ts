@@ -1232,6 +1232,24 @@ describe('Codex hooks', () => {
     return { send, store };
   }
 
+  it('shows a blocking Codex question until the owner answers in the terminal', () => {
+    const { send } = managed();
+    send('SessionStart');
+    send('UserPromptSubmit', { prompt: 'Plan it' });
+    const tool = {
+      tool_name: 'request_user_input',
+      tool_input: { questions: [{ question: 'Which branch?' }] },
+    };
+    expect(send('PreToolUse', tool)).toMatchObject({
+      state: 'needs_you',
+      attention: 'Asks: Which branch?',
+    });
+    expect(send('PostToolUse', tool)).toMatchObject({ state: 'working', attention: null });
+    expect(send('PreToolUse', { ...tool, tool_name: 'request_user_input_async' })?.state).toBe(
+      'working',
+    );
+  });
+
   it('resumes activity after a permission wait and clears it on interruption', () => {
     const { send } = managed();
     expect(send('SessionStart', { transcript_path: '/rollout.jsonl' })).toMatchObject({
