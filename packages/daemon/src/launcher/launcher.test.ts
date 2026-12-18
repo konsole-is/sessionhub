@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
-import type * as gitModule from '../git/git.ts';
+import * as gitModule from '../git/git.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { findRepositories, Launcher } from './launcher.ts';
 
@@ -108,6 +108,71 @@ describe('Launcher', () => {
 });
 
 describe('Launcher.repositories', () => {
+  it('reports local only when Git confirms there are no remotes', async () => {
+    const { home, dir } = testRepo();
+    mkdirSync(join(home, 'broken', '.git'), { recursive: true });
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect(await launcher.settingsRepositories()).toEqual([
+      { name: 'broken', path: join(home, 'broken'), found: true },
+      { name: 'widgets', path: dir, found: true, provider: 'local' },
+    ]);
+  });
+
+  it('limits concurrent Git calls across overlapping settings scans', async () => {
+    const launcher = new Launcher(defaultConfig);
+    vi.spyOn(launcher, 'repositories').mockResolvedValue(
+      Array.from({ length: 20 }, (_, i) => ({ name: String(i), path: String(i), found: true })),
+    );
+    let active = 0;
+    let peak = 0;
+    const remote = vi.spyOn(gitModule, 'tryGit').mockImplementation(async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return '';
+    });
+    try {
+      await Promise.all([launcher.settingsRepositories(), launcher.settingsRepositories()]);
+      expect(peak).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(16);
+      expect(remote).toHaveBeenCalledTimes(20);
+      await launcher.settingsRepositories();
+      expect(remote).toHaveBeenCalledTimes(40);
+    } finally {
+      remote.mockRestore();
+    }
+  });
+
+  it.each([
+    ['ssh://git@ssh.github.com:443/team/widgets.git', 'github'],
+    ['ssh://git@altssh.gitlab.com:443/team/widgets.git', 'gitlab'],
+    ['ssh://git@altssh.bitbucket.org:443/team/widgets.git', 'bitbucket'],
+    ['ssh://git@github.com:22/team/widgets.git', 'github'],
+    ['https://GitHub.com/team/widgets.git', 'github'],
+    ['gitlab.com:team/widgets.git', 'gitlab'],
+    ['https://gitlab.com/team/tools/widgets.git', 'gitlab'],
+    ['git@gitlab.com:team/widgets.git', 'gitlab'],
+    ['ssh://git@bitbucket.org/workspace/widgets.git', 'bitbucket'],
+    ['https://bitbucket.org/workspace/widgets', 'bitbucket'],
+    ['https://gitlab.com.example.com/team/widgets', 'other'],
+  ])('identifies the provider of %s without contacting it', async (url, provider) => {
+    const { home, dir, git } = testRepo();
+    git(dir, 'remote', 'add', 'origin', url);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect((await launcher.settingsRepositories())[0]?.provider).toBe(provider);
+  });
+
+  it('recognizes a named GitHub remote and prefers origin without exposing URLs', async () => {
+    const { home, dir, git } = testRepo();
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    git(dir, 'remote', 'add', 'backup', 'git@github.com:org/widgets.git');
+    expect((await launcher.settingsRepositories())[0]?.provider).toBe('github');
+    git(dir, 'remote', 'add', 'origin', 'https://owner:secret@example.com/widgets.git');
+    expect(await launcher.settingsRepositories()).toEqual([
+      { name: 'widgets', path: dir, found: true, provider: 'other' },
+    ]);
+  });
+
   it('repositories lists main checkouts and leaves out linked worktrees', async () => {
     const { home, dir, git } = testRepo();
     git(dir, 'worktree', 'add', '-q', '-b', 'side', join(home, 'widgets-side'));

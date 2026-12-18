@@ -16,8 +16,11 @@ const config = (repositories: Config['worktrees']['repositories'] = {}): Config 
 };
 
 const rows: RepositoryRow[] = [
+  { name: 'mobile', path: '/work/mobile', found: true, provider: 'bitbucket' },
+  { name: 'analytics', path: '/work/analytics', found: true, provider: 'gitlab' },
+  { name: 'api', path: '/work/api', found: true, provider: 'github' },
   { name: 'notes', path: notes, found: false },
-  { name: 'widgets', path: widgets, found: true },
+  { name: 'widgets', path: widgets, found: true, provider: 'local' },
 ];
 
 const setup = async (current = config()) => {
@@ -34,10 +37,44 @@ const setup = async (current = config()) => {
 
 const row = (name: string) => screen.findByRole('group', { name });
 
+const openRow = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  const group = await row(name);
+  await user.click(within(group).getByRole('button', { expanded: false }));
+  return group;
+};
+
 describe('RepositoriesSection', () => {
+  it('warns about unsupported providers without flagging GitHub or local repositories', async () => {
+    await setup();
+    for (const [name, provider] of [
+      ['mobile', 'Bitbucket'],
+      ['analytics', 'GitLab'],
+    ] as const) {
+      const group = within(await row(name));
+      expect(group.getByRole('img', { name: provider })).toBeVisible();
+      expect(group.getByText('Unsupported provider')).toBeVisible();
+    }
+    expect(within(await row('api')).getByRole('img', { name: 'GitHub' })).toBeVisible();
+    expect(await screen.findAllByText('Unsupported provider')).toHaveLength(2);
+  });
+
+  it('starts collapsed and shows overrides while the controls are hidden', async () => {
+    const { user } = await setup(config({ [widgets]: { copyFiles: ['.npmrc'] } }));
+    const group = within(await row('widgets'));
+    const toggle = group.getByRole('button', { expanded: false });
+    expect(toggle).toHaveTextContent('Local only');
+    expect(toggle).toHaveTextContent('+1 pattern');
+    expect(group.queryByRole('combobox')).not.toBeInTheDocument();
+    await user.click(toggle);
+    await user.selectOptions(group.getByRole('combobox'), 'Off');
+    await user.click(toggle);
+    expect(toggle).toHaveTextContent('Worktrees off');
+    expect(group.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
   it('turning a row to Off writes an override', async () => {
     const { user, saved } = await setup();
-    const choice = within(await row('widgets')).getByRole('combobox', {
+    const choice = within(await openRow(user, 'widgets')).getByRole('combobox', {
       name: 'New sessions in a worktree',
     });
     expect(choice).toHaveDisplayValue('Default (on)');
@@ -53,14 +90,18 @@ describe('RepositoriesSection', () => {
       }),
     );
     await user.selectOptions(
-      within(await row('widgets')).getByRole('combobox', { name: 'New sessions in a worktree' }),
+      within(await openRow(user, 'widgets')).getByRole('combobox', {
+        name: 'New sessions in a worktree',
+      }),
       'Default (on)',
     );
     expect(saved().repositories).toEqual({
       [notes]: { startSessionsInWorktree: true, copyFiles: ['.npmrc'] },
     });
     await user.selectOptions(
-      within(await row('notes')).getByRole('combobox', { name: 'New sessions in a worktree' }),
+      within(await openRow(user, 'notes')).getByRole('combobox', {
+        name: 'New sessions in a worktree',
+      }),
       'Default (on)',
     );
     expect(saved().repositories[notes]).toEqual({ copyFiles: ['.npmrc'] });
@@ -70,10 +111,11 @@ describe('RepositoriesSection', () => {
     const { user, saved } = await setup(
       config({ [notes]: { startSessionsInWorktree: false, copyFiles: ['.npmrc'] } }),
     );
-    const notesRow = await row('notes');
-    expect(within(notesRow).getByText(/not found/i)).toBeInTheDocument();
+    expect(await screen.findByText('Repository not found')).toBeVisible();
+    const notesRow = await openRow(user, 'notes');
+    expect(within(notesRow).getByText(/in the folders it searches/i)).toBeVisible();
     expect(
-      within(await row('widgets')).queryByRole('button', { name: /Remove the settings/ }),
+      within(await openRow(user, 'widgets')).queryByRole('button', { name: /Remove the settings/ }),
     ).not.toBeInTheDocument();
     await user.click(
       within(notesRow).getByRole('button', { name: 'Remove the settings of notes' }),
@@ -101,7 +143,7 @@ describe('RepositoriesSection', () => {
 
   it('extra patterns of a repository are saved as copyFiles', async () => {
     const { user, saved } = await setup();
-    const patterns = within(await row('widgets')).getByRole('textbox', {
+    const patterns = within(await openRow(user, 'widgets')).getByRole('textbox', {
       name: 'More files to copy',
     });
     await user.type(patterns, ' apps/*/.env.local {Enter}{Enter}.npmrc');
@@ -113,7 +155,7 @@ describe('RepositoriesSection', () => {
 
   it('emptying the extra patterns of a repository removes them from its entry', async () => {
     const { user, saved } = await setup(config({ [widgets]: { copyFiles: ['.npmrc'] } }));
-    const patterns = within(await row('widgets')).getByRole('textbox', {
+    const patterns = within(await openRow(user, 'widgets')).getByRole('textbox', {
       name: 'More files to copy',
     });
     await user.clear(patterns);
@@ -123,7 +165,7 @@ describe('RepositoriesSection', () => {
 
   it('a pattern that holds a comma survives an edit unchanged', async () => {
     const { user, saved } = await setup(config({ [widgets]: { copyFiles: ['.env[,.]*'] } }));
-    const patterns = within(await row('widgets')).getByRole('textbox', {
+    const patterns = within(await openRow(user, 'widgets')).getByRole('textbox', {
       name: 'More files to copy',
     });
     expect(patterns).toHaveValue('.env[,.]*');
@@ -137,7 +179,9 @@ describe('RepositoriesSection', () => {
       config({ [widgets]: { startSessionsInWorktree: false, copyFiles: [] } }),
     );
     await user.selectOptions(
-      within(await row('widgets')).getByRole('combobox', { name: 'New sessions in a worktree' }),
+      within(await openRow(user, 'widgets')).getByRole('combobox', {
+        name: 'New sessions in a worktree',
+      }),
       'Default (on)',
     );
     expect(saved().repositories).toEqual({});
@@ -151,7 +195,7 @@ describe('RepositoriesSection', () => {
       config: current,
       error: 'The configuration file could not be written.',
     }));
-    const notesRow = await row('notes');
+    const notesRow = await openRow(user, 'notes');
     await user.click(
       within(notesRow).getByRole('button', { name: 'Remove the settings of notes' }),
     );

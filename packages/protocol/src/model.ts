@@ -876,6 +876,8 @@ export interface RepositoryRow {
    * only because it has an entry in the configuration.
    */
   found: boolean;
+  /** Local means Git reported no remotes. Absent when the check was unavailable. */
+  provider?: 'github' | 'gitlab' | 'bitbucket' | 'other' | 'local';
 }
 
 export interface RestartStatus {

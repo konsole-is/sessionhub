@@ -716,7 +716,7 @@ export class Daemon {
       ),
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
-      'repositories.list': () => this.launcher.repositories(),
+      'repositories.list': () => this.launcher.settingsRepositories(),
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);

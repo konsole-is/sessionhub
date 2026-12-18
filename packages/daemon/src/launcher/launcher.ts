@@ -9,8 +9,28 @@ import {
   type RepositoryRow,
 } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
-import { isSeparateMainCheckout } from '../git/git.ts';
+import { isSeparateMainCheckout, tryGit } from '../git/git.ts';
 import { isWithin } from '../fs/folders.ts';
+
+function remoteProvider(url: string): NonNullable<RepositoryRow['provider']> {
+  const host =
+    url.includes('://') && URL.canParse(url)
+      ? new URL(url).hostname
+      : url.match(/^(?:[^@/]+@)?([^/:]+):/)?.[1];
+  switch (host?.toLowerCase()) {
+    case 'github.com':
+    case 'ssh.github.com':
+      return 'github';
+    case 'gitlab.com':
+    case 'altssh.gitlab.com':
+      return 'gitlab';
+    case 'bitbucket.org':
+    case 'altssh.bitbucket.org':
+      return 'bitbucket';
+    default:
+      return 'other';
+  }
+}
 
 const SKIP = new Set([
   'node_modules',
@@ -105,6 +125,9 @@ function display(path: string): string {
 
 /** Lists the folders that match what the owner types into the launcher. */
 export class Launcher {
+  private readonly limitProbe = limiter(SCAN_CONCURRENCY);
+  private readonly limitProvider = limiter(SCAN_CONCURRENCY / 2);
+  private readonly pendingProviders = new Map<string, Promise<RepositoryRow['provider']>>();
   private readonly config: () => Config;
   private cache: { at: number; repos: Promise<string[]> } | null = null;
 
@@ -158,10 +181,9 @@ export class Launcher {
    */
   async repositories(): Promise<RepositoryRow[]> {
     const found = new Set<string>();
-    const limited = limiter(SCAN_CONCURRENCY);
     await Promise.all(
       (await this.scan()).map((path) =>
-        limited(async () => {
+        this.limitProbe(async () => {
           try {
             // A linked worktree, a submodule and a main checkout made with --separate-git-dir
             // each have a .git file, not a .git folder.
@@ -177,6 +199,38 @@ export class Launcher {
     return [...paths]
       .sort()
       .map((path) => ({ name: basename(path), path, found: found.has(path) }));
+  }
+
+  /** Only Settings needs the provider. Review sessions can skip the Git calls. */
+  async settingsRepositories(): Promise<RepositoryRow[]> {
+    const rows = await this.repositories();
+    await Promise.all(
+      rows.map(async (row) => {
+        if (!row.found) return;
+        const provider = await this.providerFor(row.path);
+        if (provider) row.provider = provider;
+      }),
+    );
+    return rows;
+  }
+
+  private providerFor(path: string): Promise<RepositoryRow['provider']> {
+    const pending = this.pendingProviders.get(path);
+    if (pending) return pending;
+
+    const probe = this.limitProvider(() =>
+      this.limitProbe(async () => {
+        const remotes = await tryGit(path, ['remote', '-v']);
+        if (remotes === null) return undefined;
+        if (!remotes) return 'local' as const;
+        const lines = remotes.split('\n');
+        const primary = lines.find((line) => line.startsWith('origin\t')) ?? lines[0]!;
+        const url = primary.split('\t')[1]?.split(' ')[0];
+        return remoteProvider(url ?? '');
+      }),
+    ).finally(() => this.pendingProviders.delete(path));
+    this.pendingProviders.set(path, probe);
+    return probe;
   }
 
   private scan(): Promise<string[]> {

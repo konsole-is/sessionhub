@@ -18,18 +18,28 @@ const config = (): Config => {
     pinned: ['~/Documents/widgets-api'],
     worktrees: {
       ...base.worktrees,
-      repositories: { '/home/owner/Documents/notes': { startSessionsInWorktree: false } },
+      repositories: {
+        '/home/owner/Documents/notes': { startSessionsInWorktree: false },
+        '/home/owner/Documents/widgets-api': { copyFiles: ['.npmrc', 'apps/*/.env.local'] },
+      },
     },
   };
 };
 
 const repositories: RepositoryRow[] = [
+  {
+    name: 'widgets-api',
+    path: '/home/owner/Documents/widgets-api',
+    found: true,
+    provider: 'github',
+  },
+  { name: 'analytics', path: '/home/owner/work/analytics', found: true, provider: 'gitlab' },
+  { name: 'mobile', path: '/home/owner/work/mobile', found: true, provider: 'bitbucket' },
+  { name: 'website', path: '/home/owner/work/website', found: true, provider: 'local' },
   { name: 'notes', path: '/home/owner/Documents/notes', found: false },
-  { name: 'widgets-api', path: '/home/owner/Documents/widgets-api', found: true },
-  { name: 'website', path: '/home/owner/work/website', found: true },
 ];
 
-/** The answers of a daemon with a configuration and three repositories. */
+/** The answers of a daemon with a configuration and sample repositories. */
 const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
   ...patch,
   handlers: {
