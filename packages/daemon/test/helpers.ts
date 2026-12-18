@@ -1,9 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
 import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
@@ -16,6 +18,21 @@ export function isAlive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** The file of the fake agent, as a shell reads it. */
+export const fakeAgent = slashed(
+  fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url)),
+);
+/** The command that starts the fake agent in a shell. */
+export const fakeAgentCommand = `${slashed(process.execPath)} ${fakeAgent}`;
+
+/** Puts Node.js in the folder `dir` under the name `codex`, and gives its path for a shell. */
+export function fakeCodex(dir: string): string {
+  // A link needs no special rights on Windows when it is a hard link.
+  if (process.platform === 'win32') linkSync(process.execPath, join(dir, 'codex.exe'));
+  else symlinkSync(process.execPath, join(dir, 'codex'));
+  return slashed(join(dir, 'codex'));
 }
 
 /** The longest Unix socket path, in bytes, that macOS takes. Linux takes 107. */
