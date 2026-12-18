@@ -52,7 +52,14 @@ describe('resolvePaths on Windows', () => {
     expect(isPipe(socket)).toBe(true);
     expect(socketOf(dir)).toBe(socket);
     expect(socketOf(newFolder())).not.toBe(socket);
-    expect(readdirSync(dir)).toEqual(['pipe-id']);
+    expect(readdirSync(dir)).toEqual(['pipe-key']);
+  });
+
+  it('keeps the key out of the name, which all users of the computer can list', () => {
+    const { socket, socketKey } = resolvePaths({ SESSIONHUB_STATE_DIR: newFolder() }, 'win32');
+    expect(socketKey).toMatch(/^[0-9a-f]{64}$/);
+    for (let start = 0; start + 8 <= socketKey!.length; start++)
+      expect(socket).not.toContain(socketKey!.slice(start, start + 8));
   });
 
   it('writes nothing before the socket is read', () => {
@@ -68,7 +75,7 @@ describe('resolvePaths on Windows', () => {
     const dir = join(newFolder(), 'state');
     if (damaged) {
       mkdirSync(dir);
-      writeFileSync(join(dir, 'pipe-id'), '');
+      writeFileSync(join(dir, 'pipe-key'), '');
     }
     const module = new URL('./node.ts', import.meta.url).href;
     const script = `const { resolvePaths } = await import('${module}');
@@ -87,11 +94,11 @@ describe('resolvePaths on Windows', () => {
 
   it('leaves a damaged file as it is, and keeps the name in the next one', () => {
     const dir = newFolder();
-    writeFileSync(join(dir, 'pipe-id'), 'broken');
+    writeFileSync(join(dir, 'pipe-key'), 'broken');
     expect(socketOf(dir)).toMatch(PIPE);
     expect(socketOf(dir)).toBe(socketOf(dir));
-    expect(readFileSync(join(dir, 'pipe-id'), 'utf8')).toBe('broken');
-    expect(readdirSync(dir)).toEqual(['pipe-id', 'pipe-id-2']);
+    expect(readFileSync(join(dir, 'pipe-key'), 'utf8')).toBe('broken');
+    expect(readdirSync(dir)).toEqual(['pipe-key', 'pipe-key-2']);
   });
 
   it('takes the home folder from USERPROFILE, because Git Bash changes HOME', () => {

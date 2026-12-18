@@ -9,7 +9,7 @@ import type {
   ResultOf,
 } from '@sessionhub/protocol';
 import { encodeFrame, FrameDecoder, MAX_REQUEST_LENGTH, RpcError } from '@sessionhub/protocol';
-import { isPipe } from '@sessionhub/protocol/node';
+import { answerChallenge, isPipe, type Paths } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
 export const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
@@ -44,12 +44,14 @@ export function isSocketAlive(path: string): Promise<boolean> {
 /**
  * Serves the JSON-RPC protocol on a Unix socket that only the owner can open, or on a
  * Windows named pipe. Windows lets every user of the computer read from the pipe, but not
- * write to it, so a connection gets nothing before its first request.
+ * write to it, so a connection gets no notification before its first request. On a pipe, the
+ * server first proves to each client that it knows the key.
  */
 export class SocketServer {
   private readonly server: Server;
   private readonly connections = new Set<Connection & { socket: Socket }>();
   private nextId = 1;
+  private key: string | null = null;
   private readonly handlers: Handlers;
 
   constructor(handlers: Handlers) {
@@ -58,7 +60,8 @@ export class SocketServer {
   }
 
   /** Rejects when another daemon answers on the socket. */
-  async listen(path: string): Promise<void> {
+  async listen({ socket: path, socketKey }: Pick<Paths, 'socket' | 'socketKey'>): Promise<void> {
+    this.key = socketKey;
     const pipe = isPipe(path);
     if (!pipe) makePrivateDir(dirname(path));
     try {
@@ -129,7 +132,7 @@ export class SocketServer {
       },
     };
     this.connections.add(connection);
-    socket.on('data', (chunk: string) => {
+    const onData = (chunk: string) => {
       try {
         // The decoder returns only JSON objects, and throws for a line over the limit.
         for (const frame of decoder.push(chunk)) {
@@ -141,9 +144,15 @@ export class SocketServer {
       } catch {
         socket.destroy();
       }
-    });
+    };
     socket.on('close', () => this.connections.delete(connection));
     socket.on('error', () => socket.destroy());
+    if (this.key === null) socket.on('data', onData);
+    else
+      answerChallenge(socket, this.key).then(
+        () => socket.on('data', onData),
+        () => socket.destroy(),
+      );
   }
 
   private async dispatch(

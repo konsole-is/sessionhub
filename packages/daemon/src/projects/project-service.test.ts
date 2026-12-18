@@ -291,7 +291,7 @@ describe('projects requests through the daemon', () => {
   async function start(): Promise<void> {
     daemon = new Daemon({ paths, env: { PATH: process.env.PATH, HOME: home }, pollHosts: false });
     await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    client = await connectToDaemon(paths, 2000);
   }
 
   beforeEach(async () => {

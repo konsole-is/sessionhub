@@ -78,7 +78,7 @@ export class DaemonConnection extends EventEmitter<{
   private readonly attachments = new TerminalAttachments();
   /** Window id to the number of page ends, so a late answer for an old page is ignored. */
   private readonly pages = new Map<number, number>();
-  private readonly socket = resolvePaths().socket;
+  private readonly paths = resolvePaths();
   private readonly cli: CliCommand;
   private readonly beforeStart: Promise<unknown>;
   private readonly helloTimeoutMs: number;
@@ -169,7 +169,7 @@ export class DaemonConnection extends EventEmitter<{
     if (this.closed) return;
     let client: RpcClient | null = null;
     try {
-      client = await connectToDaemon(this.socket, 1000);
+      client = await connectToDaemon(this.paths, 1000);
       const { version, features } = await client.request(
         'hello',
         { client: 'desktop' },

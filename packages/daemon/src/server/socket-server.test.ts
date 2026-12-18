@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FrameDecoder, MAX_REQUEST_LENGTH } from '@sessionhub/protocol';
-import { resolvePaths } from '@sessionhub/protocol/node';
+import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { MAX_PENDING_OUTPUT, SocketServer, isSocketAlive, type Handlers } from './socket-server.ts';
 
 let server: SocketServer | undefined;
@@ -24,7 +24,7 @@ describe('SocketServer', () => {
   it('sends no notification to a connection before its first request', async () => {
     server = new SocketServer({ hello: () => ({}) } as unknown as Handlers);
     const path = newSocket();
-    await server.listen(path);
+    await server.listen({ socket: path, socketKey: null });
     const client = connect(path);
     client.setEncoding('utf8');
     const decoder = new FrameDecoder();
@@ -46,17 +46,35 @@ describe('SocketServer', () => {
     ]);
   });
 
+  it('answers requests only after it proved to the client that it knows the key', async () => {
+    server = new SocketServer({ hello: () => ({ pid: 7 }) } as unknown as Handlers);
+    const socket = newSocket();
+    await server.listen({ socket, socketKey: 'key' });
+    const client = await connectToDaemon({ socket, socketKey: 'key' });
+    expect(await client.request('hello', { client: 'cli' })).toEqual({ pid: 7 });
+    client.close();
+
+    const unproved = connect(socket);
+    unproved.setEncoding('utf8');
+    let received = '';
+    unproved.on('data', (chunk: string) => (received += chunk));
+    const closed = new Promise((resolve) => unproved.once('close', resolve));
+    unproved.write(JSON.stringify({ id: 1, method: 'hello', params: { client: 'cli' } }) + '\n');
+    await closed;
+    expect(received).toBe('');
+  });
+
   it('refuses a second server on the socket, and listens again after the first one closed', async () => {
     const path = newSocket();
     server = new SocketServer({} as Handlers);
-    await server.listen(path);
-    await expect(new SocketServer({} as Handlers).listen(path)).rejects.toThrow(
-      `another daemon already listens on ${path}`,
-    );
+    await server.listen({ socket: path, socketKey: null });
+    await expect(
+      new SocketServer({} as Handlers).listen({ socket: path, socketKey: null }),
+    ).rejects.toThrow(`another daemon already listens on ${path}`);
     await server.close();
     expect(await isSocketAlive(path)).toBe(false);
     server = new SocketServer({} as Handlers);
-    await server.listen(path);
+    await server.listen({ socket: path, socketKey: null });
     expect(await isSocketAlive(path)).toBe(true);
   });
 
@@ -70,7 +88,7 @@ describe('SocketServer', () => {
     } as unknown as Handlers;
     server = new SocketServer(handlers);
     const path = newSocket();
-    await server.listen(path);
+    await server.listen({ socket: path, socketKey: null });
     const client = connect(path);
     client.setEncoding('utf8');
     const decoder = new FrameDecoder();
@@ -91,7 +109,7 @@ describe('SocketServer', () => {
   it('keeps a client that reads a little behind the output for longer than the limit', async () => {
     server = new SocketServer({} as Handlers);
     const path = newSocket();
-    await server.listen(path);
+    await server.listen({ socket: path, socketKey: null });
     const client = connect(path);
     client.pause();
     await new Promise((resolve) => client.once('connect', resolve));
@@ -128,7 +146,7 @@ describe('SocketServer', () => {
   it('closes a connection that sends a request longer than MAX_REQUEST_LENGTH', async () => {
     server = new SocketServer({} as Handlers);
     const path = newSocket();
-    await server.listen(path);
+    await server.listen({ socket: path, socketKey: null });
     const client = connect(path);
     client.on('error', () => {});
     const closed = new Promise<void>((resolve) => client.on('close', () => resolve()));

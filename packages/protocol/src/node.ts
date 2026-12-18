@@ -1,15 +1,24 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
+import { requireProof } from './server-proof.ts';
+
+export { answerChallenge } from './server-proof.ts';
 
 /** Folders and files of sessionhub, following the XDG base directory rules. */
 export interface Paths {
   runtimeDir: string;
   /** The socket file of the daemon, or on Windows its named pipe. */
   socket: string;
+  /**
+   * The secret that the daemon must know before a client sends it anything, or null for a
+   * socket file. Another user can listen on the name of a pipe while no daemon does, but
+   * cannot replace a file in the folder of the owner.
+   */
+  socketKey: string | null;
   stateDir: string;
   database: string;
   spool: string;
@@ -23,7 +32,7 @@ export interface Paths {
  * `SESSIONHUB_RUNTIME_DIR`, `SESSIONHUB_STATE_DIR` and `SESSIONHUB_CONFIG_DIR` name the
  * folders themselves: no `sessionhub` folder is added below them.
  *
- * On Windows, the first read of `socket` makes the file that holds the name of the pipe,
+ * On Windows, the first read of `socket` or `socketKey` makes the file that holds the key,
  * and throws when that file cannot be made.
  */
 export function resolvePaths(
@@ -41,11 +50,15 @@ export function resolvePaths(
     join(env.XDG_STATE_HOME ?? join(home, '.local', 'state'), 'sessionhub');
   const configDir =
     env.SESSIONHUB_CONFIG_DIR ?? join(env.XDG_CONFIG_HOME ?? join(home, '.config'), 'sessionhub');
-  let pipe: string | undefined;
+  let key: string | undefined;
+  const pipeKey = () => (key ??= readPipeKey(stateDir));
   return {
     runtimeDir,
     get socket() {
-      return windows ? (pipe ??= pipeName(stateDir)) : join(runtimeDir, 'daemon.sock');
+      return windows ? pipeName(pipeKey()) : join(runtimeDir, 'daemon.sock');
+    },
+    get socketKey() {
+      return windows ? pipeKey() : null;
     },
     stateDir,
     database: join(stateDir, 'sessionhub.db'),
@@ -64,31 +77,36 @@ export function isPipe(socketPath: string): boolean {
   return socketPath.startsWith(PIPE_PREFIX);
 }
 
-/**
- * The named pipe of the daemon that keeps its state in `stateDir`. All users of a computer
- * share the pipe names, so a name that another user can guess lets them listen on it first.
- * The random part of the name is made once, and only the owner can read its file.
- */
-function pipeName(stateDir: string): string {
-  // No file changes after it is made, so all processes read one name, also when they start
-  // together. A file that a full disk or a crash damaged stays, and the next one counts.
-  for (let number = 1; number <= 10; number++) {
-    const file = join(stateDir, number === 1 ? 'pipe-id' : `pipe-id-${number}`);
-    if (!existsSync(file)) makePipeId(file, stateDir);
-    const id = readFileSync(file, 'utf8');
-    if (/^[0-9a-f]{32}$/.test(id)) return `${PIPE_PREFIX}sessionhub-${id}`;
-  }
-  throw new Error(`the pipe-id files in ${stateDir} are damaged: delete them`);
+/** The pipe name does not give the key away, because all users can list the names of the pipes. */
+function pipeName(key: string): string {
+  const name = createHash('sha256').update(key).digest('hex').slice(0, 32);
+  return `${PIPE_PREFIX}sessionhub-${name}`;
 }
 
-function makePipeId(file: string, stateDir: string): void {
+/**
+ * The key of the daemon that keeps its state in `stateDir`. It is random and made once, and
+ * only the owner can read its file.
+ */
+function readPipeKey(stateDir: string): string {
+  // No file changes after it is made, so all processes read one key, also when they start
+  // together. A file that a full disk or a crash damaged stays, and the next one counts.
+  for (let number = 1; number <= 10; number++) {
+    const file = join(stateDir, number === 1 ? 'pipe-key' : `pipe-key-${number}`);
+    if (!existsSync(file)) makePipeKey(file, stateDir);
+    const key = readFileSync(file, 'utf8');
+    if (/^[0-9a-f]{64}$/.test(key)) return key;
+  }
+  throw new Error(`the pipe-key files in ${stateDir} are damaged: delete them`);
+}
+
+function makePipeKey(file: string, stateDir: string): void {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const draft = `${file}.${process.pid}.${randomBytes(4).toString('hex')}`;
-  writeFileSync(draft, randomBytes(16).toString('hex'), { mode: 0o600, flag: 'wx', flush: true });
+  writeFileSync(draft, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx', flush: true });
   try {
     linkSync(draft, file);
   } catch (error) {
-    // Another process made the file first, and its name counts.
+    // Another process made the file first, and its key counts.
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   } finally {
     rmSync(draft, { force: true });
@@ -221,27 +239,34 @@ export function socketTransport(socket: Socket): Transport {
 }
 
 /**
- * Connects to the daemon. Rejects when no daemon listens on the socket within `timeoutMs`.
+ * Connects to the daemon. Rejects when no daemon listens on the socket within `timeoutMs`,
+ * or when the program that listens does not know the key.
  * `options` sets the default timeout of each request on the connection.
  */
 export function connectToDaemon(
-  socketPath: string,
+  { socket: path, socketKey }: Pick<Paths, 'socket' | 'socketKey'>,
   timeoutMs = 2000,
   options: RequestOptions = {},
 ): Promise<RpcClient> {
   return new Promise((resolve, reject) => {
-    const socket = connect(socketPath);
+    const socket = connect(path);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error(`no answer from the daemon at ${socketPath}`));
+      reject(new Error(`no answer from the daemon at ${path}`));
     }, timeoutMs);
-    socket.once('connect', () => {
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(error);
+    };
+    const ready = () => {
       clearTimeout(timer);
       resolve(new RpcClient(socketTransport(socket), options));
+    };
+    socket.once('connect', () => {
+      if (socketKey === null) ready();
+      else requireProof(socket, socketKey).then(ready, fail);
     });
-    socket.once('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
+    socket.once('error', fail);
   });
 }

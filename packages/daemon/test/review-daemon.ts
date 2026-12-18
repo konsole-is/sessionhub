@@ -61,7 +61,7 @@ export async function reviewDaemon() {
     hosts: new HostRegistry([host]),
   });
   await daemon.start();
-  const client: RpcClient = await connectToDaemon(paths.socket, 2000);
+  const client: RpcClient = await connectToDaemon(paths, 2000);
   return {
     repo,
     daemon,

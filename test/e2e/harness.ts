@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient, Session } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths, shellQuote } from '@sessionhub/protocol/node';
+import { connectToDaemon, resolvePaths, shellQuote, type Paths } from '@sessionhub/protocol/node';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
@@ -116,7 +116,7 @@ export async function startTestDaemon(): Promise<TestDaemon> {
   };
   let client: RpcClient;
   try {
-    client = await connectWhenUp(paths.socket, child);
+    client = await connectWhenUp(paths, child);
   } catch (error) {
     await kill(child, exited);
     const text = log();
@@ -141,12 +141,12 @@ export async function startTestDaemon(): Promise<TestDaemon> {
   };
 }
 
-async function connectWhenUp(socket: string, child: ChildProcess): Promise<RpcClient> {
+async function connectWhenUp(paths: Paths, child: ChildProcess): Promise<RpcClient> {
   const deadline = Date.now() + 15_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`the test daemon exited with ${child.exitCode}`);
     try {
-      return await connectToDaemon(socket, 500);
+      return await connectToDaemon(paths, 500);
     } catch (error) {
       if (Date.now() > deadline) throw error;
       await new Promise((resolve) => setTimeout(resolve, 100));

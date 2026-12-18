@@ -62,7 +62,7 @@ describe('sessions in a project', () => {
       pollHosts: false,
     });
     await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    client = await connectToDaemon(paths, 2000);
   });
 
   afterEach(async () => {

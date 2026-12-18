@@ -62,7 +62,7 @@ describe('sessionhubd', () => {
       env,
       stdio: 'ignore',
     });
-    client = await waitFor(() => connectToDaemon(paths.socket, 200));
+    client = await waitFor(() => connectToDaemon(paths, 200));
 
     const session = await client.request('sessions.create', { cwd: home });
     const shell = await client.request('terminals.openShell', { sessionId: session.id });

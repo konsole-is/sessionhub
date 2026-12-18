@@ -73,7 +73,7 @@
 
 **Interfaces:**
 
-- Produces: `resolvePaths(env, platform?)` with `socket` as `\\.\pipe\sessionhub-<32 hex characters>` on Windows; the characters come from the file `pipe-id` in the state folder, made on first use. `isPipe(path: string): boolean`.
+- Produces: `resolvePaths(env, platform?)` with `socket` as `\\.\pipe\sessionhub-<32 hex characters>` on Windows; the characters are a hash of the key in the file `pipe-key` in the state folder, made on first use. `socketKey: string | null` is that key, and null for a socket file. `connectToDaemon(paths, ...)` and `SocketServer.listen(paths)` use it to prove the daemon to each client. `isPipe(path: string): boolean`.
 
 - [x] Test: two state folders give two names, one folder gives one name twice, two processes that start together agree on one name.
 - [x] Test: a connection that sent nothing gets no broadcast. After its first valid request it gets them.
