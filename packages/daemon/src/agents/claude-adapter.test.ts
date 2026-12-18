@@ -1402,6 +1402,35 @@ describe('Codex hooks', () => {
     expect(store.getSession('hosted')?.agentSessionId).toBe('native');
   });
 
+  it.each([
+    ['its own reviewer answers', 'auto_review', 'working', null],
+    ['the owner answers', 'user', 'needs_you', 'Wants to run Bash: ls'],
+  ])('shows a permission request by who answers it: %s', (_, reviewer, state, attention) => {
+    const { send, store } = managed();
+    const transcript_path = join(mkdtempSync(join(tmpdir(), 'codex-')), 'rollout.jsonl');
+    const context = (turn_id: string, approvals_reviewer: string) =>
+      JSON.stringify({ type: 'turn_context', payload: { turn_id, approvals_reviewer } }) + '\n';
+    const other = reviewer === 'user' ? 'auto_review' : 'user';
+    writeFileSync(
+      transcript_path,
+      context('before', other) + context('now', reviewer) + context('after', other),
+    );
+    send('SessionStart', { transcript_path });
+    send('UserPromptSubmit', { transcript_path, turn_id: 'now', prompt: 'Go' });
+    const tool = { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 't1' };
+    send('PreToolUse', { transcript_path, turn_id: 'now', ...tool });
+    send('PermissionRequest', { transcript_path, turn_id: 'now', ...tool });
+    expect(store.getSession('hosted')).toMatchObject({ state, attention });
+  });
+
+  it('shows a permission request when the transcript does not say who answers it', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    send('UserPromptSubmit', { turn_id: 'now', prompt: 'Go' });
+    send('PermissionRequest', { turn_id: 'now', tool_name: 'Bash', tool_input: {} });
+    expect(store.getSession('hosted')).toMatchObject({ state: 'needs_you' });
+  });
+
   it('follows a fork from the recorded Codex process only', () => {
     const { send, store } = managed();
     send('SessionStart');

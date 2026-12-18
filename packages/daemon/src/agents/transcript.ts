@@ -116,6 +116,28 @@ export function transcriptEntries(
   return entries;
 }
 
+/**
+ * Whether Codex lets its own reviewer answer the permission requests of a turn, so that none of
+ * them waits for the owner. False when the transcript does not say it. Without `turnId`, it is
+ * about the last turn.
+ */
+export function codexReviewsItself(file: string, turnId?: string | null): boolean {
+  // Codex writes the settings at the start of a turn, and a long turn can write megabytes.
+  const lines = readTail(file, 16_000_000)?.split('\n') ?? [];
+  for (const line of lines.reverse()) {
+    if (!line.includes('"turn_context"')) continue;
+    let entry: { type?: string; payload?: { turn_id?: string; approvals_reviewer?: string } };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry?.type !== 'turn_context' || (turnId && entry.payload?.turn_id !== turnId)) continue;
+    return entry.payload?.approvals_reviewer === 'auto_review';
+  }
+  return false;
+}
+
 export function lastAssistantMessage(file: string, agent = 'claude'): TranscriptMessage | null {
   const last = transcriptEntries(file, undefined, agent).findLast(
     (entry) => entry.role === 'assistant',
