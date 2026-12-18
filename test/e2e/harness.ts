@@ -161,7 +161,7 @@ export async function startTestDaemon(): Promise<TestDaemon> {
     async stop() {
       // Windows has no signal that lets the daemon close its terminals.
       if (process.platform === 'win32') {
-        await client.request('daemon.stop', {}).catch(() => {});
+        await client.request('daemon.stop', {}, { timeoutMs: 5000 }).catch(() => {});
         await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))]);
       }
       client.close();

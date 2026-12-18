@@ -33,7 +33,7 @@ export function literalFolder(
 ): string | null {
   const dir = expandHome(path, home);
   if (platform === 'win32')
-    return /^([a-z]:[\\/]|\\\\)/i.test(dir) && !/[$`]/.test(dir) ? win32.resolve(dir) : null;
+    return /^([a-z]:[\\/]|[\\/]{2})/i.test(dir) && !/[$`]/.test(dir) ? win32.resolve(dir) : null;
   return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
 }
 
