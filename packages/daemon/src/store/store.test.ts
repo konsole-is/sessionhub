@@ -291,7 +291,12 @@ describe('Store', () => {
     const texts = [
       'You asked: Fix the restore',
       'You asked: <task-notification> <task-id>b1</task-id>',
+      'You asked: Auto-fix: add a button for new sessions',
+      'You asked: <agent-message from="a1"> Done',
       'You asked: [sessionhub message from session b "Fix API"] Done.',
+      'You asked: [sessionhub] #4 was merged.',
+      'You asked: Auto-fix: 2 new entries of review feedback on app #4.',
+      'You asked: CI results: 1 result on app #4.',
       'Reopened',
     ];
     texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
@@ -302,8 +307,13 @@ describe('Store', () => {
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
-    expect(entries.map((entry) => entry.text)).toEqual(['Fix the restore', ...texts.slice(1)]);
-    expect(entries.map((entry) => entry.kind)).toEqual(['message', 'event', 'event', 'event']);
+    expect(entries.filter((entry) => entry.kind === 'message').map((entry) => entry.text)).toEqual([
+      'Fix the restore',
+      'Auto-fix: add a button for new sessions',
+    ]);
+    expect(entries.filter((entry) => entry.kind === 'event').map((entry) => entry.text)).toEqual(
+      texts.filter((_, index) => index !== 0 && index !== 2),
+    );
     store.db.close();
   });
 

@@ -4,6 +4,7 @@ export * from './ci-messages.ts';
 export * from './config.ts';
 export * from './methods.ts';
 export * from './model.ts';
+export * from './owner-messages.ts';
 export * from './phase-links.ts';
 export * from './project-messages.ts';
 export * from './review-messages.ts';

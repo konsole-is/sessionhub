@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Activity as Entry } from '@sessionhub/protocol';
+import { isFromOwner, type Activity as Entry } from '@sessionhub/protocol';
 import { Chip } from '../../components/Chip.tsx';
 import { when } from '../../components/format.ts';
 import styles from './Overview.module.css';
@@ -8,6 +8,15 @@ import styles from './Overview.module.css';
 const FILTER = 'sessionhub.activityFilter';
 
 type Filter = 'all' | 'mine';
+
+const ASKED = 'You asked: ';
+
+/** The entry with its kind, which an older daemon leaves out. */
+function withKind(entry: Entry): Entry {
+  if (entry.kind || !entry.text.startsWith(ASKED)) return entry;
+  const text = entry.text.slice(ASKED.length);
+  return isFromOwner(text) ? { ...entry, kind: 'message', text } : entry;
+}
 
 /**
  * What the session did and what the owner sent to it, newest first, with a filter for the
@@ -23,7 +32,8 @@ export function Activity({ sessionId, activity }: { sessionId: string; activity:
     localStorage.setItem(FILTER, next);
   };
   const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
-  const shown = filter === 'mine' ? activity.filter(isMine) : activity;
+  const entries = activity.map(withKind);
+  const shown = filter === 'mine' ? entries.filter(isMine) : entries;
   return (
     <>
       <div className={styles.chips}>
@@ -46,7 +56,7 @@ export function Activity({ sessionId, activity }: { sessionId: string; activity:
             <li key={entry.id} data-tone={entry.tone} data-mine={isMine(entry) || undefined}>
               <span className={styles.time}>{when(entry.at)}</span>
               <span className={styles.entryText}>
-                {entry.kind === 'message' && !isMine(entry) && 'You asked: '}
+                {entry.kind === 'message' && !isMine(entry) && ASKED}
                 {entry.text}
               </span>
             </li>

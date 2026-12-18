@@ -65,7 +65,7 @@ The order of the tabs: General, Agents, Terminal, Speech, Windows, Notifications
 - Some settings have effect only while a switch is on. While that switch is off, such a setting shows faded, and the owner can still change it. The section below names each such setting.
 - Search starts at the first typed character. It matches, without case, the label and hint of a setting, and the title of its subsection and its tab. A match on a subsection or tab title shows the whole subsection. The page then lists the matching subsections under the name of their tab, which opens the tab, and shows only the matching rows of each. Each tab in the sidebar shows its count of matches. A search with no match says so. Clear the search, or a click on a tab, ends it.
 - Some subsections hold an editor of their own: Providers, Speech model, Each repository, Saved prompts and Shortcuts. Such a subsection matches as a whole, on its title and on a list of words that it names.
-- The Auto-fix card shows "Auto-fix" with an On or Off mark. One line says what auto-fix sends now, from its two switches and Send it. The button of the card opens the Auto-fix tab.
+- The Auto-fix card shows "Auto-fix" with an On or Off mark. One line says what goes to the session now, from the two switches of the Auto-fix tab and Send it. The button of the card opens the Auto-fix tab.
 - `SectionId` becomes `general`, `agents`, `terminal`, `speech`, `windows`, `notifications`, `git`, `autofix`, `repositories`, `prompts`, `shortcuts`. Callers that open Settings at a section use the new ids.
 
 ## Settings that depend on a switch
@@ -82,7 +82,7 @@ The order of the tabs: General, Agents, Terminal, Speech, Windows, Notifications
 
 ## Details
 
-- Auto-fix is On when either of its two switches is on. The card in Git and the mark in the sidebar read the same configuration fields as the Auto-fix tab. The button of the card selects the Auto-fix tab and does not scroll.
+- Auto-fix is On when its switch for review feedback is on. The switch for CI results does not change the mark. The card in Git and the mark in the sidebar read the same configuration fields as the Auto-fix tab. The button of the card selects the Auto-fix tab and does not scroll.
 - A faded row only changes its look. Its control is not disabled.
 - Search does not look in previews or in the values of fields. It looks only in labels, hints, and the titles of subsections and tabs.
 - The words of the subsections that match as a whole:

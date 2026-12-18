@@ -427,6 +427,7 @@ describe('ClaudeAdapter', () => {
       '[sessionhub checks on #4] All checks passed.',
       '[sessionhub message from session a1 "Fix API"] Done.',
       '<task-notification>\n<task-id>b1</task-id>',
+      'Auto-fix: 1 new entry of review feedback on app #4.',
     ])
       adapter.handle(hook('UserPromptSubmit', { prompt }, { sessionEnv: 'hosted' }));
     expect(store.activityOf(['hosted'])).toMatchObject([

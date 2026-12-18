@@ -9,11 +9,6 @@ import styles from './Settings.module.css';
 type Reviews = Config['reviews'];
 type GithubPoll = Config['hosts']['github'];
 
-/** Auto-fix counts as on while it sends review feedback or CI results. */
-export function autoFixOn(reviews: Reviews): boolean {
-  return reviews.autoFix || reviews.ciResults;
-}
-
 /**
  * The Git tab of Settings: how sessionhub checks pull requests, what of them waits for the
  * owner, and a card that shows auto-fix and opens its tab with `onOpenAutoFix`.
@@ -116,12 +111,11 @@ function autoFixLine(reviews: Reviews): string {
 }
 
 function AutoFixCard({ reviews, onOpen }: { reviews: Reviews; onOpen: () => void }) {
-  const on = autoFixOn(reviews);
   return (
     <div className={styles.autoFixCard}>
       <div className={styles.autoFixText}>
         <span className={styles.autoFixTitle}>
-          Auto-fix <OnMark on={on} />
+          Auto-fix <OnMark on={reviews.autoFix} />
         </span>
         <span className={styles.hint}>{autoFixLine(reviews)}</span>
       </div>
