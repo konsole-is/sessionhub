@@ -1,8 +1,26 @@
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import {
+  chmodSync,
+  symlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { availableAgents, cliCommandFromEnv, daemonEnv, resolvePaths, shellQuote } from './node.ts';
+import {
+  availableAgents,
+  cliCommandFromEnv,
+  daemonEnv,
+  isPipe,
+  resolvePaths,
+  shellQuote,
+} from './node.ts';
 
 describe('resolvePaths', () => {
   it('uses each SESSIONHUB_*_DIR folder as it is given', () => {
@@ -13,19 +31,94 @@ describe('resolvePaths', () => {
       SESSIONHUB_CONFIG_DIR: '/tmp/config',
     });
     expect(paths).toMatchObject({
-      socket: '/tmp/run/daemon.sock',
-      database: '/tmp/state/sessionhub.db',
-      config: '/tmp/config/config.json',
+      runtimeDir: '/tmp/run',
+      database: join('/tmp/state/sessionhub.db'),
+      config: join('/tmp/config/config.json'),
     });
   });
 
   it('adds a sessionhub folder below the XDG folders', () => {
     const paths = resolvePaths({ HOME: '/home/test', XDG_RUNTIME_DIR: '/run/user/1000' });
     expect(paths).toMatchObject({
-      socket: '/run/user/1000/sessionhub/daemon.sock',
-      database: '/home/test/.local/state/sessionhub/sessionhub.db',
-      config: '/home/test/.config/sessionhub/config.json',
+      runtimeDir: join('/run/user/1000/sessionhub'),
+      database: join('/home/test/.local/state/sessionhub/sessionhub.db'),
+      config: join('/home/test/.config/sessionhub/config.json'),
     });
+  });
+
+  it('puts the socket file into the runtime folder on Linux and macOS', () => {
+    for (const platform of ['linux', 'darwin'] as const)
+      expect(resolvePaths({ SESSIONHUB_RUNTIME_DIR: '/tmp/run' }, platform).socket).toBe(
+        join('/tmp/run', 'daemon.sock'),
+      );
+  });
+});
+
+describe('resolvePaths on Windows', () => {
+  const PIPE = /^\\\\\.\\pipe\\sessionhub-[0-9a-f]{32}$/;
+  const newFolder = () => mkdtempSync(join(tmpdir(), 'sessionhub-pipe-'));
+  const socketOf = (stateDir: string) =>
+    resolvePaths({ SESSIONHUB_STATE_DIR: stateDir }, 'win32').socket;
+
+  it('gives each state folder a named pipe of its own, and the same one each time', () => {
+    const dir = newFolder();
+    const socket = socketOf(dir);
+    expect(socket).toMatch(PIPE);
+    expect(isPipe(socket)).toBe(true);
+    expect(socketOf(dir)).toBe(socket);
+    expect(socketOf(newFolder())).not.toBe(socket);
+    expect(readdirSync(dir)).toEqual(['pipe-key']);
+  });
+
+  it('keeps the key out of the name, which all users of the computer can list', () => {
+    const { socket, socketKey } = resolvePaths({ SESSIONHUB_STATE_DIR: newFolder() }, 'win32');
+    expect(socketKey).toMatch(/^[0-9a-f]{64}$/);
+    for (let start = 0; start + 8 <= socketKey!.length; start++)
+      expect(socket).not.toContain(socketKey!.slice(start, start + 8));
+  });
+
+  it('writes nothing before the socket is read', () => {
+    const dir = newFolder();
+    expect(resolvePaths({ SESSIONHUB_STATE_DIR: dir }, 'win32').stateDir).toBe(dir);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it.each([
+    ['in a new state folder', false],
+    ['when the file is damaged', true],
+  ])('gives processes that start together one name %s', async (_case, damaged) => {
+    const dir = join(newFolder(), 'state');
+    if (damaged) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'pipe-key'), '');
+    }
+    const module = new URL('./node.ts', import.meta.url).href;
+    const script = `const { resolvePaths } = await import(${JSON.stringify(module)});
+      console.log(resolvePaths({ SESSIONHUB_STATE_DIR: process.argv[1] }, 'win32').socket);`;
+    const runs = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, dir], {
+          cwd: fileURLToPath(new URL('.', import.meta.url)),
+        }),
+      ),
+    );
+    const names = new Set(runs.map(({ stdout }) => stdout.trim()));
+    expect(names.size).toBe(1);
+    expect([...names][0]).toMatch(PIPE);
+  });
+
+  it('leaves a damaged file as it is, and keeps the name in the next one', () => {
+    const dir = newFolder();
+    writeFileSync(join(dir, 'pipe-key'), 'broken');
+    expect(socketOf(dir)).toMatch(PIPE);
+    expect(socketOf(dir)).toBe(socketOf(dir));
+    expect(readFileSync(join(dir, 'pipe-key'), 'utf8')).toBe('broken');
+    expect(readdirSync(dir)).toEqual(['pipe-key', 'pipe-key-2']);
+  });
+
+  it('takes the home folder from USERPROFILE, because Git Bash changes HOME', () => {
+    const paths = resolvePaths({ HOME: '/h', USERPROFILE: '/users/jon' }, 'win32');
+    expect(paths.configDir).toBe(join('/users/jon/.config/sessionhub'));
   });
 });
 
@@ -124,15 +217,25 @@ describe('shellQuote', () => {
   });
 });
 
-it('detects executable agent files on PATH without invoking them', () => {
+it.runIf(process.platform === 'win32')('detects Windows launchers on PATH', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-path-'));
-  const other = join(dir, 'claude');
-  mkdirSync(other);
-  writeFileSync(join(dir, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o600 });
-  expect(availableAgents({ PATH: dir })).toEqual([]);
-  chmodSync(join(dir, 'codex'), 0o700);
-  expect(availableAgents({ PATH: dir })).toEqual(['codex']);
-  symlinkSync(join(dir, 'codex'), join(other, 'claude'));
-  expect(availableAgents({ PATH: [dir, other, dir].join(':') })).toEqual(['claude', 'codex']);
-  expect(availableAgents({})).toEqual([]);
+  writeFileSync(join(dir, 'codex.cmd'), '');
+  writeFileSync(join(dir, 'claude.exe'), '');
+  expect(availableAgents({ PATH: dir })).toEqual(['claude', 'codex']);
 });
+
+it.skipIf(process.platform === 'win32')(
+  'detects executable agent files on PATH without invoking them',
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-path-'));
+    const other = join(dir, 'claude');
+    mkdirSync(other);
+    writeFileSync(join(dir, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o600 });
+    expect(availableAgents({ PATH: dir })).toEqual([]);
+    chmodSync(join(dir, 'codex'), 0o700);
+    expect(availableAgents({ PATH: dir })).toEqual(['codex']);
+    symlinkSync(join(dir, 'codex'), join(other, 'claude'));
+    expect(availableAgents({ PATH: [dir, other, dir].join(':') })).toEqual(['claude', 'codex']);
+    expect(availableAgents({})).toEqual([]);
+  },
+);

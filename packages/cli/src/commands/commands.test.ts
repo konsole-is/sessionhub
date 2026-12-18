@@ -7,7 +7,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer, type Server, type Socket } from 'node:net';
+import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestFrame } from '@sessionhub/protocol';
@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolvePaths } from '@sessionhub/protocol/node';
+import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
 
 const bin = fileURLToPath(new URL('../../bin/sessionhub.js', import.meta.url));
 
@@ -43,9 +44,7 @@ async function fakeDaemon(
     | { result: unknown },
   onAnswer: () => void = () => {},
 ): Promise<Server> {
-  const socket = resolvePaths(env).socket;
-  mkdirSync(join(socket, '..'), { recursive: true });
-  const server = createServer((connection) => {
+  return listenAsDaemon(resolvePaths(env), (connection) => {
     let pending = '';
     connection.setEncoding('utf8');
     connection.on('data', (chunk: string) => {
@@ -70,8 +69,6 @@ async function fakeDaemon(
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(socket, resolve));
-  return server;
 }
 
 /** Runs the hook without blocking this process, so that a server in it can answer. */
@@ -160,14 +157,11 @@ describe('sessionhub hook', () => {
 
   it('ends in time and spools the event when the daemon accepts but never reads it', async () => {
     const env = isolatedEnv();
-    const socket = resolvePaths(env).socket;
-    mkdirSync(join(socket, '..'), { recursive: true });
     const accepted: Socket[] = [];
-    const server = createServer((connection) => {
+    const server = await listenAsDaemon(resolvePaths(env), (connection) => {
       connection.pause();
       accepted.push(connection);
     });
-    await new Promise<void>((resolve) => server.listen(socket, resolve));
     try {
       const { status, ms } = await runHook(env, JSON.stringify({ big: 'x'.repeat(2_000_000) }));
       expect(status).toBe(0);

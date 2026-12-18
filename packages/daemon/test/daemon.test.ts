@@ -82,7 +82,7 @@ describe('daemon over its socket', () => {
   const startDaemon = async (options: Partial<DaemonOptions> = {}) => {
     daemon = new Daemon({ paths, env: daemonEnv(), pollHosts: false, ...options });
     await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    client = await connectToDaemon(paths, 2000);
   };
 
   const restartDaemon = async (
@@ -3396,7 +3396,7 @@ describe('daemon over its socket', () => {
   it('stops when a client asks it to, and leaves the process to its owner', async () => {
     await client.request('daemon.stop', {});
     await daemon.stopped;
-    await expect(connectToDaemon(paths.socket, 500)).rejects.toThrow();
+    await expect(connectToDaemon(paths, 500)).rejects.toThrow();
   });
 
   describe('in a session worktree', () => {

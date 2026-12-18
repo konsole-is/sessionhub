@@ -23,7 +23,7 @@ export function testDaemonPaths(home: string): Paths {
     SESSIONHUB_RUNTIME_DIR: mkdtempSync(join(tmpdir(), 'sessionhub-run-')),
   });
   const length = Buffer.byteLength(paths.socket);
-  if (length > MAX_SOCKET_PATH)
+  if (process.platform !== 'win32' && length > MAX_SOCKET_PATH)
     throw new Error(`the socket path ${paths.socket} is ${length} bytes, over ${MAX_SOCKET_PATH}`);
   return paths;
 }

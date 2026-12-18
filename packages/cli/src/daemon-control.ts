@@ -60,7 +60,7 @@ export async function ensureDaemon(
   options: RequestOptions = {},
 ): Promise<RpcClient> {
   try {
-    return await connectToDaemon(paths.socket, 1000, options);
+    return await connectToDaemon(paths, 1000, options);
   } catch {
     return startDaemon(paths, timeoutMs, options);
   }
@@ -82,7 +82,7 @@ export async function startDaemon(
     if (lock) {
       try {
         // A daemon that the previous holder of the lock started.
-        return await connectToDaemon(paths.socket, 500, options);
+        return await connectToDaemon(paths, 500, options);
       } catch {
         const left = Math.max(deadline - Date.now(), 1000);
         return await waitForDaemon(paths, left, spawnDaemon(paths), options);
@@ -91,7 +91,7 @@ export async function startDaemon(
       }
     }
     try {
-      return await connectToDaemon(paths.socket, 500, options);
+      return await connectToDaemon(paths, 500, options);
     } catch {
       if (Date.now() >= deadline) throw new Error(`the daemon did not start; see ${paths.log}`);
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -216,7 +216,7 @@ export async function waitForDaemon(
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     try {
-      return await connectToDaemon(paths.socket, 1000, options);
+      return await connectToDaemon(paths, 1000, options);
     } catch {
       if (start?.failure)
         throw new Error(`the daemon did not start: ${start.failure}; see ${paths.log}`);

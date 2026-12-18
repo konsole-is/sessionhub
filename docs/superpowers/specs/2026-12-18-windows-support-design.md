@@ -75,7 +75,7 @@ sessionhub does not set `MSYS_NO_PATHCONV`. The agent would inherit it, and comm
 
 On Windows, `resolvePaths` gives the path of a named pipe (the Windows form of a local socket) in place of `daemon.sock`. Two rules keep other users of the computer out:
 
-- The name of the pipe holds a random part. sessionhub creates it once and keeps it in a file in the state folder, inside the profile of the owner. Another user cannot guess the name and create the pipe first.
+- The daemon proves who it is. sessionhub creates a random key once and keeps it in a file in the state folder, inside the profile of the owner. All users can list the pipe names, so another user can listen on the name while no daemon runs. A client thus sends a random challenge first, and sends a request only after the server answers with the HMAC of the challenge under the key. The pipe name is a hash of the key, so each state folder has a pipe of its own and the name does not give the key away.
 - The daemon sends nothing to a connection before that connection sends a valid request. Windows lets other users only read from the pipe, so they cannot send one. This rule applies on all systems.
 
 File modes such as `0600` have no effect on Windows. The state, runtime and configuration folders stay in the profile of the owner, which Windows closes to other users who are not administrators. Their places stay `.local\state`, `.cache` and `.config` below the home folder, so the documentation has one set of paths.

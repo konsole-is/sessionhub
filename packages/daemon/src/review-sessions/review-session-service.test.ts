@@ -43,7 +43,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       ...options,
     });
     await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    client = await connectToDaemon(paths, 2000);
   };
 
   beforeEach(async () => {
@@ -577,7 +577,7 @@ describe('reviews.candidates', () => {
       hosts,
     });
     await daemon.start();
-    client = await connectToDaemon(paths.socket, 2000);
+    client = await connectToDaemon(paths, 2000);
     return client;
   }
 

@@ -77,7 +77,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     // the stdin read come on top, and all of it must stay under the 5 s `timeout` that
     // withHooks writes into settings.json.
     const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : HOOK_ANSWER_MS;
-    const client = await connectToDaemon(paths.socket, 800, { timeoutMs });
+    const client = await connectToDaemon(paths, 800, { timeoutMs });
     try {
       const answer = await client.request('hooks.event', params);
       if (answer?.stdout) process.stdout.write(answer.stdout);

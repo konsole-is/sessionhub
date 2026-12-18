@@ -23,7 +23,6 @@ export const windowsPending: readonly string[] = [
   'packages/daemon/src/launcher/launcher.test.ts',
   'packages/daemon/src/private-dir.test.ts',
   'packages/daemon/src/projects/identity.test.ts',
-  'packages/daemon/src/projects/project-service.test.ts',
   'packages/daemon/src/projects/project-sessions.test.ts',
   'packages/daemon/src/pty/background-commands.test.ts',
   'packages/daemon/src/pty/spawn-helper.test.ts',
@@ -34,10 +33,8 @@ export const windowsPending: readonly string[] = [
   'packages/daemon/src/review/ci-logs.test.ts',
   'packages/daemon/src/review/ci-sender.test.ts',
   'packages/daemon/src/review/review-service.test.ts',
-  'packages/daemon/src/server/socket-server.test.ts',
   'packages/daemon/src/spool.test.ts',
   'packages/daemon/src/store/store.test.ts',
-  'packages/daemon/src/worktrees/git-worktrees.test.ts',
   'packages/daemon/src/worktrees/hooks.test.ts',
   'packages/daemon/src/worktrees/main-checkout-watch.test.ts',
   'packages/daemon/src/worktrees/remove-unused.test.ts',
@@ -45,7 +42,6 @@ export const windowsPending: readonly string[] = [
   'packages/daemon/src/worktrees/worktree-service.test.ts',
   'packages/daemon/test/daemon.test.ts',
   'packages/daemon/test/main.test.ts',
-  'packages/protocol/src/node.test.ts',
 ];
 
 /**
