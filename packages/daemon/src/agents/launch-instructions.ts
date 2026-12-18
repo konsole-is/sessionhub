@@ -31,10 +31,15 @@ const BY_PROGRAM: ReadonlyMap<string, AgentInstructions> = new Map([
   ['claude', new ClaudeInstructions()],
 ]);
 
+/** The program that a command line runs: its first word, without quotes. */
+export function programOf(command: string): string {
+  const first = command.trim().split(/\s+/)[0] ?? '';
+  return first.replaceAll(/^["']|["']$/g, '');
+}
+
 /** The name of the program that a command line runs: the file name of its first word. */
 export function programName(command: string): string {
-  const first = command.trim().split(/\s+/)[0] ?? '';
-  return basename(first.replaceAll(/^["']|["']$/g, ''));
+  return basename(programOf(command));
 }
 
 /** How the agent that `command` starts takes instructions, or null when it takes none. */

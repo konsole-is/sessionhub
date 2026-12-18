@@ -6,6 +6,8 @@ import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { FEATURES, RpcError, VERSION } from '@sessionhub/protocol';
 import { ClaudeAdapter } from './agents/claude-adapter.ts';
+import { CodexAdapter } from './agents/codex-adapter.ts';
+import { programName, programOf } from './agents/launch-instructions.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
@@ -97,6 +99,7 @@ export class Daemon {
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
   readonly claude: ClaudeAdapter;
+  private readonly codex: CodexAdapter;
   private readonly turns: TurnReports;
   private readonly checkoutWatch: MainCheckoutWatch;
   readonly launcher: Launcher;
@@ -277,6 +280,16 @@ export class Daemon {
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
       startedAt: () => this.startedAt,
+    });
+    this.codex = new CodexAdapter({
+      store: this.store,
+      env: this.env,
+      programOf: (session) => {
+        const { agents } = this.config;
+        const command = Object.hasOwn(agents, session.agent) ? agents[session.agent]!.command : '';
+        return programName(command) === 'codex' ? programOf(command) : null;
+      },
+      setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
     });
     this.launcher = new Launcher(config);
     this.reviewSessions = new ReviewSessionService({
@@ -496,7 +509,7 @@ export class Daemon {
     // The agents that the stop kills report their end. The hook spools such an event, and
     // the next start reads it.
     if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
-    if (event.agent !== 'claude')
+    if (event.agent !== 'claude' && event.agent !== 'codex')
       throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
     if (event.id !== undefined) {
       // A hook spools an event when the daemon did not answer in time, also when the
@@ -506,7 +519,9 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    return this.claude.handle(event, spooled);
+    return event.agent === 'codex'
+      ? this.codex.handle(event, spooled)
+      : this.claude.handle(event, spooled);
   }
 
   private async openInEditor(

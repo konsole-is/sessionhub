@@ -48,6 +48,7 @@ import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts'
 import { DraftTracker } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
+import { hookArgs } from '../agents/launch-hooks.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
   createSessionWorktree,
@@ -1684,15 +1685,17 @@ export class SessionService {
 
   /**
    * The words, with a space before them, that the start or resume command `command` of the
-   * session gets: its instructions, and for a worktree of untrusted code the words that keep
-   * its agent from running a command that the code configures.
+   * session gets: its instructions, the hooks of sessionhub for an agent that takes them at
+   * launch, and for a worktree of untrusted code the words that keep its agent from running a
+   * command that the code configures.
    */
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
     const untrusted = this.inUntrustedCode(sessionId)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
-    return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
+    const words = [...untrusted, ...hookArgs(command, this.cliCommand)];
+    return instructions + words.map((word) => ` ${shellQuote(word)}`).join('');
   }
 
   /**

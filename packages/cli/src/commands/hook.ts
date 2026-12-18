@@ -51,6 +51,9 @@ const STOP_ANSWER_MS = 2500;
 /** How long a hook of any other event waits for the daemon's answer. */
 export const HOOK_ANSWER_MS = 1500;
 
+/** The variable that names the configuration folder of each agent. */
+const CONFIG_DIRS: Record<string, string> = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' };
+
 /** The message socket of the Claude Code session that runs this hook, if it has one. */
 function inboxOf(env: NodeJS.ProcessEnv): AgentInboxAddress | undefined {
   const address = env.CLAUDE_CODE_MESSAGING_SOCKET;
@@ -67,14 +70,14 @@ export async function hookCommand(agent: string, event: string): Promise<number>
   const payload = await readPayload();
   if (!payload) return 0;
   const chain = ancestry();
-  const inbox = inboxOf(process.env);
+  const inbox = agent === 'claude' ? inboxOf(process.env) : undefined;
   const params: HookEventParams = {
     id: randomUUID(),
     agent,
     event,
     payload,
     sessionEnv: process.env.SESSIONHUB_SESSION ?? null,
-    configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+    configDir: process.env[CONFIG_DIRS[agent] ?? ''] ?? null,
     ancestors: chain.pids,
     ancestorNames: chain.names,
     at: Date.now(),
