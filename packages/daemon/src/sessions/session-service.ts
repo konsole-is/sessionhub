@@ -18,7 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexStatus } from '../install/codex-install.ts';
-import { instructionsFor, programName as agentProgram } from '../agents/launch-instructions.ts';
+import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
@@ -150,6 +150,18 @@ const TERMINAL_EXIT_MS = 2000;
 export const MAX_NESTING = 3;
 /** The most child sessions of one session that run at the same time. */
 export const MAX_LIVE_CHILDREN = 10;
+
+function codexCommand(command: string) {
+  const words = fillTemplate(command, {});
+  let home: string | undefined;
+  for (const word of words) {
+    if (word.startsWith('CODEX_HOME=')) home = word.slice('CODEX_HOME='.length);
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+    if (['env', 'command', 'exec'].includes(basename(word)) || word.startsWith('-')) continue;
+    return { matches: basename(word) === 'codex', home };
+  }
+  return { matches: false, home };
+}
 
 /** The name of a program without its folder, and without the `-` of a login shell. */
 function programName(path: string): string {
@@ -353,8 +365,8 @@ export class SessionService {
       );
     let prompt = params.prompt;
     if (prompt && this.isCodex(agent)) {
-      const home = expandHome(this.env.CODEX_HOME || '~/.codex', this.env.HOME);
-      if (!codexStatus(home, this.cliCommand, this.env.HOME).hooks) {
+      const home = this.codexHome(agent);
+      if (!home || !codexStatus(home, this.cliCommand, this.env.HOME).hooks) {
         const context = this.launchInstructions(params.projectId !== undefined, false);
         if (context) {
           prompt = `SessionHub instructions:\n${context}\n\n${prompt}`;
@@ -495,7 +507,7 @@ export class SessionService {
       outside: false,
       parentId,
       agentSessionId: null,
-      configDir: null,
+      configDir: this.codexHome(agent),
       transcriptPath: null,
       attention: null,
       needsReopen: false,
@@ -945,7 +957,7 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
-    const codex = this.isCodex(session.agent) || agentProgram(resume) === 'codex';
+    const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
     if (codex && this.inUntrustedCode(session.cwd))
       throw new RpcError(
         'Codex cannot isolate project settings in an untrusted review.',
@@ -1151,7 +1163,15 @@ export class SessionService {
   }
 
   isCodex(agent: string): boolean {
-    return agent === 'codex' || agentProgram(this.agentConfig(agent)?.command ?? '') === 'codex';
+    return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
+  }
+
+  /** A dynamic shell expression cannot safely name a trust record. */
+  codexHome(agent: string): string | null {
+    if (!this.isCodex(agent)) return null;
+    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? dir : null;
   }
 
   /** True when the agent of the session reports the start and end of each turn. */
@@ -1517,6 +1537,7 @@ export class SessionService {
     const mainCheckout = realpathSync(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
+    const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
@@ -1525,7 +1546,8 @@ export class SessionService {
       mainCheckout,
       settings,
       agent: this.isCodex(agent) ? 'codex' : agent,
-      configDir: this.isCodex(agent) ? (this.env.CODEX_HOME ?? null) : null,
+      configDir,
+      ...(this.isCodex(agent) && !configDir ? { preparerFor: () => null } : {}),
       signal: this.stopSignal.signal,
     });
     const { path, branch } = made.created;

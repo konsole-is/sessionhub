@@ -692,14 +692,19 @@ export class Daemon {
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
-        if (agent === 'codex' || agent === 'both')
-          statuses.push(
-            codexStatus(
-              expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME),
-              this.cliCommand,
-              this.env.HOME,
-            ),
-          );
+        if (agent === 'codex' || agent === 'both') {
+          const homes = new Set([
+            expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME),
+          ]);
+          if (!configDir) {
+            for (const name of Object.keys(this.config.agents)) {
+              const home = this.sessions.codexHome(name);
+              if (home) homes.add(home);
+            }
+          }
+          for (const home of homes)
+            statuses.push(codexStatus(home, this.cliCommand, this.env.HOME));
+        }
         return statuses;
       },
       'install.run': ({ configDir, agent }) =>

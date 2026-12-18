@@ -573,14 +573,35 @@ describe('daemon over its socket', () => {
     'refuses %s in untrusted reviews before creating a worktree',
     async (command) => {
       await setConfig({
-        agents: { codex: { command, resume: 'codex resume {id}' } },
-        defaultAgent: 'codex',
+        agents: { work: { command, resume: null } },
+        defaultAgent: 'work',
       });
       await expect(
-        daemon.sessions.create({ cwd: repo, agent: 'codex' }, 'owner', { untrustedCode: true }),
+        daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
       ).rejects.toThrow(/untrusted/);
     },
   );
+
+  it('uses the profile home for Codex fallback instructions', async () => {
+    await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    const profile = join(home, 'work profile');
+    await setConfig({
+      agents: {
+        work: { command: `env CODEX_HOME="${profile}" ${command} ${fakeAgent}`, resume: null },
+      },
+      defaultAgent: 'work',
+      agentInstructions: '- Always test.',
+    });
+    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix this.' });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    expect(daemon.host.buffer(terminal!.id)).toContain('- Always test.');
+    expect(daemon.sessions.get(session.id).configDir).toBe(profile);
+    const homes = await client.request('install.status', { agent: 'codex' });
+    expect(homes.map((item) => item.configDir)).toEqual([join(home, '.codex'), profile]);
+  });
 
   it('checks the complete Codex fallback prompt before starting a session', async () => {
     await setConfig({

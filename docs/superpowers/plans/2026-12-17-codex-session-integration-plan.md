@@ -10,8 +10,8 @@ The install module exports synchronous codexStatus(dir, cli), installCodex(dir, 
 
 ## Tasks
 
-- [ ] In packages/daemon/src/install test conflicting settings and repeat installs. Implement codex-install.ts for both skills, hooks and MCP. Check actual Codex discovery.
-- [ ] In daemon agents test native Codex events and transcript recovery. Share turn handling, isolate native IDs, ignore stale and nested hooks and handle interruption.
-- [ ] Extend protocol install methods and connect CLI and desktop. Test explicit selection, repair and removal while preserving Claude defaults.
-- [ ] Integrate daemon dispatch, launch instructions, worktree safety and fallback. Check two-session routing and run targeted tests before full typecheck, lint and tests.
+- [x] In packages/daemon/src/install test conflicting settings and repeat installs. Implement codex-install.ts for both skills, hooks and MCP. Check actual Codex discovery.
+- [x] In daemon agents test native Codex events and transcript recovery. Share turn handling, isolate native IDs, ignore stale and nested hooks and handle interruption.
+- [x] Extend protocol install methods and connect CLI and desktop. Test explicit selection, repair and removal while preserving Claude defaults.
+- [x] Integrate daemon dispatch, launch instructions, worktree safety and fallback. Check two-session routing and run targeted tests before full typecheck, lint and tests.
 - [ ] Review the combined diff for configuration loss, session crossover and Claude regressions. Resolve findings before opening the PR. Verify Copilot and latest CI before merge.
