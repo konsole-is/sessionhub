@@ -99,12 +99,13 @@ function serverBlock(cli: CliCommand) {
 }
 
 const SERVER_TABLE = '[mcp_servers.sessionhub]';
+const UNSAFE_MERGE = 'Cannot safely merge the SessionHub server.';
 
-/** The server without its tool approvals, which Codex saves there for the user. */
-function withoutTools(server: unknown): unknown {
-  if (typeof server !== 'object' || server === null) return server;
-  const { tools: _tools, ...rest } = server as Record<string, unknown>;
-  return rest;
+/** The server without its tool approvals, which Codex saves there for the user, and those. */
+function splitTools(server: unknown): { core: unknown; tools: unknown } {
+  if (typeof server !== 'object' || server === null) return { core: server, tools: undefined };
+  const { tools, ...core } = server as Record<string, unknown>;
+  return { core, tools };
 }
 
 /** The settings without the sessionhub server. */
@@ -113,12 +114,33 @@ function otherSettings({ mcp_servers, ...others }: z.infer<typeof settings>): un
   return { ...others, servers };
 }
 
+/** The tool approvals as tables of their own, without the headers of the tables that hold them. */
+function approvalTables(tools: unknown): string {
+  const lines = stringify({ mcp_servers: { sessionhub: { tools } } }).split('\n');
+  const isParent = (line: string) => line === '[mcp_servers]' || line === SERVER_TABLE;
+  return '\n' + lines.filter((line) => !isParent(line)).join('\n');
+}
+
+/** Which table of the sessionhub server a line opens, or null for a line that opens no table. */
+function headerOf(line: string): 'server' | 'part' | 'other' | null {
+  if (!line.trim().startsWith('[')) return null;
+  try {
+    const server = settings.parse(parse(line)).mcp_servers?.sessionhub;
+    if (server === undefined) return 'other';
+    return Object.keys(server as object).length ? 'part' : 'server';
+  } catch {
+    // A line inside a value, such as an item of a nested array.
+    return null;
+  }
+}
+
 /**
- * The text of a config.toml before and after the sessionhub server, for a file that Codex
- * reformatted: Codex can put its own tables between the entry and the closing comment. The caller
- * must check that the result still holds the other settings.
+ * The text of a config.toml before and after the sessionhub server with its tool approvals, for a
+ * file that Codex reformatted: Codex can put its own tables between the entry and the closing
+ * comment. Null when no table header opens the server. The caller must check that the result
+ * still holds the other settings.
  */
-function aroundServer(text: string, removeTools: boolean): { before: string; after: string } {
+function aroundServer(text: string): { before: string; after: string } | null {
   const before: string[] = [];
   const after: string[] = [];
   let kept = before;
@@ -126,18 +148,16 @@ function aroundServer(text: string, removeTools: boolean): { before: string; aft
   for (const line of text.split('\n')) {
     const content = line.trim();
     if (content === '# End SessionHub') continue;
-    if (content.startsWith('[')) {
-      owned =
-        content === SERVER_TABLE ||
-        (removeTools && content.startsWith(SERVER_TABLE.replace(']', '.')));
-      if (content === SERVER_TABLE) {
-        if (before.at(-1)?.trim() === '# SessionHub') before.pop();
-        if (before.at(-1)?.trim() === '') before.pop();
-        kept = after;
-      }
+    const header = headerOf(line);
+    if (header) owned = header !== 'other';
+    if (header === 'server') {
+      if (before.at(-1)?.trim() === '# SessionHub') before.pop();
+      if (before.at(-1)?.trim() === '') before.pop();
+      kept = after;
     }
     if (!owned || content === '' || content.startsWith('#')) kept.push(line);
   }
+  if (kept === before) return null;
   return {
     before: before.length ? before.join('\n') + '\n' : '',
     after: after.join('\n'),
@@ -280,10 +300,8 @@ function reconcile(
     const block = serverBlock(cli);
     const previous = owner.mcp && serverBlock(owner.mcp);
     const serverOf = (toml: string) => settings.parse(parse(toml)).mcp_servers?.sessionhub;
-    if (
-      server !== undefined &&
-      (!previous || !isDeepStrictEqual(withoutTools(server), serverOf(previous)))
-    )
+    const { core, tools } = splitTools(server);
+    if (server !== undefined && (!previous || !isDeepStrictEqual(core, serverOf(previous))))
       throw new Error(
         'The sessionhub MCP server in this file is not the one that sessionhub installed. ' +
           `To replace it, remove ${SERVER_TABLE} from the file, then repair.`,
@@ -296,8 +314,7 @@ function reconcile(
       return false;
     }
     let next = text + block;
-    const hasTools = !isDeepStrictEqual(server, withoutTools(server));
-    if (server && previous && text.includes(previous) && !hasTools) {
+    if (server && previous && text.includes(previous) && tools === undefined) {
       const start = text.indexOf(previous);
       const before = text.slice(0, start);
       const rest = text.slice(start + previous.length);
@@ -305,18 +322,19 @@ function reconcile(
         before && rest && !before.endsWith('\n') && !rest.startsWith('\n') ? '\n' : '';
       next = before + (action === 'install' ? block : separator) + rest;
     } else if (server) {
-      const { before, after } = aroundServer(text, action === 'remove');
-      next = before + (action === 'install' ? block : '') + after;
+      const around = aroundServer(text);
+      if (!around) throw new Error(UNSAFE_MERGE);
+      const approvals = tools === undefined ? '' : approvalTables(tools);
+      next = around.before + (action === 'install' ? block + approvals : '') + around.after;
     }
     const result = settings.parse(parse(next));
+    const merged = splitTools(result.mcp_servers?.sessionhub);
     if (
-      !isDeepStrictEqual(
-        withoutTools(result.mcp_servers?.sessionhub),
-        action === 'install' ? serverOf(block) : undefined,
-      ) ||
+      !isDeepStrictEqual(merged.core, action === 'install' ? serverOf(block) : undefined) ||
+      !isDeepStrictEqual(merged.tools, action === 'install' ? tools : undefined) ||
       !isDeepStrictEqual(otherSettings(result), otherSettings(options))
     )
-      throw new Error('Cannot safely merge the SessionHub server.');
+      throw new Error(UNSAFE_MERGE);
     writeComponent(config, raw, next);
     if (action === 'install') owner.mcp = { command: cli.command, args: cli.args };
     else delete owner.mcp;

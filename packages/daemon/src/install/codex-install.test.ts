@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'smol-toml';
+import { parse, stringify } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexStatus, installCodex, uninstallCodex } from './codex-install.ts';
 
@@ -257,6 +257,60 @@ describe('a config.toml that Codex rewrote', () => {
     expect(uninstallCodex(home, cli).problem).toBeUndefined();
     expect(read()).toEqual(others);
     expect(readFileSync(config, 'utf8')).not.toMatch(/sessionhub/i);
+  });
+
+  const approved = { report_status: { approval_mode: 'approve' } };
+  it.each([
+    [
+      'an inline table',
+      (text: string) =>
+        text.replace(
+          'tool_timeout_sec',
+          'tools = { report_status = { approval_mode = "approve" } }\ntool_timeout_sec',
+        ),
+    ],
+    [
+      'dotted keys',
+      (text: string) =>
+        text.replace(
+          'tool_timeout_sec',
+          'tools.report_status.approval_mode = "approve"\ntool_timeout_sec',
+        ),
+    ],
+    [
+      'other spellings of the headers',
+      (text: string) =>
+        text.replace('[mcp_servers.sessionhub]', '[ mcp_servers . "sessionhub" ] # mine') +
+        '\n[mcp_servers.\'sessionhub\'.tools.report_status]\napproval_mode = "approve"\n',
+    ],
+  ])('keeps the approvals in an update and cleans up in a removal, with %s', (_, edit) => {
+    const old = { command: 'old', args: [] };
+    const text = edit(rewritten(old, approvals));
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({
+      ...others,
+      mcp_servers: { sessionhub: { command: cli.command, tools: approved } },
+    });
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual(others);
+  });
+
+  it('leaves the file as it is when no table holds the server', () => {
+    rewritten({ command: 'old', args: [] }, approvals);
+    const { mcp_servers, ...rest } = read();
+    const server = (mcp_servers as Record<string, object>).sessionhub!;
+    const inline = Object.entries(server)
+      .map(([key, value]) => `sessionhub.${key} = ${JSON.stringify(value)}\n`)
+      .join('');
+    const text = stringify(rest) + '\n[mcp_servers]\n' + inline;
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({
+      mcp: false,
+      problem: expect.stringContaining('Cannot safely merge'),
+    });
+    expect(readFileSync(config, 'utf8')).toBe(text);
   });
 
   it('still refuses a server that the user changed', () => {
