@@ -13,6 +13,7 @@ import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.
 import { useAction } from '../../api/useAction.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
+import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
@@ -203,8 +204,8 @@ export interface SideActions {
  * its activity, or its shells, stacked in rows. The parent keeps the placement of the shells
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
  * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
- * look at artifacts shows the artifacts once, unless the focus is in the column: then the side
- * stays, and only the tab of the artifacts shows the request.
+ * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
+ * a dialog is open, and only the tab of the artifacts shows the request.
  */
 export function TerminalView({
   session,
@@ -316,9 +317,10 @@ export function TerminalView({
   useEffect(() => {
     if (!sideShown || asked === undefined || asked === choice?.request) return;
     const from = zones?.zoneOf(document.activeElement)?.kind;
-    // To hide a shell that the owner types in would take the focus from it.
+    // To hide a shell that the owner types in would take the focus from it. An open dialog gives
+    // the focus back when it closes, and the shell must still show then.
     const inColumn = from === 'shell' || from === 'shellBar' || from === 'sideBody';
-    choose(inColumn ? sideShown : 'artifacts');
+    choose(inColumn || dialogOpen() ? sideShown : 'artifacts');
   }, [sideShown, asked, choice?.request, choose, zones]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
