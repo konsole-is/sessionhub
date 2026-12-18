@@ -50,9 +50,12 @@ export async function reviewDaemon() {
     title: 'Faster export',
     author: 'mona',
     baseRefName: 'main',
+    baseRefOid: repo.baseTip,
     headRefName: 'faster-export',
+    headRefOid: repo.head,
     state: 'open',
     viewerIsAuthor: false,
+    reviewRequested: false,
   });
   const daemon = new Daemon({
     paths,

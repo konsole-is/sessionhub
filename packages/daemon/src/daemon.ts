@@ -626,7 +626,10 @@ export class Daemon {
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
-      'reviews.candidates': () => this.reviewSessions.candidates(),
+      'reviews.repositories': () => this.reviewSessions.localRepositories(),
+      'reviews.openPullRequests': (params) => this.reviewSessions.openPullRequests(params),
+      'reviews.requested': () => this.reviewSessions.requested(),
+      'reviews.resolveLink': (params) => this.reviewSessions.resolveLink(params),
       'reviews.start': (params) => this.reviewSessions.start(params),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
