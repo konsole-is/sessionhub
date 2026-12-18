@@ -29,7 +29,7 @@ fi
 unset CHERE_INVOKING
 __sessionhub_state=${inBash(stateFile)}
 __sessionhub_idle() { local status=$?; printf idle >| "$__sessionhub_state"; return $status; }
-PS0='$(printf busy >| "$__sessionhub_state")'"$PS0"
+PS0='$(printf busy >| "$__sessionhub_state")'"\${PS0-}"
 PROMPT_COMMAND="__sessionhub_idle\${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
 `;
 

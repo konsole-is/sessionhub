@@ -136,6 +136,12 @@ describe.skipIf(process.platform === 'darwin')(
       await vi.waitFor(() => expect(host.buffer('t')).toContain('runs '), { timeout: 15_000 });
     });
 
+    it('is busy with a start file that makes unset variables an error', async () => {
+      const { host } = await start('unset PS0 PROMPT_COMMAND; set -u');
+      host.write('t', 'sleep 30\r');
+      await becomes(host, true);
+    });
+
     it('keeps the exit status of the last command for the prompt of the owner', async () => {
       const { host } = await start(`PROMPT_COMMAND='echo "status $?."'`);
       host.write('t', '(exit 7)\r');
