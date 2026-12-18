@@ -1196,4 +1196,22 @@ describe('ReviewService.pullRequestStates', () => {
     expect(host.reads).toHaveLength(polls);
     expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
   });
+
+  it('keeps a rate limit that it finds while a poll runs, when that poll succeeds', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      await gate.promise;
+      return reads;
+    });
+    const polling = reviews.poll(true);
+    const until = Date.now() + 60_000;
+    host.fail = new RateLimitError('slow down', until);
+    await reviews.pullRequestStates('s');
+    gate.resolve();
+    await polling;
+    expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
+  });
 });

@@ -270,8 +270,17 @@ export class ReviewService {
           }
         }
         if (blocked) this.unreachable(host, blocked);
-        else if (reads.size > 0)
-          this.reach.set(hostId, { error: null, rateLimitedUntil: null, readAt: Date.now() });
+        else if (reads.size > 0) {
+          // The poll starts only without a limit, so a limit that still holds is from a state
+          // read that ran at the same time.
+          const limit = this.reach.get(hostId)?.rateLimitedUntil ?? null;
+          const readAt = Date.now();
+          this.reach.set(hostId, {
+            error: null,
+            rateLimitedUntil: limit !== null && limit > readAt ? limit : null,
+            readAt,
+          });
+        }
         // A change of how the host is reached shows in the Git tab of each of its sessions.
         if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
           for (const member of members.values())
