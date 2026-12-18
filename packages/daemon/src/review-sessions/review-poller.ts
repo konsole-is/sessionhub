@@ -51,6 +51,8 @@ export class ReviewPoller {
   private lastPoll = 0;
   /** When each host takes requests again after its rate limit, by host id. */
   private readonly limitedUntil = new Map<string, number>();
+  /** The review sessions whose pull request a read of this daemon run found merged. */
+  private readonly readMerged = new Set<string>();
 
   constructor(options: ReviewPollerDeps) {
     this.store = options.store;
@@ -103,7 +105,7 @@ export class ReviewPoller {
       .reviews()
       .filter(
         (review) =>
-          review.state !== 'merged' &&
+          !this.readMerged.has(review.sessionId) &&
           this.store.getSession(review.sessionId)?.state !== 'archived',
       );
     const byHost = new Map<string, Array<{ review: ReviewRecord; ref: ItemRef }>>();
@@ -133,8 +135,10 @@ export class ReviewPoller {
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
-          if (read && read !== 'missing' && read.kind === 'pr')
+          if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, submits.get(review.sessionId) ?? 0);
+            if (read.detail.state === 'merged') this.readMerged.add(review.sessionId);
+          }
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
