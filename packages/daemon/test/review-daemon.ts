@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
+import { slashed } from '../../../test/platform.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, shellQuote } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
@@ -38,7 +39,7 @@ export async function reviewDaemon() {
   const gitConfig = join(repo.home, 'gitconfig');
   writeFileSync(
     gitConfig,
-    `[url "${repo.origin}"]\n\tinsteadOf = https://github.com/acme/widgets.git\n`,
+    `[url "${slashed(repo.origin)}"]\n\tinsteadOf = https://github.com/acme/widgets.git\n`,
   );
   vi.stubEnv('GIT_CONFIG_GLOBAL', gitConfig);
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');

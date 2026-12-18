@@ -1,6 +1,7 @@
-import { cpSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { cpSync, lstatSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { git, ignoredFiles, ignoredIn } from '../git/git.ts';
+import { isWithin, realPath } from '../fs/folders.ts';
 
 /** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
 function segments(pattern: string): string[] {
@@ -109,7 +110,7 @@ export async function copyIgnoredFiles(
     else if (active.some((pattern) => looksInto(pattern, entry)))
       for (const file of await ignoredFiles(from, entry)) candidates.add(file);
   }
-  const target = realpathSync(to);
+  const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
   const ignored = new Set(await ignoredIn(to, matched));
   const copied: string[] = [];
@@ -134,8 +135,7 @@ export async function copyIgnoredFiles(
 function insideFolder(root: string, folder: string): boolean {
   let existing = folder;
   while (!exists(existing)) existing = dirname(existing);
-  const path = relative(root, realpathSync(existing));
-  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+  return isWithin(root, realPath(existing));
 }
 
 function exists(path: string): boolean {

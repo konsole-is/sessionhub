@@ -1,14 +1,5 @@
-import {
-  closeSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { closeSync, lstatSync, openSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import {
   RpcError,
   sessionWorktreePath,
@@ -23,6 +14,7 @@ import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { deleteBranchAt } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
+import { isBelow, pathFromGit, realPath } from '../fs/folders.ts';
 
 /** How long the fetch of the default branch may take before the base falls back. */
 export const FETCH_TIMEOUT_MS = 10_000;
@@ -110,7 +102,7 @@ export async function createSessionWorktree(
       }
     });
     signal?.throwIfAborted();
-    const path = realpathSync(made.path);
+    const path = realPath(made.path);
     await writeSessionMarker(path, sessionId);
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
     const { copied, notIgnored } = await copyIgnoredFiles(mainCheckout, path, [
@@ -190,7 +182,7 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
     '--git-common-dir',
   ]);
   const [gitDir, common] = output?.split('\n') ?? [];
-  if (!gitDir || !common || realpathSync(gitDir) === realpathSync(common)) return null;
+  if (!gitDir || !common || realPath(gitDir) === realPath(common)) return null;
   return gitDir;
 }
 
@@ -294,7 +286,7 @@ async function freeName(
 ): Promise<{ path: string; branch: string; key: string }> {
   for (let length = 8; length <= shortId(sessionId, Infinity).length; length++) {
     const id = shortId(sessionId, length);
-    const path = expandHome(sessionWorktreePath(template, mainCheckout, id));
+    const path = normalize(expandHome(sessionWorktreePath(template, mainCheckout, id)));
     if (!isAbsolute(path))
       throw new Error(
         `the worktree folder ${path} is not an absolute path: check the path template`,
@@ -318,7 +310,7 @@ async function freeName(
 /** One key for the paths that name one folder, through symlinks in its parent too. */
 function folderKey(path: string): string {
   try {
-    return join(realpathSync(dirname(path)), basename(path));
+    return join(realPath(dirname(path)), basename(path));
   } catch {
     return resolve(path);
   }
@@ -326,13 +318,11 @@ function folderKey(path: string): string {
 
 /** The folder of the worktree at the place of the start folder, or its root. */
 function sameSubfolder(startFolder: string, mainCheckout: string, worktree: string): string {
-  const inside = relative(mainCheckout, startFolder);
-  if (!inside || inside.startsWith(`..${sep}`) || inside === '..' || isAbsolute(inside))
-    return worktree;
-  const folder = resolve(worktree, inside);
+  if (!isBelow(mainCheckout, startFolder)) return worktree;
+  const folder = resolve(worktree, relative(mainCheckout, startFolder));
   try {
-    const real = realpathSync(folder);
-    if (statSync(real).isDirectory() && real.startsWith(worktree + sep)) return real;
+    const real = realPath(folder);
+    if (statSync(real).isDirectory() && isBelow(worktree, real)) return real;
   } catch {
     // The base has no such folder.
   }
@@ -366,7 +356,9 @@ export async function rollBackSessionWorktree(
       '--git-common-dir',
     ]);
     const gitDir = privateGitFolder(made.path);
-    const ours = Boolean(common && gitDir && dirname(gitDir) === join(common, 'worktrees'));
+    const ours = Boolean(
+      common && gitDir && dirname(gitDir) === join(pathFromGit(common), 'worktrees'),
+    );
     try {
       if (ours || (!gitDir && !made.folderExisted))
         rmSync(made.path, { recursive: true, force: true });
@@ -396,7 +388,7 @@ function privateGitFolder(path: string): string | null {
     const line =
       readRegularFile(join(path, '.git'), SHORT_FILE_BYTES)?.bytes.toString('utf8').trim() ?? '';
     if (!line.startsWith('gitdir: ')) return null;
-    const folder = line.slice('gitdir: '.length);
+    const folder = pathFromGit(line.slice('gitdir: '.length));
     return isAbsolute(folder) ? folder : resolve(path, folder);
   } catch {
     return null;

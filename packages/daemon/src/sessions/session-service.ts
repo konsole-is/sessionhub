@@ -1,6 +1,6 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
@@ -53,13 +53,9 @@ import {
   sessionMarker,
   writeSessionMarker,
 } from '../worktrees/session-worktree.ts';
-import {
-  isWithin,
-  processFolders,
-  realOrSame,
-  sessionUsesFolder,
-} from '../worktrees/folders-in-use.ts';
+import { processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
+import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
   store: Store;
@@ -104,15 +100,6 @@ export interface SessionServiceOptions {
  * fetches for at most 10 seconds before it creates the worktree.
  */
 const SETTLE_STARTS_MS = 15_000;
-
-/** The real path of `path`, or `path` itself when it does not exist. */
-function realPathOr(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
@@ -383,13 +370,13 @@ export class SessionService {
     let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
-      const linked = repo?.worktree ? realpathSync(repo.worktree) : null;
+      const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // From the check of the linked worktree's holders until the insert, one start at a time.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         // From the last wait to the insert, nothing awaits, so a cleanup that starts later
         // sees the new session.
-        await this.waitForCleanup(realOrSame(placed.cwd));
+        await this.waitForCleanup(realPathOrSame(placed.cwd));
         const refusal = this.stopping
           ? new RpcError('sessionhub is stopping', 'unavailable')
           : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
@@ -399,7 +386,7 @@ export class SessionService {
               : null;
         if (refusal) {
           if (placed.createdWorktree)
-            await rollBackSessionWorktree(realpathSync(repo!.main), placed.createdWorktree);
+            await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
           throw refusal;
         }
         const inserted = this.insertNewSession(
@@ -728,14 +715,14 @@ export class SessionService {
    * Throws when the folder is not there after the wait.
    */
   async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
-    const held = realOrSame(path);
+    const held = realPathOrSame(path);
     await this.waitForCleanup(held);
     // A cleanup can start in the step after the wait. From this check to the reservation,
     // nothing awaits, so no cleanup starts between.
     if (this.cleanupHolding(held)) return this.withFolderInUse(path, work);
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RpcError(`${path} is not a folder`, 'invalid');
-    const real = realpathSync(path);
+    const real = realPath(path);
     this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
     try {
       return await work(real);
@@ -765,7 +752,7 @@ export class SessionService {
   private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
     const created = this.get(sessionId).createdWorktree;
     if (!created) return;
-    const folder = realOrSame(created.path);
+    const folder = realPathOrSame(created.path);
     const earlier = this.cleaning.get(folder);
     if (earlier) {
       await earlier;
@@ -1491,7 +1478,7 @@ export class SessionService {
     }
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');
-    return realpathSync(folder);
+    return realPath(folder);
   }
 
   /**
@@ -1531,7 +1518,7 @@ export class SessionService {
       return inPlace;
     }
     if (repo.worktree) {
-      const worktree = realpathSync(repo.worktree);
+      const worktree = realPath(repo.worktree);
       const holders = await this.liveHolders(worktree);
       if (params.warnIfWorktreeInUse === true && holders.length > 0)
         throw new RpcError(
@@ -1542,7 +1529,7 @@ export class SessionService {
       return inPlace;
     }
     if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
-    const mainCheckout = realpathSync(repo.main);
+    const mainCheckout = realPath(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const configDir = this.codexHome(agent);
@@ -1589,7 +1576,7 @@ export class SessionService {
         (session) =>
           session.id === marked ||
           inside(session.cwd) ||
-          session.workspaces.some((workspace) => inside(realPathOr(workspace))),
+          session.workspaces.some((workspace) => inside(realPathOrSame(workspace))),
       );
   }
 
@@ -1701,13 +1688,13 @@ export class SessionService {
    * that the owner does not trust, also when another session created it.
    */
   private inUntrustedCode(folder: string): boolean {
-    const cwd = realOrSame(folder);
+    const cwd = realPathOrSame(folder);
     return this.store
       .listSessions()
       .some(
         (session) =>
           session.createdWorktree?.untrustedCode &&
-          isWithin(realOrSame(session.createdWorktree.path), cwd),
+          isWithin(realPathOrSame(session.createdWorktree.path), cwd),
       );
   }
 

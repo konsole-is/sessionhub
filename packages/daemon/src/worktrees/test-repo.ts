@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { slashed } from '../../../../test/platform.ts';
 
 /**
  * The environment of git in the worktree tests: no global or system configuration, and none
@@ -116,7 +117,7 @@ export function withFilteredSubmodule(
   mkdirSync(join(gitDir, 'info'), { recursive: true });
   writeFileSync(join(gitDir, 'info', 'attributes'), '*.txt filter=evil\n');
   const marker = join(home, 'cleaned');
-  git(inner, 'config', 'filter.evil.clean', `sh -c 'touch "${marker}"; cat'`);
+  git(inner, 'config', 'filter.evil.clean', `sh -c 'touch "${slashed(marker)}"; cat'`);
   // The same size, so git must run the filter to see the change.
   writeFileSync(join(inner, 'notes.txt'), 'NOTES\n');
   return marker;

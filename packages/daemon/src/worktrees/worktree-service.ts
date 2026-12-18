@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
@@ -17,8 +16,9 @@ import { spawnDetached } from '../sessions/child-process.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
-import { isWithin, processFolders } from './folders-in-use.ts';
+import { processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
+import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface WorktreeServiceOptions {
   store: Store;
@@ -139,8 +139,10 @@ export class WorktreeService {
   ): Array<{ id: string; title: string }> {
     const moved: Array<{ id: string; title: string }> = [];
     for (const owner of this.store.listSessions()) {
-      const rooted = isWithin(path, realOrSame(owner.cwd));
-      const workspaces = owner.workspaces.filter((folder) => !isWithin(path, realOrSame(folder)));
+      const rooted = isWithin(path, realPathOrSame(owner.cwd));
+      const workspaces = owner.workspaces.filter(
+        (folder) => !isWithin(path, realPathOrSame(folder)),
+      );
       if (!rooted && workspaces.length === owner.workspaces.length) continue;
       this.store.updateSession(owner.id, { ...(rooted ? { cwd: main } : {}), workspaces });
       if (rooted) {
@@ -160,7 +162,7 @@ export class WorktreeService {
   private rootOf(path: string): Array<{ id: string; title: string }> {
     return this.store
       .listSessions()
-      .filter((owner) => owner.state !== 'archived' && isWithin(path, realOrSame(owner.cwd)))
+      .filter((owner) => owner.state !== 'archived' && isWithin(path, realPathOrSame(owner.cwd)))
       .map((owner) => ({ id: owner.id, title: owner.title }));
   }
 
@@ -168,7 +170,7 @@ export class WorktreeService {
   private async find(session: SessionRecord, path: string): Promise<Claimed> {
     let real: string;
     try {
-      real = realpathSync(path);
+      real = realPath(path);
     } catch {
       throw new RpcError(`${path} is not a worktree of this session`, 'invalid');
     }
@@ -188,7 +190,7 @@ export class WorktreeService {
     const folders = sessions.flatMap((owner) =>
       [owner.cwd, ...owner.workspaces].flatMap((dir) => {
         try {
-          return [{ sessionId: owner.id, path: realpathSync(dir) }];
+          return [{ sessionId: owner.id, path: realPath(dir) }];
         } catch {
           return [];
         }
@@ -469,15 +471,6 @@ async function pushRemoteOf(path: string, branch: string): Promise<string> {
     return name || 'origin';
   } catch {
     return 'origin';
-  }
-}
-
-/** The real path of `path`, or `path` itself when it is gone. */
-function realOrSame(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
   }
 }
 

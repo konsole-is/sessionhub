@@ -1,6 +1,6 @@
-import { realpathSync } from 'node:fs';
 import { writeAtomically } from '../fs/atomic-write.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
+import { realPath } from '../fs/folders.ts';
 
 const MAX_RECORD_BYTES = 64 * 1024 * 1024;
 
@@ -23,5 +23,5 @@ export function readTrustRecord(file: string): string | null {
  * file that it points to gets the new content.
  */
 export function replaceTrustRecord(file: string, content: string): void {
-  writeAtomically(realpathSync(file), content);
+  writeAtomically(realPath(file), content);
 }

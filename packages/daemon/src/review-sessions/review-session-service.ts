@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 import type {
   DiffFile,
@@ -43,6 +42,7 @@ import { localClones, withClones, type Clone } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
 import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
+import { realPath } from '../fs/folders.ts';
 
 /** How long the fetch of a pull request may take before its start fails. */
 export const REVIEW_FETCH_TIMEOUT_MS = 60_000;
@@ -300,7 +300,7 @@ export class ReviewSessionService {
     const notCloned = new RpcError(`${repo} is not a repository on this machine`, 'not_cloned');
     let real: string;
     try {
-      real = realpathSync(repo);
+      real = realPath(repo);
     } catch {
       throw notCloned;
     }
@@ -309,7 +309,7 @@ export class ReviewSessionService {
     // git calls a main checkout whose git folder is elsewhere a worktree.
     const separate = !!found?.worktree && (await isSeparateMainCheckout(found.worktree));
     const main = separate ? found!.worktree : found?.worktree === null ? found.main : null;
-    if (!main || realpathSync(main) !== real) throw notCloned;
+    if (!main || realPath(main) !== real) throw notCloned;
     return real;
   }
 

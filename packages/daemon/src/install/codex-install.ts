@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -12,6 +12,7 @@ import { CODEX_HOOK_EVENTS } from '../agents/codex-events.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
+import { realPath } from '../fs/folders.ts';
 
 const skills = [
   [SKILL_NAME, SKILL_MARKDOWN],
@@ -71,7 +72,7 @@ function update(file: string, before: string | undefined, after: string | undefi
   if (after === undefined) unlinkSync(file);
   else {
     mkdirSync(dirname(file), { recursive: true });
-    writeAtomically(before === undefined ? file : realpathSync(file), after);
+    writeAtomically(before === undefined ? file : realPath(file), after);
   }
 }
 
@@ -298,12 +299,12 @@ function reconcile(
       const present =
         action === 'install' || (raw === markdown && record?.homes.includes(configDir) === true);
       if (!present || !options) return false;
-      const canonical = realpathSync(file);
+      const canonical = realPath(file);
       const rule = options.skills?.config?.findLast(({ name: selector, path }) => {
         if (path === undefined) return selector?.trim() === name;
         if (selector !== undefined) return false;
         try {
-          return realpathSync(resolve(configDir, expandHome(path, home))) === canonical;
+          return realPath(resolve(configDir, expandHome(path, home))) === canonical;
         } catch {
           return false;
         }

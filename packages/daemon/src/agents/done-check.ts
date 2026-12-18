@@ -1,7 +1,8 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { isBelow, realPath } from '../fs/folders.ts';
 
 /**
  * How long git may take for one folder. The MCP client gives up on a call after 120
@@ -150,16 +151,12 @@ async function submodules(root: string): Promise<string[] | null> {
   if (entries === null) return null;
   // A folder that is removed while the check runs makes the index unreadable for it.
   try {
-    const real = realpathSync(root);
-    const inside = (path: string) => {
-      const rel = relative(real, path);
-      return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-    };
+    const real = realPath(root);
     return entries
       .map((entry) => join(root, entry.slice(entry.indexOf('\t') + 1)))
       .filter((path) => existsSync(join(path, '.git')))
-      .map((path) => realpathSync(path))
-      .filter(inside);
+      .map((path) => realPath(path))
+      .filter((path) => isBelow(real, path));
   } catch {
     return null;
   }

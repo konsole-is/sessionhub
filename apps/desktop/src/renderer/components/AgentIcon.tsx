@@ -1,4 +1,5 @@
 import { Icon } from './Icon.tsx';
+import { folderName } from '@sessionhub/protocol';
 
 /** The marks come from Lobe Icons (MIT), on a 24 by 24 grid. */
 const marks = {
@@ -31,8 +32,8 @@ const launchers: ReadonlyMap<string, readonly string[]> = new Map([
   ['dlx', ['-p', '--package']],
 ]);
 
-/** The last part of a path, such as `claude` of `~/bin/claude`. */
-const baseName = (path: string) => path.split('/').at(-1)!;
+/** The last part of a path, such as `claude` of `~/bin/claude` or of `C:\\bin\\claude.exe`. */
+const baseName = (path: string) => folderName(path).replace(/\.exe$/i, '');
 
 /** The program that a start command runs, without its folder, or an empty text for none. */
 function programOf(command: string): string {

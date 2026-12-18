@@ -1,8 +1,9 @@
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { isPageUrl } from './page-url.ts';
 
-const page = '/opt/My Apps 100%/sessionhub/resources/app/out/renderer/index.html';
+const page = resolve('/opt/My Apps 100%/sessionhub/resources/app/out/renderer/index.html');
 
 describe('isPageUrl', () => {
   it('accepts the file URL of the page, with a fragment, for a path with % and a space', () => {
@@ -10,7 +11,7 @@ describe('isPageUrl', () => {
   });
 
   it('accepts the page when the URL escapes other characters than Node.js does', () => {
-    const url = 'file:///opt/My%20Apps%20100%25/sessionhub/resources/app/out/renderer/%69ndex.html';
+    const url = pathToFileURL(page).href.replace('index.html', '%69ndex.html');
     expect(isPageUrl(url, page)).toBe(true);
   });
 

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { slashed } from '../../../../test/platform.ts';
 import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
 import { testDaemonPaths } from '../../test/helpers.ts';
@@ -53,7 +54,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     const gitConfig = join(repo.home, 'gitconfig');
     writeFileSync(
       gitConfig,
-      `[url "${repo.origin}"]\n\tinsteadOf = https://github.com/acme/widgets.git\n`,
+      `[url "${slashed(repo.origin)}"]\n\tinsteadOf = https://github.com/acme/widgets.git\n`,
     );
     vi.stubEnv('GIT_CONFIG_GLOBAL', gitConfig);
     vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -32,16 +33,19 @@ function service(cwd: string, workspaces: string[] = []) {
 }
 
 describe('workspaceDiff', () => {
-  it('lists an untracked symlink to a FIFO by its target path, without reading the FIFO', async () => {
-    const { dir } = repo();
-    const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'pipe');
-    execFileSync('mkfifo', [fifo]);
-    symlinkSync(fifo, join(dir, 'pipe-link'));
-    const { files } = await workspaceDiff(dir);
-    expect(files).toMatchObject([
-      { path: 'pipe-link', status: 'added', hunks: [{ lines: [{ text: fifo }] }] },
-    ]);
-  });
+  it.skipIf(windowsLacks('FIFOs'))(
+    'lists an untracked symlink to a FIFO by its target path, without reading the FIFO',
+    async () => {
+      const { dir } = repo();
+      const fifo = join(mkdtempSync(join(tmpdir(), 'sessionhub-fifo-')), 'pipe');
+      execFileSync('mkfifo', [fifo]);
+      symlinkSync(fifo, join(dir, 'pipe-link'));
+      const { files } = await workspaceDiff(dir);
+      expect(files).toMatchObject([
+        { path: 'pipe-link', status: 'added', hunks: [{ lines: [{ text: fifo }] }] },
+      ]);
+    },
+  );
 
   it('shows a change larger than 8 MiB as too large, and the other changes in full', async () => {
     const { dir, git } = repo();
@@ -63,7 +67,7 @@ describe('workspaceDiff', () => {
     ]);
   });
 
-  it('skips an untracked FIFO, which git cannot add', async () => {
+  it.skipIf(windowsLacks('FIFOs'))('skips an untracked FIFO, which git cannot add', async () => {
     const { dir } = repo();
     execFileSync('mkfifo', [join(dir, 'pipe')]);
     writeFileSync(join(dir, 'new.txt'), 'new\n');
@@ -391,15 +395,18 @@ describe('ChangesService.locate', () => {
 });
 
 describe('ChangesService.readFile', () => {
-  it('reads a file of the folder and refuses a FIFO without blocking', async () => {
-    const { dir } = repo();
-    execFileSync('mkfifo', [join(dir, 'pipe')]);
-    const { changes, session } = service(dir);
-    expect(await changes.readFile(session, dir, 'base.txt')).toBe('base\n');
-    await expect(changes.readFile(session, dir, 'pipe')).rejects.toMatchObject({
-      code: 'not_found',
-    });
-  });
+  it.skipIf(windowsLacks('FIFOs'))(
+    'reads a file of the folder and refuses a FIFO without blocking',
+    async () => {
+      const { dir } = repo();
+      execFileSync('mkfifo', [join(dir, 'pipe')]);
+      const { changes, session } = service(dir);
+      expect(await changes.readFile(session, dir, 'base.txt')).toBe('base\n');
+      await expect(changes.readFile(session, dir, 'pipe')).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    },
+  );
 
   it('refuses a file larger than 8 MiB as too large to show', async () => {
     const { dir } = repo();

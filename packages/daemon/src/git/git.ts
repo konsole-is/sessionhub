@@ -8,7 +8,6 @@ import {
   mkdtempSync,
   readdirSync,
   readlinkSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -17,6 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
+import { pathFromGit, realPath } from '../fs/folders.ts';
 
 /**
  * Settings that keep the repository's own configuration from running commands: an agent
@@ -284,7 +284,8 @@ async function gitEntries(
 export async function repoRoot(dir: string): Promise<string | null> {
   try {
     // Only the newline that ends the output: a folder name can end with a space.
-    return (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+    const output = await git(dir, ['rev-parse', '--show-toplevel']);
+    return pathFromGit(output.replace(/\r?\n$/, ''));
   } catch {
     return null;
   }
@@ -303,7 +304,7 @@ export async function repository(
     '--show-toplevel',
     '--git-common-dir',
   ]);
-  const [top, common] = output?.split('\n') ?? [];
+  const [top, common] = output?.split('\n').map((path) => pathFromGit(path)) ?? [];
   if (!top || !common) return null;
   // A bare repository has no ".git" folder: its common folder is the repository.
   const main = basename(common) === '.git' ? dirname(common) : common;
@@ -1182,7 +1183,7 @@ async function inOriginTurn<T>(
   if (!common) return null;
   let key: string;
   try {
-    key = realpathSync(common);
+    key = realPath(common);
   } catch {
     return null;
   }

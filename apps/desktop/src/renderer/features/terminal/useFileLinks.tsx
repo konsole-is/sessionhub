@@ -9,6 +9,7 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { findPaths, pathOfFileUrl } from './file-links.ts';
 import styles from './Terminal.module.css';
+import { isWindows } from '../../platform.ts';
 
 /** A file of the session that a terminal names. */
 export interface FileLink {
@@ -104,7 +105,7 @@ export function useFileLinks(
 
     return {
       async find(terminalId, text) {
-        const matches = findPaths(text);
+        const matches = findPaths(text, isWindows);
         if (matches.length === 0) return [];
         let locations: Array<FileLocation | null>;
         try {

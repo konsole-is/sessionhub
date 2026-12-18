@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
@@ -195,8 +196,12 @@ describe('createSessionWorktree', () => {
       }),
     ]);
     expect(first.created.path).not.toBe(second.created.path);
-    expect(one.git(first.created.path, 'rev-parse', '--show-toplevel')).toBe(first.created.path);
-    expect(two.git(second.created.path, 'rev-parse', '--show-toplevel')).toBe(second.created.path);
+    expect(one.git(first.created.path, 'rev-parse', '--show-toplevel')).toBe(
+      slashed(first.created.path),
+    );
+    expect(two.git(second.created.path, 'rev-parse', '--show-toplevel')).toBe(
+      slashed(second.created.path),
+    );
   });
 
   it('copies the ignored files that match the patterns and keeps their mode', async () => {
@@ -216,7 +221,8 @@ describe('createSessionWorktree', () => {
     const folder = result.created.path;
     expect([...result.copied].sort()).toEqual(['.env', 'apps/web/.env.local']);
     expect(readFileSync(join(folder, '.env'), 'utf8')).toBe('SECRET=1\n');
-    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+    if (!windowsLacks('file modes'))
+      expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(folder, 'apps/web/.env.local'), 'utf8')).toBe('LOCAL=1\n');
     expect(existsSync(join(folder, 'debug.log'))).toBe(false);
     expect(existsSync(join(folder, 'notes.txt'))).toBe(false);
@@ -279,7 +285,7 @@ describe('createSessionWorktree', () => {
     const result = await create(repo);
     const copy = join(result.created.path, '.env');
     expect(lstatSync(copy).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(copy)).toBe('../secrets/.env');
+    expect(readlinkSync(copy)).toBe(join('../secrets/.env'));
   });
 
   it('starts in the same subfolder of the worktree', async () => {
@@ -361,7 +367,7 @@ describe('createSessionWorktree', () => {
   });
 
   // root reads a file of mode 000.
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
     'removes the worktree and its branch when a later step fails',
     async () => {
       const repo = testRepo();
@@ -398,7 +404,7 @@ describe('createSessionWorktree', () => {
     const repo = testRepo();
     commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
     const marker = join(repo.home, 'smudged');
-    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${marker}"; cat'`);
+    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${slashed(marker)}"; cat'`);
     repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
     const result = await create(repo);
     expect(readFileSync(join(result.created.path, 'notes.txt'), 'utf8')).toBe('notes\n');
@@ -409,7 +415,7 @@ describe('createSessionWorktree', () => {
     const repo = testRepo();
     commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
     const marker = join(repo.home, 'smudged');
-    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${marker}"; cat'`);
+    repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${slashed(marker)}"; cat'`);
     repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
     const bin = gitThatCannotListConfig(repo.home, 'widgets-3f9a2c1d');
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
@@ -427,7 +433,7 @@ describe('createSessionWorktree', () => {
     const repo = testRepo();
     const marker = join(repo.home, 'ssh-ran');
     repo.git(repo.dir, 'remote', 'add', 'origin', 'ssh://git@127.0.0.1:1/widgets.git');
-    repo.git(repo.dir, 'config', 'core.sshCommand', `sh -c 'touch "${marker}"; exit 1'`);
+    repo.git(repo.dir, 'config', 'core.sshCommand', `sh -c 'touch "${slashed(marker)}"; exit 1'`);
     const result = await create(repo);
     expect(result.created.baseRef).toBe('main');
     expect(existsSync(marker)).toBe(false);
@@ -483,8 +489,8 @@ describe('createSessionWorktree', () => {
     const repo = testRepo();
     commit(repo, { '.gitattributes': '*.txt filter=evil\n', 'notes.txt': 'notes\n' });
     const marker = join(repo.home, 'smudged');
-    const smudge = join(repo.home, 'smudge.sh');
-    writeFileSync(smudge, `#!/bin/sh\ntouch "${marker}"\ncat\n`, { mode: 0o755 });
+    const smudge = slashed(join(repo.home, 'smudge.sh'));
+    writeFileSync(smudge, `#!/bin/sh\ntouch "${slashed(marker)}"\ncat\n`, { mode: 0o755 });
     const include = join(repo.home, 'session-branch.inc');
     writeFileSync(include, `[filter "evil"]\n\tsmudge = ${smudge}\n`);
     repo.git(repo.dir, 'config', 'includeIf.onbranch:session/**.path', include);
@@ -652,7 +658,7 @@ describe('sessionMarker', () => {
     expect(await sessionMarker(linked)).toBeNull();
   });
 
-  it.skipIf(process.platform === 'win32').each([false, true])(
+  it.skipIf(windowsLacks('FIFOs')).each([false, true])(
     'returns null at once for a FIFO marker (through a symlink: %s)',
     async (throughSymlink) => {
       const { repo, linked, markerPath } = linkedWorktree();
@@ -679,7 +685,7 @@ describe('rollBackSessionWorktree', () => {
       branch: 'session/3f9a2c1d',
       baseCommit,
     });
-    expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
+    expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(slashed(folder));
   });
 
   it('resolves when the folder path is a symlink loop', async () => {

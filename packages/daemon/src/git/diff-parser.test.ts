@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from './diff-parser.ts';
 import { diffText } from './git.ts';
 
@@ -138,31 +139,39 @@ function repo(files: Record<string, string | Buffer>) {
 
 describe('parseDiff on real git output', () => {
   it('keeps a path with letters outside ASCII', async () => {
-    const { dir, diff } = repo({ 'ä ö.txt': 'a\n', 'tab\there.txt': 'a\n' });
+    const { dir, diff } = repo({ 'ä ö.txt': 'a\n' });
     writeFileSync(join(dir, 'ä ö.txt'), 'b\n');
-    writeFileSync(join(dir, 'tab\there.txt'), 'b\n');
-    expect((await diff()).map((file) => file.path).sort()).toEqual(['tab\there.txt', 'ä ö.txt']);
+    expect((await diff()).map((file) => file.path)).toEqual(['ä ö.txt']);
   });
 
-  it('keeps exact paths with spaces for text, binary and mode-only changes', async () => {
-    const { dir, diff } = repo({
-      'my file.txt': 'a\n',
-      'bin file.bin': Buffer.from([0, 1, 2]),
-      'mode file.sh': 'x\n',
-      'a b/c d.txt': 'x\n',
-    });
-    writeFileSync(join(dir, 'my file.txt'), 'b\n');
-    writeFileSync(join(dir, 'bin file.bin'), Buffer.from([0, 1, 3]));
-    chmodSync(join(dir, 'mode file.sh'), 0o755);
-    execFileSync('rm', [join(dir, 'a b/c d.txt')]);
-    const files = await diff();
-    expect(files.map((file) => [file.path, file.status, file.binary])).toEqual([
-      ['a b/c d.txt', 'deleted', false],
-      ['bin file.bin', 'modified', true],
-      ['mode file.sh', 'modified', false],
-      ['my file.txt', 'modified', false],
-    ]);
+  it.skipIf(windowsLacks('names with these characters'))('keeps a path with a tab', async () => {
+    const { dir, diff } = repo({ 'tab\there.txt': 'a\n' });
+    writeFileSync(join(dir, 'tab\there.txt'), 'b\n');
+    expect((await diff()).map((file) => file.path)).toEqual(['tab\there.txt']);
   });
+
+  it.skipIf(windowsLacks('file modes'))(
+    'keeps exact paths with spaces for text, binary and mode-only changes',
+    async () => {
+      const { dir, diff } = repo({
+        'my file.txt': 'a\n',
+        'bin file.bin': Buffer.from([0, 1, 2]),
+        'mode file.sh': 'x\n',
+        'a b/c d.txt': 'x\n',
+      });
+      writeFileSync(join(dir, 'my file.txt'), 'b\n');
+      writeFileSync(join(dir, 'bin file.bin'), Buffer.from([0, 1, 3]));
+      chmodSync(join(dir, 'mode file.sh'), 0o755);
+      execFileSync('rm', [join(dir, 'a b/c d.txt')]);
+      const files = await diff();
+      expect(files.map((file) => [file.path, file.status, file.binary])).toEqual([
+        ['a b/c d.txt', 'deleted', false],
+        ['bin file.bin', 'modified', true],
+        ['mode file.sh', 'modified', false],
+        ['my file.txt', 'modified', false],
+      ]);
+    },
+  );
 
   it('reports a rename with changes under its new name, and its old name', async () => {
     const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`).join('\n') + '\n';

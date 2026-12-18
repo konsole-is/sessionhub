@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import type { PendingPlanChange, PlanChangeTouch } from '@sessionhub/protocol';
 import { addMessageId, memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { openDatabase, type Database } from './db.ts';
@@ -446,45 +447,57 @@ describe('openDatabase', () => {
     expect(() => openDatabase(file)).toThrow(/schema version 999.*update sessionhub/);
   });
 
-  it('creates the folder of the database private to the owner', () => {
-    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'sessionhub');
-    openDatabase(join(dir, 'db.sqlite')).close();
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'creates the folder of the database private to the owner',
+    () => {
+      const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'sessionhub');
+      openDatabase(join(dir, 'db.sqlite')).close();
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+    },
+  );
 
-  it('leaves a state folder of another name as the owner made it', () => {
-    const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'my-state');
-    mkdirSync(dir, { mode: 0o755 });
-    chmodSync(dir, 0o755);
-    openDatabase(join(dir, 'db.sqlite')).close();
-    expect(statSync(dir).mode & 0o777).toBe(0o755);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'leaves a state folder of another name as the owner made it',
+    () => {
+      const dir = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'my-state');
+      mkdirSync(dir, { mode: 0o755 });
+      chmodSync(dir, 0o755);
+      openDatabase(join(dir, 'db.sqlite')).close();
+      expect(statSync(dir).mode & 0o777).toBe(0o755);
+    },
+  );
 
-  it('makes the database files readable by the owner only, whatever the umask', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
-    const previous = process.umask(0o022);
-    try {
-      const store = new Store(openDatabase(file));
-      store.insertSession(sessionRecord({ id: 'a' }));
-      for (const path of [file, `${file}-wal`, `${file}-shm`])
-        expect(statSync(path).mode & 0o777).toBe(0o600);
-      store.db.close();
-    } finally {
-      process.umask(previous);
-    }
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'makes the database files readable by the owner only, whatever the umask',
+    () => {
+      const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+      const previous = process.umask(0o022);
+      try {
+        const store = new Store(openDatabase(file));
+        store.insertSession(sessionRecord({ id: 'a' }));
+        for (const path of [file, `${file}-wal`, `${file}-shm`])
+          expect(statSync(path).mode & 0o777).toBe(0o600);
+        store.db.close();
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
 
-  it('gives missing parent folders of the state folder the usual mode', () => {
-    const base = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
-    const previous = process.umask(0o022);
-    try {
-      openDatabase(join(base, 'local', 'state', 'sessionhub', 'db.sqlite')).close();
-    } finally {
-      process.umask(previous);
-    }
-    expect(statSync(join(base, 'local')).mode & 0o777).toBe(0o755);
-    expect(statSync(join(base, 'local', 'state', 'sessionhub')).mode & 0o777).toBe(0o700);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'gives missing parent folders of the state folder the usual mode',
+    () => {
+      const base = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+      const previous = process.umask(0o022);
+      try {
+        openDatabase(join(base, 'local', 'state', 'sessionhub', 'db.sqlite')).close();
+      } finally {
+        process.umask(previous);
+      }
+      expect(statSync(join(base, 'local')).mode & 0o777).toBe(0o755);
+      expect(statSync(join(base, 'local', 'state', 'sessionhub')).mode & 0o777).toBe(0o700);
+    },
+  );
 
   it('never deletes another written message that holds the same GitHub id', () => {
     const store = memoryStore();

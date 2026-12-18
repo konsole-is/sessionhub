@@ -82,17 +82,16 @@ describe('Launcher', () => {
 
   it('shortens only paths inside the home folder to ~', async () => {
     const root = tree();
-    const previous = process.env.HOME;
-    process.env.HOME = join(root, 'work/widgets');
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, join(root, 'work/widgets'));
     try {
       const pinned = [join(root, 'work/widgets-docs'), join(root, 'work/widgets/notes')];
       const launcher = new Launcher(() => ({ ...defaultConfig(), pinned }));
       expect((await launcher.search('')).map((entry) => entry.detail)).toEqual([
         join(root, 'work/widgets-docs'),
-        '~/notes',
+        join('~/notes'),
       ]);
     } finally {
-      process.env.HOME = previous;
+      vi.unstubAllEnvs();
     }
   });
 

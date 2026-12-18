@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { access, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { homedir } from 'node:os';
 import {
   fuzzyScore,
@@ -10,6 +10,7 @@ import {
 } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
 import { isSeparateMainCheckout } from '../git/git.ts';
+import { isWithin } from '../fs/folders.ts';
 
 const SKIP = new Set([
   'node_modules',
@@ -99,7 +100,7 @@ function listDir(dir: string): string[] {
 
 function display(path: string): string {
   const home = homedir();
-  return path === home || path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
+  return isWithin(home, path) ? '~' + path.slice(home.length) : path;
 }
 
 /** Lists the folders that match what the owner types into the launcher. */
@@ -113,7 +114,7 @@ export class Launcher {
 
   async search(query: string): Promise<LauncherEntry[]> {
     const trimmed = query.trim();
-    if (/^[~/.]/.test(trimmed)) return this.completePath(trimmed);
+    if (/^[~/.]/.test(trimmed) || isAbsolute(trimmed)) return this.completePath(trimmed);
     const repositories = await this.scan();
     const pinned = this.config().pinned.map((path) => expandHome(path));
     const pinnedSet = new Set(pinned);
@@ -191,7 +192,7 @@ export class Launcher {
 
   private completePath(typed: string): LauncherEntry[] {
     const expanded = expandHome(typed);
-    const endsWithSlash = expanded.endsWith('/');
+    const endsWithSlash = expanded.endsWith('/') || expanded.endsWith(sep);
     const dir = endsWithSlash ? expanded : dirname(expanded);
     const prefix = endsWithSlash ? '' : basename(expanded);
     const entries: LauncherEntry[] = [];

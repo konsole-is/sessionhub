@@ -15,6 +15,7 @@ import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import {
   currentBranch,
   diffText,
@@ -98,12 +99,15 @@ describe('gitRecords', () => {
 });
 
 describe('repoRoot', () => {
-  it('keeps a space at the end of the folder name', async () => {
-    const { dir } = repo();
-    const spaced = `${dir} `;
-    renameSync(dir, spaced);
-    expect(await repoRoot(spaced)).toBe(realpathSync(spaced));
-  });
+  it.skipIf(windowsLacks('names with these characters'))(
+    'keeps a space at the end of the folder name',
+    async () => {
+      const { dir } = repo();
+      const spaced = `${dir} `;
+      renameSync(dir, spaced);
+      expect(await repoRoot(spaced)).toBe(realpathSync(spaced));
+    },
+  );
 });
 
 describe('uncommittedFilesOrFail', () => {
@@ -132,13 +136,16 @@ function hangingRepo(): string {
 }
 
 describe('git calls with a time limit', () => {
-  it('uncommittedFilesOrFail gives up after its time limit', async () => {
-    const started = Date.now();
-    await expect(uncommittedFilesOrFail(hangingRepo(), 200)).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(5000);
-  });
+  it.skipIf(windowsLacks('FIFOs'))(
+    'uncommittedFilesOrFail gives up after its time limit',
+    async () => {
+      const started = Date.now();
+      await expect(uncommittedFilesOrFail(hangingRepo(), 200)).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(5000);
+    },
+  );
 
-  it('headCommitOrFail gives up after its time limit', async () => {
+  it.skipIf(windowsLacks('FIFOs'))('headCommitOrFail gives up after its time limit', async () => {
     const started = Date.now();
     await expect(headCommitOrFail(hangingRepo(), 200)).rejects.toThrow(GitTimeout);
     expect(Date.now() - started).toBeLessThan(5000);
@@ -295,20 +302,23 @@ describe('filesOnRef', () => {
     ]).toEqual([]);
   });
 
-  it('does not count a change of the executable bit that the base branch does not have', async () => {
-    const { dir, git } = repo();
-    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
-    const since = git('rev-parse', 'HEAD');
-    git('switch', '-q', '-c', 'feat/b');
-    chmodSync(join(dir, 'a.sh'), 0o755);
-    git('commit', '-q', '-am', 'executable');
-    git('switch', '-q', 'main');
-    commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
-    git('switch', '-q', 'feat/b');
-    expect([
-      ...(await filesOnRef(dir, 'main', [{ path: 'a.sh', status: 'modified' }], null, since)),
-    ]).toEqual([]);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'does not count a change of the executable bit that the base branch does not have',
+    async () => {
+      const { dir, git } = repo();
+      commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+      const since = git('rev-parse', 'HEAD');
+      git('switch', '-q', '-c', 'feat/b');
+      chmodSync(join(dir, 'a.sh'), 0o755);
+      git('commit', '-q', '-am', 'executable');
+      git('switch', '-q', 'main');
+      commit(git, dir, 'a.sh', 'one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n');
+      git('switch', '-q', 'feat/b');
+      expect([
+        ...(await filesOnRef(dir, 'main', [{ path: 'a.sh', status: 'modified' }], null, since)),
+      ]).toEqual([]);
+    },
+  );
 
   it('reads the mode as git does, from the execute bit of the owner', async () => {
     const { dir, git } = repo();
@@ -423,25 +433,28 @@ describe('filesOnRef', () => {
 });
 
 describe('filesOnRef with unusual names', () => {
-  it('finds landed files whose names git would quote or that hold a newline, tab or glob', async () => {
-    const { dir, git } = repo();
-    const names = ['"quoted".txt', 'new\nline.txt', 'tab\there.txt', '*.txt', ' lead.txt'];
-    git('switch', '-q', '-c', 'feat/b');
-    for (const name of names) writeFileSync(join(dir, name), `${name}\n`);
-    git('add', '.');
-    git('commit', '-q', '-m', 'names');
-    git('switch', '-q', 'main');
-    for (const name of names.slice(0, 4)) writeFileSync(join(dir, name), `${name}\n`);
-    git('add', '.');
-    git('commit', '-q', '-m', 'same names on main');
-    git('switch', '-q', 'feat/b');
-    const landed = await filesOnRef(
-      dir,
-      'main',
-      names.map((path) => ({ path, status: 'added' })),
-    );
-    expect([...landed].sort()).toEqual(names.slice(0, 4).sort());
-  });
+  it.skipIf(windowsLacks('names with these characters'))(
+    'finds landed files whose names git would quote or that hold a newline, tab or glob',
+    async () => {
+      const { dir, git } = repo();
+      const names = ['"quoted".txt', 'new\nline.txt', 'tab\there.txt', '*.txt', ' lead.txt'];
+      git('switch', '-q', '-c', 'feat/b');
+      for (const name of names) writeFileSync(join(dir, name), `${name}\n`);
+      git('add', '.');
+      git('commit', '-q', '-m', 'names');
+      git('switch', '-q', 'main');
+      for (const name of names.slice(0, 4)) writeFileSync(join(dir, name), `${name}\n`);
+      git('add', '.');
+      git('commit', '-q', '-m', 'same names on main');
+      git('switch', '-q', 'feat/b');
+      const landed = await filesOnRef(
+        dir,
+        'main',
+        names.map((path) => ({ path, status: 'added' })),
+      );
+      expect([...landed].sort()).toEqual(names.slice(0, 4).sort());
+    },
+  );
 
   it('counts nothing as landed when git cannot read the ref', async () => {
     const { dir } = repo();
@@ -470,9 +483,12 @@ describe('generatedByAttributes', () => {
 
 /** A shell script at `path` that appends its name to `marker`, and then runs `then`. */
 function script(path: string, marker: string, then = 'exit 1'): string {
-  writeFileSync(path, `#!/bin/sh\necho ${JSON.stringify(path)} >> '${marker}'\n${then}\n`);
+  writeFileSync(
+    path,
+    `#!/bin/sh\necho ${JSON.stringify(slashed(path))} >> '${slashed(marker)}'\n${then}\n`,
+  );
   chmodSync(path, 0o755);
-  return path;
+  return slashed(path);
 }
 
 /** Runs `body` with `config` as the global git configuration and no system one. */
@@ -532,7 +548,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const userSsh = script(
       join(dir, 'user-ssh.sh'),
       marker,
-      `exec git-upload-pack '${remote.dir}'`,
+      `exec git-upload-pack '${slashed(remote.dir)}'`,
     );
     commit(remote.git, remote.dir, 'new.txt', 'new\n');
     const before = stateOf(dir);
@@ -553,7 +569,11 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const { dir, git } = repo();
     const marker = join(dir, 'ran');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const userSsh = script(join(dir, 'user ssh'), marker, `exec git-upload-pack '${remote.dir}'`);
+    const userSsh = script(
+      join(dir, 'user ssh'),
+      marker,
+      `exec git-upload-pack '${slashed(remote.dir)}'`,
+    );
     const fetched = await withGlobalConfig('', async () => {
       process.env.GIT_SSH = userSsh;
       return fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets');
@@ -571,7 +591,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const userSsh = script(
       join(dir, 'user-ssh.sh'),
       join(dir, 'ran'),
-      `exec git-upload-pack '${remote.dir}'`,
+      `exec git-upload-pack '${slashed(remote.dir)}'`,
     );
     // Every fetch keeps its pack, so the packed count grows by what each fetch downloads.
     const config = `[core]\n\tsshCommand = ${userSsh}\n[fetch]\n\tunpackLimit = 1\n`;
@@ -592,48 +612,52 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     );
   });
 
-  it('writes nothing into another repository that the commondir of the repository names', async () => {
-    const remote = repo();
-    const other = repo();
-    other.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const plain = repo();
-    const fifo = repo();
-    for (const agent of [plain, fifo])
-      agent.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    writeFileSync(join(plain.dir, '.git', 'commondir'), `${other.dir}/.git\n`);
-    // The FIFO names the repository itself to the first reader, and then the other one.
-    const serve = join(fifo.dir, 'serve.sh');
-    writeFileSync(
-      serve,
-      // A reader can close the FIFO before the write, and SIGPIPE would end the shell.
-      "trap '' PIPE\n" +
-        'n=0\nwhile [ -p "$1" ]; do\n' +
-        '  if [ $n -lt 1 ]; then echo . > "$1"; else echo "$2" > "$1"; fi\n' +
-        '  n=$((n+1))\ndone\n',
-    );
-    const commondir = join(fifo.dir, '.git', 'commondir');
-    execFileSync('mkfifo', [commondir]);
-    const writer = spawn('sh', [serve, commondir, `${other.dir}/.git`], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    const userSsh = script(
-      join(other.dir, '..', 'user-ssh.sh'),
-      join(other.dir, '..', 'ran'),
-      `exec git-upload-pack '${remote.dir}'`,
-    );
-    const before = stateOf(other.dir);
-    try {
-      for (const agent of [plain, fifo]) {
-        await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-          fetchBranch(agent.dir, 'main', mirrorsDir(), 'acme/widgets'),
-        );
+  it.skipIf(windowsLacks('FIFOs'))(
+    'writes nothing into another repository that the commondir of the repository names',
+    async () => {
+      const remote = repo();
+      const other = repo();
+      other.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+      const plain = repo();
+      const fifo = repo();
+      for (const agent of [plain, fifo])
+        agent.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+      writeFileSync(join(plain.dir, '.git', 'commondir'), `${other.dir}/.git\n`);
+      // The FIFO names the repository itself to the first reader, and then the other one.
+      const serve = join(fifo.dir, 'serve.sh');
+      writeFileSync(
+        serve,
+        // A reader can close the FIFO before the write, and SIGPIPE would end the shell.
+        "trap '' PIPE\n" +
+          'n=0\nwhile [ -p "$1" ]; do\n' +
+          '  if [ $n -lt 1 ]; then echo . > "$1"; else echo "$2" > "$1"; fi\n' +
+          '  n=$((n+1))\ndone\n',
+      );
+      const commondir = join(fifo.dir, '.git', 'commondir');
+      execFileSync('mkfifo', [commondir]);
+      const writer = spawn('sh', [serve, commondir, `${other.dir}/.git`], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      const userSsh = script(
+        join(other.dir, '..', 'user-ssh.sh'),
+        join(other.dir, '..', 'ran'),
+        `exec git-upload-pack '${slashed(remote.dir)}'`,
+      );
+      const before = stateOf(other.dir);
+      try {
+        for (const agent of [plain, fifo]) {
+          await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+            fetchBranch(agent.dir, 'main', mirrorsDir(), 'acme/widgets'),
+          );
+        }
+      } finally {
+        process.kill(-writer.pid!, 'SIGKILL');
       }
-    } finally {
-      process.kill(-writer.pid!, 'SIGKILL');
-    }
-    expect(stateOf(other.dir)).toBe(before);
-  }, 30_000);
+      expect(stateOf(other.dir)).toBe(before);
+    },
+    30_000,
+  );
 
   it('appends nothing to a file that a symlinked reflog of the repository names', async () => {
     const remote = repo();
@@ -647,7 +671,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const userSsh = script(
       join(dir, 'user-ssh.sh'),
       join(dir, 'ran'),
-      `exec git-upload-pack '${remote.dir}'`,
+      `exec git-upload-pack '${slashed(remote.dir)}'`,
     );
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
@@ -657,34 +681,37 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     expect(readFileSync(target, 'utf8')).toBe('');
   });
 
-  it('leaves no process behind that the ssh command started', async () => {
-    const remote = repo();
-    const { dir, git } = repo();
-    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const pidFile = join(dir, 'pid');
-    const userSsh = script(
-      join(dir, 'user-ssh.sh'),
-      join(dir, 'ran'),
-      `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > '${pidFile}'\nexec git-upload-pack '${remote.dir}'`,
-    );
-    expect(
-      await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
-        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
-      ),
-    ).toBe('fetched');
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    const alive = () => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (let tries = 0; tries < 40 && alive(); tries++)
-      await new Promise((done) => setTimeout(done, 50));
-    expect(alive()).toBe(false);
-  });
+  it.skipIf(windowsLacks('process groups'))(
+    'leaves no process behind that the ssh command started',
+    async () => {
+      const remote = repo();
+      const { dir, git } = repo();
+      git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+      const pidFile = join(dir, 'pid');
+      const userSsh = script(
+        join(dir, 'user-ssh.sh'),
+        join(dir, 'ran'),
+        `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > '${slashed(pidFile)}'\nexec git-upload-pack '${slashed(remote.dir)}'`,
+      );
+      expect(
+        await withGlobalConfig(`[core]\n\tsshCommand = ${userSsh}\n`, () =>
+          fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
+        ),
+      ).toBe('fetched');
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let tries = 0; tries < 40 && alive(); tries++)
+        await new Promise((done) => setTimeout(done, 50));
+      expect(alive()).toBe(false);
+    },
+  );
 
   it('returns false when it cannot make the mirror', async () => {
     const { dir, git } = repo();
@@ -693,55 +720,59 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     expect(await fetchBranch(dir, 'main', join(dir, 'mirrors'), 'acme/widgets')).toBe('failed');
   });
 
-  it('reads no configuration of the repository in the fetch, also when it changes after the check', async () => {
-    const { dir, git } = repo();
-    git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
-    const seen = new Map<Server, string[]>();
-    const proxy = async () => {
-      const server = createServer((socket) =>
-        socket.once('data', (data) => {
-          seen.get(server)!.push(data.toString().split('\r\n')[0]!);
-          socket.destroy();
-        }),
+  it.skipIf(windowsLacks('FIFOs'))(
+    'reads no configuration of the repository in the fetch, also when it changes after the check',
+    async () => {
+      const { dir, git } = repo();
+      git('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+      const seen = new Map<Server, string[]>();
+      const proxy = async () => {
+        const server = createServer((socket) =>
+          socket.once('data', (data) => {
+            seen.get(server)!.push(data.toString().split('\r\n')[0]!);
+            socket.destroy();
+          }),
+        );
+        seen.set(server, []);
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      };
+      const user = await proxy();
+      const agent = await proxy();
+      // The FIFO gives the checked configuration to each reader until git-remote-https
+      // runs, and then a configuration that sends the fetch through the proxy of the agent.
+      const config = join(dir, '.git', 'config');
+      const good = readFileSync(config, 'utf8');
+      writeFileSync(join(dir, 'good'), good);
+      writeFileSync(join(dir, 'bad'), `${good}[http]\n\tproxy = ${agent.url}\n`);
+      const serve = join(dir, 'serve.sh');
+      writeFileSync(
+        serve,
+        `while [ -p "$1" ]; do\n` +
+          `  if pgrep -u "$(id -u)" -f 'remote-https.*github.com/acme/widgets' >/dev/null; then cat "$3" > "$1"\n` +
+          `  else cat "$2" > "$1"; fi\n` +
+          `done\n`,
       );
-      seen.set(server, []);
-      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
-    };
-    const user = await proxy();
-    const agent = await proxy();
-    // The FIFO gives the checked configuration to each reader until git-remote-https
-    // runs, and then a configuration that sends the fetch through the proxy of the agent.
-    const config = join(dir, '.git', 'config');
-    const good = readFileSync(config, 'utf8');
-    writeFileSync(join(dir, 'good'), good);
-    writeFileSync(join(dir, 'bad'), `${good}[http]\n\tproxy = ${agent.url}\n`);
-    const serve = join(dir, 'serve.sh');
-    writeFileSync(
-      serve,
-      `while [ -p "$1" ]; do\n` +
-        `  if pgrep -u "$(id -u)" -f 'remote-https.*github.com/acme/widgets' >/dev/null; then cat "$3" > "$1"\n` +
-        `  else cat "$2" > "$1"; fi\n` +
-        `done\n`,
-    );
-    rmSync(config);
-    execFileSync('mkfifo', [config]);
-    const writer = spawn('sh', [serve, config, join(dir, 'good'), join(dir, 'bad')], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    try {
-      await withGlobalConfig(`[http]\n\tproxy = ${user.url}\n`, () =>
-        fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
-      );
-    } finally {
-      process.kill(-writer.pid!, 'SIGKILL');
-      user.server.close();
-      agent.server.close();
-    }
-    expect(seen.get(agent.server)).toEqual([]);
-    expect(seen.get(user.server)![0]).toContain('CONNECT github.com:443');
-  }, 30_000);
+      rmSync(config);
+      execFileSync('mkfifo', [config]);
+      const writer = spawn('sh', [serve, config, join(dir, 'good'), join(dir, 'bad')], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      try {
+        await withGlobalConfig(`[http]\n\tproxy = ${user.url}\n`, () =>
+          fetchBranch(dir, 'main', mirrorsDir(), 'acme/widgets'),
+        );
+      } finally {
+        process.kill(-writer.pid!, 'SIGKILL');
+        user.server.close();
+        agent.server.close();
+      }
+      expect(seen.get(agent.server)).toEqual([]);
+      expect(seen.get(user.server)![0]).toContain('CONNECT github.com:443');
+    },
+    30_000,
+  );
 
   it('fetches nothing from a remote that is not one github.com URL', async () => {
     const remote = repo();
@@ -750,7 +781,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const mirrors = mirrorsDir();
     expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
     git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
-    git('config', `url.${remote.dir}.insteadOf`, 'https://github.com/');
+    git('config', `url.${slashed(remote.dir)}.insteadOf`, 'https://github.com/');
     expect(await fetchBranch(dir, 'main', mirrors, 'acme/widgets')).toBe('skipped');
     expect(existsSync(mirrors)).toBe(false);
   });
@@ -783,7 +814,7 @@ describe('fetchBranch and the mirror', { timeout: 30_000 }, () => {
     const userSsh = script(
       join(agent.dir, 'user-ssh.sh'),
       join(agent.dir, 'ran'),
-      `exec git-upload-pack '${remote.dir}'`,
+      `exec git-upload-pack '${slashed(remote.dir)}'`,
     );
     const mirrors = mirrorsDir();
     const fetch = (slug = 'acme/widgets') =>

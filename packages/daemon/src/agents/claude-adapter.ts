@@ -1,7 +1,7 @@
 import { CODEX_HOOK_EVENTS, codexTask } from './codex-events.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -15,6 +15,7 @@ import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
 import { endDoneForPullRequest } from './done-check.ts';
+import { isBelow, realPath } from '../fs/folders.ts';
 
 const payloadSchema = z
   .object({
@@ -201,14 +202,14 @@ function describeTool(name: string | undefined, input: unknown): string {
 function existingFolder(path: string | undefined): string | null {
   if (!path || !isAbsolute(path)) return null;
   try {
-    return statSync(path).isDirectory() ? realpathSync(path) : null;
+    return statSync(path).isDirectory() ? realPath(path) : null;
   } catch {
     return null;
   }
 }
 
 function isTemporary(path: string): boolean {
-  return [tmpdir(), '/tmp', '/var/tmp'].some((dir) => path.startsWith(dir + '/'));
+  return [tmpdir(), '/tmp', '/var/tmp'].some((dir) => isBelow(dir, path));
 }
 
 /**
