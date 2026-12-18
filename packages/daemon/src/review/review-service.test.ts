@@ -8,6 +8,7 @@ import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../t
 import { ChangesService } from '../changes/changes-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { GithubHost, ghGraphql } from '../hosts/github/github-host.ts';
+import { RateLimitError } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from './review-service.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -1181,5 +1182,18 @@ describe('ReviewService.pullRequestStates', () => {
     const off = await statesSetup([5], false);
     expect(await off.reviews.pullRequestStates('s')).toEqual(new Map());
     expect(off.host.stateReads).toEqual([]);
+  });
+
+  it('asks the host nothing more, also in a poll, until the rate limit ends', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const polls = host.reads.length;
+    const until = Date.now() + 60_000;
+    host.fail = new RateLimitError('slow down', until);
+    expect(await reviews.pullRequestStates('s')).toEqual(new Map());
+    await reviews.pullRequestStates('s');
+    await reviews.poll(true);
+    expect(host.stateReads).toHaveLength(1);
+    expect(host.reads).toHaveLength(polls);
+    expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
   });
 });

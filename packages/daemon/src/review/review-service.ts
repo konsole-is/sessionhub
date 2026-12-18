@@ -165,8 +165,8 @@ export class ReviewService {
   /**
    * The state that the code host gives now for each pull request of the session `sessionId`
    * that the last poll did not find merged or closed, by URL. A pull request whose host cannot
-   * be read gives no entry. When a state is new, a poll of the session starts in the
-   * background.
+   * be read gives no entry. A rate limit of the host holds for this read and for the polls. When
+   * a state is new, a poll of the session starts in the background.
    */
   async pullRequestStates(sessionId: string): Promise<Map<string, PullRequestState>> {
     const states = new Map<string, PullRequestState>();
@@ -190,6 +190,11 @@ export class ReviewService {
           if (state !== last) changed = true;
         }
       } catch (error) {
+        if (error instanceof RateLimitError) {
+          this.unreachable(host, error);
+          gitChanged(this.notifier, this.store, sessionId);
+          return;
+        }
         process.stderr.write(
           `${host.displayName} read of pull request states failed: ${(error as Error).message}\n`,
         );
