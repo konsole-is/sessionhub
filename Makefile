@@ -70,8 +70,14 @@ check: lint lint-promises typecheck test build ## Run everything that CI runs.
 punctuation-model: ## Download the punctuation model that the app ships, when it is missing.
 	scripts/fetch-punctuation-model.sh
 
+# The electron package has no install script, and electron-vite fails with "Electron
+# uninstall" when the binary is missing.
+.PHONY: electron
+electron: node_modules/.modules.yaml ## Download the Electron binary, when it is missing.
+	$(DESKTOP) install-electron
+
 .PHONY: dev
-dev: node_modules/.modules.yaml punctuation-model ## Run the desktop app with hot reload.
+dev: node_modules/.modules.yaml electron punctuation-model ## Run the desktop app with hot reload.
 	scripts/dev-sandbox.sh --check
 	scripts/dev-launcher.sh --refresh
 	$(DESKTOP) electron-vite dev
@@ -85,7 +91,7 @@ storybook-stop: ## Stop the Storybook of this worktree.
 	node scripts/storybook.ts --stop
 
 .PHONY: start
-start: node_modules/.modules.yaml build punctuation-model ## Build the desktop app and run it.
+start: node_modules/.modules.yaml electron build punctuation-model ## Build the desktop app and run it.
 	scripts/dev-sandbox.sh --check
 	scripts/dev-launcher.sh --refresh
 	$(DESKTOP) electron-vite preview --skipBuild
