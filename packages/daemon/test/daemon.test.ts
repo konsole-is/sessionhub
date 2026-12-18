@@ -526,6 +526,8 @@ describe('daemon over its socket', () => {
         team: { command: 'CLAUDE_CONFIG_DIR=~/team claude', resume: null },
         isolated: { command: 'env HOME=/tmp/user codex', resume: null },
         custom: { command: 'HOME=/tmp/user claude', resume: null },
+        codex: { command: 'export CODEX_HOME=/work/codex && codex', resume: null },
+        claude: { command: 'export CLAUDE_CONFIG_DIR=/work/team && claude', resume: null },
       },
     });
     const check = (profile: string) => client.request('install.status', { profile });
@@ -542,7 +544,7 @@ describe('daemon over its socket', () => {
       { agent: 'codex', configDir: '', problem: expect.any(String) },
     ]);
     expect(await check('other')).toEqual([]);
-    for (const name of ['isolated', 'custom'])
+    for (const name of ['isolated', 'custom', 'claude', 'codex'])
       expect
         .soft(await check(name))
         .toMatchObject([{ configDir: '', problem: expect.any(String) }]);

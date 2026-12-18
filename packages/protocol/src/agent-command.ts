@@ -91,5 +91,5 @@ function agentCommand(command: string, agent: string, variable: string) {
     }
     if (program !== 'command' && !word.startsWith('-')) break;
   }
-  return { matches: false, home: changesHome ? null : home, exec: false };
+  return { matches: false, home: null, exec: false };
 }
