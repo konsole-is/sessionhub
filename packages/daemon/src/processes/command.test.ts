@@ -96,7 +96,18 @@ describe.runIf(process.platform === 'win32')('run on Windows', () => {
 
   it('gives a batch file each argument as it is', async () => {
     const { env } = withTool();
-    const args = ['a b', '', 'say "hi"', '%PATH%', 'a&calc', '^', 'C:\\dir\\', '(x)|<y>', 'Þór!'];
+    const args = [
+      'a b',
+      '',
+      'say "hi"',
+      '%PATH%',
+      '!PATH!',
+      'a&calc',
+      '^',
+      'C:\\dir\\',
+      '(x)|<y>',
+      'Þór!',
+    ];
     expect(JSON.parse((await run('tool', args, { env })).stdout)).toEqual(args);
   });
 
