@@ -19,10 +19,13 @@ function remoteProvider(url: string): NonNullable<RepositoryRow['provider']> {
       : url.match(/^(?:[^@/]+@)?([^/:]+):/)?.[1];
   switch (host?.toLowerCase()) {
     case 'github.com':
+    case 'ssh.github.com':
       return 'github';
     case 'gitlab.com':
+    case 'altssh.gitlab.com':
       return 'gitlab';
     case 'bitbucket.org':
+    case 'altssh.bitbucket.org':
       return 'bitbucket';
     default:
       return 'other';
@@ -123,6 +126,8 @@ function display(path: string): string {
 /** Lists the folders that match what the owner types into the launcher. */
 export class Launcher {
   private readonly limitProbe = limiter(SCAN_CONCURRENCY);
+  private readonly limitProvider = limiter(SCAN_CONCURRENCY / 2);
+  private readonly pendingProviders = new Map<string, Promise<RepositoryRow['provider']>>();
   private readonly config: () => Config;
   private cache: { at: number; repos: Promise<string[]> } | null = null;
 
@@ -200,24 +205,32 @@ export class Launcher {
   async settingsRepositories(): Promise<RepositoryRow[]> {
     const rows = await this.repositories();
     await Promise.all(
-      rows
-        .filter((row) => row.found)
-        .map((row) =>
-          this.limitProbe(async () => {
-            const remotes = await tryGit(row.path, ['remote', '-v']);
-            if (remotes === null) return;
-            if (!remotes) {
-              row.provider = 'local';
-              return;
-            }
-            const lines = remotes.split('\n');
-            const primary = lines.find((line) => line.startsWith('origin\t')) ?? lines[0]!;
-            const url = primary.split('\t')[1]?.split(' ')[0];
-            row.provider = remoteProvider(url ?? '');
-          }),
-        ),
+      rows.map(async (row) => {
+        if (!row.found) return;
+        const provider = await this.providerFor(row.path);
+        if (provider) row.provider = provider;
+      }),
     );
     return rows;
+  }
+
+  private providerFor(path: string): Promise<RepositoryRow['provider']> {
+    const pending = this.pendingProviders.get(path);
+    if (pending) return pending;
+
+    const probe = this.limitProvider(() =>
+      this.limitProbe(async () => {
+        const remotes = await tryGit(path, ['remote', '-v']);
+        if (remotes === null) return undefined;
+        if (!remotes) return 'local' as const;
+        const lines = remotes.split('\n');
+        const primary = lines.find((line) => line.startsWith('origin\t')) ?? lines[0]!;
+        const url = primary.split('\t')[1]?.split(' ')[0];
+        return remoteProvider(url ?? '');
+      }),
+    ).finally(() => this.pendingProviders.delete(path));
+    this.pendingProviders.set(path, probe);
+    return probe;
   }
 
   private scan(): Promise<string[]> {

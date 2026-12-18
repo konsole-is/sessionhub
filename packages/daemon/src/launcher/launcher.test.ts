@@ -135,12 +135,18 @@ describe('Launcher.repositories', () => {
       await Promise.all([launcher.settingsRepositories(), launcher.settingsRepositories()]);
       expect(peak).toBeGreaterThan(0);
       expect(peak).toBeLessThanOrEqual(16);
+      expect(remote).toHaveBeenCalledTimes(20);
+      await launcher.settingsRepositories();
+      expect(remote).toHaveBeenCalledTimes(40);
     } finally {
       remote.mockRestore();
     }
   });
 
   it.each([
+    ['ssh://git@ssh.github.com:443/team/widgets.git', 'github'],
+    ['ssh://git@altssh.gitlab.com:443/team/widgets.git', 'gitlab'],
+    ['ssh://git@altssh.bitbucket.org:443/team/widgets.git', 'bitbucket'],
     ['ssh://git@github.com:22/team/widgets.git', 'github'],
     ['https://GitHub.com/team/widgets.git', 'github'],
     ['gitlab.com:team/widgets.git', 'gitlab'],
