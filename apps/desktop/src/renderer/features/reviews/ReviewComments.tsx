@@ -104,7 +104,15 @@ function DraftBlock({ comment }: { comment: ReviewComment }) {
   const { view, editing, setEditing } = useReviewState();
   const remove = useAction();
   return (
-    <div className={styles.draft} data-outdated={comment.outdated}>
+    <div
+      className={styles.draft}
+      data-outdated={comment.outdated}
+      role="group"
+      aria-label={`${comment.replyTo ? 'Draft reply' : 'Draft comment'}${comment.toLine !== null && !comment.replyTo ? `, ${lineLabel(comment)}` : ''}`}
+      data-part
+      data-part-self
+      tabIndex={-1}
+    >
       <div className={styles.blockHeader}>
         <span>{comment.replyTo ? 'Draft reply' : 'Draft comment'}</span>
         {comment.toLine !== null && !comment.replyTo && (
@@ -146,7 +154,15 @@ function ProposalBlock({ comment }: { comment: ReviewComment }) {
   const { view, editing, setEditing, hide } = useReviewState();
   const act = useAction();
   return (
-    <div className={styles.proposal} data-outdated={comment.outdated}>
+    <div
+      className={styles.proposal}
+      data-outdated={comment.outdated}
+      role="group"
+      aria-label={`Proposed comment, ${lineLabel(comment)}`}
+      data-part
+      data-part-self
+      tabIndex={-1}
+    >
       <div className={styles.blockHeader}>
         <span>Proposed by the review session</span>
         <span className={styles.muted}>· {lineLabel(comment)}</span>
@@ -215,7 +231,16 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
   );
   const last = thread.comments.at(-1);
   return (
-    <div className={styles.hostThread} data-host-thread data-resolved={thread.resolved}>
+    <div
+      className={styles.hostThread}
+      data-host-thread
+      data-resolved={thread.resolved}
+      role="group"
+      aria-label="Thread on GitHub"
+      data-part
+      data-part-self
+      tabIndex={-1}
+    >
       <div className={styles.blockHeader}>
         <span>On GitHub</span>
         {thread.outdated && <Badge>outdated</Badge>}

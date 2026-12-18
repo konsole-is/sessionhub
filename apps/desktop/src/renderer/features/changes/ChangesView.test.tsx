@@ -1,6 +1,8 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
+import type { Move } from '../../keys/focus-map.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import userEvent from '@testing-library/user-event';
 import {
@@ -416,6 +418,101 @@ describe('ChangesView', () => {
       threadId: 7,
       body: 'Look again',
       sessionId: 'parent',
+    });
+  });
+
+  describe('with the keyboard', () => {
+    const move = (step: Move) => {
+      let claimed = false;
+      act(() => {
+        claimed = claimMove(document.activeElement!, step);
+      });
+      return claimed;
+    };
+    const show = async () => {
+      installBridge({
+        'changes.get': () => changesView({ threads: [thread({ id: 7 })] }),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      await screen.findByRole('button', { name: 'Select line 20' });
+    };
+    const selectedFile = () => document.querySelector<HTMLElement>('nav [aria-current="true"]')!;
+
+    it('goes from the selected file to the file with Shift Right, and back with Shift Left', async () => {
+      await show();
+      act(() => selectedFile().focus());
+      expect(move('right')).toBe(true);
+      expect(screen.getByRole('article').contains(document.activeElement)).toBe(true);
+      expect(move('left')).toBe(true);
+      expect(selectedFile()).toHaveFocus();
+    });
+
+    it('goes back to the name of the folded group that holds the file with Shift Left', async () => {
+      await show();
+      const head = document.querySelector<HTMLElement>('nav [data-group-head][data-current]')!;
+      await userEvent.setup().click(within(head).getByRole('button', { name: /^Fold / }));
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('left')).toBe(true);
+      expect(head.querySelector('[data-group-title]')).toHaveFocus();
+    });
+
+    it('goes back to the folded generated files that hold the file with Shift Left', async () => {
+      const generated = 'internal/generated.go';
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({
+                diff: [diffFile(), diffFile({ path: generated })],
+                changes: [
+                  change([changeFile(), changeFile({ path: generated, role: 'generated' })]),
+                ],
+              }),
+            ],
+          }),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      const user = userEvent.setup();
+      const section = await screen.findByRole('button', { name: '1 generated or mechanical file' });
+      await user.click(section);
+      await user.click(document.querySelector('[data-file-key*="generated.go"]')!);
+      await user.click(section);
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('left')).toBe(true);
+      expect(section).toHaveFocus();
+    });
+
+    it('reaches the comment form of the selected lines with Shift Down, not its text box', async () => {
+      await show();
+      act(() => screen.getByRole('button', { name: 'Select line 4' }).focus());
+      await userEvent.setup().keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Select line 4' })).toHaveFocus();
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('group', { name: 'Comment on the selected lines' })).toHaveFocus();
+    });
+
+    it('walks to the whole-file comment form with Shift Down, not into its text box', async () => {
+      await show();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Comment on file' }));
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('down')).toBe(true);
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('group', { name: 'Comment on the whole file' })).toHaveFocus();
+    });
+
+    it('walks the file header, the file actions, the code and each thread with Shift Down', async () => {
+      await show();
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('button', { name: 'Comment on file' })).toHaveFocus();
+      expect(move('down')).toBe(true);
+      expect(screen.getByRole('button', { name: 'Select line 4' })).toHaveFocus();
+      expect(move('down')).toBe(true);
+      expect(document.getElementById('thread-7')).toHaveFocus();
+      expect(move('left')).toBe(true);
+      expect(selectedFile()).toHaveFocus();
     });
   });
 });

@@ -83,7 +83,7 @@ function CommentableCode({
 
   return (
     <>
-      <div className={styles.fileActions}>
+      <div className={styles.fileActions} data-part>
         <Button size="sm" onClick={() => setCommentOnFile(true)}>
           <Icon name="comment" size={13} /> Comment on file
         </Button>
@@ -107,25 +107,34 @@ function CommentableCode({
         <ErrorText error={openInEditor.error} />
       </div>
       {(fileThreads.length > 0 || commentOnFile) && (
-        <div className={styles.fileThreads}>
+        <div className={styles.fileThreads} data-part>
           {fileThreads.map((thread) => (
             <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
           ))}
           {commentOnFile && (
-            <Composer
-              autoFocus
-              placeholder="Comment to the session on the whole file"
-              onCancel={() => setCommentOnFile(false)}
-              onSend={async (body) => {
-                await create(null, null, body);
-                setCommentOnFile(false);
-              }}
-            />
+            // A part of its own, so Shift and an arrow pass it without entering its text box.
+            <div
+              data-part
+              data-part-self
+              tabIndex={-1}
+              role="group"
+              aria-label="Comment on the whole file"
+            >
+              <Composer
+                autoFocus
+                placeholder="Comment to the session on the whole file"
+                onCancel={() => setCommentOnFile(false)}
+                onSend={async (body) => {
+                  await create(null, null, body);
+                  setCommentOnFile(false);
+                }}
+              />
+            </div>
           )}
         </div>
       )}
       {hidden.length > 0 && (
-        <div className={styles.fileThreads}>
+        <div className={styles.fileThreads} data-part>
           <div className={styles.muted}>
             Comments on lines that the diff does not show.{' '}
             {onShowWholeFile && (
@@ -335,7 +344,7 @@ export function FileView({
 
   return (
     <article className={styles.file}>
-      <header className={styles.changeBox}>
+      <header className={styles.changeBox} data-part>
         <div className={styles.changeHead}>
           <div className={styles.changeTitle}>{change.title}</div>
           {change.kind !== 'landed' && <GroupReview workspace={workspace} change={change} />}
@@ -350,7 +359,7 @@ export function FileView({
           </p>
         )}
       </header>
-      <div className={styles.fileHeader}>
+      <div className={styles.fileHeader} data-part>
         {testOf && (
           <Button size="sm" variant="ghost" onClick={testOf.onBack}>
             <Icon name="back" size={13} /> Back to {basename(testOf.codePath)}
@@ -445,7 +454,7 @@ export function TestFileView({
   const [selection, setSelection] = useState<LineRange | null>(null);
   return (
     <article className={styles.file}>
-      <div className={styles.fileHeader}>
+      <div className={styles.fileHeader} data-part>
         <Button size="sm" variant="ghost" onClick={onBack}>
           <Icon name="back" size={13} /> Back to {backLabel}
         </Button>

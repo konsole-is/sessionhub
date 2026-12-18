@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -201,6 +201,119 @@ describe('CodeView', () => {
       number(4).focus();
       await user.keyboard('{Enter}');
       expect(pressed()).toEqual([4]);
+    });
+  });
+
+  describe('with the keyboard', () => {
+    /** The code of the two hunks, with its selection kept, in a scroller like the file view's. */
+    function Keyed({ fileLines = lines }: { fileLines?: string[] | null }) {
+      const [selection, setSelection] = useState<LineRange | null>(null);
+      const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+      return (
+        <div data-main-scroller>
+          <CodeView
+            rows={diffRows(hunks, fileLines, expanded)}
+            tokens={null}
+            threads={[]}
+            selection={selection}
+            onSelect={setSelection}
+            onExpandGap={(from, to) => setExpanded((keys) => new Set(keys).add(gapKey(from, to)))}
+            composer={
+              selection && (
+                <Composer
+                  key={`${selection.from}-${selection.to}`}
+                  autoFocus
+                  placeholder="Comment on the lines"
+                  onSend={vi.fn()}
+                  onCancel={() => setSelection(null)}
+                />
+              )
+            }
+            focusedThread={null}
+          />
+          <button type="button">After the code</button>
+        </div>
+      );
+    }
+    const line = (number: number) => screen.getByRole('button', { name: `Select line ${number}` });
+    const gap = (count: number) =>
+      screen.getByRole('button', { name: new RegExp(`${count} unchanged lines`) });
+
+    it('makes the line numbers and the gaps one Tab stop', async () => {
+      const user = userEvent.setup();
+      render(<Keyed />);
+      await user.tab();
+      expect(gap(3)).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'After the code' })).toHaveFocus();
+    });
+
+    it('moves to the next and the previous line number with Down and Up, past a deleted line', async () => {
+      const user = userEvent.setup();
+      render(<Keyed />);
+      act(() => line(4).focus());
+      await user.keyboard('{ArrowDown}');
+      expect(line(5)).toHaveFocus();
+      await user.keyboard('{ArrowDown}{ArrowDown}');
+      expect(gap(12)).toHaveFocus();
+      await user.keyboard('{ArrowUp}');
+      expect(line(6)).toHaveFocus();
+    });
+
+    it('moves by the lines that fit the scroller with Page Down and Page Up', async () => {
+      const user = userEvent.setup();
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100);
+      const row = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
+      render(<Keyed />);
+      act(() => line(4).focus());
+      await user.keyboard('{PageDown}');
+      expect(line(20)).toHaveFocus();
+      await user.keyboard('{PageDown}');
+      expect(gap(9)).toHaveFocus();
+      await user.keyboard('{PageUp}');
+      expect(line(6)).toHaveFocus();
+      height.mockRestore();
+      row.mockRestore();
+    });
+
+    it('focuses the first line of a gap that Enter shows, and Down goes on from it', async () => {
+      const user = userEvent.setup();
+      render(<Keyed />);
+      act(() => gap(12).focus());
+      await user.keyboard('{Enter}');
+      expect(line(7)).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(line(8)).toHaveFocus();
+    });
+
+    it('focuses the first line of a gap once the file loads, unless the focus moved away', async () => {
+      const user = userEvent.setup();
+      for (const moves of [false, true]) {
+        const { rerender, unmount } = render(<Keyed fileLines={null} />);
+        act(() => gap(12).focus());
+        await user.keyboard('{Enter}');
+        expect(gap(12)).toHaveFocus();
+        const after = screen.getByRole('button', { name: 'After the code' });
+        if (moves) act(() => after.focus());
+        rerender(<Keyed />);
+        expect(moves ? after : line(7)).toHaveFocus();
+        unmount();
+      }
+    });
+
+    it('selects a line with Enter and extends the selection with Shift and Enter', async () => {
+      const user = userEvent.setup();
+      render(<Keyed />);
+      act(() => line(4).focus());
+      await user.keyboard('{Enter}');
+      expect(line(4)).toHaveAttribute('aria-pressed', 'true');
+      await user.keyboard('{ArrowDown}{ArrowDown}{Shift>}{Enter}{/Shift}');
+      expect(line(4)).toHaveAttribute('aria-pressed', 'true');
+      expect(line(5)).toHaveAttribute('aria-pressed', 'true');
+      expect(line(6)).toHaveAttribute('aria-pressed', 'true');
+      expect(line(6)).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('textbox')).toHaveFocus();
     });
   });
 });

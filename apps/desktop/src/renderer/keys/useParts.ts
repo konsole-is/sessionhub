@@ -2,34 +2,36 @@ import type { RefObject } from 'react';
 import type { Move } from './focus-map.ts';
 import { useOwnMoves } from './FocusZones.tsx';
 
-const focusable = [
-  'button',
-  'input',
-  'select',
-  'textarea',
-  '[href]',
-  '[tabindex]:not([tabindex="-1"])',
-]
-  .map((selector) => `${selector}:not(:disabled)`)
+// A control that a list takes out of the Tab order, with tabindex -1, does not count.
+const focusable = ['button', 'input', 'select', 'textarea', '[href]', '[tabindex]']
+  .map((selector) => `${selector}:not([tabindex="-1"]):not(:disabled)`)
   .join(', ');
 const current =
   '[aria-current="true"], [aria-current="page"], [aria-selected="true"], [aria-checked="true"]';
 
 const shown = (element: Element) => !element.closest('[hidden]');
 
+// The elements of a part that match selector and lie in no part inside it.
+const own = (part: HTMLElement, selector: string) =>
+  [...part.querySelectorAll<HTMLElement>(selector)].filter(
+    (element) => shown(element) && element.closest('[data-part]') === part,
+  );
+
 /**
  * Puts the focus in a part. A part marked `data-part-self` takes it itself, such as a column
  * that scrolls. Any other part focuses its current item, the first element in it with
  * `aria-current`, `aria-selected` or `aria-checked`, else its first focusable control, else
- * the part itself when it has a `tabindex`. A candidate that does not take the focus is passed
- * over for the next one. False when nothing in the part took the focus.
+ * the part itself when it is a control or has a `tabindex`. Elements inside a part of the part
+ * do not count.
+ * A candidate that does not take the focus is passed over for the next one. False when
+ * nothing in the part took the focus.
  */
 export function focusPart(part: HTMLElement): boolean {
   const candidates = [
     ...(part.hasAttribute('data-part-self') ? [part] : []),
-    ...[...part.querySelectorAll<HTMLElement>(current)].filter(shown),
-    ...[...part.querySelectorAll<HTMLElement>(focusable)].filter(shown),
-    ...(part.hasAttribute('tabindex') ? [part] : []),
+    ...own(part, current),
+    ...own(part, focusable),
+    ...(part.matches(focusable) || part.hasAttribute('tabindex') ? [part] : []),
   ];
   return candidates.some((candidate) => {
     candidate.focus();
@@ -37,11 +39,20 @@ export function focusPart(part: HTMLElement): boolean {
   });
 }
 
-// The parts of a column: its `data-part` elements that hold no other part, in page order. A
-// column can be a part itself.
+// Whether a part that holds other parts still counts, such as a thread with a draft reply or
+// code with threads between its lines.
+const keptAround = (part: HTMLElement) =>
+  part.hasAttribute('data-part-self')
+    ? !part.hasAttribute('data-part-column')
+    : own(part, current).length > 0 || own(part, focusable).length > 0;
+
+// The parts of a column, in page order: its `data-part` elements, the column included.
 function partsOf(column: HTMLElement): HTMLElement[] {
   return [column, ...column.querySelectorAll<HTMLElement>('[data-part]')].filter(
-    (part) => part.matches('[data-part]') && shown(part) && !part.querySelector('[data-part]'),
+    (part) =>
+      part.matches('[data-part]') &&
+      shown(part) &&
+      (!part.querySelector('[data-part]') || keptAround(part)),
   );
 }
 
@@ -65,14 +76,15 @@ export function focusFirstPart(view: HTMLElement): boolean {
 /**
  * Lets Shift and an arrow move between the parts of a view, the element of ref. The columns
  * of the view are its `data-part-column` elements, or the view itself when it has none. The
- * parts of a column are its `data-part` elements, the column included, that hold no other part,
- * outside `hidden`.
+ * parts of a column are its `data-part` elements, the column included, outside `hidden`. A part
+ * that holds other parts counts when it is marked `data-part-self` and is no column, or when it
+ * has a current item or a control outside them.
  * Up and Down go to the part above or below in the column. Left and Right go to the column
  * beside, to its `data-part-start` part, else its first part. A move skips a part with
  * nothing to focus (see focusPart). Up or Down from a column outside its parts, such as a
  * column that takes the focus itself and holds parts, goes to the part after or before the
- * focus. A move from outside every column, or past the first or the last part in its direction, goes
- * on to the zones of the window.
+ * focus. A move from outside every column, or past the first or the last part in its
+ * direction, goes on to the zones of the window.
  */
 export function useParts(ref: RefObject<HTMLElement | null>) {
   useOwnMoves(ref, (move: Move, target: HTMLElement) => {
@@ -82,7 +94,8 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
     const column = columns.find((item) => item.contains(target));
     if (!column) return false;
     const parts = partsOf(column);
-    const index = parts.findIndex((part) => part.contains(target));
+    // The innermost part that holds the focus: a part inside another comes after it.
+    const index = parts.findLastIndex((part) => part.contains(target));
     const after = (part: HTMLElement) =>
       !!(target.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING);
     const before = index === -1 ? parts.filter((part) => !after(part)) : parts.slice(0, index);
