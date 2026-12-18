@@ -154,11 +154,11 @@ test('offers Codex setup before opening the first session', async () => {
   const { window } = app;
   await window.getByRole('button', { name: /Open a repo/ }).click();
   await window.getByRole('option', { name: /widgets/ }).click();
-  const setup = window.getByRole('dialog', { name: /Codex is not configured/ });
+  const setup = window.getByRole('dialog', { name: 'Connect Codex?' });
   await expect(setup).toBeVisible();
   expect(await client.request('sessions.list', {})).toHaveLength(0);
   expect(existsSync(join(home, '.codex/hooks.json'))).toBe(false);
-  await setup.getByRole('button', { name: 'Install and start' }).click();
+  await setup.getByRole('button', { name: 'Connect and start' }).click();
   await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
   expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
 });

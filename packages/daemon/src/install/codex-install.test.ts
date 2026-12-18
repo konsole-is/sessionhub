@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'smol-toml';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { parse, stringify } from 'smol-toml';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexStatus, installCodex, uninstallCodex } from './codex-install.ts';
 
 const cli = { command: '/dev path/node', args: ['cli.ts'] };
@@ -199,4 +199,158 @@ it('recognizes one Codex installation through a directory alias', () => {
   expect(installCodex(alias, cli).problem).toBeUndefined();
   expect(uninstallCodex(dir, cli).problem).toBeUndefined();
   expect(existsSync(skill)).toBe(false);
+});
+
+describe('a config.toml that Codex rewrote', () => {
+  const approvals =
+    '[hooks.state]\n\n[hooks.state."hooks.json:stop:0:0"]\ntrusted_hash = "sha256:1"\n';
+  const trust = '[projects."/work"]\ntrust_level = "trusted"\n';
+  const tools = '[mcp_servers.sessionhub.tools.report_status]\napproval_mode = "approve"\n';
+  const initial = '[tui]\ntheme = "dark"\n';
+  const others = {
+    tui: { theme: 'dark' },
+    hooks: { state: { 'hooks.json:stop:0:0': { trusted_hash: 'sha256:1' } } },
+    projects: { '/work': { trust_level: 'trusted' } },
+  };
+
+  /** Installs, then adds tables as Codex does: in front of the closing comment, and after it. */
+  const rewritten = (version: typeof cli, inside: string) => {
+    writeFileSync(config, initial);
+    installCodex(home, version);
+    const end = '# End SessionHub\n';
+    const text = readFileSync(config, 'utf8').replace(end, `\n${inside}${end}\n${trust}`);
+    writeFileSync(config, text);
+    return text;
+  };
+  const read = () => parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
+
+  it.each([
+    ['hook approvals', approvals],
+    ['hook and tool approvals', tools + '\n' + approvals],
+  ])('still counts as connected after Codex saves %s, and a repair keeps it', (_, inside) => {
+    const text = rewritten(cli, inside);
+    expect(codexStatus(home, cli)).toMatchObject({ hooks: true, mcp: true, skills: true });
+    expect(codexStatus(home, cli).problem).toBeUndefined();
+    expect(installCodex(home, cli).mcp).toBe(true);
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
+
+  it('moves the server to another CLI and keeps the approvals', () => {
+    rewritten({ command: 'old', args: [] }, tools + '\n' + approvals);
+    expect(codexStatus(home, cli).mcp).toBe(false);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({
+      ...others,
+      mcp_servers: {
+        sessionhub: {
+          command: cli.command,
+          args: ['cli.ts', 'mcp'],
+          tools: { report_status: { approval_mode: 'approve' } },
+        },
+      },
+    });
+  });
+
+  it('removes the server with its tool approvals, and keeps the other settings', () => {
+    rewritten(cli, tools + '\n' + approvals);
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual(others);
+    expect(readFileSync(config, 'utf8')).not.toMatch(/sessionhub/i);
+  });
+
+  const approved = { report_status: { approval_mode: 'approve' } };
+  it.each([
+    [
+      'an inline table',
+      (text: string) =>
+        text.replace(
+          'tool_timeout_sec',
+          'tools = { report_status = { approval_mode = "approve" } }\ntool_timeout_sec',
+        ),
+    ],
+    [
+      'dotted keys',
+      (text: string) =>
+        text.replace(
+          'tool_timeout_sec',
+          'tools.report_status.approval_mode = "approve"\ntool_timeout_sec',
+        ),
+    ],
+    [
+      'other spellings of the headers',
+      (text: string) =>
+        text.replace('[mcp_servers.sessionhub]', '[ mcp_servers . "sessionhub" ] # mine') +
+        '\n[mcp_servers.\'sessionhub\'.tools.report_status]\napproval_mode = "approve"\n',
+    ],
+  ])('keeps the approvals in an update and cleans up in a removal, with %s', (_, edit) => {
+    const old = { command: 'old', args: [] };
+    const text = edit(rewritten(old, approvals));
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({
+      ...others,
+      mcp_servers: { sessionhub: { command: cli.command, tools: approved } },
+    });
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual(others);
+  });
+
+  it('keeps a skill rule that follows the tool approvals', () => {
+    const rule = '[[skills.config]]\nname = "other"\nenabled = false\n';
+    rewritten({ command: 'old', args: [] }, tools + '\n' + rule);
+    const skills = { config: [{ name: 'other', enabled: false }] };
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({ skills, mcp_servers: { sessionhub: { tools: approved } } });
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual({ tui: others.tui, projects: others.projects, skills });
+  });
+
+  it('leaves the file as it is when a change would cut into another value', () => {
+    rewritten(cli, approvals);
+    const note = "servers = '''\n[mcp_servers.sessionhub]\nmine\n[other]\n'''\n";
+    const text = note + readFileSync(config, 'utf8');
+    writeFileSync(config, text);
+    expect(uninstallCodex(home, cli).problem).toContain('Cannot safely merge');
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
+
+  it('leaves the file as it is when no table holds the server', () => {
+    rewritten({ command: 'old', args: [] }, approvals);
+    const { mcp_servers, ...rest } = read();
+    const server = (mcp_servers as Record<string, object>).sessionhub!;
+    const inline = Object.entries(server)
+      .map(([key, value]) => `sessionhub.${key} = ${JSON.stringify(value)}\n`)
+      .join('');
+    const text = stringify(rest) + '\n[mcp_servers]\n' + inline;
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({
+      mcp: false,
+      problem: expect.stringContaining('Cannot safely merge'),
+    });
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
+
+  it('says to remove the tool approvals too, and a repair then works', () => {
+    const text = rewritten(cli, tools).replace('"cli.ts"', '"mine.ts"');
+    writeFileSync(config, text);
+    expect(codexStatus(home, cli).problem).toContain('each [mcp_servers.sessionhub.*] table');
+    writeFileSync(config, initial + trust);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli).problem).toBeUndefined();
+  });
+
+  it('still refuses a server that the user changed', () => {
+    const text = rewritten(cli, approvals).replace(
+      'tool_timeout_sec = 120',
+      'tool_timeout_sec = 5',
+    );
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({
+      mcp: false,
+      problem: expect.stringContaining('remove [mcp_servers.sessionhub]'),
+    });
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
 });

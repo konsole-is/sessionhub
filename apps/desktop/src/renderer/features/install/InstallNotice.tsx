@@ -59,9 +59,10 @@ export function InstallNotice() {
           </p>
         ) : (
           <p>
-            {absent
-              ? 'sessionhub can then follow its sessions and show its reports.'
-              : status.problem || missingParts(status)}
+            {status.problem ||
+              (absent
+                ? 'sessionhub can then follow its sessions and show its reports.'
+                : missingParts(status))}
           </p>
         )}
         <div className={styles.actions}>
