@@ -270,16 +270,11 @@ export class ClaudeAdapter {
     // steps back must drop no live event.
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
+    const turnBoundary = ['UserPromptSubmit', 'SessionEnd', 'SessionStart'].includes(event.event);
     if (codex) {
       if (this.stale || session.state === 'archived') return null;
       const active = this.codexTurns.get(session.id);
-      if (
-        active &&
-        payload.turn_id &&
-        payload.turn_id !== active &&
-        event.event !== 'UserPromptSubmit'
-      )
-        return null;
+      if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
         const shell = this.agentShellPid(session.id);
         if (shell !== null && event.ancestors.length && !event.ancestors.includes(shell))
@@ -302,7 +297,7 @@ export class ClaudeAdapter {
     if (codex) {
       if (event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string') {
         this.codexTurns.set(session.id, payload.turn_id);
-      } else if (['UserPromptSubmit', 'SessionEnd', 'SessionStart'].includes(event.event)) {
+      } else if (turnBoundary) {
         this.codexTurns.delete(session.id);
       }
     }

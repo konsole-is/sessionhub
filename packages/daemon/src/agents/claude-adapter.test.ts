@@ -1305,7 +1305,8 @@ describe('Codex hooks', () => {
   it('follows a fork from the recorded Codex process only', () => {
     const { send, store } = managed();
     send('SessionStart');
-    const fork = { session_id: 'forked', source: 'fork' };
+    send('UserPromptSubmit', { turn_id: 'original' });
+    const fork = { session_id: 'forked', source: 'fork', turn_id: 'new' };
     expect(
       send('SessionStart', fork, {
         ancestors: [900, 750, 800, SHELL],
@@ -1393,6 +1394,16 @@ describe('Codex hooks', () => {
     ).toBeNull();
     expect(send('Interrupt', { turn_id: 'a' })).toBeNull();
     expect(store.getSession('hosted')?.state).toBe('working');
+  });
+
+  it('ends an external Codex session with a fresh shutdown turn ID', () => {
+    const { adapter } = setup();
+    const send = (event: string, turn_id: string) =>
+      adapter.handle(hook(event, { cwd: tmpdir(), turn_id }, { agent: 'codex' }));
+    const session = send('SessionStart', 'start')!;
+    send('UserPromptSubmit', 'task');
+    send('Stop', 'task');
+    expect(send('SessionEnd', 'shutdown')).toMatchObject({ id: session.id, state: 'ended' });
   });
 
   it('keeps native IDs separate across agents and rejects mismatched managed environments', () => {
