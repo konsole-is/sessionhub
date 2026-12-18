@@ -40,7 +40,9 @@ export function commandFor(
   const line = [escapeMeta(file), ...args.map(batchArgument)].join(' ');
   return {
     command: join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
-    args: ['/d', '/s', '/c', `"${line}"`],
+    // A batch file can start a program by its name, as the one of npm starts `node`. Without
+    // this variable, `cmd.exe` takes that program from the current folder first.
+    args: ['/d', '/s', '/c', `"set NoDefaultCurrentDirectoryInExePath=1&${line}"`],
     options: { windowsVerbatimArguments: true, windowsHide: true },
   };
 }

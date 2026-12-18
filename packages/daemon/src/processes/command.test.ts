@@ -1,4 +1,5 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -97,6 +98,16 @@ describe.runIf(process.platform === 'win32')('run on Windows', () => {
     const { env } = withTool();
     const args = ['a b', '', 'say "hi"', '%PATH%', 'a&calc', '^', 'C:\\dir\\', '(x)|<y>', 'Þór!'];
     expect(JSON.parse((await run('tool', args, { env })).stdout)).toEqual(args);
+  });
+
+  it('lets a batch file run no program of the current folder', () => {
+    const { env, dir } = withTool();
+    writeFileSync(join(dir, 'tool.cmd'), '@node "%~dp0tool.js" %*\r\n');
+    const cwd = newFolder();
+    copyFileSync(join(process.env.SystemRoot!, 'System32', 'whoami.exe'), join(cwd, 'node.exe'));
+    const { command, args, options } = commandFor('tool', ['a b'], { env, cwd });
+    const out = execFileSync(command, args, { ...options, env, cwd, encoding: 'utf8' });
+    expect(JSON.parse(out)).toEqual(['a b']);
   });
 
   it('refuses an argument of two lines for a batch file', async () => {
