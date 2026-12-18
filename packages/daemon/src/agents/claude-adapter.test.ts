@@ -1270,6 +1270,38 @@ describe('Codex hooks', () => {
     return { send, store };
   }
 
+  it('recovers a spooled Codex start only before the replacement shell exists', () => {
+    const store = memoryStore();
+    let shell: number | null = null;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => shell,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', state: 'starting' }));
+    const replay = (id: string) =>
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: id, transcript_path: '/rollout.jsonl' },
+          { agent: 'codex', sessionEnv: 'hosted' },
+        ),
+        true,
+      );
+    replay('native');
+    expect(store.getSession('hosted')).toMatchObject({
+      agentSessionId: 'native',
+      transcriptPath: '/rollout.jsonl',
+    });
+    store.updateSession('hosted', { state: 'starting' });
+    shell = SHELL;
+    expect(replay('old')).toBeNull();
+    expect(store.getSession('hosted')?.agentSessionId).toBe('native');
+  });
+
   it('follows a fork from the recorded Codex process only', () => {
     const { send, store } = managed();
     send('SessionStart');

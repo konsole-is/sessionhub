@@ -1772,12 +1772,10 @@ export class SessionService {
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
-    if (codexCommand(command).exec) {
+    const { foreground } = codexCommand(command);
+    if (foreground) {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
-      command =
-        basename(shell) === 'fish'
-          ? command.replace(/^\s*exec\s+/, '')
-          : `( eval ${shellQuote(command)} )`;
+      command = basename(shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');

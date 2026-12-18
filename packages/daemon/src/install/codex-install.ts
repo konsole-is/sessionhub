@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -149,6 +149,21 @@ function mergeHooks(
     commands,
     conflicts,
   };
+}
+
+export function managedCodexHomes(home = homedir()): string[] {
+  try {
+    const raw = read(join(home, '.agents', 'sessionhub.json'));
+    if (!raw) return [];
+    const owners = registry.parse(JSON.parse(raw));
+    return [
+      ...Object.keys(owners.homes),
+      ...Object.values(owners.skills).flatMap((skill) => skill.homes),
+    ].filter(isAbsolute);
+  } catch {
+    // The status check for the default home reports an unreadable registry.
+    return [];
+  }
 }
 
 function reconcile(

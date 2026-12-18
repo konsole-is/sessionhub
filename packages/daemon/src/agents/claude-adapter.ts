@@ -287,7 +287,13 @@ export class ClaudeAdapter {
         if (!this.agentProcessRunning(session.id) && !spooled) return null;
         if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
           return null;
-        if (spooled && event.at <= this.startedAt() && session.state === 'starting') return null;
+        if (
+          spooled &&
+          event.at <= this.startedAt() &&
+          session.state === 'starting' &&
+          (shell !== null || event.event !== 'SessionStart')
+        )
+          return null;
       }
     }
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);

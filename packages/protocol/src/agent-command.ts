@@ -11,12 +11,13 @@ export function fillTemplate(template: string, values: Record<string, string>): 
   );
 }
 
-function splitWords(template: string, escapes: boolean): string[] {
+function splitWords(template: string, escapes: boolean, starts?: number[]): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
   for (let i = 0; i < template.length; i++) {
     const char = template[i]!;
+    if (word === null && !/\s/.test(char)) starts?.push(i);
     const next = template[i + 1];
     if (escapes && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
       word = (word ?? '') + next;
@@ -50,7 +51,9 @@ export function claudeCommand(command: string) {
 }
 
 function agentCommand(command: string, agent: string, variable: string) {
-  const words = splitWords(command, true);
+  const starts: number[] = [];
+  const words = splitWords(command, true, starts);
+  let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
   let env = false;
@@ -73,12 +76,14 @@ function agentCommand(command: string, agent: string, variable: string) {
     if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);
-    if (program === agent) return { matches: true, home: changesHome ? null : home, exec };
+    if (program === agent)
+      return { matches: true, home: changesHome ? null : home, exec, foreground };
     if (program === 'env') {
       env = true;
       continue;
     }
     if (program === 'exec') {
+      foreground = command.slice(0, starts[index]) + command.slice(starts[index + 1]);
       exec = true;
       continue;
     }

@@ -29,7 +29,12 @@ import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
-import { codexStatus, installCodex, uninstallCodex } from './install/codex-install.ts';
+import {
+  codexStatus,
+  installCodex,
+  managedCodexHomes,
+  uninstallCodex,
+} from './install/codex-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
@@ -721,6 +726,7 @@ export class Daemon {
             resolve(expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME)),
           ]);
           if (!configDir) {
+            for (const home of managedCodexHomes(this.env.HOME)) homes.add(resolve(home));
             for (const name of Object.keys(this.config.agents)) {
               const home = this.sessions.codexHome(name);
               if (home) homes.add(home);

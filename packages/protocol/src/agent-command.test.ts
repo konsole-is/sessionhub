@@ -18,3 +18,9 @@ it('skips the shell name supplied to exec', () => {
   expect(codexCommand('exec -a work /usr/local/bin/codex').exec).toBe(true);
   expect(codexCommand('exec -a codex claude').matches).toBe(false);
 });
+
+it('removes only the exec keyword for fish after quoted assignments', () => {
+  const prefix = 'CODEX_HOME="$HOME/exec work" FLAG="do exec now" ';
+  const launch = 'codex --profile "$profile"';
+  expect(codexCommand(prefix + 'exec ' + launch).foreground).toBe(prefix + launch);
+});

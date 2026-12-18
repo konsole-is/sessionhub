@@ -566,6 +566,15 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('lists an installed Codex home without a profile until removal', async () => {
+    const params = { agent: 'codex' as const, configDir: join(home, '.codex-work') };
+    await client.request('install.run', params);
+    const list = () => client.request('install.status', { agent: 'both' });
+    expect(await list()).toContainEqual(expect.objectContaining(params));
+    await client.request('install.remove', params);
+    expect(await list()).not.toContainEqual(expect.objectContaining(params));
+  });
+
   it('installs, checks and removes Codex without a Claude configuration', async () => {
     const params = { agent: 'codex' as const, configDir: '~/.codex' };
     const installed = await client.request('install.run', params);
