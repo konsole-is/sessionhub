@@ -4,6 +4,7 @@ import { codexCommand } from './agent-command.ts';
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
     matches: true,
+    exec: false,
     home: '/tmp/work profile',
   });
 });
@@ -14,6 +15,6 @@ it('stops at the program that env runs', () => {
 });
 
 it('skips the shell name supplied to exec', () => {
-  expect(codexCommand('exec -a work /usr/local/bin/codex').matches).toBe(true);
+  expect(codexCommand('exec -a work /usr/local/bin/codex').exec).toBe(true);
   expect(codexCommand('exec -a codex claude').matches).toBe(false);
 });

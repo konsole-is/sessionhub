@@ -1723,6 +1723,8 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
+    // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
+    if (codexCommand(command).exec) command = `( ${command} )`;
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);

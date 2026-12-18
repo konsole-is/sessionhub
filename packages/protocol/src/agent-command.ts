@@ -60,7 +60,7 @@ export function codexCommand(command: string) {
     if (word.startsWith('CODEX_HOME=')) home = word.slice('CODEX_HOME='.length);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);
-    if (program === 'codex') return { matches: true, home };
+    if (program === 'codex') return { matches: true, home, exec };
     if (program === 'env') {
       env = true;
       continue;
@@ -78,5 +78,5 @@ export function codexCommand(command: string) {
     }
     if (program !== 'command' && !word.startsWith('-')) break;
   }
-  return { matches: false, home };
+  return { matches: false, home, exec: false };
 }

@@ -534,6 +534,25 @@ describe('daemon over its socket', () => {
     expect(existsSync(join(home, '.claude'))).toBe(false);
   });
 
+  it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    await setConfig({
+      agents: { work: { command: `exec ${command} ${fakeAgent}`, resume: null } },
+      defaultAgent: 'work',
+    });
+    const { session } = await startSession();
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'SessionStart',
+        { session_id: 'native' },
+        { agent: 'codex', sessionEnv: session.id },
+      ),
+    );
+    expect(daemon.sessions.tracksTurns(session.id)).toBe(true);
+  });
+
   it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
     const command = join(home, 'codex');
     symlinkSync(process.execPath, command);
