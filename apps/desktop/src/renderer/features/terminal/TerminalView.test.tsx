@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { createRef, useState, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
+  type Artifact,
   type Overview,
   type Phase,
   type ProjectView,
@@ -12,11 +13,12 @@ import {
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
+import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import type { Placement } from './placement.ts';
 import type { Side } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
-import { TerminalView } from './TerminalView.tsx';
+import { TerminalView, type SideActions } from './TerminalView.tsx';
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -63,7 +65,15 @@ const terminal = (patch: Partial<Terminal>): Terminal => ({
 const shell = (number: number) =>
   terminal({ id: `sh${number}`, kind: 'shell', title: `Shell ${number}` });
 
-function Harness({ projectId = null, profile }: { projectId?: string | null; profile?: string }) {
+function Harness({
+  projectId = null,
+  profile,
+  sideActions,
+}: {
+  projectId?: string | null;
+  profile?: string;
+  sideActions?: Ref<SideActions>;
+}) {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
   const [side, setSide] = useState<Side | null>(null);
@@ -80,6 +90,8 @@ function Harness({ projectId = null, profile }: { projectId?: string | null; pro
         onPlacement={setPlacement}
         side={side}
         onSide={setSide}
+        onOpenThreads={() => {}}
+        sideActions={sideActions}
       />
     </FocusZonesProvider>
   );
@@ -89,15 +101,17 @@ const twoPhases: Phase[] = [
   { title: 'Plan the change', state: 'done' },
   { title: 'Build the column', state: 'doing' },
 ];
-/** The answers of the bridge for a session whose last status report has the phases given. */
-const withPhases = (phases: Phase[]) => ({
+/** The answers of the bridge for a session with the phases and the artifacts given. */
+const withPhases = (phases: Phase[], artifacts: Artifact[] = []) => ({
   'overview.get': (): Overview => ({
     session: session(),
     status: { summary: 'Working', phases, diagram: null, at: Date.now() },
     lastMessage: null,
     children: [],
-    artifacts: [],
-    activity: [],
+    artifacts,
+    activity: [
+      { id: 1, sessionId: 's1', at: 1000, text: 'Fix the restore', tone: 'info', kind: 'message' },
+    ],
   }),
   'git.get': () => ({ items: [], hosts: [], threads: [] }),
 });
@@ -516,10 +530,83 @@ describe('TerminalView side column', () => {
     expect(screen.queryByRole('tab', { name: /Shells/ })).toBeNull();
   });
 
-  it('keeps the column as it was, with no tabs, when the session has no phases', async () => {
-    setup(1);
-    expect(await rows()).toHaveLength(1);
+  /** Renders the view of a session with the artifact, the phases and the shells given. */
+  const setupArtifacts = (phases: Phase[] = [], shells: number[] = [], artifacts = [plan]) => {
+    let open = shells;
+    const sideActions = createRef<SideActions>();
+    installBridge({
+      ...withPhases(phases, artifacts),
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({}), ...open.map(shell)],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    const rendered = renderWithQueries(<Harness sideActions={sideActions} />);
+    return {
+      ...rendered,
+      sideActions,
+      openShells: (numbers: number[]) => {
+        open = numbers;
+        return act(() => rendered.client.invalidateQueries({ queryKey: ['terminals'] }));
+      },
+    };
+  };
+  const plan = artifact({ id: 7, title: 'Retry plan' });
+  const sideTabNames = () =>
+    within(screen.getByRole('tablist', { name: 'Side column' }))
+      .getAllByRole('tab')
+      .map((tab) => tab.textContent);
+
+  it('shows the artifacts, with the activity beside them, when the session has nothing else', async () => {
+    setupArtifacts();
+    const region = await screen.findByRole('region', { name: 'Artifacts' });
+    expect(within(region).getByRole('link', { name: 'Retry plan' })).toBeInTheDocument();
+    expect(sideTabNames()).toEqual(['Artifacts 1', 'Activity']);
+    await userEvent.click(await sideTab(/^Activity$/));
+    expect(
+      within(screen.getByRole('region', { name: 'Activity' })).getByText('Fix the restore'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not open for the activity alone', async () => {
+    const { client } = setupArtifacts([], [], []);
+    await waitFor(() => expect(client.getQueryData(['overview', 's1'])).toBeDefined());
     expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+  });
+
+  it('keeps the side that the owner works in when phases appear', async () => {
+    const { client } = setupArtifacts();
+    const link = await screen.findByRole('link', { name: 'Retry plan' });
+    act(() => link.focus());
+    act(() =>
+      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+    );
+    expect(await sideTab(/^Phases$/)).toHaveAttribute('aria-selected', 'false');
+    expect(link).toHaveFocus();
+  });
+
+  it('goes to the next tab, and from the last to the first', async () => {
+    const { sideActions } = setupArtifacts(twoPhases, [1]);
+    const selected = () =>
+      within(screen.getByRole('tablist', { name: 'Side column' })).getByRole('tab', {
+        selected: true,
+      }).textContent;
+    await sideTab(/^Artifacts 1$/);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+    const seen = [];
+    for (let step = 0; step < 4; step++) {
+      act(() => sideActions.current!.showNext());
+      seen.push(selected());
+    }
+    expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+  });
+
+  it('shows the shells when one opens over the activity', async () => {
+    const { openShells } = setupArtifacts();
+    await userEvent.click(await sideTab(/^Activity$/));
+    await openShells([1]);
+    expect(await sideTab(/^Shells 1$/)).toHaveAttribute('aria-selected', 'true');
   });
 
   describe('for a session in a project', () => {

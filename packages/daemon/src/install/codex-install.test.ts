@@ -14,6 +14,7 @@ let skill: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'sessionhub-codex-'));
   vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
   config = join(home, 'config.toml');
   hooks = join(home, 'hooks.json');
   skill = join(home, '.agents/skills/sessionhub/SKILL.md');

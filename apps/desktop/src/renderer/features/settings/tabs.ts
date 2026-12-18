@@ -8,6 +8,7 @@ export type SectionId =
   | 'notifications'
   | 'git'
   | 'autofix'
+  | 'reviews'
   | 'repositories'
   | 'prompts'
   | 'shortcuts';
@@ -31,6 +32,7 @@ export type GroupId =
   | 'autofix-card'
   | 'review-feedback'
   | 'ci-results'
+  | 'review-start'
   | 'worktrees'
   | 'each-repository'
   | 'saved-prompts'
@@ -185,6 +187,18 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'ci-results',
         title: 'CI results',
         description: 'The checks on the latest commit of a pull request of a session.',
+      },
+    ],
+  },
+  {
+    id: 'reviews',
+    label: 'Reviews',
+    description: 'The review sessions that you start for pull requests.',
+    groups: [
+      {
+        id: 'review-start',
+        title: 'Start of a review',
+        description: 'What the agent is told when you start a review.',
       },
     ],
   },

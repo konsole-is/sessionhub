@@ -81,7 +81,7 @@ A vertical handle between the agent terminal and the strip changes their widths,
 
 Closing a shell removes its tab. A row whose last shell closes disappears, and the other shells keep their places, so nothing moves under the owner's eyes. When the closed shell had the focus, the focus goes to the next tab of its row, else to the row above, else to the agent terminal.
 
-Movement follows the rows. Each row is one zone. Shift → from the agent terminal goes to the row that last had the focus, else the top row, and Shift ← from any row goes back to the agent terminal. Shift ↑ and Shift ↓ move between the rows and focus the visible shell of each. Ctrl Page Down and Ctrl Page Up switch to the next and previous tab inside the focused row. Ctrl Shift W closes the focused shell. Lowering `terminal.shellRows` while shells are open moves the shells of the removed rows into the remaining rows as tabs, in the same turn order.
+Movement follows the rows. Each row is one zone. Shift → from the agent terminal goes to the row that last had the focus, else the top row, and Shift ← from any row goes back to the agent terminal. Shift ↑ and Shift ↓ move between the rows and focus the visible shell of each. Ctrl Page Down and Ctrl Page Up switch to the next and previous tab inside the focused row. Ctrl Shift W closes the focused shell. With the focus outside the shells, it closes the open shell of the row that last had the focus, else of the top row, while the shells show. Lowering `terminal.shellRows` while shells are open moves the shells of the removed rows into the remaining rows as tabs, in the same turn order.
 
 ## Shortcuts
 
@@ -96,7 +96,7 @@ The keys follow one rule:
 | Open the launcher                         | Ctrl Space (kept)             |            |
 | Terminal, Overview, Changes tab           | Ctrl 1, Ctrl 2, Ctrl 3 (kept) |            |
 | Open a shell                              | Ctrl ` (kept)                 |            |
-| Close the focused shell                   | Ctrl Shift W                  |            |
+| Close the focused or last used shell      | Ctrl Shift W                  |            |
 | Next or previous shell tab in a row       | Ctrl Page Down, Ctrl Page Up  |            |
 | Previous or next session                  | Alt ↑, Alt ↓ (kept)           |            |
 | Open the session in the editor            | Ctrl Shift E                  | E          |

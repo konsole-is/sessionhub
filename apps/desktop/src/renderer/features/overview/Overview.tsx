@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import type { Activity, Artifact, Session } from '@sessionhub/protocol';
+import type { Activity as ActivityEntry, Artifact, Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -7,9 +7,10 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
-import { ago, when } from '../../components/format.ts';
+import { ago } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
 import { useParts } from '../../keys/useParts.ts';
+import { Activity } from './Activity.tsx';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
@@ -103,19 +104,6 @@ function Waiting({ session, now }: { session: Session; now: number }) {
   );
 }
 
-function ActivityList({ activity }: { activity: Activity[] }) {
-  return (
-    <ol className={styles.activity}>
-      {activity.map((entry) => (
-        <li key={entry.id} data-tone={entry.tone}>
-          <span className={styles.time}>{when(entry.at)}</span>
-          <span>{entry.text}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 type SideTab = 'artifacts' | 'activity' | 'worktrees';
 
 const SIDE_TABS: SideTab[] = ['artifacts', 'activity', 'worktrees'];
@@ -141,7 +129,7 @@ function SidePanel({
 }: {
   sessionId: string;
   artifacts: Artifact[];
-  activity: Activity[];
+  activity: ActivityEntry[];
   onOpenThreads: (prUrl: string) => void;
   artifactFocus: ArtifactFocus | null;
 }) {
@@ -216,10 +204,8 @@ function SidePanel({
           ) : (
             <Worktrees sessionId={sessionId} worktrees={worktrees ?? []} />
           )
-        ) : activity.length === 0 ? (
-          <p className={styles.empty}>What the session does appears here.</p>
         ) : (
-          <ActivityList activity={activity} />
+          <Activity sessionId={sessionId} activity={activity} />
         )}
       </div>
     </aside>

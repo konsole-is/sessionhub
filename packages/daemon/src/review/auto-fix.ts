@@ -3,21 +3,22 @@ import type { Notifier } from '../notifier.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
-import type { SessionRecord, Store } from '../store/store.ts';
+import type { Store } from '../store/store.ts';
 import type { ReviewService } from './review-service.ts';
+import { takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
- * Whether typed text reaches the agent of `session` as a message now. It does when the
- * session is idle, waits on outside work, waits for the owner on review feedback, or ran
- * out of its wait: in each of those the agent's prompt is idle. It does while the agent
- * works only when `sendWhen` is 'now'. A prompt for a permission or a question to the
- * owner would take the text as its answer, so it never does.
+ * Whether auto-fix can reach the agent of the session `sessionId`, now or when its turn ends,
+ * so that new review feedback is for the agent and not for the owner.
  */
-function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): boolean {
-  if (session.state === 'idle' || session.state === 'waiting') return true;
-  if (session.state === 'needs_you')
-    return session.attentionKind === 'review' || session.attentionKind === 'overdue';
-  return sendWhen === 'now' && session.state === 'working';
+export function takesAutoFix(store: Store, sessions: SessionService, sessionId: string): boolean {
+  const session = store.getSession(sessionId);
+  return (
+    !!session &&
+    !session.outside &&
+    sessions.agentRunning(sessionId) &&
+    !isReviewSession(store, sessionId)
+  );
 }
 
 export interface AutoFixOptions {
@@ -97,8 +98,7 @@ export class AutoFix {
     await sessions.refreshAgents();
     for (const [sessionId, groups] of due) {
       const session = store.getSession(sessionId);
-      if (!session || session.outside || !sessions.agentRunning(sessionId)) continue;
-      if (isReviewSession(store, sessionId)) continue;
+      if (!session || !takesAutoFix(store, sessions, sessionId)) continue;
       if (!takesInput(session, settings.sendWhen)) continue;
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {
@@ -106,7 +106,11 @@ export class AutoFix {
         return item ? [{ item, entries }] : [];
       });
       try {
-        const sent = threads.sendAutoFix(sessionId, withItems, settings.instructions);
+        const sent = threads.sendAutoFix(
+          sessionId,
+          withItems,
+          withOpenQuestion(settings.instructions, session),
+        );
         for (const key of sent.keys()) reviews.touch(key);
       } catch (error) {
         process.stderr.write(

@@ -5,7 +5,7 @@ import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
-import type { HookEventParams } from '@sessionhub/protocol';
+import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
 import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
@@ -330,14 +330,8 @@ export class ClaudeAdapter {
         if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
-        if (payload.prompt && commentId === null) {
-          this.store.addActivity(
-            session.id,
-            `You asked: ${truncate(payload.prompt, 160)}`,
-            'info',
-            event.at,
-          );
-        }
+        if (payload.prompt && isFromOwner(payload.prompt))
+          this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
         break;
       }
       case 'PreToolUse': {

@@ -378,30 +378,6 @@ describe('App session actions', () => {
     expect(ended.request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
   });
 
-  it('closes the shell that has the focus on Ctrl+Shift+W, and no other', async () => {
-    const { request } = setup([session({ state: 'idle' })], {
-      'terminals.list': () => [
-        terminal({ id: 'agent' }),
-        terminal({ id: 'sh1', kind: 'shell', title: 'shell' }),
-        terminal({ id: 'sh2', kind: 'shell', title: 'shell' }),
-      ],
-      'terminals.attach': () => ({ buffer: '' }),
-      'terminals.detach': () => null,
-      'terminals.resize': () => null,
-      'terminals.close': () => null,
-    });
-    const shells = await screen.findAllByRole('region', { name: 'Shell' });
-    expect(shells).toHaveLength(2);
-    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
-    press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
-    expect(callsOf(request, 'terminals.close')).toHaveLength(0);
-    act(() => shells[1]!.querySelector<HTMLElement>('.xterm-helper-textarea')!.focus());
-    press({ code: 'KeyW', key: 'W', ctrlKey: true, shiftKey: true });
-    expect(callsOf(request, 'terminals.close')).toEqual([
-      ['terminals.close', { terminalId: 'sh2' }],
-    ]);
-  });
-
   it('runs a shortcut that comes from inside the agent terminal', async () => {
     setup([session({ state: 'idle' })], {
       'terminals.list': () => [terminal({ id: 'agent' })],
@@ -770,9 +746,9 @@ describe('App focus zones', () => {
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
     const sessionsList = within(screen.getByRole('navigation', { name: 'Sessions' }));
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowLeft}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowLeft}{/Shift}');
     expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowRight}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     expect(sessionsList.getByRole('button', { name: /Add retries/ })).toHaveFocus();
@@ -796,14 +772,14 @@ describe('App focus zones', () => {
     ).toHaveFocus();
   });
 
-  it('opens the Overview tab from the agent terminal with Shift Up, Shift Right and Enter', async () => {
+  it('opens the Overview tab from the agent terminal with Shift Up twice, Shift Right and Enter', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
     });
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
@@ -830,11 +806,11 @@ describe('App focus zones', () => {
     expect(screen.getByRole('tab', { name: /Activity/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('starts a rename from the agent terminal with Shift Up twice and Enter', async () => {
+  it('starts a rename from the agent terminal with Shift Up three times and Enter', async () => {
     setup([session({ state: 'idle' })], liveTerminals());
     expect(await agentTextarea()).toHaveFocus();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('button', { name: 'Rename Add retries' })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
@@ -844,7 +820,7 @@ describe('App focus zones', () => {
     setup([session({ state: 'idle' })], liveTerminals());
     await agentTextarea();
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowRight}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowRight}{/Shift}');
     expect(screen.getByRole('button', { name: /^Shell/ })).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
@@ -873,7 +849,7 @@ describe('App focus zones', () => {
     expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('moves down the shell rows, stops at the bottom one, and goes up to the tab row', async () => {
+  it('moves down the shell rows, stops at the bottom one, and goes up through the headers to the tab row', async () => {
     setup([session({ state: 'idle' })], liveTerminals(2));
     const [top, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
     const textareaOf = (region: HTMLElement) =>
@@ -882,9 +858,9 @@ describe('App focus zones', () => {
     const user = userEvent.setup();
     await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
     expect(textareaOf(bottom!)).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(textareaOf(top!)).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
   });
 
@@ -901,6 +877,19 @@ describe('App focus zones', () => {
     expect(agent).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expect(textareaOf(bottom!)).toHaveFocus();
+  });
+
+  it('goes back to the lower shell row after a visit to the agent terminal from its header', async () => {
+    setup([session({ state: 'idle' })], liveTerminals(2));
+    const [top, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
+    const shell = await waitForTextarea(bottom!);
+    act(() => visibleTextareaOf(top!).focus());
+    act(() => within(bottom!).getByRole('button', { name: 'Close shell' }).focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(await agentTextarea()).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(shell).toHaveFocus();
   });
 
   const numberedShells = (open: number[]) => () => [
@@ -932,6 +921,135 @@ describe('App focus zones', () => {
     );
     await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
     expect(visibleTextareaOf(bottom!)).toHaveFocus();
+  });
+
+  const pressCloseShell = (init: { repeat?: boolean } = {}) =>
+    fireEvent.keyDown(document.activeElement ?? window, {
+      code: 'KeyW',
+      key: 'W',
+      ctrlKey: true,
+      shiftKey: true,
+      ...init,
+    });
+  // Shells that leave the list when they close, with the ids that the app closed.
+  const closingShells = (...numbers: number[]) => {
+    let open = numbers;
+    const closed: string[] = [];
+    const remove = (id: string) => {
+      open = open.filter((number) => `sh${number}` !== id);
+    };
+    const handlers: Parameters<typeof installBridge>[0] = {
+      ...liveTerminals(),
+      'terminals.list': () => numberedShells(open)(),
+      'terminals.close': ({ terminalId }) => {
+        closed.push(terminalId);
+        remove(terminalId);
+        return null;
+      },
+    };
+    return { handlers, closed, remove };
+  };
+
+  it('closes the shell that has the focus on Ctrl+Shift+W, and no other', async () => {
+    const { handlers, closed } = closingShells(1, 2);
+    setup([session({ state: 'idle' })], handlers);
+    const [, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => visibleTextareaOf(bottom!).focus());
+    pressCloseShell();
+    expect(closed).toEqual(['sh2']);
+  });
+
+  it('closes the shell whose header has the focus on Ctrl+Shift+W, not the last used one', async () => {
+    const { handlers, closed } = closingShells(1, 2);
+    setup([session({ state: 'idle' })], handlers);
+    const [top, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => visibleTextareaOf(top!).focus());
+    act(() => within(bottom!).getByRole('button', { name: 'Close shell' }).focus());
+    pressCloseShell();
+    expect(closed).toEqual(['sh2']);
+  });
+
+  it('closes the only shell on Ctrl+Shift+W from the agent terminal, which keeps the focus', async () => {
+    const { handlers, closed } = closingShells(1);
+    const { client } = setup([session({ state: 'idle' })], handlers);
+    await screen.findByRole('region', { name: 'Shell' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    pressCloseShell();
+    expect(closed).toEqual(['sh1']);
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Shell' })).toBeNull());
+    expect(agent).toHaveFocus();
+  });
+
+  it('closes the shell that last had the focus on Ctrl+Shift+W from outside the shells', async () => {
+    const { handlers, closed } = closingShells(1, 2);
+    setup([session({ state: 'idle' })], handlers);
+    const [, bottom] = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => visibleTextareaOf(bottom!).focus());
+    act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
+    pressCloseShell();
+    expect(closed).toEqual(['sh2']);
+  });
+
+  it('closes the shell that last had the focus also after a row above it went away', async () => {
+    const { handlers, closed, remove } = closingShells(1, 2, 3);
+    const { client } = setup([session({ state: 'idle' })], {
+      ...handlers,
+      'config.get': () => ({
+        ...defaultConfig(),
+        terminal: { ...defaultConfig().terminal, shellRows: 3 },
+      }),
+    });
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Shell' })).toHaveLength(3));
+    const middle = screen.getAllByRole('region', { name: 'Shell' })[1]!;
+    act(() => visibleTextareaOf(middle).focus());
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    remove('sh1');
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Shell' })).toHaveLength(2));
+    pressCloseShell();
+    expect(closed).toEqual(['sh2']);
+  });
+
+  it('closes one shell while Ctrl+Shift+W is held', async () => {
+    const { handlers, closed } = closingShells(1, 2);
+    const { client } = setup([session({ state: 'idle' })], handlers);
+    await screen.findAllByRole('region', { name: 'Shell' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    pressCloseShell();
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Shell' })).toHaveLength(1));
+    pressCloseShell({ repeat: true });
+    expect(closed).toHaveLength(1);
+  });
+
+  it('closes no shell on Ctrl+Shift+W while another tab or the phases hide the shells', async () => {
+    const { handlers, closed } = closingShells(1);
+    setup([session({ state: 'idle' })], {
+      ...handlers,
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Work',
+            phases: [{ title: 'Build', state: 'doing' }],
+          } as Overview['status'],
+        }),
+    });
+    await screen.findByRole('region', { name: 'Shell' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    pressCloseShell();
+    expect(closed).toEqual([]);
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+    pressCloseShell();
+    expect(closed).toEqual([]);
+    await user.click(screen.getByRole('tab', { name: /^Shells/ }));
+    pressCloseShell();
+    expect(closed).toEqual(['sh1']);
   });
 
   it('closes the open shell of the focused row on Ctrl+Shift+W, and focuses the next tab', async () => {
@@ -1101,7 +1219,9 @@ describe('App focus zones', () => {
     expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })).toBe(
       false,
     );
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
+    expect(document.activeElement?.closest('header')?.closest('section')).toHaveAccessibleName(
+      'Agent terminal',
+    );
     act(() => window.getSelection()!.removeAllRanges());
   });
 
@@ -1490,7 +1610,7 @@ describe('App focus zones', () => {
     await agentTextarea();
     const tab = (name: string) => screen.getByRole('tab', { name });
     const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}{ArrowRight}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}{ArrowRight}');
     expect(tab('Overview')).toHaveAttribute('tabindex', '0');
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(tab('Terminal')).toHaveAttribute('tabindex', '0');
@@ -1524,6 +1644,75 @@ describe('App focus zones', () => {
     expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
   });
 
+  it('reaches the header of a shell with Shift Up, and goes back with Shift Down', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    const shell = await waitForTextarea(row);
+    act(() => shell.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(within(row).getByRole('button', { name: 'Close shell' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(shell).toHaveFocus();
+  });
+
+  it('moves the focus to the agent terminal on Ctrl+Shift+P from a shell header', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(1),
+      'config.get': () => defaultConfig(),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            phases: [{ title: 'Build the column', state: 'doing' }],
+            diagram: null,
+            at: Date.now(),
+          },
+        }),
+      'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const row = await screen.findByRole('region', { name: 'Shell' });
+    act(() => within(row).getByRole('button', { name: 'Close shell' }).focus());
+    fireEvent.keyDown(document.activeElement!, {
+      key: 'P',
+      code: 'KeyP',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    await screen.findByRole('region', { name: 'Phases' });
+    expect(await agentTextarea()).toHaveFocus();
+  });
+
+  it('focuses the handle above a lower shell on Ctrl+Shift+R from its header', async () => {
+    setup(twoSessions, liveTerminals(2));
+    const rows = await screen.findAllByRole('region', { name: 'Shell' });
+    act(() => within(rows[1]!).getByRole('button', { name: 'Close shell' }).focus());
+    await userEvent.setup().keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
+  });
+
+  it('steps from the shell tabs to Close with Right, opening each tab on the way', async () => {
+    setup(twoSessions, {
+      ...liveTerminals(3),
+      'config.get': () => ({
+        ...defaultConfig(),
+        terminal: { ...defaultConfig().terminal, shellRows: 1 },
+      }),
+    });
+    const strip = await screen.findByRole('tablist', { name: 'Shells' });
+    const tabs = within(strip).getAllByRole('tab');
+    act(() => tabs[0]!.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{ArrowRight}');
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'Close shell' })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(tabs[2]).toHaveFocus();
+  });
+
   it('marks the zone that has the focus, and only that zone', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
@@ -1537,6 +1726,8 @@ describe('App focus zones', () => {
     expectRingOn('agent terminal');
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expectRingOn('shell header');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expectRingOn('tab row');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
@@ -1962,13 +2153,17 @@ describe('App side column of the terminal', () => {
       shiftKey: true,
     });
 
-  it('switches between the phases and the shells on Ctrl+Shift+P', async () => {
+  it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
     switchSide();
     expect(await screen.findByRole('region', { name: 'Phases' })).toBeInTheDocument();
     switchSide();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull());
+    expect(await screen.findByRole('region', { name: 'Artifacts' })).toBeInTheDocument();
+    switchSide();
+    expect(await screen.findByRole('region', { name: 'Activity' })).toBeInTheDocument();
+    switchSide();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull());
     expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
   });
 
@@ -1984,6 +2179,17 @@ describe('App side column of the terminal', () => {
       ),
     );
     expect(await screen.findByRole('region', { name: 'Phases' })).toBeVisible();
+  });
+
+  it('focuses the phases column with Shift Right when its phases have no controls', async () => {
+    withPhasesAndShell();
+    await screen.findByRole('tab', { name: /^Shells 1$/ });
+    switchSide();
+    const column = await screen.findByRole('region', { name: 'Phases' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(column).toHaveFocus();
   });
 
   it('moves the focus from a shell to the agent terminal when the shells go out of view', async () => {

@@ -19,19 +19,21 @@ import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
-import { otherSide, type Side } from './features/terminal/side.ts';
+import type { Side } from './features/terminal/side.ts';
+import type { SideActions } from './features/terminal/TerminalView.tsx';
 import { useProjectFolds } from './features/sidebar/folds.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
-import { itemStep, nextZone, pageZone, type Move, type Zone } from './keys/focus-map.ts';
+import { itemStep, nextZone, pageZone, shellZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
   claimMove,
   focusMainScrollerWhenReady,
   useFocusZone,
   useZoneRegistry,
+  type ZoneRegistry,
 } from './keys/FocusZones.tsx';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
@@ -58,21 +60,28 @@ function selectionAt(target: Element): boolean {
 
 /**
  * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
- * first, else the handle between the agent terminal and the side column. Nothing for a zone
- * that is no terminal pane or the phases.
+ * first, else the handle between the agent terminal and the side column. A header counts as
+ * its pane. Nothing for a zone that is no terminal pane, header or part of the side column.
  */
 function focusPaneHandle(zone: Zone | null) {
-  if (zone?.kind !== 'agent' && zone?.kind !== 'shell' && zone?.kind !== 'phases') return;
-  const handle = zone.kind === 'shell' && zone.row > 0 ? `row-${zone.row}` : 'side';
+  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'sideBody', 'sideTabs'];
+  if (!zone || !panes.includes(zone.kind)) return;
+  const handle = 'row' in zone && zone.row > 0 ? `row-${zone.row}` : 'side';
   document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
 }
 
-/** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
-function closeFocusedShell() {
-  document.activeElement
-    ?.closest('[data-shell]')
-    ?.querySelector<HTMLButtonElement>('[data-close-shell]')
-    ?.click();
+/**
+ * Closes the open shell of the row that holds the focus, else of the row that last held it, else
+ * of the top row. Nothing while another side of the column shows in place of the shells.
+ */
+function closeShell(zones: ZoneRegistry) {
+  const focused = zones.zoneOf(document.activeElement);
+  const zone: Zone | null =
+    focused?.kind === 'shell' || focused?.kind === 'shellBar'
+      ? { kind: 'shell', row: focused.row }
+      : shellZone(zones.shellRowCount(), zones.lastShellRow());
+  // Through the Close button, so a failure shows in the row.
+  if (zone) zones.elementOf(zone)?.querySelector<HTMLButtonElement>('[data-close-shell]')?.click();
 }
 
 export function App() {
@@ -113,9 +122,10 @@ export function App() {
     [],
   );
   // What the column right of the agent terminal shows, for each session.
-  const [sides, setSides] = useState<Record<string, Side | null>>({});
+  const [sides, setSides] = useState<Record<string, Side>>({});
+  const sideActions = useRef<SideActions>(null);
   const sideOf = useCallback(
-    (sessionId: string) => (side: Side | null) =>
+    (sessionId: string) => (side: Side) =>
       setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
@@ -241,8 +251,9 @@ export function App() {
     },
     [tab, zones],
   );
-  // Whether a move went somewhere. In the sessions list, the header buttons and the tab row, a
-  // move along the zone steps through its items first.
+  // Whether a move went somewhere. In the sessions list, the header buttons, the tab row and
+  // the terminal headers, a move along the zone steps through its items first. A zone with
+  // nothing to focus, such as a header without buttons, is passed over in the same direction.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
       if (!plain && claimMove(from, move)) return true;
@@ -259,14 +270,19 @@ export function App() {
       if (step !== null && zones.stepItem(zone, step)) return true;
       // The arrows stay in the tab row, as in any tab list. Shift and an arrow leave it.
       if (plain && zone.kind === 'tabs') return true;
-      const target = nextZone(zone, move, {
+      const layout = {
         shellRows: zones.shellRowCount(),
-        phases: zones.has({ kind: 'phases' }),
+        sideBody: zones.has({ kind: 'sideBody' }),
         page: zones.has(pageZone),
+        sideTabs: zones.has({ kind: 'sideTabs' }),
         tab,
         lastShellRow: zones.lastShellRow(),
-      });
-      return (!!target && goToZone(target)) || plain;
+      };
+      for (let target = nextZone(zone, move, layout), hops = 0; target && hops < 4; hops++) {
+        if (goToZone(target)) return true;
+        target = nextZone(target, move, layout);
+      }
+      return plain;
     },
     [goToZone, tab, zones],
   );
@@ -353,8 +369,10 @@ export function App() {
           setTab(next);
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
-      else if (action === 'closeShell') closeFocusedShell();
-      else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
+      else if (action === 'closeShell') {
+        // A shell that does not show must not close, and a held key closes one shell only.
+        if (tab === 'terminal' && !event.repeat) closeShell(zones);
+      } else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
       else if (action === 'prompts' && hosted) {
         const closing = promptsFor === selected.id;
         setTab('terminal');
@@ -363,10 +381,9 @@ export function App() {
       } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'phases') goToZone(agentZone);
+        if (from === 'shell' || from === 'shellBar' || from === 'sideBody') goToZone(agentZone);
         setTab('terminal');
-        const id = selected.id;
-        setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));
+        sideActions.current?.showNext();
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
@@ -530,6 +547,7 @@ export function App() {
                 onShellPlacement={placeShellsOf(selected.id)}
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
+                sideActions={sideActions}
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}

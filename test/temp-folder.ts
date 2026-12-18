@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,14 +30,17 @@ function remove(folder: string): void {
  * Gives the test run one folder for temporary files, and deletes it when the run ends,
  * also after Ctrl-C. Tests make folders with mkdtemp and do not delete them, and some hold
  * whole git repositories, so runs without this fill /tmp. The test workers, and the
- * programs that inherit their environment, find the folder through TMPDIR.
+ * programs that inherit their environment, find the folder through TMPDIR, or through TEMP
+ * and TMP on Windows.
  *
  * The folder name stays short: daemon sockets go below it, and macOS allows 104 bytes for
  * a socket path, of which its temporary folder already takes about 48. A folder that a run
  * left when it was killed is deleted by the next run, once no process has its id.
  */
 export default function setup(): () => void {
-  const base = tmpdir();
+  const windows = process.platform === 'win32';
+  // Windows can give a short name such as RUNNER~1, which git prints as the long name.
+  const base = windows ? realpathSync.native(tmpdir()) : tmpdir();
   for (const name of readdirSync(base)) {
     const match = /^sh-t(\d+)$/.exec(name);
     if (match && !alive(Number(match[1])) && existsSync(join(base, name, MARK)))
@@ -47,12 +50,15 @@ export default function setup(): () => void {
   if (existsSync(join(folder, MARK))) remove(folder);
   mkdirSync(folder, { mode: 0o700 });
   writeFileSync(join(folder, MARK), '');
-  const before = process.env.TMPDIR;
-  process.env.TMPDIR = folder;
+  const variables = windows ? ['TEMP', 'TMP'] : ['TMPDIR'];
+  const before = variables.map((name) => [name, process.env[name]] as const);
+  for (const name of variables) process.env[name] = folder;
   const teardown = () => {
     process.off('exit', teardown);
-    if (before === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = before;
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     remove(folder);
   };
   // Vitest exits without its teardown after Ctrl-C or SIGTERM.

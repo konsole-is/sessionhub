@@ -1,6 +1,7 @@
 import { chmodSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isFromOwner } from '@sessionhub/protocol';
 import { makePrivateDir } from '../private-dir.ts';
 
 /**
@@ -334,6 +335,12 @@ const migrations: string[] = [
     at INTEGER NOT NULL
   );
   CREATE INDEX project_pending_changes_project ON project_pending_changes (project_id, at);`,
+  // The messages of the owner were entries that start with "You asked: ". So were the messages
+  // that sessionhub types and the notices that an agent sends itself, which stay events.
+  `ALTER TABLE activity ADD COLUMN kind TEXT NOT NULL DEFAULT 'event';
+  UPDATE activity SET kind = 'message', text = substr(text, length('You asked: ') + 1)
+    WHERE substr(text, 1, length('You asked: ')) = 'You asked: '
+    AND is_from_owner(substr(text, length('You asked: ') + 1));`,
 ];
 
 export type Database = DatabaseSync;
@@ -349,6 +356,9 @@ export function openDatabase(file: string): Database {
   // covers such files that an older version left with a wider mode.
   if (file !== ':memory:') chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
+  db.function('is_from_owner', { deterministic: true }, (text) =>
+    Number(isFromOwner(String(text))),
+  );
   migrate(db);
   for (const extra of [`${file}-wal`, `${file}-shm`])
     if (existsSync(extra)) chmodSync(extra, 0o600);

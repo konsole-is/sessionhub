@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  type KeyboardEvent,
+  type Ref,
+} from 'react';
 import { codexCommand, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
@@ -11,12 +18,12 @@ import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { phaseLinkContext } from '../overview/Phases.tsx';
-import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
-import { shownSide, type Side } from './side.ts';
+import { nextSide, shownSide, sidesOf, type Side } from './side.ts';
+import { SideColumn } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
 import { useFileLinks } from './useFileLinks.tsx';
@@ -59,11 +66,13 @@ function ShellRow({
   titles: ReadonlyMap<string, string>;
   height: number;
   settings: Settings;
-  /** True while the phases show in its place: the row is no zone for the moves. */
+  /** True while another side shows in its place: the row is no zone for the moves. */
   hidden: boolean;
   onSelect: (shellId: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  useFocusZone(hidden ? null : { kind: 'shellBar', row: index }, bar);
   const activePane = useRef<TerminalHandle>(null);
   useFocusZone(hidden ? null : { kind: 'shell', row: index }, section, () =>
     activePane.current?.focus(),
@@ -124,7 +133,7 @@ function ShellRow({
       data-shell
       onKeyDownCapture={onKeyDownCapture}
     >
-      <header className={styles.bar}>
+      <header ref={bar} className={styles.bar}>
         {tabs ? (
           <div
             ref={strip}
@@ -142,6 +151,8 @@ function ShellRow({
                 aria-selected={id === row.active}
                 tabIndex={id === row.active ? 0 : -1}
                 onClick={() => onSelect(id)}
+                // The arrow keys of the header zone move the focus, and the tab follows it.
+                onFocus={() => onSelect(id)}
               >
                 {titles.get(id)}
               </button>
@@ -179,13 +190,18 @@ function ShellRow({
 
 const noPlacement: Placement = [];
 
+/** What the window asks of the column right of the agent terminal. */
+export interface SideActions {
+  /** Shows the side of the next tab. Nothing when the column does not show. */
+  showNext(): void;
+}
+
 /**
- * The agent terminal of a session, with a column to its right that shows either the phases of
- * the session, with the project plan for a session in a project, or its shells, stacked in
- * rows. The placement of the shells and the side that the column shows are kept by the parent, so they stay when the session view closes;
- * onPlacement and onSide get each new one. onSide also gets the side that shows when it differs
- * from side, so side always names what shows once the shells and the phases are known. A shell
- * that opens shows the shells.
+ * The agent terminal of a session, with a column to its right that shows one side at a time:
+ * the phases of the session, with the project plan for a session in a project, its artifacts,
+ * its activity, or its shells, stacked in rows. The parent keeps the placement of the shells
+ * and the side that the owner chose, so they stay when the session view closes. onPlacement
+ * and onSide get each new one. A shell that opens shows the shells.
  */
 export function TerminalView({
   session,
@@ -194,6 +210,8 @@ export function TerminalView({
   onPlacement,
   side,
   onSide,
+  sideActions,
+  onOpenThreads,
   onOpenGitItem,
   onOpenFile,
   promptsOpen = false,
@@ -204,8 +222,12 @@ export function TerminalView({
   connectionEpoch: number;
   placement: Placement;
   onPlacement: (placement: Placement) => void;
+  /** The side that the owner chose, or null before a choice. */
   side: Side | null;
-  onSide: (side: Side | null) => void;
+  onSide: (side: Side) => void;
+  sideActions?: Ref<SideActions>;
+  /** Opens the Changes tab at the review threads of a pull request. */
+  onOpenThreads: (prUrl: string) => void;
   /** Opens a pull request or an issue that a phase links to, by its URL. */
   onOpenGitItem?: (url: string) => void;
   /**
@@ -233,6 +255,8 @@ export function TerminalView({
   // Without an agent terminal, the agent zone is the notice, so the keys reach Reopen or Take over.
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
+  const agentBar = useRef<HTMLElement>(null);
+  useFocusZone({ kind: 'agentBar' }, agentBar);
 
   // Until the list loads, the shells keep the placement they had.
   const shown = listed
@@ -253,14 +277,22 @@ export function TerminalView({
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
   // A session in a project has the project plan to show, also before it reports phases. The
-  // column waits for the overview, so that it opens at the side that the phases decide.
+  // column waits for the overview, so that the plan knows if the session has phases.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
-  const sideShown = listed ? shownSide(side, shells.length, hasPhases) : null;
-  const phasesSection = useRef<HTMLElement>(null);
-  useFocusZone(sideShown === 'phases' ? { kind: 'phases' } : null, phasesSection);
-  useEffect(() => {
-    if (listed && phasesKnown && sideShown !== side) onSide(sideShown);
-  }, [listed, phasesKnown, sideShown, side, onSide]);
+  // Until the list of terminals loads, the column does not show.
+  const sides = listed
+    ? sidesOf({
+        phases: hasPhases,
+        artifacts: overview.data?.artifacts.length ?? 0,
+        shells: shells.length,
+      })
+    : [];
+  const sideShown = shownSide(side, sides);
+  useImperativeHandle(sideActions, () => ({
+    showNext: () => {
+      if (sideShown) onSide(nextSide(sideShown, sides));
+    },
+  }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
   const shellCount = useRef<number | null>(null);
   useEffect(() => {
@@ -338,10 +370,10 @@ export function TerminalView({
     <div ref={layout} className={styles.layout}>
       <section
         className={styles.column}
-        style={{ flexGrow: shown.length > 0 ? widths[0] : 1 }}
+        style={{ flexGrow: sideShown ? widths[0] : 1 }}
         aria-label="Agent terminal"
       >
-        <header className={styles.bar}>
+        <header ref={agentBar} className={styles.bar}>
           <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
           <span>{session.agent}</span>
           {agent &&
@@ -407,47 +439,20 @@ export function TerminalView({
             onMove={moveWidth}
             onReset={() => setWidths(equalSizes(2))}
           />
-          <div className={styles.side} style={{ flexGrow: widths[1] }}>
-            {hasPhases && (
-              <header className={styles.bar}>
-                <div
-                  className={`${styles.shellTabs} ${styles.sideTabs}`}
-                  role="tablist"
-                  aria-label="Side column"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sideShown === 'phases'}
-                    onClick={() => onSide('phases')}
-                  >
-                    Phases
-                  </button>
-                  {shells.length > 0 && (
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={sideShown === 'shells'}
-                      onClick={() => onSide('shells')}
-                    >
-                      Shells <span className={styles.count}>{shells.length}</span>
-                    </button>
-                  )}
-                </div>
-              </header>
-            )}
-            {sideShown === 'phases' && (
-              <section ref={phasesSection} className={styles.phases} aria-label="Phases">
-                <SessionPhases
-                  session={session}
-                  phases={phases}
-                  links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
-                    onOpenGitItem,
-                    onOpenFile,
-                  })}
-                />
-              </section>
-            )}
+          <SideColumn
+            session={session}
+            overview={overview.data}
+            links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
+              onOpenGitItem,
+              onOpenFile,
+            })}
+            sides={sides}
+            side={sideShown}
+            shellCount={shells.length}
+            onSide={onSide}
+            onOpenThreads={onOpenThreads}
+            style={{ flexGrow: widths[1] }}
+          >
             {shown.length > 0 && (
               <div
                 ref={strip}
@@ -482,7 +487,7 @@ export function TerminalView({
                 ))}
               </div>
             )}
-          </div>
+          </SideColumn>
         </>
       )}
       {fileLinks.dialog}

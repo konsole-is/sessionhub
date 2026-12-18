@@ -12,6 +12,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
+    ALTER TABLE activity DROP COLUMN kind;
     ALTER TABLE sessions DROP COLUMN model;
     ALTER TABLE threads DROP COLUMN written_at;
     DROP TABLE review_comments;
@@ -36,7 +37,7 @@ function toVersion3(db: Database): void {
     PRAGMA user_version = 3;`);
 }
 
-/** Drops the tables of the projects, which the newest migration adds. */
+/** Drops the tables of the projects. */
 function dropProjectTables(db: Database): void {
   db.exec(`
     DROP TABLE projects;
@@ -249,14 +250,72 @@ describe('Store', () => {
     expect(store.getTerminal('nope')).toBeNull();
   });
 
-  it('keeps only the newest activity entries of a session', () => {
+  it('keeps the newest messages and the newest other entries of a session, each to its limit', () => {
     const store = memoryStore();
     store.insertSession(sessionRecord({ id: 'a' }));
-    for (let at = 1; at <= ACTIVITY_KEPT + 5; at++)
+    for (let at = 1; at <= ACTIVITY_KEPT.message + 5; at++)
+      store.addOwnerMessage('a', `said ${at}`, at);
+    for (let at = 1001; at <= 1000 + ACTIVITY_KEPT.event + 5; at++)
       store.addActivity('a', `entry ${at}`, 'info', at);
-    const count = store.db.prepare('SELECT count(*) AS n FROM activity').get() as { n: number };
-    expect(count.n).toBe(ACTIVITY_KEPT);
-    expect(store.activityOf(['a'], 1)).toMatchObject([{ text: `entry ${ACTIVITY_KEPT + 5}` }]);
+    const kept = store.activityOf(['a'], 2000);
+    const messages = kept.filter((entry) => entry.kind === 'message');
+    const events = kept.filter((entry) => entry.kind === 'event');
+    expect(messages).toHaveLength(ACTIVITY_KEPT.message);
+    expect(messages.at(-1)!.text).toBe('said 6');
+    expect(events).toHaveLength(ACTIVITY_KEPT.event);
+    expect(events.at(-1)!.text).toBe('entry 1006');
+  });
+
+  it('shows every message of a session, and the newest other entries of it and those below', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'below' }));
+    store.addOwnerMessage('a', 'first', 1);
+    store.addActivity('a', 'dropped', 'info', 2);
+    store.addOwnerMessage('below', 'to the child', 3);
+    store.addOwnerMessage('a', 'second', 4);
+    store.addActivity('a', 'Reopened', 'info', 5);
+    expect(store.activityShown('a', ['below'], 2).map((entry) => entry.text)).toEqual([
+      'Reopened',
+      'second',
+      'to the child',
+      'first',
+    ]);
+  });
+
+  it('makes messages of the prompts of the owner that an older version stored as text', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'a' }));
+    const texts = [
+      'You asked: Fix the restore',
+      'You asked: <task-notification> <task-id>b1</task-id>',
+      'You asked: Auto-fix: add a button for new sessions',
+      'You asked: <agent-message from="a1"> Done',
+      'You asked: [sessionhub message from session b "Fix API"] Done.',
+      'You asked: [sessionhub] #4 was merged.',
+      'You asked: Auto-fix: 2 new entries of review feedback on app #4.',
+      'You asked: CI results: 1 result on app #4.',
+      'You asked: The project changed since you last read it. Call read_project.',
+      'You asked: CI results: 1 result needs investigation',
+      'Reopened',
+    ];
+    texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
+    const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
+      .user_version;
+    old.db.exec(`ALTER TABLE activity DROP COLUMN kind; PRAGMA user_version = ${version - 1};`);
+    old.db.close();
+    const store = new Store(openDatabase(file));
+    const entries = store.activityOf(['a']).reverse();
+    expect(entries.filter((entry) => entry.kind === 'message').map((entry) => entry.text)).toEqual([
+      'Fix the restore',
+      'Auto-fix: add a button for new sessions',
+      'CI results: 1 result needs investigation',
+    ]);
+    expect(entries.filter((entry) => entry.kind === 'event').map((entry) => entry.text)).toEqual(
+      texts.filter((text) => !/Fix the restore|add a button|needs investigation/.test(text)),
+    );
+    store.db.close();
   });
 
   it('keeps only the latest coverage report of a root', () => {
@@ -661,7 +720,7 @@ describe('Store projects', () => {
       .user_version;
     fresh.insertSession(sessionRecord({ id: 'a' }));
     dropProjectTables(fresh.db);
-    fresh.db.exec(`PRAGMA user_version = ${version - 1}`);
+    fresh.db.exec(`ALTER TABLE activity DROP COLUMN kind; PRAGMA user_version = ${version - 2}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

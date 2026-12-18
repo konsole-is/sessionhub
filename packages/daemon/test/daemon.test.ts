@@ -406,6 +406,16 @@ describe('daemon over its socket', () => {
       // The turn goes on, so no other result may be typed into it.
       expect(daemon.sessions.get(session.id).state).toBe('working');
     });
+
+    it('tells the CI sender that the turn ends with a question to the owner', async () => {
+      const session = await client.request('sessions.create', { cwd: repo });
+      const env = { sessionEnv: session.id };
+      const { asked, noteCall } = ciNotes(null);
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
+      noteCall(session.id, 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
+      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+      expect(asked).toEqual([['stop', true]]);
+    });
   });
 
   it('clears a done report when it blocks the Stop, and asks for end_turn again', async () => {
@@ -3290,7 +3300,7 @@ describe('daemon over its socket', () => {
     await client.request('hooks.event', event);
     const [session] = daemon.store.listSessions();
     expect(
-      daemon.store.activityOf([session!.id]).filter((entry) => entry.text === 'You asked: Fix it'),
+      daemon.store.activityOf([session!.id]).filter((entry) => entry.text === 'Fix it'),
     ).toHaveLength(1);
     await expect(
       client.request('hooks.event', { ...event, id: 'event-2', ancestors: ['1'] } as never),
