@@ -168,3 +168,11 @@ it('recognizes the same home with or without a trailing slash', () => {
   expect(uninstallCodex(home, cli).problem).toBeUndefined();
   expect(existsSync(skill)).toBe(false);
 });
+
+it('keeps a section added after the MCP server separate from an earlier comment', () => {
+  writeFileSync(config, '# keep');
+  installCodex(home, cli);
+  writeFileSync(config, readFileSync(config, 'utf8') + '[features]\nhooks = false\n');
+  expect(uninstallCodex(home, cli).problem).toBeUndefined();
+  expect(parse(readFileSync(config, 'utf8'))).toEqual({ features: { hooks: false } });
+});

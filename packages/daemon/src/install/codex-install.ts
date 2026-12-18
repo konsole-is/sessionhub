@@ -216,9 +216,15 @@ function reconcile(
       delete owner.mcp;
       return false;
     }
-    const next = server
-      ? text.replace(previous!, () => (action === 'install' ? block : ''))
-      : text + block;
+    let next = text + block;
+    if (server && previous) {
+      const start = text.indexOf(previous);
+      const before = text.slice(0, start);
+      const rest = text.slice(start + previous.length);
+      const separator =
+        before && rest && !before.endsWith('\n') && !rest.startsWith('\n') ? '\n' : '';
+      next = before + (action === 'install' ? block : separator) + rest;
+    }
     const after = settings.parse(parse(next));
     if (
       !isDeepStrictEqual(
