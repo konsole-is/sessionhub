@@ -52,7 +52,7 @@ sessionhub install
 
 Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. Setup installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose.
 
-You can also open **Install integrations** in the sidebar. It suggests setup for detected agents with missing components. To choose a target directly, use one of these commands. In scripts, plain `sessionhub install` keeps its Claude default.
+You can also open **Install integrations** in the sidebar. It suggests setup for detected agents with missing components. To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
 
 | Goal                              | Command                                                       |
 | --------------------------------- | ------------------------------------------------------------- |

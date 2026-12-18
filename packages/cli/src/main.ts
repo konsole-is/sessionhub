@@ -20,7 +20,7 @@ Usage:
   sessionhub mcp                      (run by agents as an MCP server)
 
 In a terminal, sessionhub install offers setup for detected agents.
-For scripts, use --agent to choose an integration. The default is Claude.
+For scripts, use --agent to avoid a prompt. Noninteractive installs default to Claude.
 `;
 
 async function removeClaude(configDir: string): Promise<number> {
