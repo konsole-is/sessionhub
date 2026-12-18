@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { codexLaunchPrompt } from './codex-events.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
@@ -1076,6 +1077,41 @@ describe('collectTranscriptReplies', () => {
     return { store, session, threads, write, last };
   }
 
+  it('recovers the final Codex answer once after a restart', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const codex = { ...session, agent: 'codex' };
+    const record = (payload: object) => ({
+      timestamp: '2026-12-13T10:01:00Z',
+      type: 'event_msg',
+      payload,
+    });
+    const prompt = record({
+      type: 'user_message',
+      message: `[sessionhub comment ${id} · f0.go line 1]`,
+    });
+    const progress = record({ type: 'agent_message', phase: 'commentary', message: 'Looking' });
+    write([prompt, progress]);
+    expect(collectTranscriptReplies(store, codex)).toBe(0);
+    write([
+      prompt,
+      {
+        timestamp: prompt.timestamp,
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '<skill>SessionHub instructions</skill>' }],
+        },
+      },
+      progress,
+      record({ type: 'agent_message', phase: 'final_answer', message: 'Zero' }),
+    ]);
+    expect(collectTranscriptReplies(store, codex)).toBe(1);
+    expect(last(id)).toMatchObject({ authorName: 'Codex', body: 'Zero', fromTranscript: true });
+    expect(collectTranscriptReplies(store, codex)).toBe(0);
+  });
+
   it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;
@@ -1214,5 +1250,173 @@ describe('collectTranscriptReplies', () => {
     write([user('10:00:00', 'Fix the restore loop'), agent('10:02:00', 'Restore loop fixed.')]);
     expect(collectTranscriptReplies(store, session)).toBe(0);
     expect(last(threads[0]!)).toMatchObject({ author: 'you' });
+  });
+});
+
+describe('Codex hooks', () => {
+  function managed() {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', state: 'starting' }));
+    const send = (event: string, payload = {}, patch: Partial<HookEventParams> = {}) =>
+      adapter.handle(
+        hook(
+          event,
+          { session_id: 'main', transcript_path: null, ...payload },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+            ancestors: [900, 800, SHELL],
+            ancestorNames: ['sh', 'codex', 'bash'],
+            ...patch,
+          },
+        ),
+      );
+    return { send, store };
+  }
+
+  it('recovers a spooled Codex start only before the replacement shell exists', () => {
+    const store = memoryStore();
+    let shell: number | null = null;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => shell,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', state: 'starting' }));
+    const replay = (id: string) =>
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: id, transcript_path: '/rollout.jsonl' },
+          { agent: 'codex', sessionEnv: 'hosted' },
+        ),
+        true,
+      );
+    replay('native');
+    expect(store.getSession('hosted')).toMatchObject({
+      agentSessionId: 'native',
+      transcriptPath: '/rollout.jsonl',
+    });
+    store.updateSession('hosted', { state: 'starting' });
+    shell = SHELL;
+    expect(replay('old')).toBeNull();
+    expect(store.getSession('hosted')?.agentSessionId).toBe('native');
+  });
+
+  it('follows a fork from the recorded Codex process only', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    send('UserPromptSubmit', { turn_id: 'original' });
+    const fork = { session_id: 'forked', source: 'fork', turn_id: 'new' };
+    expect(
+      send('SessionStart', fork, {
+        ancestors: [900, 750, 800, SHELL],
+        ancestorNames: ['sh', 'codex', 'codex', 'bash'],
+      }),
+    ).toBeNull();
+    send('SessionStart', fork);
+    expect(send('UserPromptSubmit', { session_id: 'forked', prompt: 'Continue' })).not.toBeNull();
+    expect(store.getSession('hosted')).toMatchObject({
+      agentSessionId: 'forked',
+      state: 'working',
+    });
+    expect(send('Stop')).toBeNull();
+  });
+
+  it('previews the original Codex task without injected launch instructions', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    const prompt = codexLaunchPrompt('Follow the project rules. '.repeat(12), 'Fix the restore');
+    send('UserPromptSubmit', { prompt });
+    expect(store.activityOf(['hosted'])).toContainEqual(
+      expect.objectContaining({ kind: 'message', text: 'Fix the restore' }),
+    );
+  });
+
+  it('shows a blocking Codex question until the owner answers in the terminal', () => {
+    const { send } = managed();
+    send('SessionStart');
+    send('UserPromptSubmit', { prompt: 'Plan it' });
+    const tool = {
+      tool_name: 'request_user_input',
+      tool_input: { questions: [{ question: 'Which branch?' }] },
+    };
+    expect(send('PreToolUse', tool)).toMatchObject({
+      state: 'needs_you',
+      attention: 'Asks: Which branch?',
+    });
+    expect(send('PostToolUse', tool)).toMatchObject({ state: 'working', attention: null });
+    expect(send('PreToolUse', { ...tool, tool_name: 'request_user_input_async' })?.state).toBe(
+      'working',
+    );
+  });
+
+  it('resumes activity after a permission wait and clears it on interruption', () => {
+    const { send } = managed();
+    expect(send('SessionStart', { transcript_path: '/rollout.jsonl' })).toMatchObject({
+      agentSessionId: 'main',
+      state: 'idle',
+    });
+    expect(send('UserPromptSubmit', { prompt: 'Build it' })?.state).toBe('working');
+    expect(send('PermissionRequest', { tool_name: 'Bash' })?.attentionKind).toBe('permission');
+    expect(send('PostToolUse')?.state).toBe('working');
+    expect(send('Interrupt')).toMatchObject({
+      state: 'idle',
+      transcriptPath: '/rollout.jsonl',
+      attention: null,
+    });
+  });
+
+  it('ignores a child and the old terminal even with the main session ID', () => {
+    const { store, send } = managed();
+    send('SessionStart', { transcript_path: '/rollout.jsonl' });
+    send('UserPromptSubmit', { prompt: 'Build it', transcript_path: '/rollout.jsonl' });
+    expect(send('Stop', { agent_id: 'child', transcript_path: '/child.jsonl' })).toBeNull();
+    expect(
+      send('SessionEnd', { transcript_path: '/old.jsonl' }, { ancestors: [900, 700, 600] }),
+    ).toBeNull();
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'working',
+      transcriptPath: '/rollout.jsonl',
+    });
+  });
+
+  it('ignores a nested process and a late interrupt after a new turn starts', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    send('UserPromptSubmit', { turn_id: 'a', prompt: 'First' });
+    send('UserPromptSubmit', { turn_id: 'b', prompt: 'Next' });
+    expect(
+      send(
+        'Stop',
+        {},
+        { ancestors: [900, 750, 800, SHELL], ancestorNames: ['sh', 'codex', 'codex', 'bash'] },
+      ),
+    ).toBeNull();
+    expect(send('Interrupt', { turn_id: 'a' })).toBeNull();
+    expect(store.getSession('hosted')?.state).toBe('working');
+  });
+
+  it('ends an external Codex session with a fresh shutdown turn ID', () => {
+    const { adapter } = setup();
+    const send = (event: string, turn_id: string) =>
+      adapter.handle(hook(event, { cwd: tmpdir(), turn_id }, { agent: 'codex' }));
+    const session = send('SessionStart', 'start')!;
+    send('UserPromptSubmit', 'task');
+    send('Stop', 'task');
+    expect(send('SessionEnd', 'shutdown')).toMatchObject({ id: session.id, state: 'ended' });
+  });
+
+  it('keeps native IDs separate across agents and rejects mismatched managed environments', () => {
+    const { store, adapter } = setup();
+    const start = hook('SessionStart', { cwd: tmpdir() });
+    const claude = adapter.handle(start)!;
+    const codex = adapter.handle({ ...start, agent: 'codex' })!;
+    expect(codex).toMatchObject({ agent: 'codex', outside: true });
+    expect(adapter.handle({ ...start, agent: 'codex', sessionEnv: claude.id })).toBeNull();
+    expect(store.listSessions()).toHaveLength(2);
   });
 });

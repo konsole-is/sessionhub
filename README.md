@@ -22,11 +22,11 @@ The agents of a project read the plan and link their phases to its steps, so eac
 
 ## Supported agents
 
-sessionhub supports Claude Code. Support for more agents comes soon.
+sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use the built-in Claude Code profile. Sessionhub requires a direct Claude command there so it can disable repository settings and MCP servers. It refuses Codex, shell wrappers and extra Claude flags in these worktrees.
 
 ## Installation
 
-sessionhub runs on Linux (x64) and macOS 12 or later. You must have git and Claude Code (the `claude` command) installed.
+sessionhub runs on Linux (x64) and macOS 12 or later. You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -42,7 +42,37 @@ On macOS, download the `.dmg` file. Use `mac-arm64` for Apple silicon or `mac-x6
 xattr -dr com.apple.quarantine /Applications/sessionhub.app
 ```
 
-When the app starts for the first time, click Install in the sidebar to connect it to Claude Code.
+### Connect Claude Code and Codex CLI
+
+Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH.
+
+```sh
+sessionhub install
+```
+
+Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. Setup installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose.
+
+You can also open **Install integrations** in the sidebar. It suggests setup for detected agents with missing components. To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
+
+| Goal                              | Command                                                       |
+| --------------------------------- | ------------------------------------------------------------- |
+| Connect Claude Code               | `sessionhub install --agent claude`                           |
+| Connect Codex                     | `sessionhub install --agent codex`                            |
+| Connect both                      | `sessionhub install --agent both`                             |
+| Check both without changing files | `sessionhub install --agent both --status`                    |
+| Connect a separate Codex home     | `sessionhub install --agent codex --config-dir ~/.codex-work` |
+
+Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If setup is missing or incomplete, you can install or repair it, skip setup for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
+
+### Approve Codex hooks
+
+Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the two skills in `~/.agents/skills`.
+
+1. In Codex, open `/hooks`, review the SessionHub commands and approve them if you trust them. Restart Codex.
+2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the server.
+3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and use **Repair Codex** in the sidebar.
+
+Run `sessionhub uninstall --agent codex` to remove the integration. Sessionhub keeps edited entries and skills that another Codex home still uses.
 
 ## Contributing
 

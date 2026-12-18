@@ -349,6 +349,7 @@ const migrations: string[] = [
     note TEXT,
     at INTEGER NOT NULL
   );`,
+  `ALTER TABLE sessions ADD COLUMN uses_codex INTEGER;`,
 ];
 
 export type Database = DatabaseSync;

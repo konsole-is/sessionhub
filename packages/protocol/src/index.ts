@@ -1,3 +1,4 @@
+export * from './agent-command.ts';
 export * from './agent-instructions.ts';
 export * from './auto-fix-messages.ts';
 export * from './ci-messages.ts';

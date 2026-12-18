@@ -13,11 +13,13 @@ import type {
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
+  codexCommand,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
@@ -336,6 +338,23 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
+    if (internal.untrustedCode || this.inUntrustedCode(folder))
+      this.requireIsolatedLaunch(
+        agent,
+        agentConfig.command,
+        model ? template : undefined,
+        params.prompt ? agentConfig.prompt : undefined,
+      );
+    const usesCodex = agent === 'codex' || codexCommand(agentConfig.command).matches;
+    let prompt = params.prompt;
+    if (prompt && usesCodex) {
+      // Codex can leave installed hooks pending approval until after the first prompt.
+      const context = this.launchInstructions(params.projectId !== undefined, false);
+      if (context) {
+        prompt = codexLaunchPrompt(context, prompt);
+        rejectUnsafePrompt(prompt, false);
+      }
+    }
     const id = randomUUID();
     // Holds a place among the parent's children while the start awaits, so that
     // starts at the same time cannot pass the limit together.
@@ -376,6 +395,7 @@ export class SessionService {
           title,
           titleBy,
           agent,
+          usesCodex,
           model,
           parentId,
           placed,
@@ -413,9 +433,9 @@ export class SessionService {
         agentConfig.command +
         (model !== null && template !== undefined ? modelArgs(template) : '') +
         this.launchArgs(record.id, agentConfig.command);
-      const command = params.prompt ? `${start} ${promptArgs}` : start;
+      const command = prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(now, command, {
-        ...(params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {}),
+        ...(prompt ? { SESSIONHUB_PROMPT: prompt } : {}),
         ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
       });
       this.notifier.changed('sessions');
@@ -453,6 +473,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    usesCodex: boolean,
     model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
@@ -464,12 +485,13 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      usesCodex,
       model,
       state: 'starting',
       outside: false,
       parentId,
       agentSessionId: null,
-      configDir: null,
+      configDir: this.codexHome(agent),
       transcriptPath: null,
       attention: null,
       needsReopen: false,
@@ -919,13 +941,24 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
+    const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
+    if (this.inUntrustedCode(session.cwd))
+      this.requireIsolatedLaunch(session.agent, resume, model ? template : undefined);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (
+        session.usesCodex !== undefined &&
+        (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
+      )
+        throw new RpcError(
+          `Restore the original ${session.agent} profile to resume this session.`,
+          'invalid',
+        );
       if (model !== null && template === undefined)
         throw new RpcError(
           `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
@@ -939,6 +972,8 @@ export class SessionService {
       }
       this.store.updateSession(sessionId, {
         outside: false,
+        usesCodex: codex,
+        ...(codex ? { hooksSeen: false } : {}),
         state: 'starting',
         needsReopen: false,
         endedAt: null,
@@ -948,7 +983,10 @@ export class SessionService {
         resume +
           (model !== null && template !== undefined ? modelArgs(template) : '') +
           this.launchArgs(sessionId, resume),
-        model !== null ? { SESSIONHUB_MODEL: model } : {},
+        {
+          ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+          ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
+        },
       );
     }
     for (const terminal of terminals) {
@@ -1114,10 +1152,28 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  isCodexSession(session: Session): boolean {
+    return session.usesCodex ?? this.isCodex(session.agent);
+  }
+
+  isCodex(agent: string): boolean {
+    return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
+  }
+
+  /** A dynamic shell expression cannot safely name a trust record. */
+  codexHome(agent: string): string | null {
+    if (!this.isCodex(agent)) return null;
+    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    if (home === null) return null;
+    const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+  }
+
   /** True when the agent of the session reports the start and end of each turn. */
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.tracksTurns ?? false);
   }
 
@@ -1125,6 +1181,7 @@ export class SessionService {
   hookNotes(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.hookNotes ?? false);
   }
 
@@ -1276,7 +1333,7 @@ export class SessionService {
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission') return false;
+    if (session.attentionKind !== 'permission' || this.isCodexSession(session)) return false;
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -1475,6 +1532,7 @@ export class SessionService {
     const mainCheckout = realPath(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
+    const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
@@ -1482,8 +1540,9 @@ export class SessionService {
       startFolder: folder,
       mainCheckout,
       settings,
-      agent,
-      configDir: null,
+      agent: this.isCodex(agent) ? 'codex' : agent,
+      configDir,
+      ...(this.isCodex(agent) && !configDir ? { preparerFor: () => null } : {}),
       signal: this.stopSignal.signal,
     });
     const { path, branch } = made.created;
@@ -1549,6 +1608,16 @@ export class SessionService {
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
   }
 
+  /** The current instructions for a launch, resume or context compaction. */
+  launchInstructions(inProject: boolean, tracksTurns: boolean): string {
+    return [
+      agentInstructionsText(this.config(), { tracksTurns }),
+      inProject ? PROJECT_LAUNCH_RULE : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
   /**
    * Writes the instructions of the settings for the session that `command` starts, with the
    * project launch rule last for a project session, and gives the shell-quoted words, with a space
@@ -1560,12 +1629,10 @@ export class SessionService {
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
-      const text = [
-        agentInstructionsText(this.config(), { tracksTurns: instructions.tracksTurns }),
-        this.projects?.projectOf(sessionId) ? PROJECT_LAUNCH_RULE : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      const text = this.launchInstructions(
+        !!this.projects?.projectOf(sessionId),
+        instructions.tracksTurns,
+      );
       if (!text) {
         rmSync(file, { force: true });
         return '';
@@ -1586,18 +1653,42 @@ export class SessionService {
    */
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
-    const untrusted = this.inUntrustedCode(sessionId)
+    const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
     return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
+  }
+
+  private requireIsolatedLaunch(
+    agent: string,
+    command: string,
+    model?: string,
+    prompt?: string,
+  ): void {
+    // Even a direct Claude command can load repository settings with extra flags.
+    const [program, ...args] = command.split(/ +/).filter(Boolean);
+    const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
+    if (
+      this.isCodex(agent) ||
+      !instructionsFor(command) ||
+      !program ||
+      (program !== 'claude' && !/^\/[\w@%+=:,./-]*claude$/.test(program)) ||
+      (args.length > 0 && !resume) ||
+      (model !== undefined && model !== '--model {model}') ||
+      (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))
+    )
+      throw new RpcError(
+        'Use a direct Claude command to isolate project settings in an untrusted review.',
+        'invalid',
+      );
   }
 
   /**
    * True when the folder of the session is in a worktree that a session created for code
    * that the owner does not trust, also when another session created it.
    */
-  private inUntrustedCode(sessionId: string): boolean {
-    const cwd = realPathOrSame(this.get(sessionId).cwd);
+  private inUntrustedCode(folder: string): boolean {
+    const cwd = realPathOrSame(folder);
     return this.store
       .listSessions()
       .some(
@@ -1667,6 +1758,12 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
+    // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
+    const { foreground } = codexCommand(command);
+    if (foreground) {
+      // Evaluate the quoted profile inside the existing shell, including its local variables.
+      command = basename(shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
+    }
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);

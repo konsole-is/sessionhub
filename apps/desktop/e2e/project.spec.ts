@@ -1,3 +1,5 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {
   agentScript,
@@ -119,4 +121,44 @@ test('confirm a stopped change and see the step leave the plan', async () => {
   expect((await daemon.client.request('projects.get', { projectId: project.id })).steps).toEqual(
     [],
   );
+});
+
+test('offers Codex setup before opening the first session', async () => {
+  const { client, home } = daemon;
+  const repo = gitRepo(daemon, 'widgets');
+  const command = join(home, 'codex');
+  writeFileSync(
+    command,
+    [
+      '#!/bin/sh',
+      'set -e',
+      'test -f "$HOME/.codex/hooks.json"',
+      'test -f "$HOME/.codex/config.toml"',
+      'test -f "$HOME/.agents/skills/sessionhub/SKILL.md"',
+      'test -f "$HOME/.agents/skills/sessionhub-project/SKILL.md"',
+      'touch "$HOME/ready"',
+      'read -r line',
+    ].join('\n') + '\n',
+    { mode: 0o700 },
+  );
+  const config = await client.request('config.get', {});
+  await client.request('config.set', {
+    config: {
+      ...config,
+      pinned: [repo],
+      agents: { codex: { command, resume: null } },
+      defaultAgent: 'codex',
+    },
+  });
+  app = await launchApp(daemon);
+  const { window } = app;
+  await window.getByRole('button', { name: /Open a repo/ }).click();
+  await window.getByRole('option', { name: /widgets/ }).click();
+  const setup = window.getByRole('dialog', { name: /Codex is not configured/ });
+  await expect(setup).toBeVisible();
+  expect(await client.request('sessions.list', {})).toHaveLength(0);
+  expect(existsSync(join(home, '.codex/hooks.json'))).toBe(false);
+  await setup.getByRole('button', { name: 'Install and start' }).click();
+  await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
+  expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
 });

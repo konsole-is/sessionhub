@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
@@ -14,8 +13,7 @@ import { HostUnavailableError } from '../hosts/code-host.ts';
 import { readMainCheckout } from '../worktrees/main-checkout-watch.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { gitTestEnv, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-
-const fakeAgent = fileURLToPath(new URL('../../test/fixtures/fake-agent.mjs', import.meta.url));
+import { fakeClaude } from '../../test/review-daemon.ts';
 
 function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -67,7 +65,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     writeFileSync(
       paths.config,
       JSON.stringify({
-        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+        agents: { fake: { command: fakeClaude(home), resume: null } },
         defaultAgent: 'fake',
         hosts: { github: { enabled: false } },
         roots: [repo.home],
@@ -376,12 +374,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('starts Claude Code without the settings and MCP servers of the repository', async () => {
-    // A program named claude that is the fake agent, so that the Claude side is used.
-    const claude = join(home, 'bin', 'claude');
-    mkdirSync(join(home, 'bin'));
-    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
-      mode: 0o755,
-    });
+    const claude = join(home, 'claude');
     // No Claude configuration exists: the server comes from the sessionhub command.
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, 'no-claude-config'));
     client.close();
@@ -432,12 +425,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('launches one agent, for untrusted code, when a reopen comes while the session starts', async () => {
-    // A program named claude that is the fake agent, so that the Claude side is used.
-    const claude = join(home, 'bin', 'claude');
-    mkdirSync(join(home, 'bin'));
-    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
-      mode: 0o755,
-    });
+    const claude = join(home, 'claude');
     client.close();
     await daemon.stop();
     // The first look at the main checkout holds the start for a while.
@@ -485,12 +473,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('launches each session in a review worktree for untrusted code, on start and on resume', async () => {
-    // A program named claude that is the fake agent, so that the Claude side is used.
-    const claude = join(home, 'bin', 'claude');
-    mkdirSync(join(home, 'bin'));
-    writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
-      mode: 0o755,
-    });
+    const claude = join(home, 'claude');
     const config = await client.request('config.get', {});
     await client.request('config.set', {
       config: {
@@ -528,6 +511,30 @@ describe('review sessions', { timeout: 30_000 }, () => {
     }
     const elsewhere = await client.request('sessions.create', { cwd: repo.dir, agent: 'claude' });
     expect(await lastArgs(elsewhere.id)).not.toContain('--strict-mcp-config');
+  });
+
+  it.each([
+    'export CODEX_HOME=/tmp/profile && codex resume {id}',
+    'claude --resume {id} --settings .claude/settings.json',
+  ])('refuses unsafe resume command %s in an untrusted review', async (resume) => {
+    const review = await start();
+    await client.request('sessions.stop', { sessionId: review.id });
+    daemon.store.updateSession(review.id, { agentSessionId: 'native' });
+    const config = await client.request('config.get', {});
+    await client.request('config.set', {
+      config: {
+        ...config,
+        agents: {
+          fake: {
+            command: 'claude',
+            resume,
+          },
+        },
+      },
+    });
+    await expect(client.request('sessions.reopen', { sessionId: review.id })).rejects.toThrow(
+      /untrusted/,
+    );
   });
 
   it('refuses get and readFile for a session that is no review session', async () => {

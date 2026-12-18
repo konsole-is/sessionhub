@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type LauncherEntry, type Project } from '@sessionhub/protocol';
@@ -44,7 +44,7 @@ describe('Launcher', () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
-  it('hands the start to the app and sends no request itself', async () => {
+  it('hands the start to the app without creating the session itself', async () => {
     const { request } = installBridge({ 'launcher.search': () => entries });
     const onStart = vi.fn();
     show(client(), onStart);
@@ -196,5 +196,128 @@ describe('Launcher', () => {
       agent: 'other',
       projectId: 'p1',
     });
+  });
+});
+
+describe('Integration setup before launch', () => {
+  const target = { agent: 'codex', configDir: '/work/.codex' } as const;
+  const missing = { ...target, hooks: false, mcp: false, skills: false };
+  const ready = { ...target, hooks: true, mcp: true, skills: true };
+
+  it('asks before writing and keeps the selected agent, folder, project and checkout', async () => {
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'config.get': defaultConfig,
+      'projects.list': () => [
+        { id: 'p1', name: 'Export', summary: '', ownerId: 'm1', createdAt: 1, updatedAt: 1 },
+      ],
+      'install.status': () => [missing],
+      'install.run': () => ready,
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText('Project'), 'Export');
+    await user.click(screen.getByLabelText('Repo name or path'));
+    await user.keyboard('{Tab}{ArrowDown}{Shift>}{Enter}{/Shift}');
+    expect(request).toHaveBeenCalledWith('install.status', { profile: 'codex' });
+    expect(screen.getByText(/Codex is not configured/)).toBeVisible();
+    expect(screen.getByText(/\/hooks/)).toBeVisible();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalledWith('install.run', expect.anything());
+    await user.click(screen.getByRole('button', { name: 'Install and start' }));
+    expect(request).toHaveBeenCalledWith('install.run', target);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({
+      agent: 'codex',
+      cwd: '/work/widgets-web',
+      name: 'widgets-web',
+      projectId: 'p1',
+      inMainCheckout: true,
+    });
+  });
+
+  it('keeps a failed Claude repair visible until the owner skips it', async () => {
+    const partial = {
+      agent: 'claude',
+      configDir: '/claude',
+      hooks: true,
+      mcp: true,
+      skills: false,
+    } as const;
+    installBridge({
+      'launcher.search': () => entries,
+      'install.status': () => [partial],
+      'install.run': () => ({ ...partial, problem: 'Permission denied' }),
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('widgets-api'));
+    await user.click(screen.getByRole('button', { name: 'Repair and start' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Permission denied');
+    expect(onStart).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Start without setup' }));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no writes when the configuration folder is unknown', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'install.status': () => [{ ...missing, configDir: '', problem: 'Dynamic folder' }],
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('widgets-api'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Dynamic folder');
+    expect(screen.queryByRole('button', { name: /install/i })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('combobox')).toHaveFocus();
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'configured Codex', status: ready },
+    { name: 'legacy daemon', status: { configDir: '/other', hooks: false, mcp: false } },
+  ])('starts without prompting or writing for $name', async ({ status }) => {
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'install.status': () => [status],
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    await userEvent.setup().click(await screen.findByText('widgets-api'));
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalledWith('install.run', expect.anything());
+  });
+
+  it('ignores a delayed check after closing the launcher', async () => {
+    const check = Promise.withResolvers<(typeof ready)[]>();
+    const { request } = installBridge({
+      'launcher.search': () => entries,
+      'install.status': () => check.promise,
+    });
+    const onStart = vi.fn();
+    const view = show(client(), onStart);
+    await screen.findByText('widgets-api');
+    await userEvent.setup().keyboard('{Enter}{Enter}');
+    expect(request.mock.calls.filter(([method]) => method === 'install.status')).toHaveLength(1);
+    view.unmount();
+    await act(async () => check.resolve([ready]));
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('waits for a decision when the integration check fails', async () => {
+    installBridge({
+      'launcher.search': () => entries,
+      'install.status': () => {
+        throw new Error('Check failed');
+      },
+    });
+    const onStart = vi.fn();
+    show(client(), onStart);
+    await userEvent.setup().click(await screen.findByText('widgets-api'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Check failed');
+    expect(onStart).not.toHaveBeenCalled();
   });
 });

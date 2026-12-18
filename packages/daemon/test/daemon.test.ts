@@ -525,6 +525,305 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it('checks the chosen profile before launch without guessing a dynamic home', async () => {
+    const dir = join(home, 'work');
+    await setConfig({
+      defaultAgent: 'work',
+      agents: {
+        work: { command: `env CODEX_HOME="${dir}" codex`, resume: null },
+        dynamic: { command: 'CODEX_HOME="$ROOT/work" codex', resume: null },
+        other: { command: 'custom', resume: null },
+        team: { command: 'CLAUDE_CONFIG_DIR=~/team claude', resume: null },
+        isolated: { command: 'env HOME=/tmp/user codex', resume: null },
+        custom: { command: 'HOME=/tmp/user claude', resume: null },
+        codex: { command: 'export CODEX_HOME=/work/codex && codex', resume: null },
+        claude: { command: 'export CLAUDE_CONFIG_DIR=/work/team && claude', resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('')).toMatchObject([{ agent: 'codex', configDir: dir, hooks: false }]);
+    expect(existsSync(dir)).toBe(false);
+    await client.request('install.run', { agent: 'codex', configDir: dir });
+    expect(await check('work')).toMatchObject([
+      { agent: 'codex', hooks: true, skills: true, mcp: true },
+    ]);
+    expect(await check('team')).toMatchObject([
+      { agent: 'claude', configDir: join(home, 'team'), skills: false },
+    ]);
+    expect(await check('dynamic')).toMatchObject([
+      { agent: 'codex', configDir: '', problem: expect.any(String) },
+    ]);
+    expect(await check('other')).toEqual([]);
+    for (const name of ['isolated', 'custom', 'claude', 'codex'])
+      expect
+        .soft(await check(name))
+        .toMatchObject([{ configDir: '', problem: expect.any(String) }]);
+    expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+      expect.objectContaining({ configDir: join(home, 'team') }),
+    );
+    expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+      expect.objectContaining({ configDir: dir, available: expect.any(Boolean) }),
+    );
+  });
+
+  it('lists an installed Codex home without a profile until removal', async () => {
+    const params = { agent: 'codex' as const, configDir: join(home, '.codex-work') };
+    await client.request('install.run', params);
+    const list = () => client.request('install.status', { agent: 'both' });
+    expect(await list()).toContainEqual(expect.objectContaining(params));
+    await client.request('install.remove', params);
+    expect(await list()).not.toContainEqual(expect.objectContaining(params));
+  });
+
+  it('installs, checks and removes Codex without a Claude configuration', async () => {
+    const params = { agent: 'codex' as const, configDir: '~/.codex' };
+    const installed = await client.request('install.run', params);
+    expect(installed).toMatchObject({
+      agent: 'codex',
+      configDir: join(home, '.codex'),
+      hooks: true,
+      skills: true,
+      mcp: true,
+    });
+    expect(await client.request('install.status', { agent: 'codex' })).toEqual([installed]);
+    expect(await client.request('install.remove', params)).toMatchObject({
+      hooks: false,
+      skills: false,
+      mcp: false,
+    });
+    expect(existsSync(join(home, '.claude'))).toBe(false);
+  });
+
+  it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    writeFileSync(join(home, '.bashrc'), 'CODEX_PROFILE=work\n');
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+    await setConfig({
+      agents: {
+        work: {
+          command: `exec ${command} ${fakeAgent} --profile "$CODEX_PROFILE" # work profile`,
+          resume: null,
+        },
+      },
+      defaultAgent: 'work',
+    });
+    const { session, terminal } = await startSession();
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
+    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work"]');
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'SessionStart',
+        { session_id: 'native' },
+        { agent: 'codex', sessionEnv: session.id },
+      ),
+    );
+    expect(daemon.sessions.tracksTurns(session.id)).toBe(true);
+  });
+
+  it('discovers the expanded Codex home and leaves permission answers to the terminal', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    await setConfig({
+      agents: {
+        work: { command: `CODEX_HOME="$HOME/.work" ${command} ${fakeAgent}`, resume: null },
+      },
+      defaultAgent: 'work',
+    });
+    const { session } = await startSession();
+    const profile = join(home, '.work');
+    const env = { agent: 'codex', sessionEnv: session.id, configDir: profile };
+    const transcript = join(home, 'rollout.jsonl');
+    writeFileSync(
+      transcript,
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        type: 'event_msg',
+        payload: { type: 'agent_message', message: 'Ready to build' },
+      }),
+    );
+    await client.request(
+      'hooks.event',
+      hookEvent('SessionStart', { session_id: 'main', transcript_path: transcript }, env),
+    );
+    await setConfig({
+      agents: { claude: { command: 'claude', resume: null } },
+      defaultAgent: 'claude',
+    });
+    await client.request(
+      'hooks.event',
+      hookEvent('PermissionRequest', { session_id: 'main', tool_name: 'Bash' }, env),
+    );
+    const overview = await client.request('overview.get', { sessionId: session.id });
+    expect.soft(overview).toMatchObject({
+      canAnswerPermission: false,
+      lastMessage: 'Ready to build',
+      session: { state: 'needs_you' },
+    });
+    expect.soft(daemon.sessions.tracksTurns(session.id)).toBe(true);
+    expect.soft(daemon.sessions.hookNotes(session.id)).toBe(true);
+    const homes = await client.request('install.status', { agent: 'codex' });
+    expect(homes.map((item) => item.configDir)).toContain(profile);
+    await client.request('sessions.stop', { sessionId: session.id });
+    await expect(client.request('sessions.reopen', { sessionId: session.id })).rejects.toThrow(
+      'Restore the original work profile',
+    );
+  });
+
+  it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    await setConfig({
+      agents: { work: { command: `${command} ${fakeAgent}`, resume: null } },
+      defaultAgent: 'work',
+    });
+    const sessions = [await startSession(), await startSession()];
+    const ids = sessions.map(({ session }) => session.id);
+    for (const id of ids) {
+      const env = { agent: 'codex', sessionEnv: id };
+      const answer = await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: id }, env),
+      );
+      expect(JSON.parse(answer!.stdout!).hookSpecificOutput).toMatchObject({
+        hookEventName: 'SessionStart',
+        additionalContext: expect.stringContaining('sessionhub'),
+      });
+      expect(daemon.sessions.tracksTurns(id)).toBe(true);
+      await client.request(
+        'hooks.event',
+        hookEvent('UserPromptSubmit', { prompt: id, session_id: id }, env),
+      );
+      const caller = { sessionEnv: id, parentPid: 0 };
+      await client.request('mcp.call', { caller, tool: 'report_status', args: { summary: id } });
+    }
+    for (const id of ids) {
+      const caller = { sessionEnv: id, parentPid: 0 };
+      const result = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+      expect(JSON.parse(result.text).summary).toBe(id);
+      expect(daemon.sessions.get(id).state).toBe('working');
+    }
+  });
+
+  it.each([
+    'codex',
+    'env CODEX_HOME=/tmp/profile codex',
+    'env -u OPENAI_API_KEY codex',
+    'export CODEX_HOME=/tmp/profile && codex',
+    'claude && codex',
+    'claude --settings .claude/settings.json',
+    'claude --mcp-config=.mcp.json',
+    './claude',
+    'wrapper',
+  ])('refuses %s in untrusted reviews before creating a worktree', async (command) => {
+    await setConfig({
+      agents: { work: { command, resume: null } },
+      defaultAgent: 'work',
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
+    ).rejects.toThrow(/untrusted/);
+  });
+
+  it('refuses settings in the model arguments of an untrusted review', async () => {
+    await setConfig({
+      agents: {
+        work: {
+          command: 'claude',
+          resume: null,
+          model: '--settings .claude/settings.json --model {model}',
+        },
+      },
+      defaultAgent: 'work',
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo, model: 'test' }, 'owner', { untrustedCode: true }),
+    ).rejects.toThrow(/untrusted/);
+  });
+
+  it('invalidates an outstanding completion check on Codex interruption', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, {
+      agent: 'codex',
+      usesCodex: true,
+      agentSessionId: 'native',
+    });
+    const newTurn = vi.spyOn(daemon.mcp, 'newTurn');
+    await client.request(
+      'hooks.event',
+      hookEvent('Interrupt', { session_id: 'native' }, { agent: 'codex', sessionEnv: session.id }),
+    );
+    expect(newTurn).toHaveBeenCalledWith(session.id);
+  });
+
+  it('discards a Stop reminder when Codex interrupts the turn during the check', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, {
+      agent: 'codex',
+      usesCodex: true,
+      agentSessionId: 'native',
+    });
+    const send = (name: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(name, { session_id: 'native' }, { agent: 'codex', sessionEnv: session.id }),
+      );
+    const inner = daemon as unknown as { turns: { end: () => Promise<string | null> } };
+    const pending = Promise.withResolvers<string>();
+    const check = vi.spyOn(inner.turns, 'end').mockReturnValue(pending.promise);
+    const stop = send('Stop');
+    await waitFor(() => check.mock.calls.length > 0);
+    await send('Interrupt');
+    pending.resolve('Report your work.');
+    expect(await stop).toBeNull();
+    expect(daemon.sessions.get(session.id).state).toBe('idle');
+  });
+
+  it('uses the default home when env unsets CODEX_HOME', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), CODEX_HOME: join(home, 'other') } });
+    await setConfig({
+      agents: { work: { command: 'env -u CODEX_HOME codex', resume: null } },
+      defaultAgent: 'work',
+    });
+    expect(daemon.sessions.codexHome('work')).toBe(join(home, '.codex'));
+  });
+
+  it.each([false, true])(
+    'preserves Codex launch context with hooks installed: %s',
+    async (installed) => {
+      await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
+      const command = join(home, 'codex');
+      symlinkSync(process.execPath, command);
+      const profile = join(home, 'work profile');
+      if (installed) await client.request('install.run', { agent: 'codex', configDir: profile });
+      await setConfig({
+        agents: {
+          work: { command: `env CODEX_HOME="${profile}" ${command} ${fakeAgent}`, resume: null },
+        },
+        defaultAgent: 'work',
+        agentInstructions: '- Always test.',
+      });
+      const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix this.' });
+      const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('Fix this.'));
+      expect(daemon.host.buffer(terminal!.id)).toContain('- Always test.');
+      expect(daemon.sessions.get(session.id).configDir).toBe(profile);
+      const homes = await client.request('install.status', { agent: 'codex' });
+      expect(homes.map((item) => item.configDir)).toEqual([join(home, '.codex'), profile]);
+    },
+  );
+
+  it('checks the complete Codex fallback prompt before starting a session', async () => {
+    await setConfig({
+      agents: { codex: { command: 'codex', resume: null } },
+      defaultAgent: 'codex',
+      agentInstructions: '- Always test.\0',
+    });
+    await expect(daemon.sessions.create({ cwd: repo, prompt: 'Fix this.' })).rejects.toThrow(/NUL/);
+    expect(daemon.store.listSessions()).toHaveLength(0);
+  });
+
   it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const sessionId = session.id;
@@ -1916,7 +2215,8 @@ describe('daemon over its socket', () => {
         });
       writeFileSync(
         paths.spool,
-        [event('codex', 1, 'x'), '7', '{"cut short', event('claude', 2, 'abc')].join('\n') + '\n',
+        [event('unsupported', 1, 'x'), '7', '{"cut short', event('claude', 2, 'abc')].join('\n') +
+          '\n',
       );
     });
     expect(await client.request('sessions.list', {})).toMatchObject([

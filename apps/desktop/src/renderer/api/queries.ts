@@ -193,7 +193,7 @@ export const useRestartStatus = () =>
   });
 
 export const useInstallStatus = () =>
-  useQuery({ queryKey: keys.install, queryFn: () => request('install.status', {}) });
+  useQuery({ queryKey: keys.install, queryFn: () => request('install.status', { agent: 'both' }) });
 
 /** The query of the configuration, for useConfig and for a read outside a component. */
 export const configQuery = {
