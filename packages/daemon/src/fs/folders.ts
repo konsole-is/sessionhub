@@ -98,7 +98,12 @@ function followFirstLink(
   for (const [index, name] of names.entries()) {
     const entry = win32.join(folder, name);
     const target = readLink(entry);
-    if (target !== null) return win32.resolve(folder, target, ...names.slice(index + 1));
+    if (target !== null) {
+      // `resolve` takes `\??\` for a folder of the drive, and `\\?\` for a root of its own.
+      const full = win32.resolve(folder, target.replace(/^\\\?\?\\/, '\\\\?\\'));
+      // Not `resolve`, which takes a name such as `D:stream` for a path on another drive.
+      return win32.join(full, ...names.slice(index + 1));
+    }
     folder = entry;
   }
   return null;

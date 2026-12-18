@@ -91,6 +91,17 @@ describe('leadsToOtherShare', () => {
     expect(leadsToOtherShare('C:\\repo\\inside\\a.ts', folders, 'win32', readLink)).toBe(false);
   });
 
+  it('holds for a link to another share before a name that looks like a drive', () => {
+    const links = { 'C:\\repo\\alias': '\\\\other\\team' };
+    expect(leads('C:\\repo\\alias\\D:stream', links)).toBe(true);
+    expect(leads('C:\\repo\\alias\\src\\D:a.ts', links)).toBe(true);
+  });
+
+  it('holds for a link to a device name, which can also lead to a share', () => {
+    const target = '\\??\\GLOBALROOT\\Device\\Mup\\other\\team';
+    expect(leads('C:\\repo\\alias\\a.ts', { 'C:\\repo\\alias': target })).toBe(true);
+  });
+
   it('holds for links that make a ring', () => {
     expect(leads('C:\\repo\\a', { 'C:\\repo\\a': 'b', 'C:\\repo\\b': 'a' })).toBe(true);
   });
