@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path';
 import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
 
 /** Replaces a leading `~` with the home folder. */
@@ -19,6 +19,22 @@ export function expandHome(path: string, home = homedir()): string {
   if (path === '~') return home;
   if (path.startsWith('~/') || path.startsWith(`~${sep}`)) return join(home, path.slice(2));
   return path;
+}
+
+/**
+ * The folder that `path` names, or null when only a shell can tell which one it is: a path
+ * with a variable, a relative path, or on Windows a path without a drive, such as the
+ * `/c/Users` of Git Bash.
+ */
+export function literalFolder(
+  path: string,
+  home?: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const dir = expandHome(path, home);
+  if (platform === 'win32')
+    return /^([a-z]:[\\/]|\\\\)/i.test(dir) && !/[$`]/.test(dir) ? win32.resolve(dir) : null;
+  return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
 }
 
 export function loadConfig(file: string): Config {

@@ -18,7 +18,7 @@ import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
-import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
@@ -805,8 +805,7 @@ export class Daemon {
 
   private claudeHome(home: string | null | undefined): string | null {
     if (home === null) return null;
-    const dir = expandHome(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
-    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+    return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
   private profileStatus(profile: string): InstallStatus[] {

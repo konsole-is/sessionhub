@@ -28,7 +28,7 @@ import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.t
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
-import { expandHome, fillTemplate } from '../config.ts';
+import { expandHome, fillTemplate, literalFolder } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
@@ -1232,8 +1232,7 @@ export class SessionService {
     if (!this.isCodex(agent)) return null;
     const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
     if (home === null) return null;
-    const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
-    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+    return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
 
   /** True when the agent of the session reports the start and end of each turn. */
