@@ -1,3 +1,4 @@
+import { codexTask } from './codex-events.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 
 export interface TranscriptMessage {
@@ -52,7 +53,7 @@ function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   if (type === 'event_msg') {
     const text = typeof payload.message === 'string' ? payload.message.trim() : '';
     if (!text) return null;
-    if (payload.type === 'user_message') return { role: 'user', text, at };
+    if (payload.type === 'user_message') return { role: 'user', text: codexTask(text), at };
     if (payload.type === 'agent_message') return { role: 'assistant', text, at };
   }
   if (type === 'response_item' && payload.type === 'message') {

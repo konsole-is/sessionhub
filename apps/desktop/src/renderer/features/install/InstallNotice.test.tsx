@@ -46,3 +46,17 @@ it('suggests only detected agents that need setup and keeps manual installation 
   expect(screen.getByRole('button', { name: 'Install Claude' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Install Codex' })).toBeVisible();
 });
+
+it('offers removal when only an edited managed hook remains', async () => {
+  const target = { agent: 'codex', configDir: '/custom' } as const;
+  const status = { ...target, managed: true, hooks: false, mcp: false, skills: false };
+  const { request } = installBridge({
+    'install.status': () => [status],
+    'install.remove': () => status,
+  });
+  const user = userEvent.setup();
+  renderWithQueries(<InstallNotice />);
+  await user.click(await screen.findByText('Install integrations'));
+  await user.click(screen.getByRole('button', { name: 'Remove Codex' }));
+  expect(request).toHaveBeenCalledWith('install.remove', target);
+});

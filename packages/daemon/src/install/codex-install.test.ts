@@ -127,12 +127,20 @@ it('restores a missing event but preserves an edited command', () => {
   const changed = readFileSync(hooks, 'utf8').replace('hook codex Stop', 'my command');
   writeFileSync(hooks, changed);
   expect(uninstallCodex(home, cli).problem).toContain('Stop');
+  expect(codexStatus(home, cli)).toMatchObject({
+    managed: true,
+    mcp: false,
+    hooks: false,
+    skills: false,
+  });
   expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks).toEqual({
     Stop: JSON.parse(changed).hooks.Stop,
   });
   const remaining = readFileSync(hooks, 'utf8');
   writeFileSync(hooks, remaining.replace('my command', 'hook codex Stop'));
+  expect(codexStatus(home, cli)).toMatchObject({ managed: true });
   expect(uninstallCodex(home, cli).problem).toBeUndefined();
+  expect(codexStatus(home, cli)).toMatchObject({ managed: false });
   expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks).toEqual({});
 });
 

@@ -194,6 +194,10 @@ function reconcile(
   } catch (error) {
     return { ...status, problem: manifest + ': ' + (error as Error).message };
   }
+  const managed = () =>
+    Object.hasOwn(owners.homes, configDir) ||
+    Object.values(owners.skills).some((skill) => skill.homes.includes(configDir));
+  const previouslyManaged = managed();
   const owner = owners.homes[configDir] ?? {};
   const config = join(configDir, 'config.toml');
   let options: z.infer<typeof settings> | undefined;
@@ -311,7 +315,8 @@ function reconcile(
         return true;
       });
     status.mcp = status.hooks = status.skills = false;
-  }
+    status.managed = previouslyManaged;
+  } else status.managed = managed();
   if (problems.length) status.problem = problems.join('\n');
   return status;
 }

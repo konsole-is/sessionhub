@@ -1,4 +1,4 @@
-import { CODEX_HOOK_EVENTS } from './codex-events.ts';
+import { CODEX_HOOK_EVENTS, codexTask } from './codex-events.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -329,6 +329,7 @@ export class ClaudeAdapter {
         )
           this.store.updateSession(session.id, { done: null });
         if (!spooled) void this.turns?.start(session.id, event.at);
+        if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
         if (payload.prompt && isFromOwner(payload.prompt)) {

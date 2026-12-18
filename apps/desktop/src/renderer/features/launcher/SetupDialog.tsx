@@ -23,7 +23,7 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
   const [problem, setProblem] = useState(error ?? status?.problem);
   const codex = status?.agent === 'codex';
   const label = codex ? 'Codex' : 'Claude';
-  const repair = status && (status.hooks || status.mcp || status.skills);
+  const repair = status && (status.managed || status.hooks || status.mcp || status.skills);
   const title =
     !status || !status.configDir
       ? 'Could not check integration setup'

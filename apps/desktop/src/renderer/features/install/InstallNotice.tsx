@@ -54,7 +54,7 @@ export function InstallNotice() {
       {data.map((status) => {
         const codex = status.agent === 'codex';
         const label = codex ? 'Codex' : 'Claude';
-        const present = status.hooks || status.mcp || status.skills;
+        const present = status.managed || status.hooks || status.mcp || status.skills;
         return (
           <div key={`${label}:${status.configDir}`} className={styles.row}>
             <span>

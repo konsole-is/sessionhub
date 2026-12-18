@@ -876,6 +876,7 @@ export function integrationConfigured(status: InstallStatus): boolean {
 }
 
 export interface InstallStatus {
+  managed?: boolean;
   available?: boolean;
   agent?: 'claude' | 'codex';
   skills?: boolean;

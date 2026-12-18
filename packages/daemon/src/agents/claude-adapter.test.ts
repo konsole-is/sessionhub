@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { codexLaunchPrompt } from './codex-events.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
@@ -1268,6 +1269,16 @@ describe('Codex hooks', () => {
       );
     return { send, store };
   }
+
+  it('previews the original Codex task without injected launch instructions', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    const prompt = codexLaunchPrompt('Follow the project rules. '.repeat(12), 'Fix the restore');
+    send('UserPromptSubmit', { prompt });
+    expect(store.activityOf(['hosted'])).toContainEqual(
+      expect.objectContaining({ kind: 'message', text: 'Fix the restore' }),
+    );
+  });
 
   it('shows a blocking Codex question until the owner answers in the terminal', () => {
     const { send } = managed();

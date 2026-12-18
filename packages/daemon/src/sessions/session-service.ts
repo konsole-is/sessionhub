@@ -18,6 +18,7 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
@@ -358,7 +359,7 @@ export class SessionService {
       // Codex can leave installed hooks pending approval until after the first prompt.
       const context = this.launchInstructions(params.projectId !== undefined, false);
       if (context) {
-        prompt = `SessionHub instructions:\n${context}\n\n${prompt}`;
+        prompt = codexLaunchPrompt(context, prompt);
         rejectUnsafePrompt(prompt, false);
       }
     }
