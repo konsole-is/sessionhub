@@ -1,9 +1,10 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it } from 'vitest';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { IntegrationsSection } from '../settings/IntegrationsSection.tsx';
 import { InstallNotice } from './InstallNotice.tsx';
 
 const works = { available: true, managed: true, hooks: true, mcp: true, skills: true };
@@ -61,19 +62,52 @@ it('names what an incomplete integration lacks, and shows why a repair failed', 
   expect(screen.getByRole('button', { name: 'Repair Claude Code' })).toBeEnabled();
 });
 
-it('drops a failed repair once the integration works again by another way', async () => {
+it('drops a failed repair for good once the status changes in another way', async () => {
   const user = userEvent.setup();
-  let current: InstallStatus = { ...claude, skills: false };
+  const noSkills: InstallStatus = { ...claude, skills: false };
+  let current = noSkills;
   installBridge({
-    'install.status': () => [current],
+    'install.status': () => [{ ...current }],
     'install.run': () => ({ ...current, problem: 'Permission denied' }),
   });
   const { client } = renderWithQueries(<InstallNotice />);
+  const becomes = async (status: InstallStatus) => {
+    current = status;
+    await client.invalidateQueries({ queryKey: ['install'] });
+  };
   await user.click(await screen.findByRole('button', { name: 'Repair Claude Code' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Permission denied');
-  current = claude;
-  await client.invalidateQueries({ queryKey: ['install'] });
+  await becomes(noSkills);
+  expect(screen.getByRole('alert')).toBeVisible();
+  await becomes({ ...claude, mcp: false });
+  expect(await screen.findByText('Missing or out of date: MCP server.')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await becomes(claude);
   await expect.poll(() => screen.queryByRole('region')).toBeNull();
+  await becomes(noSkills);
+  expect(await screen.findByText('Missing or out of date: skills.')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('lets one change run at a time, also from Settings', async () => {
+  const user = userEvent.setup();
+  const repair = Promise.withResolvers<InstallStatus>();
+  installBridge({
+    'install.status': () => [{ ...claude, skills: false }],
+    'install.run': () => repair.promise,
+  });
+  renderWithQueries(
+    <>
+      <InstallNotice />
+      <IntegrationsSection />
+    </>,
+  );
+  const remove = await screen.findByRole('button', { name: 'Remove Claude Code' });
+  const card = within(await screen.findByRole('region', { name: 'Claude Code integration' }));
+  await user.click(card.getByRole('button', { name: 'Repair Claude Code' }));
+  expect(remove).toBeDisabled();
+  repair.resolve({ ...claude, skills: false, problem: 'Permission denied' });
+  await expect.poll(() => remove).toBeEnabled();
 });
 
 it('remembers that the owner does not want to connect an agent', async () => {

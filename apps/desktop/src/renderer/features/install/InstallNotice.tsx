@@ -21,13 +21,13 @@ const dismissedKey = (key: string) => `install.dismissed.${key}`;
  */
 export function InstallNotice() {
   const { data = [] } = useInstallStatus();
-  const { busy, resultOf, change, clear } = useIntegrationChanges();
+  const { busy, changing, resultOf, change, clear } = useIntegrationChanges();
   const [, setDismissals] = useState(0);
 
   const needsOwner = (status: InstallStatus) => {
     const key = integrationKey(status);
     const state = integrationState(status);
-    if (busy === key || resultOf(status)) return true;
+    if (changing === key || resultOf(status)) return true;
     if (!status.available || state === 'connected') return false;
     return state === 'incomplete' || localStorage.getItem(dismissedKey(key)) === null;
   };
@@ -70,17 +70,17 @@ export function InstallNotice() {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={busy !== null}
+                disabled={busy}
                 aria-label={`${verb} ${label}`}
                 onClick={() => void change(status, 'install')}
               >
-                {busy === key ? 'Setting up…' : verb}
+                {changing === key ? 'Setting up…' : verb}
               </Button>
               {absent && (
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy !== null}
+                  disabled={busy}
                   onClick={() => {
                     localStorage.setItem(dismissedKey(key), '1');
                     clear(key);

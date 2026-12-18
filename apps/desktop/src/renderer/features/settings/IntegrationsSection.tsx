@@ -68,7 +68,7 @@ export function IntegrationsSection() {
           {state !== 'connected' && (
             <Button
               size="sm"
-              disabled={busy !== null}
+              disabled={busy}
               aria-label={`${verb} ${label}`}
               onClick={() => void change(status, 'install')}
             >
@@ -79,7 +79,7 @@ export function IntegrationsSection() {
             <Button
               size="sm"
               variant="danger"
-              disabled={busy !== null}
+              disabled={busy}
               aria-label={`Remove ${label}`}
               onClick={() => void change(status, 'remove')}
             >

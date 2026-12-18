@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -30,28 +30,37 @@ export function missingParts(status: InstallStatus): string {
 export interface IntegrationResult {
   ok: boolean;
   text: string;
-  /** The state of the integration right after the change. */
-  state: IntegrationState | undefined;
+  /** The status right after the change. The query keeps this object until the status changes. */
+  status: InstallStatus | undefined;
 }
 
 /**
- * Installs and removes integrations, one at a time. `busy` is the key of the integration that
- * changes now. `resultOf` gives the outcome of the last change of one, until its state changes
- * in another way, such as from the CLI or from another part of the app.
+ * Installs and removes integrations, one at a time in the whole window. `busy` says that a change
+ * runs, from here or from another user of this hook, and `changing` is the key of the integration
+ * that changes from here. `resultOf` gives the outcome of the last change from here, until the
+ * status of that integration changes again.
  */
 export function useIntegrationChanges() {
   const client = useQueryClient();
-  const [busy, setBusy] = useState<string | null>(null);
+  const { data: busy } = useQuery<boolean>({
+    queryKey: keys.installChange,
+    queryFn: skipToken,
+    initialData: false,
+  });
+  const [changing, setChanging] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, IntegrationResult>>({});
 
+  const clear = (key: string) => setResults(({ [key]: _old, ...rest }) => rest);
+
   const change = async (status: InstallStatus, action: 'install' | 'remove') => {
-    if (busy) return;
+    if (client.getQueryData(keys.installChange)) return;
+    client.setQueryData(keys.installChange, true);
     const key = integrationKey(status);
     const { agent, configDir } = status;
     const params = agent ? { agent, configDir } : { configDir };
-    setBusy(key);
-    setResults(({ [key]: _old, ...rest }) => rest);
-    let result: Omit<IntegrationResult, 'state'>;
+    setChanging(key);
+    clear(key);
+    let result: Omit<IntegrationResult, 'status'>;
     try {
       const next =
         action === 'install'
@@ -76,15 +85,14 @@ export function useIntegrationChanges() {
     const after = client
       .getQueryData<InstallStatus[]>(keys.install)
       ?.find((item) => integrationKey(item) === key);
-    const state = after && integrationState(after);
-    setResults((current) => ({ ...current, [key]: { ...result, state } }));
-    setBusy(null);
+    setResults((current) => ({ ...current, [key]: { ...result, status: after } }));
+    setChanging(null);
+    client.setQueryData(keys.installChange, false);
   };
-  const clear = (key: string) => setResults(({ [key]: _old, ...rest }) => rest);
   const resultOf = (status: InstallStatus) => {
     const result = results[integrationKey(status)];
-    return result?.state === integrationState(status) ? result : undefined;
+    return result?.status === status ? result : undefined;
   };
 
-  return { busy, resultOf, change, clear };
+  return { busy, changing, resultOf, change, clear };
 }

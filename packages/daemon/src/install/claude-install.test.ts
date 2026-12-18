@@ -112,6 +112,12 @@ describe('installStatus', () => {
     expect((await install(dir, app)).skills).toBe(true);
   });
 
+  it('reports a skill that cannot be read as missing, without an error', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    mkdirSync(skillFile(dir), { recursive: true });
+    expect(installStatus(dir, bare)).toMatchObject({ managed: true, skills: false });
+  });
+
   it('reports hooks as missing, without an error, when a matcher has no hooks array', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
     writeFileSync(
