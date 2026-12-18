@@ -669,6 +669,8 @@ describe('daemon over its socket', () => {
     'env -u OPENAI_API_KEY codex',
     'export CODEX_HOME=/tmp/profile && codex',
     'claude && codex',
+    'claude --settings .claude/settings.json',
+    'claude --mcp-config=.mcp.json',
     './claude',
     'wrapper',
   ])('refuses %s in untrusted reviews before creating a worktree', async (command) => {
@@ -678,6 +680,22 @@ describe('daemon over its socket', () => {
     });
     await expect(
       daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
+    ).rejects.toThrow(/untrusted/);
+  });
+
+  it('refuses settings in the model arguments of an untrusted review', async () => {
+    await setConfig({
+      agents: {
+        work: {
+          command: 'claude',
+          resume: null,
+          model: '--settings .claude/settings.json --model {model}',
+        },
+      },
+      defaultAgent: 'work',
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo, model: 'test' }, 'owner', { untrustedCode: true }),
     ).rejects.toThrow(/untrusted/);
   });
 

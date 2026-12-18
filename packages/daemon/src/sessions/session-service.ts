@@ -1656,16 +1656,16 @@ export class SessionService {
     model?: string,
     prompt?: string,
   ): void {
-    // A wrapper or shell operator can divert the isolation arguments to another command.
-    const program = command.trim().split(' ')[0]!;
-    const direct = (text: string) =>
-      /^[a-zA-Z0-9_@%+=:,./ -]+$/.test(text) && !text.split(' ').includes('--');
+    // Even a direct Claude command can load repository settings with extra flags.
+    const [program, ...args] = command.split(/ +/).filter(Boolean);
+    const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
     if (
       this.isCodex(agent) ||
       !instructionsFor(command) ||
-      (program !== 'claude' && !isAbsolute(program)) ||
-      !direct(command) ||
-      (model && !direct(model.replace('{model}', 'model'))) ||
+      !program ||
+      (program !== 'claude' && !/^\/[\w@%+=:,./-]*claude$/.test(program)) ||
+      (args.length > 0 && !resume) ||
+      (model !== undefined && model !== '--model {model}') ||
       (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))
     )
       throw new RpcError(

@@ -462,7 +462,10 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(await lastArgs(elsewhere.id)).not.toContain('--strict-mcp-config');
   });
 
-  it('refuses a compound resume command in an untrusted review', async () => {
+  it.each([
+    'export CODEX_HOME=/tmp/profile && codex resume {id}',
+    'claude --resume {id} --settings .claude/settings.json',
+  ])('refuses unsafe resume command %s in an untrusted review', async (resume) => {
     const review = await start();
     await client.request('sessions.stop', { sessionId: review.id });
     daemon.store.updateSession(review.id, { agentSessionId: 'native' });
@@ -473,7 +476,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
         agents: {
           fake: {
             command: 'claude',
-            resume: 'export CODEX_HOME=/tmp/profile && codex resume {id}',
+            resume,
           },
         },
       },
