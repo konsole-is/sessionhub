@@ -125,6 +125,14 @@ describe.runIf(process.platform === 'win32')('run on Windows', () => {
     expect(JSON.parse((await run('tool', args, { env })).stdout)).toEqual(args);
   });
 
+  it('gives its arguments to a batch file that reads them itself', async () => {
+    const { env, dir } = withTool();
+    writeFileSync(join(dir, 'tool.cmd'), '@echo [%~1] [%~2] [%~3]\r\n');
+    const { stdout } = await run('tool', ['a b', 'c', '%PATH%'], { env });
+    expect(stdout.trim()).toBe('[a b] [c] [%PATH%]');
+    expect(() => commandFor('tool', ['" & calc'], { env })).toThrow('quote');
+  });
+
   it('lets a batch file run no program of the current folder', () => {
     const { env, dir } = withTool();
     writeFileSync(join(dir, 'tool.cmd'), '@node "%~dp0tool.js" %*\r\n');

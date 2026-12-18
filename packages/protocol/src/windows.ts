@@ -110,36 +110,41 @@ function startTime(times: ReturnType<typeof load>['times'], handle: number): big
 export function windowsJob(): WindowsJob {
   const { open, close, createJob, assignToJob, endJob, times } = (api ??= load());
   const job = createJob(null, null) as number;
-  /** Adds a process that did not start before `since`, and gives its start time. */
-  const assign = (pid: number, since: bigint): bigint | null => {
+  /**
+   * Adds a process that did not start before `since`, and gives its start time. Its handle
+   * goes to `handles`: Windows gives its id to no other process while the handle is open.
+   */
+  const assign = (pid: number, since: bigint, handles: number[]): bigint | null => {
     const access = PROCESS_TERMINATE | PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION;
     const handle = open(access, false, pid) as number;
     if (handle === 0) return null;
-    try {
-      const start = startTime(times, handle);
-      if (start === null || start < since) return null;
-      assignToJob(job, handle);
-      return start;
-    } finally {
-      close(handle);
-    }
+    handles.push(handle);
+    const start = startTime(times, handle);
+    if (start === null || start < since) return null;
+    assignToJob(job, handle);
+    return start;
   };
   return {
     add: (pid) => {
-      const start = assign(pid, 0n);
-      if (start === null) return;
-      // Node.js cannot start a program in a job, so the program can already have started
-      // others. A process that is older than its parent belongs to an earlier process with
-      // the same id.
-      const starts = new Map([[pid, start]]);
-      for (let size = 0; size < starts.size;) {
-        size = starts.size;
-        for (const each of windowsProcesses()) {
-          const parentStart = starts.get(each.ppid);
-          if (parentStart === undefined || starts.has(each.pid)) continue;
-          const own = assign(each.pid, parentStart);
-          if (own !== null) starts.set(each.pid, own);
+      const handles: number[] = [];
+      try {
+        const start = assign(pid, 0n, handles);
+        if (start === null) return;
+        // Node.js cannot start a program in a job, so the program can already have started
+        // others. A process that is older than its parent belongs to an earlier process with
+        // the same id.
+        const starts = new Map([[pid, start]]);
+        for (let size = 0; size < starts.size;) {
+          size = starts.size;
+          for (const each of windowsProcesses()) {
+            const parentStart = starts.get(each.ppid);
+            if (parentStart === undefined || starts.has(each.pid)) continue;
+            const own = assign(each.pid, parentStart, handles);
+            if (own !== null) starts.set(each.pid, own);
+          }
         }
+      } finally {
+        for (const handle of handles) close(handle);
       }
     },
     end: () => void endJob(job, 1),

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, resolve } from 'node:path';
 import { windowsJob } from '@sessionhub/protocol/windows';
 
@@ -39,7 +39,8 @@ export function commandFor(
   // No file can have this name, so the start fails with ENOENT and looks in no folder.
   if (!file) return { command: `${command} <not found>`, args, options: {} };
   if (!/\.(bat|cmd)$/i.test(file)) return { command: file, args, options: {} };
-  const line = [escapeMeta(file), ...args.map(batchArgument)].join(' ');
+  const forwards = readFileSync(file, 'latin1').includes('%*');
+  const line = [escapeMeta(file), ...args.map((arg) => batchArgument(arg, forwards))].join(' ');
   return {
     command: join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
     // A batch file can start a program by its name, as the one of npm starts `node`. Without
@@ -86,14 +87,18 @@ function programFile(command: string, env: NodeJS.ProcessEnv, cwd: string): stri
 const escapeMeta = (text: string) => text.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&');
 
 /**
- * An argument for a batch file. `cmd.exe` reads it twice, once on the command line and once
- * where the batch file passes `%*` on, so each special character is escaped twice.
+ * An argument for a batch file. When the batch file passes `%*` on to another program
+ * (`forwards`), `cmd.exe` reads the argument a second time there, so each special character
+ * is escaped twice. Another batch file reads `%1` itself and gets it escaped once. A quote
+ * in it could then end the argument early and start another program, so it is refused.
  */
-function batchArgument(text: string): string {
+function batchArgument(text: string, forwards: boolean): string {
   if (/[\r\n\0]/.test(text)) throw new Error('a batch file cannot take an argument of two lines');
   // The quoting that programs on Windows undo: a backslash counts only before a quote.
   const quoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
-  return escapeMeta(escapeMeta(quoted));
+  if (forwards) return escapeMeta(escapeMeta(quoted));
+  if (text.includes('"')) throw new Error('this batch file cannot take an argument with a quote');
+  return escapeMeta(quoted);
 }
 
 /** Runs a program without a shell and resolves with its output. */
