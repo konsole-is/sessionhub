@@ -298,6 +298,19 @@ describe('GithubHost.pullRequestForReview', () => {
     expect(queries[0]).not.toMatch(/^mutation/);
   });
 
+  it('lets the next read of the pull request ask for the reviews of the owner by login', async () => {
+    const sent: Array<Record<string, unknown> | undefined> = [];
+    const host = new GithubHost(async (_query, variables) => {
+      sent.push(variables);
+      return answer();
+    });
+    await host.pullRequestForReview('acme/widgets', 7);
+    await host.fetchItems([
+      { host: 'github', owner: 'acme', repo: 'widgets', number: 7, kind: 'pr' },
+    ]);
+    expect(sent).toEqual([undefined, { viewer: 'owner' }]);
+  });
+
   it('gives the state of a draft, a merged and a closed pull request', async () => {
     const state = async (patch: Record<string, unknown>) =>
       (await new GithubHost(async () => answer(patch)).pullRequestForReview('acme/widgets', 7))!

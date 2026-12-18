@@ -190,7 +190,7 @@ export class GithubHost implements CodeHost {
     return reads;
   }
 
-  /** The login that the last read of items gave. */
+  /** The login that the last read gave. */
   private login: string | null = null;
 
   viewer(): string | null {
@@ -332,6 +332,7 @@ export class GithubHost implements CodeHost {
           | null;
       } | null;
     } | null;
+    if (data?.viewer?.login) this.login = data.viewer.login;
     const pr = data?.repository?.pullRequest;
     if (!pr) return null;
     return {
