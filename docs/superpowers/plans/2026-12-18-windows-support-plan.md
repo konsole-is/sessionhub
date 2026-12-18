@@ -18,7 +18,7 @@
 | 2 Named pipe                       | #269  | `feat/windows-daemon-pipe`       | #278         | done  |
 | 3 Paths                            | #270  | `feat/windows-folder-paths`      | #281         | done  |
 | 4 Processes                        | #271  | `feat/windows-processes`         | #282         | done  |
-| 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` |              | doing |
+| 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` | #300         | doing |
 | 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      |              | next  |
 | 7 Installer                        | #274  | `feat/windows-installer`         |              | next  |
 | 8 Documents                        | #275  | `docs/windows-support`           |              | next  |

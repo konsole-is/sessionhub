@@ -1,12 +1,10 @@
-import { configDefaults, defineConfig } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 import { timeouts } from './test/timeouts.ts';
-import { pendingFor } from './test/windows-pending.ts';
 
 const packageProjects = ['protocol', 'daemon', 'cli'].map((name) => ({
   test: {
     name: `@sessionhub/${name}`,
     root: `./packages/${name}`,
-    exclude: [...configDefaults.exclude, ...pendingFor(`packages/${name}`)],
     ...timeouts,
   },
 }));
