@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -26,6 +27,9 @@ import styles from './StartReview.module.css';
 
 const REQUESTED = 'Requested from you';
 
+/** How long a link must stay the same before the picker looks for its pull request. */
+const LINK_SETTLE_MS = 300;
+
 /** What the first step picked: a repository, or the pull requests that ask for the owner. */
 type Choice = ReviewRepository | 'requested';
 
@@ -44,6 +48,16 @@ function sourceOf(choice: Choice | null, query: string): ReviewSource | null {
   return choice === 'requested' ? { kind: 'requested' } : { kind: 'repository', path: choice.path };
 }
 
+/** Whether `value` stayed the same for `ms` milliseconds. */
+function useSettled(value: string, ms: number): boolean {
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled === value;
+}
+
 /**
  * The picker that starts a review session, in the style of the launcher: a repository, or the
  * pull requests that ask the owner for a review, then one pull request. The link of a pull
@@ -60,6 +74,7 @@ export function StartReview({
 }) {
   const listId = useId();
   const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const queryClient = useQueryClient();
   const start = useAction();
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -71,7 +86,8 @@ export function StartReview({
 
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
-  const pullRequests = useReviewPullRequests(source);
+  const settled = useSettled(query, LINK_SETTLE_MS);
+  const pullRequests = useReviewPullRequests(source, source?.kind !== 'link' || settled);
   const read = source ? pullRequests : repositories;
   const incomplete = source && pullRequests.data?.incomplete;
   // A new choice or a new filter leaves the failed start behind.
@@ -81,6 +97,8 @@ export function StartReview({
     setQuery(text);
     setActiveKey(null);
     setStarting(null);
+    // The mark is on the first row again, so that row must be in view.
+    if (list.current) list.current.scrollTop = 0;
   };
   const choose = (next: Choice | null) => {
     setChoice(next);
@@ -202,6 +220,7 @@ export function StartReview({
         )}
       </div>
       <ul
+        ref={list}
         id={listId}
         className={launcher.results}
         role="listbox"

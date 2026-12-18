@@ -281,7 +281,7 @@ const complete = (pullRequests: ReviewCandidate[]): RequestedReviews => ({
  * The pull requests of `source`, or no read for null. A link gives one, or none when the code
  * host does not have it. A change on the code host sends no event, so each new use reads again.
  */
-export const useReviewPullRequests = (source: ReviewSource | null) =>
+export const useReviewPullRequests = (source: ReviewSource | null, enabled: boolean) =>
   useQuery({
     queryKey: ['reviewPullRequests', source],
     queryFn: async () => {
@@ -291,6 +291,6 @@ export const useReviewPullRequests = (source: ReviewSource | null) =>
       const found = await request('reviews.resolveLink', { url: source!.url });
       return complete(found ? [found] : []);
     },
-    enabled: source !== null,
+    enabled: source !== null && enabled,
     staleTime: 0,
   });

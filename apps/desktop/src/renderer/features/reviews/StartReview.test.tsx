@@ -201,6 +201,34 @@ describe('StartReview', () => {
     expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
   });
 
+  it('reads a link only after the typing stops, and drops the old result at once', async () => {
+    const { user, calls } = show({
+      'reviews.resolveLink': ({ url }) => candidate({ number: Number(url.split('/').at(-1)) }),
+    });
+    await user.click(field());
+    await user.keyboard('https://github.com/acme/api/pull/12');
+    expect(screen.getByRole('status')).toHaveTextContent('Looking for the pull request');
+    await screen.findByRole('option', { name: /#12/ });
+    expect(calls('reviews.resolveLink')).toHaveLength(1);
+    await user.keyboard('3{Enter}');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    await screen.findByRole('option', { name: /#123/ });
+    expect(calls('reviews.resolveLink')).toHaveLength(2);
+    expect(calls('reviews.start')).toEqual([]);
+  });
+
+  it('scrolls back to the first row with a new filter and a new step', async () => {
+    const { user } = show();
+    const list = screen.getByRole('listbox');
+    await screen.findByRole('option', { name: /^api/ });
+    list.scrollTop = 80;
+    await user.keyboard('api');
+    expect(list.scrollTop).toBe(0);
+    list.scrollTop = 80;
+    await user.keyboard('{Enter}');
+    expect(list.scrollTop).toBe(0);
+  });
+
   it('says so when a link finds no pull request, and shows the error of a link it cannot read', async () => {
     const { user } = show({
       'reviews.resolveLink': ({ url }) => {
