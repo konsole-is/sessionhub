@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Artifact } from '@sessionhub/protocol';
-import { bridge } from '../../api/bridge.ts';
+import type { Artifact, ArtifactRequest } from '@sessionhub/protocol';
+import { bridge, request } from '../../api/bridge.ts';
+import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
+import { IconButton } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import {
   availableFilters,
@@ -40,6 +44,41 @@ function readFilter(): ArtifactFilter {
   return stored && stored in filterLabels ? (stored as ArtifactFilter) : 'all';
 }
 
+/** The note of the agent with its request, and the button that ends the request. */
+function RequestNote({
+  asked,
+  onDismiss,
+}: {
+  asked: ArtifactRequest;
+  /** Runs at once, while the button can still hold the focus. */
+  onDismiss: () => void;
+}) {
+  const action = useAction();
+  const count = asked.artifactIds.length;
+  const { sessionId, id: requestId } = asked;
+  return (
+    <div className={styles.asked} role="status">
+      <div>
+        <span className={styles.askedFrom}>
+          The agent asks you to look at {count === 1 ? 'this artifact' : `these ${count} artifacts`}
+        </span>
+        {asked.note}
+        <ErrorText error={action.error} />
+      </div>
+      <IconButton
+        label="Dismiss"
+        aria-disabled={action.busy}
+        onClick={() => {
+          onDismiss();
+          void action.run(() => request('artifacts.dismissRequest', { sessionId, requestId }));
+        }}
+      >
+        <Icon name="close" size={14} />
+      </IconButton>
+    </div>
+  );
+}
+
 /**
  * Pull requests, issues, documents and other results of the session, with filters. A session
  * without the kind of the chosen filter shows all, and keeps the choice for the next one.
@@ -48,11 +87,17 @@ export function Artifacts({
   artifacts,
   onOpenThreads,
   focus = null,
+  asked = null,
+  visible = true,
 }: {
   artifacts: Artifact[];
   onOpenThreads: (prUrl: string) => void;
   /** An artifact to show and focus, such as one that a phase links to. */
   focus?: ArtifactFocus | null;
+  /** The artifacts that the agent asks the owner to look at. They never take the focus. */
+  asked?: ArtifactRequest | null;
+  /** False while the list is mounted in a part of the window that does not show. */
+  visible?: boolean;
 }) {
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
@@ -68,7 +113,21 @@ export function Artifacts({
     setHandled(focus.nonce);
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
+  const [handledRequest, setHandledRequest] = useState<number | null>(null);
+  if (asked && asked.id !== handledRequest) {
+    setHandledRequest(asked.id);
+    if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
+      setFilter('all');
+  }
   const list = useRef<HTMLUListElement>(null);
+  const firstAsked = asked?.artifactIds[0];
+  useEffect(() => {
+    // An element that does not show cannot scroll, so the scroll waits for the list to show.
+    if (!visible || asked?.id === undefined) return;
+    list.current
+      ?.querySelector(`[data-artifact="${firstAsked}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [visible, asked?.id, firstAsked]);
   // Down and Up move between the links of the artifacts and their thread buttons.
   useArrowList(list, { items: '[data-artifact-link]' });
   useEffect(() => {
@@ -95,9 +154,21 @@ export function Artifacts({
               ))}
             </div>
           )}
+          {asked && (
+            <RequestNote
+              key={asked.id}
+              asked={asked}
+              onDismiss={() => list.current?.querySelector<HTMLElement>('a')?.focus()}
+            />
+          )}
           <ul ref={list} className={styles.artifacts}>
             {shown.map((artifact) => (
-              <li key={artifact.id} className={styles.artifact} data-artifact={artifact.id}>
+              <li
+                key={artifact.id}
+                className={styles.artifact}
+                data-artifact={artifact.id}
+                data-asked={asked?.artifactIds.includes(artifact.id) || undefined}
+              >
                 <span className={styles.kind}>{kindLabel[artifact.kind]}</span>
                 <div className={styles.artifactMain}>
                   <a

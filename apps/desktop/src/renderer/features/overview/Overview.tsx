@@ -1,8 +1,14 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import type { Activity as ActivityEntry, Artifact, Session } from '@sessionhub/protocol';
+import type {
+  Activity as ActivityEntry,
+  Artifact,
+  ArtifactRequest,
+  Session,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { AskedDot } from '../../components/AskedDot.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
@@ -126,12 +132,14 @@ function SidePanel({
   activity,
   onOpenThreads,
   artifactFocus,
+  asked,
 }: {
   sessionId: string;
   artifacts: Artifact[];
   activity: ActivityEntry[];
   onOpenThreads: (prUrl: string) => void;
   artifactFocus: ArtifactFocus | null;
+  asked: ArtifactRequest | null;
 }) {
   const { data: worktrees, error: worktreesError } = useWorktrees(sessionId);
   const [tab, setTab] = useState<SideTab>(readSideTab);
@@ -139,6 +147,12 @@ function SidePanel({
   const [handled, setHandled] = useState<number | null>(null);
   if (artifactFocus && artifactFocus.nonce !== handled) {
     setHandled(artifactFocus.nonce);
+    setTab('artifacts');
+  }
+  // So does a request of the agent, once.
+  const [handledRequest, setHandledRequest] = useState<number | null>(null);
+  if (asked && asked.id !== handledRequest) {
+    setHandledRequest(asked.id);
     setTab('artifacts');
   }
   const choose = (next: SideTab) => {
@@ -185,6 +199,7 @@ function SidePanel({
                 <span className={styles.count}>{item.count}</span>
               </>
             )}
+            {item.id === 'artifacts' && asked && tab !== 'artifacts' && <AskedDot />}
           </button>
         ))}
       </div>
@@ -197,7 +212,12 @@ function SidePanel({
         aria-labelledby={`overview-${tab}-tab`}
       >
         {tab === 'artifacts' ? (
-          <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} focus={artifactFocus} />
+          <Artifacts
+            artifacts={artifacts}
+            onOpenThreads={onOpenThreads}
+            focus={artifactFocus}
+            asked={asked}
+          />
         ) : tab === 'worktrees' ? (
           worktreesError ? (
             <p className={styles.empty}>{worktreesError.message}</p>
@@ -339,6 +359,7 @@ export function Overview({
           activity={activity}
           onOpenThreads={onOpenThreads}
           artifactFocus={artifactFocus}
+          asked={overview.artifactRequest ?? null}
         />
       }
     />

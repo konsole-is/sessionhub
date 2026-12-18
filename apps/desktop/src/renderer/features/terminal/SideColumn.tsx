@@ -1,5 +1,6 @@
 import { useRef, type CSSProperties, type ReactNode } from 'react';
 import type { Overview, Session } from '@sessionhub/protocol';
+import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity } from '../overview/Activity.tsx';
 import { Artifacts } from '../overview/Artifacts.tsx';
@@ -28,12 +29,13 @@ export function SideColumn({
   shellCount,
   onSide,
   onOpenThreads,
+  visible,
   style,
   children,
 }: {
   session: Session;
   /** Undefined while it loads. */
-  overview: Pick<Overview, 'status' | 'artifacts' | 'activity'> | undefined;
+  overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
   links: PhaseLinkContext;
   sides: readonly Side[];
   side: Side;
@@ -41,6 +43,8 @@ export function SideColumn({
   onSide: (side: Side) => void;
   /** Opens the Changes tab at the review threads of a pull request. */
   onOpenThreads: (prUrl: string) => void;
+  /** False while another tab of the session hides the column. */
+  visible: boolean;
   style?: CSSProperties;
   children?: ReactNode;
 }) {
@@ -55,6 +59,7 @@ export function SideColumn({
     () => focusFirstInOrder(body.current) || body.current?.focus(),
   );
   const artifacts = overview?.artifacts ?? [];
+  const asked = overview?.artifactRequest ?? null;
   const counts: Partial<Record<Side, number>> = { artifacts: artifacts.length, shells: shellCount };
 
   return (
@@ -80,6 +85,7 @@ export function SideColumn({
                   <span className={styles.count}>{counts[item]}</span>
                 </>
               )}
+              {item === 'artifacts' && asked && side !== 'artifacts' && <AskedDot />}
             </button>
           ))}
         </div>
@@ -102,7 +108,12 @@ export function SideColumn({
               links={links}
             />
           ) : side === 'artifacts' ? (
-            <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+            <Artifacts
+              artifacts={artifacts}
+              onOpenThreads={onOpenThreads}
+              asked={asked}
+              visible={visible}
+            />
           ) : (
             <Activity sessionId={session.id} activity={overview?.activity ?? []} />
           )}

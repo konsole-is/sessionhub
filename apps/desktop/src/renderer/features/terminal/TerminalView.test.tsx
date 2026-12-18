@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState, type Ref } from 'react';
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
   type Artifact,
+  type ArtifactRequest,
   type Overview,
   type Phase,
   type ProjectView,
@@ -16,7 +18,7 @@ import { session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import type { Placement } from './placement.ts';
-import type { Side } from './side.ts';
+import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
 import { TerminalView, type SideActions } from './TerminalView.tsx';
 
@@ -74,7 +76,7 @@ function Harness({
 }) {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
-  const [side, setSide] = useState<Side | null>(null);
+  const [side, setSide] = useState<SideChoice | null>(null);
   return (
     <FocusZonesProvider value={zones}>
       <TerminalView
@@ -580,6 +582,67 @@ describe('TerminalView side column', () => {
       seen.push(selected());
     }
     expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+  });
+
+  describe('with a request of the agent to look at artifacts', () => {
+    const asks = (id: number): ArtifactRequest => ({
+      id,
+      sessionId: 's1',
+      artifactIds: [7],
+      note: 'Read option 2.',
+      at: 1000,
+    });
+    const arrives = (client: QueryClient, request: ArtifactRequest | null) =>
+      act(() =>
+        client.setQueryData(['overview', 's1'], {
+          ...withPhases(twoPhases, [plan])['overview.get'](),
+          artifactRequest: request,
+        }),
+      );
+    const agentAsks = { name: 'The agent asks you to look' };
+
+    it('opens the artifacts once, and keeps the focus in the agent terminal', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      const phasesTab = await sideTab(/^Phases$/);
+      const agent = visibleTextarea(agentRegion());
+      act(() => agent.focus());
+      arrives(client, asks(1));
+      expect(await screen.findByText('Read option 2.')).toBeInTheDocument();
+      expect(agent).toHaveFocus();
+      await userEvent.click(phasesTab);
+      arrives(client, { ...asks(1), note: 'Read option 3.' });
+      await waitFor(() =>
+        expect(client.getQueryData(['overview', 's1'])).toMatchObject({
+          artifactRequest: { note: 'Read option 3.' },
+        }),
+      );
+      expect(phasesTab).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('img', agentAsks)).toBeInTheDocument();
+      arrives(client, asks(2));
+      expect(await screen.findByText('Read option 2.')).toBeInTheDocument();
+      expect(screen.queryByRole('img', agentAsks)).toBeNull();
+    });
+
+    it('stays at the artifacts when the request ends', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await sideTab(/^Phases$/);
+      arrives(client, asks(1));
+      await screen.findByText('Read option 2.');
+      arrives(client, null);
+      await waitFor(() => expect(screen.queryByText('Read option 2.')).toBeNull());
+      expect(await sideTab(/^Artifacts 1$/)).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('does not hide the shell that the owner types in', async () => {
+      const { client } = setupArtifacts(twoPhases, [1]);
+      const [row] = await rows();
+      const shellTextarea = visibleTextarea(row!);
+      act(() => shellTextarea.focus());
+      arrives(client, asks(1));
+      expect(await screen.findByRole('img', agentAsks)).toBeInTheDocument();
+      expect(shellTextarea).toHaveFocus();
+      expect(row).toBeVisible();
+    });
   });
 
   it('shows the shells when one opens over the activity', async () => {

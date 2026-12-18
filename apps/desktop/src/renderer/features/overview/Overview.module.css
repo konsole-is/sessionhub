@@ -311,6 +311,39 @@
   border-top: 0;
 }
 
+/* An artifact that the agent asks the owner to look at. The mark sits in the padding of the
+   panel, so the text keeps its place. */
+.artifact[data-asked] {
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: calc(var(--space-2) - 2px) var(--space-2);
+  border-left: 2px solid var(--accent);
+  background: var(--accent-tint);
+}
+
+.asked {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+.asked > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.askedFrom {
+  display: block;
+  color: var(--accent);
+  font-size: var(--text-xs);
+}
+
 .kind {
   flex: none;
   width: 52px;

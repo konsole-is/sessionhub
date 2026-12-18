@@ -414,6 +414,8 @@ export class McpTools {
         return this.reportCoverage(session, args);
       case 'add_artifact':
         return this.addArtifact(session, args);
+      case 'show_artifacts':
+        return this.showArtifacts(session, args);
       case 'reply_to_comment':
         return this.replyToComment(session, args);
       case 'propose_review_comments':
@@ -706,6 +708,27 @@ export class McpTools {
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
     return created ? 'Artifact added.' : 'The artifact was already listed.';
+  }
+
+  private showArtifacts(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.show_artifacts>,
+  ): string {
+    const below = this.store.descendantsOf(session.id).map((child) => child.id);
+    const listed = this.store.artifactsOf([session.id, ...below]);
+    const find = (name: string) =>
+      listed.find(({ url }) => url === name) ??
+      listed.find(({ path }) => path !== null && path === resolve(session.cwd, name));
+    const unknown = args.artifacts.filter((name) => !find(name));
+    if (unknown.length > 0)
+      throw new RpcError(
+        `this session has no artifact ${unknown.join(', ')}. Add it with add_artifact first.`,
+        'invalid',
+      );
+    const ids = new Set(args.artifacts.map((name) => find(name)!.id));
+    this.store.setArtifactRequest(session.id, [...ids], args.note ?? null);
+    this.notifier.changed('overview', session.id);
+    return 'The owner sees the artifacts marked, until their next message.';
   }
 
   private replyToComment(

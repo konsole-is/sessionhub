@@ -9,7 +9,7 @@ import type { ThreadFocus } from '../changes/focus.ts';
 import { Overview } from '../overview/Overview.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
 import type { Placement } from '../terminal/placement.ts';
-import type { Side } from '../terminal/side.ts';
+import type { SideChoice } from '../terminal/side.ts';
 import { TerminalView, type SideActions } from '../terminal/TerminalView.tsx';
 import { SessionHeader, type SessionActions, type ShellControl } from './SessionHeader.tsx';
 import { focusFirstInOrder, focusMainScroller, useFocusZone } from '../../keys/FocusZones.tsx';
@@ -68,8 +68,8 @@ interface SessionViewProps {
   shellPlacement: Placement;
   onShellPlacement: (placement: Placement) => void;
   /** The side of the column right of the agent terminal that the owner chose, kept while the view closes. */
-  side: Side | null;
-  onSide: (side: Side) => void;
+  side: SideChoice | null;
+  onSide: (choice: SideChoice) => void;
   sideActions?: Ref<SideActions>;
   /** Whether the prompt bar of the session is open, and how to open or close it. */
   promptsOpen?: boolean;
@@ -197,6 +197,7 @@ export function SessionView({
             side={side}
             onSide={onSide}
             sideActions={sideActions}
+            visible={tab === 'terminal'}
             onOpenThreads={onOpenThreads}
             {...(promptsOpen !== undefined ? { promptsOpen } : {})}
             {...(onPrompts ? { onPrompts } : {})}

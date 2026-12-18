@@ -341,6 +341,14 @@ const migrations: string[] = [
     WHERE substr(text, 1, length('You asked: ')) = 'You asked: '
     AND text NOT LIKE 'You asked: <task-notification>%'
     AND text NOT LIKE 'You asked: [sessionhub %';`,
+  // AUTOINCREMENT gives a request that replaces another one an id that was never used.
+  `CREATE TABLE artifact_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
+    artifact_ids TEXT NOT NULL,
+    note TEXT,
+    at INTEGER NOT NULL
+  );`,
 ];
 
 export type Database = DatabaseSync;

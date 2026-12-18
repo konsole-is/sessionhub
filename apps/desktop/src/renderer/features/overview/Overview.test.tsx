@@ -429,6 +429,17 @@ describe('Overview', () => {
       expect(await screen.findByText('You asked: fix it')).toBeInTheDocument();
     });
 
+    it('opens the artifacts for a request of the agent, and marks their tab on another one', async () => {
+      localStorage.setItem('sessionhub.overviewSideTab', 'activity');
+      const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [1], note: 'Look.', at: 1 };
+      installBridge({ 'overview.get': () => ({ ...withLists(), artifactRequest }) });
+      show();
+      expect(await screen.findByRole('status')).toHaveTextContent('Look.');
+      await userEvent.setup().click(screen.getByRole('tab', { name: /Activity/ }));
+      expect(screen.getByRole('img', { name: 'The agent asks you to look' })).toBeInTheDocument();
+      expect(localStorage.getItem('sessionhub.overviewSideTab')).toBe('activity');
+    });
+
     it('shows the worktrees of the session on their tab, with their number', async () => {
       installBridge({
         'overview.get': () => withLists(),

@@ -214,7 +214,8 @@ describe('the migration of the heads of private threads', () => {
         DROP TABLE project_sessions; DROP TABLE project_repositories;
         DROP TABLE project_pending_changes;
         ALTER TABLE activity DROP COLUMN kind;
-        PRAGMA user_version = ${version - 5};`,
+        DROP TABLE artifact_requests;
+        PRAGMA user_version = ${version - 6};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));

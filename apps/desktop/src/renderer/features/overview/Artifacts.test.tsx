@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Artifact } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
 import { Artifacts } from './Artifacts.tsx';
 
 const artifacts: Artifact[] = [
@@ -125,5 +126,58 @@ describe('Artifacts with the keyboard', () => {
     await user.keyboard('{ArrowUp}{ArrowUp}');
     await user.keyboard('{ArrowUp}');
     expect(links[0]).toHaveFocus();
+  });
+});
+
+describe('Artifacts with a request of the agent', () => {
+  afterEach(() => {
+    localStorage.clear();
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+  const asked = { id: 4, sessionId: 's', artifactIds: [2, 3], note: 'Read the plan.', at: 0 };
+  const marked = () =>
+    [...document.querySelectorAll('[data-asked]')].map((item) =>
+      item.getAttribute('data-artifact'),
+    );
+
+  it('shows the note, marks the artifacts and shows one that the filter hides', async () => {
+    localStorage.setItem('sessionhub.artifactFilter', 'files');
+    render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={asked} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The agent asks you to look at these 2 artifacts',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Read the plan.');
+    expect(marked()).toEqual(['2', '3']);
+    expect(document.body).toHaveFocus();
+    expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('files');
+  });
+
+  it('scrolls to the first artifact once the list shows, and not again for the same request', () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
+    const list = (visible: boolean, request = asked) => (
+      <Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={request} visible={visible} />
+    );
+    const { rerender } = render(list(false));
+    expect(scrolled).toEqual([]);
+    rerender(list(true));
+    rerender(list(true, { ...asked }));
+    expect(scrolled).toEqual([document.querySelector('[data-artifact="2"]')]);
+  });
+
+  it('ends the request on Dismiss', async () => {
+    const dismissed: unknown[] = [];
+    installBridge({
+      'artifacts.dismissRequest': (params) => {
+        dismissed.push(params);
+        return true;
+      },
+    });
+    render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={asked} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(dismissed).toEqual([{ sessionId: 's', requestId: 4 }]);
+    expect(screen.getAllByRole('link')[0]).toHaveFocus();
   });
 });
