@@ -3,7 +3,8 @@ import type { Tab } from '../features/session/SessionView.tsx';
 /**
  * A part of the window that the focus moves between. `panel` is the open Overview or Changes
  * tab. Shell rows count from 0, top to bottom. `phases` is the phase list right of the agent
- * terminal, shown in place of the shells.
+ * terminal, shown in place of the shells. `page` is the main column when it shows no session
+ * view: Settings, a project, a session that still starts, or the view with no session open.
  */
 export type Zone =
   | { kind: 'sessions' }
@@ -13,7 +14,11 @@ export type Zone =
   | { kind: 'panel' }
   | { kind: 'agent' }
   | { kind: 'shell'; row: number }
-  | { kind: 'phases' };
+  | { kind: 'phases' }
+  | { kind: 'page' };
+
+/** The zone of the main column when it shows a page in place of a session view. */
+export const pageZone: Zone = { kind: 'page' };
 
 export type Move = 'left' | 'right' | 'up' | 'down';
 
@@ -23,6 +28,8 @@ export interface Layout {
   shellRows: number;
   /** True when the phases show right of the agent terminal. */
   phases: boolean;
+  /** True when the main column shows a page in place of a session view. */
+  page: boolean;
   tab: Tab;
   /** The shell row that last had the focus, or null when none had it. */
   lastShellRow: number | null;
@@ -36,12 +43,14 @@ const zone = <K extends Zone['kind']>(kind: K) => ({ kind }) as Extract<Zone, { 
  * the items first: nextZone gives where it goes past the last item in that direction, such as
  * the session name after the first header button. Shift Left reaches the sessions list from
  * every zone at the left edge of the session view: the name, the tab row, the open tab and
- * the agent terminal.
+ * the agent terminal. Shift Right from the sessions list goes to the page when one shows, and
+ * Shift Left from the page goes back.
  */
 export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
   switch (from.kind) {
     case 'sessions':
-      return move === 'right' ? zone('agent') : null;
+      if (move !== 'right') return null;
+      return layout.page ? zone('page') : zone('agent');
     case 'name':
       if (move === 'left') return zone('sessions');
       return move === 'right' ? zone('buttons') : move === 'down' ? zone('tabs') : null;
@@ -75,6 +84,8 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       return null;
     case 'phases':
       return move === 'left' ? zone('agent') : move === 'up' ? zone('tabs') : null;
+    case 'page':
+      return move === 'left' ? zone('sessions') : null;
   }
 }
 

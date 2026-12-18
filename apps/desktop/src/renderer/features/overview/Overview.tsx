@@ -9,7 +9,7 @@ import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago, when } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
-import { focusFirstInOrder, useOwnMoves } from '../../keys/FocusZones.tsx';
+import { useParts } from '../../keys/useParts.ts';
 import { Artifacts, type ArtifactFocus } from './Artifacts.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
@@ -163,10 +163,11 @@ function SidePanel({
     { id: 'worktrees', label: 'Worktrees', count: worktrees?.length ?? 0 },
   ];
   return (
-    <aside className={styles.side}>
+    <aside className={styles.side} data-part-column>
       <div
         className={styles.sideTabs}
         role="tablist"
+        data-part
         aria-label="Artifacts, activity and worktrees"
       >
         {tabs.map((item) => (
@@ -204,6 +205,7 @@ function SidePanel({
         className={styles.sideBody}
         tabIndex={-1}
         role="tabpanel"
+        data-part
         aria-labelledby={`overview-${tab}-tab`}
       >
         {tab === 'artifacts' ? (
@@ -230,25 +232,7 @@ function SidePanel({
  */
 function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
   const grid = useRef<HTMLDivElement>(null);
-  useOwnMoves(grid, (move, target) => {
-    const root = grid.current;
-    const column = root?.querySelector<HTMLElement>('[data-main-scroller]');
-    const tabs = root?.querySelector<HTMLElement>('[role="tablist"]');
-    const list = root?.querySelector<HTMLElement>('[role="tabpanel"]');
-    if (!column || !tabs || !list) return false;
-    const openTab = () => tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    if (column.contains(target)) {
-      if (move !== 'right') return false;
-      openTab();
-      return true;
-    }
-    if (move === 'left') column.focus();
-    else if (tabs.contains(target) && move === 'down') {
-      if (!focusFirstInOrder(list)) list.focus();
-    } else if (list.contains(target) && move === 'up') openTab();
-    else return false;
-    return true;
-  });
+  useParts(grid);
   return (
     <div ref={grid} className={styles.grid}>
       {main}
@@ -284,7 +268,14 @@ export function Overview({
     <Columns
       main={
         /* A click in a column focuses it, so the keys that scroll start there. */
-        <div className={styles.main} tabIndex={-1} data-main-scroller>
+        <div
+          className={styles.main}
+          tabIndex={-1}
+          data-main-scroller
+          data-part-column
+          data-part
+          data-part-self
+        >
           {session.projectId && (
             <SessionPendingChanges projectId={session.projectId} sessionId={session.id} />
           )}

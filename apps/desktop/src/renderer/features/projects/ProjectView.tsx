@@ -8,6 +8,9 @@ import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
 import { usePlanChange } from './planChange.ts';
 import { ProjectPlan } from './ProjectPlan.tsx';
+import { pageZone } from '../../keys/focus-map.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { focusFirstPart, useParts } from '../../keys/useParts.ts';
 import styles from './ProjectView.module.css';
 
 interface ProjectViewProps {
@@ -28,6 +31,9 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
   const { data: view, error } = useProject(projectId);
   const flow = usePlanChange(projectId);
   const planRef = useRef<HTMLElement>(null);
+  const page = useRef<HTMLElement>(null);
+  useFocusZone(pageZone, page, () => !!page.current && focusFirstPart(page.current));
+  useParts(page);
   const tabId = useId();
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
@@ -37,7 +43,7 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
   );
 
   return (
-    <section className={styles.view} aria-label={project.name}>
+    <section ref={page} className={styles.view} aria-label={project.name}>
       <header className={styles.header}>
         <span className={styles.kicker}>Project</span>
         <h1 className={styles.name}>{project.name}</h1>
@@ -63,7 +69,7 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
         role="tabpanel"
         aria-labelledby={`${tabId}-overview`}
       >
-        <div className={overview.main} tabIndex={-1} data-main-scroller>
+        <div className={overview.main} tabIndex={-1} data-main-scroller data-part-column>
           <PendingChanges
             pending={pending}
             steps={steps}
@@ -72,11 +78,12 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
             error={flow.stop ? null : flow.answering.error}
             onConfirm={flow.review}
             onDrop={flow.drop}
+            part
           />
-          <section className={overview.card} aria-label="Summary">
+          <section className={overview.card} aria-label="Summary" data-part>
             <Summary projectId={projectId} text={project.summary} reserve={planRef} />
           </section>
-          <section ref={planRef} className={overview.card} aria-label="Plan">
+          <section ref={planRef} className={overview.card} aria-label="Plan" data-part>
             <h2 className={overview.heading}>Plan</h2>
             <ProjectPlan
               steps={steps}
@@ -88,8 +95,8 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
             <ErrorText error={flow.editing.error} />
           </section>
         </div>
-        <aside className={styles.side}>
-          <section aria-label="Repositories">
+        <aside className={styles.side} data-part-column>
+          <section aria-label="Repositories" data-part tabIndex={-1}>
             <h2 className={overview.heading}>Repositories</h2>
             {repositories.length === 0 ? (
               <p className={overview.empty}>

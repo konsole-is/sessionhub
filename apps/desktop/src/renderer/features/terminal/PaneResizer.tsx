@@ -6,7 +6,7 @@ import styles from './Terminal.module.css';
  * side, and moves with a drag along x or with Left and Right while it has the focus. A
  * horizontal handle sits between two stacked panes, and moves with a drag along y or with Up
  * and Down. onMove gets how many pixels it moved since the drag or the key started, and the
- * sizes at that start. A double click calls onReset.
+ * sizes at that start. A double click or Enter calls onReset.
  */
 export function PaneResizer({
   orientation,
@@ -15,6 +15,7 @@ export function PaneResizer({
   value,
   onMove,
   onReset,
+  handle,
 }: {
   orientation: 'vertical' | 'horizontal';
   label: string;
@@ -24,6 +25,8 @@ export function PaneResizer({
   value: number;
   onMove: (start: number[], delta: number) => void;
   onReset: () => void;
+  /** Names the handle for the shortcut that focuses it, as `data-pane-handle`. */
+  handle: string;
 }) {
   const vertical = orientation === 'vertical';
   const [drag, setDrag] = useState<{ at: number; sizes: number[] } | null>(null);
@@ -40,6 +43,7 @@ export function PaneResizer({
     const step = event.shiftKey ? 64 : 16;
     if (event.key === (vertical ? 'ArrowLeft' : 'ArrowUp')) onMove(sizes, -step);
     else if (event.key === (vertical ? 'ArrowRight' : 'ArrowDown')) onMove(sizes, step);
+    else if (event.key === 'Enter') onReset();
     else return;
     event.preventDefault();
   };
@@ -54,6 +58,7 @@ export function PaneResizer({
       aria-valuemax={100}
       aria-valuenow={Math.round(value)}
       tabIndex={0}
+      data-pane-handle={handle}
       data-dragging={drag ? '' : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

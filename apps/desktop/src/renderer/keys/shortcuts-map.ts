@@ -25,7 +25,8 @@ export type ActionId =
   | 'nextShellTab'
   | 'prevShellTab'
   | 'pushToTalk'
-  | 'prompts';
+  | 'prompts'
+  | 'resizePane';
 
 /** An action that a single key runs, outside the terminal and outside a text field. */
 export type LetterId =
@@ -93,6 +94,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     // Held while the owner speaks. GNOME takes Alt+Space for its window menu.
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
+    resizePane: 'Mod+Shift+R',
     letterTerminal: 'T',
     letterRename: 'R',
     letterStop: 'S',
