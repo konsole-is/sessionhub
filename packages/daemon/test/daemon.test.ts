@@ -582,6 +582,17 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('invalidates an outstanding completion check on Codex interruption', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, { agent: 'codex', agentSessionId: 'native' });
+    const newTurn = vi.spyOn(daemon.mcp, 'newTurn');
+    await client.request(
+      'hooks.event',
+      hookEvent('Interrupt', { session_id: 'native' }, { agent: 'codex', sessionEnv: session.id }),
+    );
+    expect(newTurn).toHaveBeenCalledWith(session.id);
+  });
+
   it('uses the default home when env unsets CODEX_HOME', async () => {
     await restartDaemon(undefined, { env: { ...daemonEnv(), CODEX_HOME: join(home, 'other') } });
     await setConfig({
@@ -605,7 +616,7 @@ describe('daemon over its socket', () => {
     });
     const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix this.' });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('Fix this.'));
     expect(daemon.host.buffer(terminal!.id)).toContain('- Always test.');
     expect(daemon.sessions.get(session.id).configDir).toBe(profile);
     const homes = await client.request('install.status', { agent: 'codex' });

@@ -414,7 +414,8 @@ export class Daemon {
       await this.sessions.refreshAgents();
     const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
-    if (session && event.event === 'UserPromptSubmit') this.mcp.newTurn(session.id);
+    if (session && (event.event === 'UserPromptSubmit' || event.event === 'Interrupt'))
+      this.mcp.newTurn(session.id);
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     // Taken before the first wait: the end of the turn also wakes the sender, which would

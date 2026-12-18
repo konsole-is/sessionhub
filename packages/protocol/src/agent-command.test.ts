@@ -1,0 +1,14 @@
+import { expect, it } from 'vitest';
+import { codexCommand } from './agent-command.ts';
+
+it('reads an escaped space in an assigned Codex home', () => {
+  expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
+    matches: true,
+    home: '/tmp/work profile',
+  });
+});
+
+it('stops at the program that env runs', () => {
+  expect(codexCommand('env FLAG=1 claude --add-dir /work/codex').matches).toBe(false);
+  expect(codexCommand('env -C /work -u KEY /bin/codex --profile work').matches).toBe(true);
+});

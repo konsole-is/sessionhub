@@ -4,10 +4,25 @@
  * never splits a word, also when it holds spaces.
  */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
+  return splitWords(template, false).map((part) =>
+    part.replace(/\{(\w+)\}/g, (match, key: string) =>
+      Object.hasOwn(values, key) ? values[key]! : match,
+    ),
+  );
+}
+
+function splitWords(template: string, escapes: boolean): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
-  for (const char of template) {
+  for (let i = 0; i < template.length; i++) {
+    const char = template[i]!;
+    const next = template[i + 1];
+    if (escapes && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
+      word = (word ?? '') + next;
+      i++;
+      continue;
+    }
     if (quote) {
       if (char === quote) quote = null;
       else word += char;
@@ -22,16 +37,12 @@ export function fillTemplate(template: string, values: Record<string, string>): 
     }
   }
   if (word !== null) words.push(word);
-  return words.map((part) =>
-    part.replace(/\{(\w+)\}/g, (match, key: string) =>
-      Object.hasOwn(values, key) ? values[key]! : match,
-    ),
-  );
+  return words;
 }
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
 export function codexCommand(command: string) {
-  const words = fillTemplate(command, {});
+  const words = splitWords(command, true);
   let home: string | undefined;
   let env = false;
   for (let index = 0; index < words.length; index++) {
@@ -49,8 +60,15 @@ export function codexCommand(command: string) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);
     if (program === 'codex') return { matches: true, home };
-    if (program === 'env') env = true;
-    if (!env && program !== 'command' && program !== 'exec' && !word.startsWith('-')) break;
+    if (program === 'env') {
+      env = true;
+      continue;
+    }
+    if (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word)) {
+      index++;
+      continue;
+    }
+    if (program !== 'command' && program !== 'exec' && !word.startsWith('-')) break;
   }
   return { matches: false, home };
 }
