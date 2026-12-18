@@ -159,9 +159,9 @@ describe('install', () => {
       try {
         await withFakeClaude('exit 0', () => install(dir, bare));
       } finally {
+        process.umask(umask);
       }
-      if (!windowsLacks('file modes'))
-        expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
+      expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
     },
   );
 
