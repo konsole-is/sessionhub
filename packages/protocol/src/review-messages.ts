@@ -9,8 +9,12 @@ function reference(pr: ReviewPullRequest): string {
   return reviewReference(pr.slug, pr.number);
 }
 
-/** The first prompt of a review session for the pull request `pr`. */
-export function reviewStartPrompt(pr: ReviewPullRequest): string {
+/**
+ * The first prompt of a review session for the pull request `pr`. It ends with the owner's
+ * `instructions`, unless they are blank.
+ */
+export function reviewStartPrompt(pr: ReviewPullRequest, instructions: string): string {
+  const own = instructions.trim();
   return [
     `${reference(pr)} This is a review session for the pull request "${pr.title}" by ${pr.author}`,
     `(${pr.url}), which merges ${pr.headRefName} into ${pr.baseRefName}.`,
@@ -26,6 +30,7 @@ export function reviewStartPrompt(pr: ReviewPullRequest): string {
     '',
     'Propose review comments only with propose_review_comments, and only when the owner asks',
     'for them. The owner accepts, edits or rejects each one before it goes out.',
+    ...(own ? ['', "The owner's instructions:", own] : []),
   ].join('\n');
 }
 

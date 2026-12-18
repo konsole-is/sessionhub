@@ -125,6 +125,19 @@ describe('review sessions', { timeout: 30_000 }, () => {
     );
   });
 
+  it("adds the owner's instructions of the configuration as it is at the start", async () => {
+    const config = await client.request('config.get', {});
+    await client.request('config.set', {
+      config: {
+        ...config,
+        reviews: { ...config.reviews, startInstructions: 'Name the risks first.' },
+      },
+    });
+    const session = await start();
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('Name the risks first.'));
+  });
+
   it('gives the same session to a second start, and to two starts at once', async () => {
     const [first, second] = await Promise.all([start(), start()]);
     expect(second.id).toBe(first.id);
@@ -366,17 +379,20 @@ describe('review sessions', { timeout: 30_000 }, () => {
       '--mcp-config',
       JSON.stringify({ mcpServers: { sessionhub: server } }),
       '--strict-mcp-config',
-      reviewStartPrompt({
-        slug: 'acme/widgets',
-        number: 1,
-        title: 'Faster export',
-        author: 'mona',
-        url: 'https://github.com/acme/widgets/pull/1',
-        baseRefName: 'main',
-        headRefName: 'faster-export',
-        state: 'open',
-        isOwn: false,
-      }),
+      reviewStartPrompt(
+        {
+          slug: 'acme/widgets',
+          number: 1,
+          title: 'Faster export',
+          author: 'mona',
+          url: 'https://github.com/acme/widgets/pull/1',
+          baseRefName: 'main',
+          headRefName: 'faster-export',
+          state: 'open',
+          isOwn: false,
+        },
+        '',
+      ),
     ]);
   });
 

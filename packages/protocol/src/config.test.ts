@@ -24,6 +24,14 @@ describe('configSchema reviews CI results', () => {
   });
 });
 
+describe('configSchema review start instructions', () => {
+  it('are empty by default, also when the file sets other review settings', () => {
+    expect(configSchema.parse({}).reviews.startInstructions).toBe('');
+    const { reviews } = configSchema.parse({ reviews: { autoFix: true } });
+    expect(reviews.startInstructions).toBe('');
+  });
+});
+
 describe('configSchema shortcuts', () => {
   it('gives a configuration without shortcuts an empty entry', () => {
     expect(configSchema.parse({}).shortcuts).toEqual({});
