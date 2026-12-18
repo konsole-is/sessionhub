@@ -12,7 +12,7 @@ import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
-import { transcriptEntries } from './transcript.ts';
+import { codexReviewsItself, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
@@ -244,6 +244,8 @@ export class ClaudeAdapter {
   private readonly isCodex: (agent: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, string>();
+  /** The last Codex turn of each session that asked for a permission, and who answers it. */
+  private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
   private readonly agentClaudes = new Map<string, HookClaude>();
   /** The pids of the Claude processes that ran a hook of each session, newest last. */
@@ -384,6 +386,7 @@ export class ClaudeAdapter {
           this.needsYou(session, question, event.at, null);
           break;
         }
+        if (codex && this.codexAnswersItself(session, payload)) break;
         if (payload.tool_use_id) this.pendingTools.set(session.id, payload.tool_use_id);
         else this.pendingTools.delete(session.id);
         this.needsYou(
@@ -451,6 +454,17 @@ export class ClaudeAdapter {
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
     return this.store.getSession(session.id);
+  }
+
+  private codexAnswersItself(session: SessionRecord, payload: Payload): boolean {
+    const file = payload.transcript_path ?? session.transcriptPath;
+    if (!file) return false;
+    const turn = typeof payload.turn_id === 'string' ? payload.turn_id : null;
+    const known = this.codexReviews.get(session.id);
+    if (turn && known?.turn === turn) return known.itself;
+    const itself = codexReviewsItself(file, turn);
+    if (turn) this.codexReviews.set(session.id, { turn, itself });
+    return itself;
   }
 
   /**
