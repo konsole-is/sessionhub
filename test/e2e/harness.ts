@@ -15,7 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { RpcClient, Session } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths, shellQuote, type Paths } from '@sessionhub/protocol/node';
+import {
+  connectToDaemon,
+  isPipe,
+  resolvePaths,
+  shellQuote,
+  type Paths,
+} from '@sessionhub/protocol/node';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
@@ -35,7 +41,7 @@ export interface TestDaemon {
    * runtime folder. Every process that the harness starts gets this environment.
    */
   env: Record<string, string>;
-  /** The socket of this daemon, below the temporary folder. */
+  /** The socket of this daemon, below the temporary folder, or on Windows its named pipe. */
   socket: string;
   /** A real path in the temporary folder, for the git repositories of a test. */
   home: string;
@@ -55,6 +61,9 @@ function isolatedEnv(home: string): Record<string, string> {
     SHELL: '/bin/sh',
     TMPDIR: home,
     LANG: 'C.UTF-8',
+    ...(process.platform === 'win32'
+      ? { SystemRoot: process.env.SystemRoot!, USERPROFILE: home, TEMP: home, TMP: home }
+      : {}),
     SESSIONHUB_RUNTIME_DIR: join(home, 'run'),
     SESSIONHUB_STATE_DIR: join(home, 'state'),
     SESSIONHUB_CONFIG_DIR: join(home, 'config'),
@@ -70,7 +79,9 @@ export async function startTestDaemon(): Promise<TestDaemon> {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'e2e-')));
   const env = isolatedEnv(home);
   const paths = resolvePaths(env);
-  for (const path of [paths.socket, paths.database, paths.config])
+  // The name of a pipe comes from a key in the state folder, where the database is too.
+  const socketFile = isPipe(paths.socket) ? [] : [paths.socket];
+  for (const path of [...socketFile, paths.database, paths.config])
     if (!path.startsWith(home + sep))
       throw new Error(`the test daemon would use ${path}, outside its folder ${home}`);
   mkdirSync(paths.configDir, { recursive: true });
@@ -133,6 +144,11 @@ export async function startTestDaemon(): Promise<TestDaemon> {
     home,
     log,
     async stop() {
+      // Windows has no signal that lets the daemon close its terminals.
+      if (process.platform === 'win32') {
+        await client.request('daemon.stop', {}).catch(() => {});
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))]);
+      }
       client.close();
       await kill(child, exited);
       // On macOS a process of the stopped daemon can still write into the folder while it goes.
@@ -154,7 +170,7 @@ async function connectWhenUp(paths: Paths, child: ChildProcess): Promise<RpcClie
   }
 }
 
-/** Stops the daemon with SIGTERM, as the CLI does, and kills it when it does not end in time. */
+/** Stops the daemon with SIGTERM, and kills it when it does not end in time. */
 async function kill(child: ChildProcess, exited: Promise<void>): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   child.kill('SIGTERM');

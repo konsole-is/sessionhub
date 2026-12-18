@@ -133,9 +133,9 @@
 - Create: `apps/desktop/build/bin/sessionhub.cmd`
 - Modify: `apps/desktop/build/bin/sessionhub`, `packages/protocol/src/node.ts` (`CliCommand.env?: Record<string, string>`), `claude-install.ts`, `daemon-control.ts`, `daemon-connection.ts`, the Codex and Gemini code that reads `CliCommand`
 
-- [ ] Test: the hook line runs in Git Bash from a folder with a space; the MCP registration has the program, the arguments and `ELECTRON_RUN_AS_NODE`; on Linux and macOS the output of the installer stays the same, byte for byte.
-- [ ] Add `windows-latest` to the `e2e` job.
-- [ ] Take the last files off the list, and delete the list and its code.
+- [x] Test: the hook line runs in Git Bash from a folder with a space; the MCP registration has the program, the arguments and `ELECTRON_RUN_AS_NODE`; on Linux and macOS the output of the installer stays the same, byte for byte.
+- [x] Add `windows-latest` to the `e2e` job.
+- [x] Take the last files off the list, and delete the list and its code.
 
 ### Task 7: Installer
 
