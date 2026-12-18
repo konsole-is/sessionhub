@@ -579,7 +579,7 @@ describe('daemon over its socket', () => {
     const command = join(home, 'codex');
     symlinkSync(process.execPath, command);
     await setConfig({
-      agents: { work: { command: `exec ${command} ${fakeAgent}`, resume: null } },
+      agents: { work: { command: `exec ${command} ${fakeAgent} # work profile`, resume: null } },
       defaultAgent: 'work',
     });
     const { session } = await startSession();
