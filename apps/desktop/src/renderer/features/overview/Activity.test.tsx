@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Activity as Entry } from '@sessionhub/protocol';
-import { Activity } from './Activity.tsx';
+import { Activity, newerAlike } from './Activity.tsx';
 
 const entry = (patch: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry => ({
   sessionId: 's1',
@@ -56,6 +56,38 @@ describe('Activity', () => {
     render(<Activity sessionId="s1" activity={[entries[0]!]} />);
     await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
     expect(screen.getByText(/messages that you send/)).toBeInTheDocument();
+  });
+
+  it('counts the newer messages of the owner that look the same, and no others', () => {
+    const ok = { text: 'ok', kind: 'message' } as const;
+    const activity = [
+      entry({ id: 6, ...ok }),
+      entry({ id: 5, ...ok, sessionId: 'child' }),
+      entry({ id: 4, text: 'ok' }),
+      entry({ id: 3, text: 'Write the API', kind: 'message' }),
+      entry({ id: 2, ...ok }),
+      entry({ id: 1, ...ok }),
+    ];
+    const same = (a: string, b: string) => a === b;
+    expect(activity.map((each) => newerAlike(activity, each, same))[4]).toBe(1);
+    expect(newerAlike(activity, activity[5]!, same)).toBe(2);
+    expect(newerAlike(activity, activity[0]!, same)).toBe(0);
+  });
+
+  it('moves between the messages to jump to with the arrow keys, and jumps with Enter', async () => {
+    const jumps: number[] = [];
+    const jump = {
+      entryId: null,
+      missing: false,
+      onJump: (to: Entry) => void jumps.push(to.id),
+    };
+    const activity = [...entries, entry({ id: 0, text: 'Start', kind: 'message' })];
+    render(<Activity sessionId="s1" activity={activity} jump={jump} />);
+    const user = userEvent.setup();
+    await user.tab();
+    await user.tab();
+    await user.keyboard('{Enter}{ArrowDown}{Enter}');
+    expect(jumps).toEqual([1, 0]);
   });
 
   it('finds the messages of the owner in the entries of an older daemon', async () => {

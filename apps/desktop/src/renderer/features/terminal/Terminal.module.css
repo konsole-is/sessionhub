@@ -30,6 +30,12 @@
   min-height: 0;
 }
 
+.latest {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+}
+
 /* The shell rows, stacked to the right of the agent terminal. */
 .strip {
   display: flex;
