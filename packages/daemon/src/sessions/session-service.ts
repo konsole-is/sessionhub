@@ -60,7 +60,7 @@ import {
   sessionMarker,
   writeSessionMarker,
 } from '../worktrees/session-worktree.ts';
-import { processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
+import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
@@ -821,8 +821,10 @@ export class SessionService {
           other.state !== 'archived' &&
           sessionUsesFolder(other, folder),
       );
-    const processUses = folders?.some((dir) => isWithin(folder, dir)) ?? false;
     const reservedUses = reservedBefore || reserved();
+    const processUses =
+      (folders?.some((dir) => isWithin(folder, dir)) ?? false) ||
+      (!sessionUses && !reservedUses && folders !== null && isHeldOpen(folder));
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
@@ -1613,7 +1615,7 @@ export class SessionService {
   }
   private isClaudeCode(agent: string): boolean {
     const command = this.agentConfig(agent)?.command;
-    return command !== undefined && basename(command) === 'claude';
+    return command !== undefined && basename(command).replace(/\.(exe|cmd)$/i, '') === 'claude';
   }
 
   /** The processes of the machine, read at most once every PROCESSES_FRESH_MS for all callers. */

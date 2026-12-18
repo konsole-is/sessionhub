@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { windowsProcesses } from '@sessionhub/protocol/windows';
 
 interface ProcessInfo {
   parent: number;
@@ -45,6 +46,15 @@ export function processesFromPs(): Map<number, ProcessInfo> {
   return processes;
 }
 
+/** The same as `processesFromPs`, from Windows itself, with each name without `.exe`. */
+export function processesFromWindows(): Map<number, ProcessInfo> {
+  try {
+    return new Map(windowsProcesses().map(({ pid, ppid, name }) => [pid, { parent: ppid, name }]));
+  } catch {
+    return new Map();
+  }
+}
+
 /**
  * Process ids from `pid` toward init, nearest first, at most `limit` of them, with the
  * name of each at the same index, empty when it cannot be read.
@@ -55,13 +65,14 @@ export function ancestry(
 ): { pids: number[]; names: string[] } {
   let read: (pid: number) => ProcessInfo | null = processFromProc;
   if (process.platform !== 'linux') {
-    const processes = processesFromPs();
+    const processes = process.platform === 'win32' ? processesFromWindows() : processesFromPs();
     read = (child) => processes.get(child) ?? null;
   }
   const pids: number[] = [];
   const names: string[] = [];
   let current: number | null = pid;
-  while (current !== null && current > 1 && pids.length < limit) {
+  // On Windows, the id of a parent that ended can belong to a newer process below it.
+  while (current !== null && current > 1 && pids.length < limit && !pids.includes(current)) {
     const info = read(current);
     pids.push(current);
     names.push(info?.name ?? '');

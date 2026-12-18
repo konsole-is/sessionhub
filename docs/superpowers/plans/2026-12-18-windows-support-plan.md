@@ -16,8 +16,8 @@
 | ---------------------------------- | ----- | -------------------------------- | ------------ | ----- |
 | 1 CI on Windows                    | #268  | `feat/windows-support`           | #276         | done  |
 | 2 Named pipe                       | #269  | `feat/windows-daemon-pipe`       | #278         | done  |
-| 3 Paths                            | #270  | `feat/windows-folder-paths`      |              | doing |
-| 4 Processes                        | #271  | `feat/windows-processes`         |              | next  |
+| 3 Paths                            | #270  | `feat/windows-folder-paths`      | #281         | done  |
+| 4 Processes                        | #271  | `feat/windows-processes`         |              | doing |
 | 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` |              | next  |
 | 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      |              | next  |
 | 7 Installer                        | #274  | `feat/windows-installer`         |              | next  |
@@ -91,9 +91,9 @@
 
 - Produces: `isWithin(root: string, path: string, platform?): boolean` (equal or below), `isBelow(root, path, platform?): boolean` (below only), `sameFolder(a, b, platform?): boolean`, `systemPath(gitPath: string, platform?): string`, `realPath(path: string): string | null`.
 
-- [ ] Test each helper with POSIX and Windows paths: `C:\a` and `c:\A\b`, `C:\a` and `C:\ab`, `D:\a`, `\\srv\share\a`, `C:/a/b`, a root (`C:\`, `/`).
-- [ ] Replace the comparisons, and convert absolute paths where git output is parsed.
-- [ ] Take the files that now pass off the list.
+- [x] Test each helper with POSIX and Windows paths: `C:\a` and `c:\A\b`, `C:\a` and `C:\ab`, `D:\a`, `\\srv\share\a`, `C:/a/b`, a root (`C:\`, `/`).
+- [x] Replace the comparisons, and convert absolute paths where git output is parsed.
+- [x] Take the files that now pass off the list.
 
 ### Task 4: Processes
 
@@ -106,9 +106,9 @@
 
 - Produces: `windowsProcesses(): { pid: number; ppid: number; name: string }[]` (name without `.exe`), `stopTree(child: ChildProcess): void`, `folderIsFree(folder: string): boolean` (rename and rename back), `commandFor(command: string, args: string[], platform?): { command: string; args: string[]; windowsVerbatimArguments?: boolean }`.
 
-- [ ] Test against real processes on Windows: the list holds this process and its parent; `stopTree` ends a child and its child; `folderIsFree` is false while a process has the folder as its current folder, and all files are still there.
-- [ ] Test `commandFor` with a `.cmd` file and the arguments `a b`, `"`, `%PATH%`, `&`, `^`.
-- [ ] Implement, set `windowsHide` on each start, and take the files that now pass off the list.
+- [x] Test against real processes on Windows: the list holds this process and its parent; `stopTree` ends a child and its child; `folderIsFree` is false while a process has the folder as its current folder, and all files are still there.
+- [x] Test `commandFor` with a `.cmd` file and the arguments `a b`, `"`, `%PATH%`, `&`, `^`.
+- [x] Implement, set `windowsHide` on each start, and take the files that now pass off the list.
 
 ### Task 5: Git Bash sessions
 

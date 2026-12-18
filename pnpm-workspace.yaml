@@ -7,8 +7,13 @@ allowBuilds:
   # vite runs esbuild from its platform package; its install script only adds
   # a fallback download.
   esbuild: false
+  # koffi loads its binary from a package for the system and CPU; its script only looks for it.
+  koffi: false
   # electron-builder pulls in the Windows installer tool; sessionhub ships no Windows build.
   electron-winstaller: false
+patchedDependencies:
+  # On Windows, a closed terminal could end a program that has nothing to do with it.
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
 # sherpa-onnx-node loads its native binary from a package for each system and CPU. The macOS
 # release builds an arm64 app and an x64 app on one Mac, so pnpm installs both CPUs.
 supportedArchitectures:

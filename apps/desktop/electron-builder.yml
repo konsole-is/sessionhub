@@ -13,6 +13,9 @@ files:
   # pnpm installs the packages of more CPUs (see pnpm-workspace.yaml), so each app keeps its own.
   - '!node_modules/sherpa-onnx-{darwin,linux,win}-*/**'
   - 'node_modules/sherpa-onnx-${platform}-${arch}/**'
+  # koffi too. The app uses it only on Windows.
+  - '!node_modules/@koromix/**'
+  - 'node_modules/@koromix/koffi-${platform}-${arch}/**'
 # Plain files instead of an asar archive: the CLI and the daemon run from these files
 # with the Node.js inside Electron, and node-pty loads its native binding from disk.
 asar: false

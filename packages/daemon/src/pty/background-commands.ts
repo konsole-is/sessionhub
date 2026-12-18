@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { windowsProcesses } from '@sessionhub/protocol/windows';
 
 /**
  * One process: its id, its parent, its process group, the foreground group of its
@@ -11,6 +12,32 @@ export interface ProcessRow {
   pgid: number;
   tpgid: number;
   zombie?: boolean;
+  /** The name of its program. Only on Windows, which has no groups: there the groups are 0. */
+  name?: string;
+}
+
+/**
+ * Whether an agent on Windows, which has no process groups, still runs commands that it
+ * started. Claude Code runs each command in a shell, and starts its helpers, such as MCP
+ * servers, directly or through `cmd`. So a shell other than `cmd` below the agent counts.
+ */
+function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
+  const children = Map.groupBy(rows, (row) => row.ppid);
+  const isShell = (row: ProcessRow) => /^(bash|sh|zsh|pwsh|powershell)$/i.test(row.name ?? '');
+  // Ids of processes that ended are in use again, so the parents can form a ring.
+  const seen = new Set([shellPid]);
+  const pending = [{ pid: shellPid, belowAgent: false }];
+  while (pending.length > 0) {
+    const { pid, belowAgent } = pending.pop()!;
+    for (const child of children.get(pid) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      // Git Bash itself is more than one `bash` process, so a shell above the agent is skipped.
+      if (belowAgent && isShell(child)) return true;
+      pending.push({ pid: child.pid, belowAgent: belowAgent || !isShell(child) });
+    }
+  }
+  return false;
 }
 
 /**
@@ -20,7 +47,12 @@ export interface ProcessRow {
  * new one. False when the shell runs no job in the foreground. The shell's own jobs and
  * helpers, such as a prompt's worker, do not count.
  */
-export function runsBackgroundCommands(rows: ProcessRow[], shellPid: number): boolean {
+export function runsBackgroundCommands(
+  rows: ProcessRow[],
+  shellPid: number,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === 'win32') return runsShellBelowAgent(rows, shellPid);
   const shell = rows.find((row) => row.pid === shellPid);
   if (!shell || shell.tpgid <= 0 || shell.tpgid === shell.pgid) return false;
   const job = shell.tpgid;
@@ -37,11 +69,20 @@ export function runsBackgroundCommands(rows: ProcessRow[], shellPid: number): bo
 }
 
 /**
- * Every process of the machine, from /proc on Linux and from `ps` elsewhere. Empty when
- * neither can be read.
+ * Every process of the machine, from /proc on Linux, from the system on Windows, and from
+ * `ps` elsewhere. Empty when they cannot be read.
  */
 export async function readProcesses(): Promise<ProcessRow[]> {
+  if (process.platform === 'win32') return processesFromWindows();
   return process.platform === 'linux' ? processesFromProc() : processesFromPs();
+}
+
+function processesFromWindows(): ProcessRow[] {
+  try {
+    return windowsProcesses().map((row) => ({ ...row, pgid: 0, tpgid: 0 }));
+  } catch {
+    return [];
+  }
 }
 
 function processesFromProc(): ProcessRow[] {

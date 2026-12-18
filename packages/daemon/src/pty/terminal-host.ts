@@ -1,4 +1,8 @@
 import { EventEmitter } from 'node:events';
+import {
+  windowsTerminalPrograms,
+  type WindowsTerminalPrograms,
+} from '@sessionhub/protocol/windows';
 import * as pty from 'node-pty';
 import {
   type ForegroundGroupReader,
@@ -22,6 +26,8 @@ interface Running {
   process: pty.IPty;
   scrollback: Scrollback;
   exited: Promise<void>;
+  /** Only on Windows, until the terminal closes or its shell exits. */
+  programs: WindowsTerminalPrograms | null;
 }
 
 export interface TerminalHostEvents {
@@ -65,11 +71,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const previous = this.running.get(options.id);
     if (previous) {
       this.running.delete(options.id);
-      try {
-        previous.process.kill('SIGKILL');
-      } catch {
-        // The process already ended.
-      }
+      signal(previous, 'SIGKILL');
     }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
@@ -82,7 +84,8 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     });
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
-    const entry: Running = { process: child, scrollback: new Scrollback(), exited };
+    const programs = process.platform === 'win32' ? programsOfNewest() : null;
+    const entry: Running = { process: child, scrollback: new Scrollback(), exited, programs };
     this.running.set(options.id, entry);
     if (this.readGroups && !this.groupsTimer) {
       this.groupsTimer = setInterval(() => {
@@ -98,6 +101,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     });
     child.onExit(({ exitCode }) => {
       markExited();
+      if (!closed.has(child)) entry.programs?.close();
       // A shell tab that reopens keeps its id, so a new process can hold it by now.
       if (this.running.get(options.id) !== entry) return;
       this.running.delete(options.id);
@@ -194,12 +198,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   kill(id: string): void {
     const entry = this.running.get(id);
-    if (!entry) return;
-    try {
-      entry.process.kill('SIGHUP');
-    } catch {
-      // The process already ended.
-    }
+    if (entry) signal(entry, 'SIGHUP');
   }
 
   /**
@@ -214,11 +213,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       delay(timeoutMs).then(() => true),
     ]);
     if (!timedOut) return;
-    try {
-      entry.process.kill('SIGKILL');
-    } catch {
-      // The process already ended.
-    }
+    signal(entry, 'SIGKILL');
     await Promise.race([entry.exited, delay(timeoutMs)]);
   }
 
@@ -241,6 +236,50 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       const timer = setTimeout(done, timeoutMs);
       this.on('data', onData);
     });
+  }
+}
+
+/** The terminals that closed on Windows, where a second close of one is not safe. */
+const closed = new WeakSet<pty.IPty>();
+/** The time that Windows gives the programs of a closed terminal to end is 5 seconds. */
+const PROGRAMS_END_MS = 6000;
+
+/**
+ * Signals the shell of a terminal. Windows has no signals: there, both close the terminal,
+ * and SIGKILL also ends its programs at once.
+ */
+function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGKILL'): void {
+  try {
+    if (process.platform !== 'win32') return terminal.kill(name);
+    if (!closed.has(terminal)) {
+      closed.add(terminal);
+      terminal.kill();
+      // A program that starts while the terminal closes is not told, and runs on without it.
+      setTimeout(() => {
+        endPrograms(programs);
+        programs?.close();
+      }, PROGRAMS_END_MS).unref();
+    }
+    if (name === 'SIGKILL') endPrograms(programs);
+  } catch {
+    // The process already ended.
+  }
+}
+
+function programsOfNewest(): WindowsTerminalPrograms | null {
+  try {
+    return windowsTerminalPrograms();
+  } catch (error) {
+    process.stderr.write(`could not find a terminal: ${(error as Error).message}\n`);
+    return null;
+  }
+}
+
+function endPrograms(programs: WindowsTerminalPrograms | null): void {
+  try {
+    programs?.end();
+  } catch (error) {
+    process.stderr.write(`could not end the programs: ${(error as Error).message}\n`);
   }
 }
 

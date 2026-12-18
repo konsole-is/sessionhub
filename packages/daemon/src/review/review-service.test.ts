@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { defaultConfig } from '@sessionhub/protocol';
+import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
 import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
@@ -101,15 +103,8 @@ function widgetsRepo(): string {
 async function withFakeGh<T>(answer: unknown, status: number, body: () => Promise<T>): Promise<T> {
   const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
   writeFileSync(join(bin, 'answer.json'), JSON.stringify(answer));
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat '${join(bin, 'answer.json')}'\nexit ${status}\n`);
-  chmodSync(join(bin, 'gh'), 0o755);
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  try {
-    return await body();
-  } finally {
-    process.env.PATH = path;
-  }
+  writeProgram(bin, 'gh', `cat '${join(bin, 'answer.json')}'\nexit ${status}`);
+  return withFirstOnPath(bin, body);
 }
 
 /** The threads that the Changes view of a session shows. */
@@ -182,45 +177,40 @@ describe('ReviewService.poll', () => {
     expect(queries).toHaveLength(1);
   });
 
-  it('keeps polling when gh reports one pull request missing beside data for the others', async () => {
-    const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
-    const calls = join(bin, 'calls');
-    const answer = JSON.stringify({
-      data: { pr0: null, pr1: { pullRequest: pullRequest() } },
-      errors: [
-        {
-          type: 'NOT_FOUND',
-          message: "Could not resolve to a Repository with the name 'acme/gone'.",
-        },
-      ],
-    });
-    writeFileSync(join(bin, 'answer.json'), answer);
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh\necho call >> '${calls}'\ncat '${join(bin, 'answer.json')}'\nexit 1\n`,
-    );
-    chmodSync(join(bin, 'gh'), 0o755);
-    const path = process.env.PATH;
-    process.env.PATH = `${bin}:${path}`;
-    try {
-      const { store, github } = setup(() => ({}), ghGraphql);
-      store.addArtifact('s', {
-        kind: 'pr',
-        title: 'gone',
-        url: 'https://github.com/acme/gone/pull/1',
+  it.skipIf(windowsLacks('arguments of two lines for a batch file'))(
+    'keeps polling when gh reports one pull request missing beside data for the others',
+    async () => {
+      const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
+      const calls = join(bin, 'calls');
+      const answer = JSON.stringify({
+        data: { pr0: null, pr1: { pullRequest: pullRequest() } },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: "Could not resolve to a Repository with the name 'acme/gone'.",
+          },
+        ],
       });
-      store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
-      await github.poll(false);
-      await github.poll(false);
-      const states = Object.fromEntries(
-        store.trackedPullRequests().map((entry) => [entry.url, entry.pr?.state ?? null]),
-      );
-      expect(states).toEqual({ 'https://github.com/acme/gone/pull/1': null, [PR_URL]: 'open' });
-      expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
-    } finally {
-      process.env.PATH = path;
-    }
-  });
+      writeFileSync(join(bin, 'answer.json'), answer);
+      writeProgram(bin, 'gh', `echo call >> '${calls}'\ncat '${join(bin, 'answer.json')}'\nexit 1`);
+      await withFirstOnPath(bin, async () => {
+        const { store, github } = setup(() => ({}), ghGraphql);
+        store.addArtifact('s', {
+          kind: 'pr',
+          title: 'gone',
+          url: 'https://github.com/acme/gone/pull/1',
+        });
+        store.addArtifact('s', { kind: 'pr', title: 'B', url: PR_URL });
+        await github.poll(false);
+        await github.poll(false);
+        const states = Object.fromEntries(
+          store.trackedPullRequests().map((entry) => [entry.url, entry.pr?.state ?? null]),
+        );
+        expect(states).toEqual({ 'https://github.com/acme/gone/pull/1': null, [PR_URL]: 'open' });
+        expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+      });
+    },
+  );
 
   it('reads the next batch when the query of one batch fails', async () => {
     let call = 0;
@@ -959,7 +949,7 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart };
+    return { store, reviews, host, agents, poll, restart };
   }
 
   it('records a failure as due for the owning session once two reads agree', async () => {

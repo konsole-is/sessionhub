@@ -15,9 +15,9 @@ class FakeHost extends EventEmitter {
 
 /** The process tree of a shell `shell` whose agent `shell + 1000` runs a command in a group of its own. */
 const busy = (shell: number): ProcessRow[] => [
-  { pid: shell, ppid: 1, pgid: shell, tpgid: shell + 1000 },
-  { pid: shell + 1000, ppid: shell, pgid: shell + 1000, tpgid: shell + 1000 },
-  { pid: shell + 2000, ppid: shell + 1000, pgid: shell + 2000, tpgid: -1 },
+  { pid: shell, ppid: 1, pgid: shell, tpgid: shell + 1000, name: 'bash' },
+  { pid: shell + 1000, ppid: shell, pgid: shell + 1000, tpgid: shell + 1000, name: 'claude' },
+  { pid: shell + 2000, ppid: shell + 1000, pgid: shell + 2000, tpgid: -1, name: 'bash' },
 ];
 
 function setup(

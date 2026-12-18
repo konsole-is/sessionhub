@@ -8,7 +8,7 @@ export function windowsLacks(
     | 'FIFOs'
     | 'names with these characters'
     | 'process groups'
-    | 'shell scripts as programs',
+    | 'arguments of two lines for a batch file',
 ): boolean {
   return process.platform === 'win32';
 }

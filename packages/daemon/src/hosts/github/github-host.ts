@@ -1,4 +1,4 @@
-import { run } from '../../git/run.ts';
+import { run } from '../../processes/command.ts';
 import {
   HostUnavailableError,
   itemKey,
