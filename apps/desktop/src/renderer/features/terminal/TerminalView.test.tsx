@@ -71,9 +71,11 @@ const shell = (number: number) =>
 function Harness({
   projectId = null,
   sideActions,
+  visible = true,
 }: {
   projectId?: string | null;
   sideActions?: Ref<SideActions>;
+  visible?: boolean;
 }) {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
@@ -89,6 +91,7 @@ function Harness({
         onSide={setSide}
         onOpenThreads={() => {}}
         sideActions={sideActions}
+        visible={visible}
       />
     </FocusZonesProvider>
   );
@@ -657,6 +660,26 @@ describe('TerminalView side column', () => {
       expect(await screen.findByRole('img', agentAsks)).toBeInTheDocument();
       expect(row).toBeVisible();
       dialog.unmount();
+    });
+
+    it('opens the artifacts in a hidden Terminal tab, also while a dialog is open elsewhere', async () => {
+      const { client, rerender } = setupArtifacts(twoPhases);
+      await sideTab(/^Phases$/);
+      rerender(<Harness visible={false} />);
+      const dialog = render(
+        <Dialog label="Remove the worktree" onClose={vi.fn()}>
+          <button type="button">Remove</button>
+        </Dialog>,
+      );
+      arrives(client, asks(1));
+      await waitFor(() =>
+        expect(client.getQueryData(['overview', 's1'])).toMatchObject({
+          artifactRequest: { id: 1 },
+        }),
+      );
+      dialog.unmount();
+      rerender(<Harness visible />);
+      expect(await sideTab(/^Artifacts 1$/)).toHaveAttribute('aria-selected', 'true');
     });
   });
 

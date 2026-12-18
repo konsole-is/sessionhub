@@ -205,7 +205,7 @@ export interface SideActions {
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
  * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
  * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
- * a dialog is open, and only the tab of the artifacts shows the request.
+ * a dialog is open over it, and only the tab of the artifacts shows the request.
  */
 export function TerminalView({
   session,
@@ -320,8 +320,8 @@ export function TerminalView({
     // To hide a shell that the owner types in would take the focus from it. An open dialog gives
     // the focus back when it closes, and the shell must still show then.
     const inColumn = from === 'shell' || from === 'shellBar' || from === 'sideBody';
-    choose(inColumn || dialogOpen() ? sideShown : 'artifacts');
-  }, [sideShown, asked, choice?.request, choose, zones]);
+    choose(inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
+  }, [sideShown, asked, choice?.request, choose, zones, visible]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
