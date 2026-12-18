@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  node-pty@1.1.0: 9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283
+
 importers:
 
   .:
@@ -207,7 +210,7 @@ importers:
         version: 3.4.1
       node-pty:
         specifier: 1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283)
       sherpa-onnx-node:
         specifier: 2.0.4
         version: 2.0.4
@@ -319,7 +322,7 @@ importers:
         version: link:../protocol
       node-pty:
         specifier: 1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -7625,7 +7628,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.1.0:
+  node-pty@1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283):
     dependencies:
       node-addon-api: 7.1.1
 

@@ -231,13 +231,21 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   }
 }
 
+/** The terminals that closed on Windows, where a second close of one is not safe. */
+const closed = new WeakSet<pty.IPty>();
+
 /**
- * Signals the shell of a terminal. Windows has no signals: there it ends the terminal and
- * every program in it.
+ * Signals the shell of a terminal that has not exited. Windows has no signals: there, both
+ * close the terminal, which ends the programs in it, and SIGKILL also ends the shell at once.
  */
 function signal(terminal: pty.IPty, name: 'SIGHUP' | 'SIGKILL'): void {
   try {
-    terminal.kill(process.platform === 'win32' ? undefined : name);
+    if (process.platform !== 'win32') return terminal.kill(name);
+    if (!closed.has(terminal)) {
+      closed.add(terminal);
+      terminal.kill();
+    }
+    if (name === 'SIGKILL' && terminal.pid > 0) process.kill(terminal.pid, name);
   } catch {
     // The process already ended.
   }

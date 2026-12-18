@@ -16,6 +16,7 @@ on:
       - apps/desktop/src/cli/**
       - package.json
       - packages/**
+      - patches/**
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - scripts/smoke-test-package.sh
