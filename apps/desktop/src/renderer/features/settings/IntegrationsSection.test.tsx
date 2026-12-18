@@ -48,3 +48,29 @@ it('removes only the chosen integration, and says so', async () => {
   expect(element).toHaveTextContent('Not connected');
   expect(await row('Claude Code in /claude')).toHaveTextContent('Connected');
 });
+
+it.each([
+  ['the removal', undefined, 'status', 'Removed.'],
+  ['what the removal left behind', 'hooks.json was edited.', 'alert', 'hooks.json was edited.'],
+])(
+  'keeps %s on screen for a folder that the daemon no longer lists',
+  async (_, problem, role, text) => {
+    const user = userEvent.setup();
+    const custom: InstallStatus = { ...codex, configDir: '/work' };
+    let listed = [claude, custom];
+    installBridge({
+      'install.status': () => listed,
+      'install.remove': () => {
+        listed = [claude];
+        return { ...custom, ...none, ...(problem ? { problem } : {}) };
+      },
+    });
+    renderWithQueries(<IntegrationsSection />);
+    const remove = within(await row('Codex in /work')).getByRole('button', {
+      name: 'Remove Codex',
+    });
+    await user.click(remove);
+    expect(await screen.findByRole(role)).toHaveTextContent(text);
+    expect(buttons(await row('Codex in /work'))).toEqual(['Connect']);
+  },
+);

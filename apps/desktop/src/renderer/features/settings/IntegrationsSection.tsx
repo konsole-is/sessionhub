@@ -28,7 +28,7 @@ const badges: Record<IntegrationState, { tone: Tone; text: string }> = {
  */
 export function IntegrationsSection() {
   const { data, error } = useInstallStatus();
-  const { busy, resultOf, change } = useIntegrationChanges();
+  const { busy, resultOf, unlisted, change } = useIntegrationChanges();
 
   const row = (status: InstallStatus) => {
     const key = integrationKey(status);
@@ -101,10 +101,10 @@ export function IntegrationsSection() {
       {!data && !error && (
         <p className={`${styles.hint} ${styles.cardNote}`}>Checking the integrations</p>
       )}
-      {data?.length === 0 && (
+      {data?.length === 0 && unlisted.length === 0 && (
         <p className={`${styles.hint} ${styles.cardNote}`}>No configuration folders found.</p>
       )}
-      {data?.map(row)}
+      {data && [...data, ...unlisted].map(row)}
     </SettingsGroup>
   );
 }

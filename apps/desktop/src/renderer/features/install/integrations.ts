@@ -31,14 +31,15 @@ export interface IntegrationResult {
   ok: boolean;
   text: string;
   /** The status right after the change. The query keeps this object until the status changes. */
-  status: InstallStatus | undefined;
+  status: InstallStatus;
 }
 
 /**
  * Installs and removes integrations, one at a time in the whole window. `busy` says that a change
  * runs, from here or from another user of this hook, and `changing` is the key of the integration
  * that changes from here. `resultOf` gives the outcome of the last change from here, until the
- * status of that integration changes again.
+ * status of that integration changes again. `unlisted` holds the integrations that the daemon no
+ * longer lists after a change from here, such as a removed Codex home that only sessionhub knew.
  */
 export function useIntegrationChanges() {
   const client = useQueryClient();
@@ -60,12 +61,14 @@ export function useIntegrationChanges() {
     const params = agent ? { agent, configDir } : { configDir };
     setChanging(key);
     clear(key);
+    let changed = status;
     let result: Omit<IntegrationResult, 'status'>;
     try {
       const next =
         action === 'install'
           ? await request('install.run', params)
           : await request('install.remove', params);
+      changed = { ...status, ...next };
       if (next.problem) result = { ok: false, text: next.problem };
       else if (action === 'remove') result = { ok: true, text: 'Removed.' };
       else if (!integrationConfigured({ ...next, agent }))
@@ -85,7 +88,7 @@ export function useIntegrationChanges() {
     const after = client
       .getQueryData<InstallStatus[]>(keys.install)
       ?.find((item) => integrationKey(item) === key);
-    setResults((current) => ({ ...current, [key]: { ...result, status: after } }));
+    setResults((current) => ({ ...current, [key]: { ...result, status: after ?? changed } }));
     setChanging(null);
     client.setQueryData(keys.installChange, false);
   };
@@ -94,5 +97,10 @@ export function useIntegrationChanges() {
     return result?.status === status ? result : undefined;
   };
 
-  return { busy, changing, resultOf, change, clear };
+  const listed = client.getQueryData<InstallStatus[]>(keys.install) ?? [];
+  const unlisted = Object.entries(results)
+    .filter(([key]) => !listed.some((item) => integrationKey(item) === key))
+    .map(([, { status }]) => status);
+
+  return { busy, changing, resultOf, unlisted, change, clear };
 }

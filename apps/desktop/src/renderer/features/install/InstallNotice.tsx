@@ -32,11 +32,14 @@ export function InstallNotice() {
     return state === 'incomplete' || localStorage.getItem(dismissedKey(key)) === null;
   };
 
-  return data.filter(needsOwner).map((status) => {
+  const shown = data.filter(needsOwner);
+  if (!shown.length) return null;
+  const card = (status: InstallStatus) => {
     const key = integrationKey(status);
     const label = agentLabel(status);
     const state = integrationState(status);
     const absent = state === 'absent';
+    const oneFolder = data.filter((item) => agentLabel(item) === label).length === 1;
     const result = resultOf(status);
     const verb = absent ? 'Connect' : 'Repair';
     return (
@@ -49,6 +52,7 @@ export function InstallNotice() {
               ? `Connect ${label}?`
               : `${label} needs a repair`}
         </div>
+        {!oneFolder && <code>{status.configDir}</code>}
         {result ? (
           <p role={result.ok ? 'status' : 'alert'} className={result.ok ? '' : styles.error}>
             {result.text}
@@ -95,5 +99,6 @@ export function InstallNotice() {
         </div>
       </section>
     );
-  });
+  };
+  return <div className={styles.cards}>{shown.map(card)}</div>;
 }

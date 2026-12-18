@@ -24,6 +24,13 @@
   overflow-wrap: anywhere;
 }
 
+/* Many cards, or a long error, scroll here, so that the sessions below keep their place. */
+.cards {
+  flex: none;
+  max-height: 45vh;
+  overflow: auto;
+}
+
 .card {
   display: flex;
   flex-direction: column;

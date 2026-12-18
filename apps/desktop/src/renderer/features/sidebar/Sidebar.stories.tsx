@@ -276,3 +276,13 @@ export const IntegrationRepairFails: Story = withIntegrations(
     '/home/owner/.claude/settings.json is not valid JSON. Correct it, then try again.',
   ),
 );
+
+/** Many folders need a repair: the cards scroll, and the sessions keep their place. */
+export const IntegrationsInManyFolders: Story = withIntegrations(
+  integrationAnswers(
+    ['', '-work', '-home', '-lab', '-old'].map((suffix) => ({
+      ...claudeIncomplete,
+      configDir: `/home/owner/.claude${suffix}`,
+    })),
+  ),
+);

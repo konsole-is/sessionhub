@@ -89,6 +89,19 @@ it('drops a failed repair for good once the status changes in another way', asyn
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+it('names the folder only when the agent has more than one', async () => {
+  const broken = { ...claude, skills: false };
+  let listed = [broken, { ...codex, skills: false }];
+  installBridge({ 'install.status': () => listed });
+  const { client } = renderWithQueries(<InstallNotice />);
+  expect(await screen.findAllByRole('region')).toHaveLength(2);
+  expect(screen.queryByText('/claude')).not.toBeInTheDocument();
+  listed = [broken, { ...broken, configDir: '/claude-work' }];
+  await client.invalidateQueries({ queryKey: ['install'] });
+  expect(await screen.findByText('/claude-work')).toBeVisible();
+  expect(screen.getByText('/claude')).toBeVisible();
+});
+
 it('lets one change run at a time, also from Settings', async () => {
   const user = userEvent.setup();
   const repair = Promise.withResolvers<InstallStatus>();
