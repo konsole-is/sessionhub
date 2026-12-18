@@ -53,6 +53,8 @@ export class ReviewPoller {
   private readonly limitedUntil = new Map<string, number>();
   /** The review sessions whose pull request a read of this daemon run found merged. */
   private readonly readMerged = new Set<string>();
+  /** The review sessions that a new-head message is on its way to. */
+  private readonly telling = new Set<string>();
 
   constructor(options: ReviewPollerDeps) {
     this.store = options.store;
@@ -307,21 +309,40 @@ export class ReviewPoller {
     if (!review || review.notifiedHead === review.head) return;
     if (review.state === 'merged' || review.state === 'closed') return;
     if (this.store.getSession(sessionId)?.state === 'archived') return;
+    if (this.telling.has(sessionId)) return;
     await this.sessions.refreshAgents();
-    const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, review.head);
+    if (!this.sessions.takesMessage(sessionId, NEW_HEAD_PURPOSE)) return;
+    const { head } = review;
+    const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, head);
+    this.telling.add(sessionId);
+    const told = this.sessions
+      .deliverToAgent(sessionId, message, {
+        label: { from: 'sessionhub', purpose: NEW_HEAD_PURPOSE },
+        ready: () => {
+          const now = this.store.review(sessionId);
+          const open = now?.state !== 'merged' && now?.state !== 'closed';
+          return open && now?.head === head && now.notifiedHead !== head;
+        },
+      })
+      .then((sent) => {
+        if (sent && this.store.review(sessionId))
+          this.store.updateReview(sessionId, { notifiedHead: head });
+      })
+      .finally(() => this.telling.delete(sessionId));
+    // A delivery that takes long must not hold the poll of the other reviews.
     let timer: NodeJS.Timeout | undefined;
-    // A typing that hangs counts as not delivered, so that it does not hold the poll.
-    const late = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), NEW_HEAD_TYPING_MS);
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, NEW_HEAD_WAIT_MS);
     });
-    const typed = await Promise.race([this.sessions.typeToAgent(sessionId, message), late]);
+    await Promise.race([told, late]);
     clearTimeout(timer);
-    if (typed) this.store.updateReview(sessionId, { notifiedHead: review.head });
   }
 }
 
-/** How long the poller waits for the typing of a new-head message. */
-const NEW_HEAD_TYPING_MS = 30_000;
+const NEW_HEAD_PURPOSE = 'a new commit on the pull request';
+
+/** How long the poller waits for the delivery of a new-head message. */
+const NEW_HEAD_WAIT_MS = 2000;
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
 async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {

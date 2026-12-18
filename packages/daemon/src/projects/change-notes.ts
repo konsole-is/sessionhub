@@ -5,6 +5,8 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { ProjectService } from './project-service.ts';
 
+const NOTE_PURPOSE = 'a note that the project changed';
+
 /**
  * What to do now with a due change note for `session`: type it, keep it, or drop it. It
  * follows the rule for a failed CI run, but it also waits while a question to the owner
@@ -111,11 +113,19 @@ export class ChangeNotes {
         this.wake(sessionId, dueAt - now);
         continue;
       }
+      if (!sessions.takesMessage(sessionId, NOTE_PURPOSE)) continue;
       // The note can wait behind other typed text, during which a turn can start. So it is
-      // taken only at the write, and a note that is not typed stays due.
-      sessions.sendToAgent(sessionId, PROJECT_CHANGED_NOTE, {
-        ready: () => this.mayType(sessionId) && projects.takeNote(sessionId, Date.now()) !== null,
-      });
+      // taken only when it goes out, and a note that does not reach the agent is due again.
+      let taken = false;
+      const take = () => (taken ||= projects.takeNote(sessionId, Date.now()) !== null);
+      void sessions
+        .deliverToAgent(sessionId, PROJECT_CHANGED_NOTE, {
+          label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          ready: () => this.mayType(sessionId) && take(),
+        })
+        .then((sent) => {
+          if (taken && !sent) projects.returnNote(sessionId);
+        });
     }
   }
 

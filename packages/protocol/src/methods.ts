@@ -26,6 +26,14 @@ import type {
   WorktreeRemoval,
 } from './model.ts';
 
+/** Where an agent takes messages without typed input, as its own environment names it. */
+export interface AgentInboxAddress {
+  /** The path of a Unix socket or of a named pipe. */
+  address: string;
+  /** Proves to the agent that the sender belongs to its session. */
+  token: string | null;
+}
+
 /** What a hook process sends for each agent hook event. */
 export interface HookEventParams {
   /** A random id. The daemon handles an event with an id that it saw once only. */
@@ -39,6 +47,9 @@ export interface HookEventParams {
   ancestors: number[];
   /** The process name of each of `ancestors`, empty when it could not be read. */
   ancestorNames?: string[];
+  inbox?: AgentInboxAddress;
+  /** The `PATH` of the agent, which can differ from the one of the daemon. */
+  searchPath?: string;
   at: number;
 }
 

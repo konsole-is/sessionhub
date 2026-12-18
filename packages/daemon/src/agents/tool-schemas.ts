@@ -428,7 +428,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   spawn_session:
     'Start a child session in the folder cwd. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
   send_to_session:
-    'Send a message to your parent session or to one of your direct child sessions. sessionhub types it into the agent of that session. read_status lists your parent and children with their ids.',
+    'Send a message to your parent session or to one of your direct child sessions. sessionhub hands it to the agent of that session. read_status lists your parent and children with their ids.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',

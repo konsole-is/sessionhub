@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { claudeCommand } from '@sessionhub/protocol';
 import type { CliCommand } from '@sessionhub/protocol/node';
 import { ClaudeInstructions } from './claude-instructions.ts';
 
@@ -13,6 +14,11 @@ export interface AgentInstructions {
   readonly tracksTurns: boolean;
   /** The agent's hooks can hand it a note while it works, without typed input. */
   readonly hookNotes: boolean;
+  /**
+   * The agent shows a message that reaches its inbox as one of another session, so it needs
+   * the rule of `messageRule` to know the real sender.
+   */
+  readonly labelsMessages: boolean;
   /**
    * The command-line words that keep the agent from running a command that the files of
    * the folder configure, such as a hook or an MCP server, for a folder of untrusted code.
@@ -34,5 +40,6 @@ export function programName(command: string): string {
 
 /** How the agent that `command` starts takes instructions, or null when it takes none. */
 export function instructionsFor(command: string): AgentInstructions | null {
-  return BY_PROGRAM.get(programName(command)) ?? null;
+  const name = claudeCommand(command).matches ? 'claude' : programName(command);
+  return BY_PROGRAM.get(name) ?? null;
 }

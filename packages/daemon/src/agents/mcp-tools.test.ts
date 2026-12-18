@@ -805,11 +805,16 @@ describe('McpTools send_to_session', () => {
     return { ...context, send };
   }
   const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
+  const fromSession = { label: expect.objectContaining({ from: 'session' }) as unknown };
 
   it('sends to the parent when no session_id is given', async () => {
     const { tools, send } = family();
     const result = await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
-    expect(send).toHaveBeenCalledWith('p', '[sessionhub message from session c "Fix API"]\nDone.');
+    expect(send).toHaveBeenCalledWith(
+      'p',
+      '[sessionhub message from session c "Fix API"]\nDone.',
+      fromSession,
+    );
     expect(result).toBe('Sent the message to session p "Release 2.0".');
   });
 
@@ -819,13 +824,14 @@ describe('McpTools send_to_session', () => {
     expect(send).toHaveBeenCalledWith(
       'd',
       '[sessionhub message from session p "Release 2.0"]\nAdd tests.',
+      fromSession,
     );
   });
 
   it('sends to its parent by id', async () => {
     const { tools, send } = family();
     await tools.call(as('c'), 'send_to_session', { text: 'Done.', session_id: 'p' });
-    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'));
+    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'), fromSession);
   });
 
   it('refuses a session outside the family and lists the valid targets', async () => {
@@ -903,6 +909,7 @@ describe('McpTools send_to_session', () => {
     expect(send).toHaveBeenCalledWith(
       'p',
       '[sessionhub message from session c "Fix the API"]\nDone.',
+      fromSession,
     );
   });
 

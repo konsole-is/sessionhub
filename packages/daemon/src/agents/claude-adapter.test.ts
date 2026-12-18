@@ -14,6 +14,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { ClaudeInbox } from './claude-inbox.ts';
+import { inboxOf } from './inbox-of.ts';
 import { codexLaunchPrompt } from './codex-events.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
@@ -146,6 +148,57 @@ describe('ClaudeAdapter', () => {
     store.insertSession(sessionRecord({ id: 'child', parentId: 'parent' }));
     adapter.handle(hook('Stop', {}, { sessionEnv: 'child' }));
     expect(changed).toHaveBeenCalledWith('overview', 'parent');
+  });
+
+  it('hands over the message socket of the agent only while the session delivers at once', () => {
+    const store = memoryStore();
+    const setInbox = vi.fn();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+      setInbox,
+      inboxOf: (session, event, hook) =>
+        inboxOf(session, { command: 'claude', hasMessageRule: true }, event, hook, {}),
+    });
+    store.insertSession(sessionRecord({ id: 'S' }));
+    const from = { sessionEnv: 'S', inbox: { address: '/run/a.sock', token: 't' } };
+    adapter.handle(hook('SessionStart', {}, from));
+    expect(setInbox).not.toHaveBeenCalled();
+    adapter.handle(hook('UserPromptSubmit', { permission_mode: 'default' }, from));
+    expect(setInbox).toHaveBeenLastCalledWith('S', expect.any(ClaudeInbox));
+    adapter.handle(hook('Stop', { permission_mode: 'bypassPermissions' }, from));
+    expect(setInbox).toHaveBeenLastCalledWith('S', null);
+  });
+
+  it('lets a spooled event take the message socket away, but not bring one', () => {
+    const store = memoryStore();
+    const setInbox = vi.fn();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+      setInbox,
+      inboxOf: (session, event, hook) =>
+        inboxOf(session, { command: 'claude', hasMessageRule: true }, event, hook, {}),
+    });
+    store.insertSession(sessionRecord({ id: 'S' }));
+    const at = Date.now();
+    const from = { sessionEnv: 'S', inbox: { address: '/run/a.sock', token: 't' } };
+    const spooled = (mode: string, when: number) =>
+      adapter.handle(hook('PreToolUse', { permission_mode: mode }, { ...from, at: when }), true);
+    spooled('default', at);
+    expect(setInbox).not.toHaveBeenCalled();
+    adapter.handle(hook('UserPromptSubmit', { permission_mode: 'default' }, { ...from, at }));
+    setInbox.mockClear();
+    spooled('plan', at - 1);
+    expect(setInbox).not.toHaveBeenCalled();
+    spooled('plan', at + 1);
+    expect(setInbox).toHaveBeenCalledWith('S', null);
   });
 
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {
@@ -1155,7 +1208,7 @@ describe('collectTranscriptReplies', () => {
       user('10:01:40', '[Request interrupted by user]'),
       agent('10:02:00', 'Fixed it.'),
     ]);
-    const env = { sessionEnv: 'hosted' };
+    const env = { sessionEnv: 'hosted', at: Date.parse('2026-12-13T10:01:00Z') };
     adapter.handle(
       hook('UserPromptSubmit', { prompt: `[sessionhub comment ${id} · f0.go line 1]` }, env),
     );
@@ -1243,6 +1296,49 @@ describe('collectTranscriptReplies', () => {
     adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, env));
     adapter.handle(hook('Stop', {}, env));
     expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
+  it('answers a comment that came during a turn only with text that names it and follows its last message', () => {
+    const { store, threads, write, last } = setupThreads(4);
+    const [early, named, unnamed, followed] = threads as [number, number, number, number];
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+    });
+    const peer = (at: string, id: number) => ({
+      ...user(
+        at,
+        `Another Claude session sent a message:\n[sessionhub comment ${id} · f.go]\nWhy?`,
+      ),
+      isMeta: true,
+      origin: { kind: 'peer' },
+    });
+    store.addMessage({
+      threadId: followed,
+      author: 'you',
+      authorName: 'You',
+      body: 'And this?',
+      at: Date.parse('2026-12-13T10:01:40Z'),
+    });
+    write([
+      peer('10:00:40', early),
+      user('10:01:00', 'Run the tests'),
+      ...[named, unnamed, followed].map((id) => peer('10:01:30', id)),
+      agent('10:02:00', `Comment ${named}: for speed. Comment ${followed} and ${early}: yes.`),
+      agent('10:02:10', 'The tests pass.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    const at = Date.parse('2026-12-13T10:01:00Z');
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, { ...env, at }));
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(named)).toMatchObject({
+      author: 'agent',
+      body: expect.stringContaining('for speed'),
+    });
+    for (const id of [early, unnamed, followed]) expect(last(id)).toMatchObject({ author: 'you' });
   });
 
   it('gives a comment queued during another turn no answer from that turn', () => {

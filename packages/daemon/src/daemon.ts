@@ -13,6 +13,7 @@ import {
   type InstallStatus,
 } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { inboxOf } from './agents/inbox-of.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
@@ -291,6 +292,11 @@ export class Daemon {
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
+      inboxOf: (session, event, hook) => {
+        const launch = this.sessions.launchOf(session.id);
+        return launch && inboxOf(session, launch, event, hook, this.env);
+      },
+      setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
       startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
@@ -605,7 +611,10 @@ export class Daemon {
         connection.attached.delete(terminalId),
         null
       ),
-      'terminals.write': ({ terminalId, data }) => (this.host.write(terminalId, data), null),
+      'terminals.write': ({ terminalId, data }) => (
+        this.sessions.ownerTypes(terminalId, data),
+        null
+      ),
       'terminals.resize': ({ terminalId, cols, rows }) => (
         this.host.resize(terminalId, cols, rows),
         null

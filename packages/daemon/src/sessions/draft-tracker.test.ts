@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { DraftTracker } from './draft-tracker.ts';
+
+const holds = (...input: string[]) => {
+  const drafts = new DraftTracker();
+  for (const data of input) drafts.typed('t', data);
+  return drafts.has('t');
+};
+
+describe('DraftTracker', () => {
+  it('has no draft before any input', () => {
+    expect(new DraftTracker().has('t')).toBe(false);
+  });
+
+  it.each([
+    ['typed text', ['fix', ' it']],
+    ['a paste whose text holds line breaks', ['\x1b[200~one\rtwo\r\x1b[201~']],
+    ['text with a soft new line', ['one\x1b\r']],
+    ['text with an Enter after a backslash', ['one\\\r']],
+    ['text that is erased in part', ['ab\x7f']],
+    ['an erase at the start of the text', ['ab', '\x1b[H', '\x7f\x7f']],
+    ['Ctrl+U at a place that is not known', ['ab\x1b[D\x15']],
+    ['Ctrl+U in the second line', ['one\x1b\rtwo\x15']],
+    ['an Enter after a backslash that an edit left', ['one\\x\x1b[D\r']],
+  ])('holds a draft after %s', (_, input) => {
+    expect(holds(...input)).toBe(true);
+  });
+
+  it.each([
+    ['Enter', ['fix it\r']],
+    ['Enter in the kitty protocol', ['fix it\x1b[13u']],
+    ['Ctrl+C', ['fix it', '\x03']],
+    ['Ctrl+U', ['fix it', '\x15']],
+    ['Ctrl+S, which puts the text aside', ['fix it', '\x13']],
+    ['Enter after the cursor moved', ['one\x1b[D\r']],
+    ['Enter after an erase that left no backslash', ['one\\\x7f\r']],
+    ['erasing every character', ['aé😀', '\x7f\x7f\x7f']],
+    [
+      'arrow keys, focus events, mouse reports and answers to queries alone',
+      ['\x1b[A\x1bOB\x1b[I\x1b[O\x1b[<0;10;5M\x1b[M !!\x1b[?1;2c\x1b]11;rgb:0/0/0\x07'],
+    ],
+  ])('holds no draft after %s', (_, input) => {
+    expect(holds(...input)).toBe(false);
+  });
+
+  it('keeps the drafts of two terminals apart', () => {
+    const drafts = new DraftTracker();
+    drafts.typed('a', 'text');
+    drafts.typed('b', 'text\r');
+    expect([drafts.has('a'), drafts.has('b')]).toEqual([true, false]);
+  });
+
+  it('forgets the draft of a terminal that ended', () => {
+    const drafts = new DraftTracker();
+    drafts.typed('t', 'text');
+    drafts.forget('t');
+    expect(drafts.has('t')).toBe(false);
+  });
+});

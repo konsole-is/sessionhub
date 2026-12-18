@@ -100,6 +100,7 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
   const activity = () => store.activityOf(['A']).map((entry) => entry.text);
   return {
     store,
+    notifier,
     cwd,
     terminals,
     code,
@@ -296,7 +297,7 @@ describe('CiSender', () => {
     await sender.run();
     await sender.run();
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
-    expect(activity()).toContain('Told the agent: #5 was merged');
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
   });
 
   it('tells a working session about a merge only when its turn ends with a wait', async () => {
@@ -325,26 +326,57 @@ describe('CiSender', () => {
   });
 
   it('types no merge message into a prompt that opens while it waits behind other text', async () => {
-    const { store, sessions, sender, settle, typed, activity } = await setup();
+    const { store, notifier, sessions, sender, settle, typed, activity } = await setup();
     await settle({ 5: ciRead(passing) });
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
-    sessions.sendToAgent('A', 'Other text.');
+    sessions.sendToAgent('A', 'Other text.', { label: { from: 'sessionhub', purpose: 'test' } });
     await sender.run();
     store.updateSession('A', {
       state: 'needs_you',
       attention: 'Allow?',
       attentionKind: 'permission',
     });
-    // It resolves once the text that was queued before it is done.
-    await sessions.typeToAgent('A', 'Later text.');
-    expect(typed()).toContain('Later text.');
-    expect(typed()).not.toContain('was merged');
-    expect(activity()).not.toContain('Told the agent: #5 was merged');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(typed()).toBe('Other text.');
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    notifier.changed('sessions', 'A');
     await sender.run();
-    expect(typed()).toContain('acme/widgets #5 was merged.');
-    expect(activity()).toContain('Told the agent: #5 was merged');
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
+    await vi.waitFor(
+      () => expect(typed()).toMatch(/^Other text\.\r[^]*#5 was merged[^]*\r$/),
+      3000,
+    );
+    expect(typed().match(/was merged/g)).toHaveLength(1);
+  });
+
+  it('keeps a merge message due when it does not reach the agent', async () => {
+    const { store, sessions, sender, settle, activity } = await setup();
+    await settle({ 5: ciRead(passing) });
+    store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValueOnce(false);
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(activity()).not.toContain('Told the agent: #5 was merged');
+    await sender.run();
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
+    await sender.run();
+    expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a failure while the owner writes a draft, and sends the result of that time', async () => {
+    const { sessions, sender, settle, typed, activity } = await setup();
+    sessions.ownerTypes('term-A', 'half a thought');
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(activity().filter((text) => /waits until/.test(text))).toHaveLength(1);
+    expect(activity().join()).not.toContain('Told the agent');
+    await settle({ 5: ciRead(failing, 'aaaaaaa000') });
+    sessions.ownerTypes('term-A', '\x03');
+    await sender.run();
+    expect(typed()).toContain('aaaaaaa');
+    expect(typed()).not.toContain('3f2a9c1');
   });
 
   it('keeps a merge for a held idle session, whose turn can still go on', async () => {

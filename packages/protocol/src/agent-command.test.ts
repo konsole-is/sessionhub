@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest';
-import { claudeCommand, codexCommand } from './agent-command.ts';
+import { addAgentArguments, claudeCommand, codexCommand } from './agent-command.ts';
 
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
+    program: 'codex',
+    argumentsAt: 35,
     matches: true,
     exec: false,
     home: '/tmp/work profile',
@@ -30,4 +32,19 @@ it('ignores agent names in option values before the executable', () => {
   expect(codexCommand(command).matches).toBe(false);
   expect(claudeCommand(command).matches).toBe(true);
   expect(codexCommand('env -C/tmp/claude codex').matches).toBe(true);
+});
+
+it.each([
+  ['codex', 'codex --new'],
+  ['exec codex --profile "a # b" # work', 'exec codex --profile "a # b" --new # work'],
+  ['codex -- fix', 'codex --new -- fix'],
+  ['codex --profile a#b 2>&1 | tee log', 'codex --profile a#b 2>&1 --new | tee log'],
+  ['claude --model $(cat m | head -1); echo', 'claude --model $(cat m | head -1) --new ; echo'],
+  ["claude --name 'it; is' \\; && x", "claude --name 'it; is' \\; --new && x"],
+  ['codex\necho ready', 'codex --new \necho ready'],
+  ['codex; echo ready', 'codex --new ; echo ready'],
+  ['custom # note', 'custom # note --new'],
+])('adds words to the arguments of the agent in %s', (command, expected) => {
+  expect(addAgentArguments(command, ' --new')).toBe(expected);
+  expect(addAgentArguments(command, '')).toBe(command);
 });
