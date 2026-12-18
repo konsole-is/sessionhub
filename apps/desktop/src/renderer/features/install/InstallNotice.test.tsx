@@ -47,6 +47,14 @@ it('connects a detected agent, then says what comes next until the owner closes 
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
 });
 
+it('shows the problem of an agent that is not connected', async () => {
+  const problem = '/codex/config.toml: Invalid TOML document';
+  installBridge({ 'install.status': () => [{ ...codex, ...none, problem }] });
+  renderWithQueries(<InstallNotice />);
+  expect(await screen.findByRole('button', { name: 'Connect Codex' })).toBeVisible();
+  expect(screen.getByText(problem)).toBeVisible();
+});
+
 it('names what an incomplete integration lacks, and shows why a repair failed', async () => {
   const user = userEvent.setup();
   installBridge({
