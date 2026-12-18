@@ -58,6 +58,8 @@ export interface ReviewSessionDeps {
   hosts: HostRegistry;
   /** The main checkouts of `repositories.list`. */
   repositories: () => Promise<RepositoryRow[]>;
+  /** The owner's text for the first prompt of each review session, as the configuration has it now. */
+  startInstructions: () => string;
   fetchTimeoutMs?: number;
 }
 
@@ -81,6 +83,7 @@ export class ReviewSessionService {
   private readonly notifier: Notifier;
   private readonly hosts: HostRegistry;
   private readonly repositories: () => Promise<RepositoryRow[]>;
+  private readonly startInstructions: () => string;
   private readonly fetchTimeoutMs: number;
   /** The review sessions whose Submit runs now. */
   private readonly submitting = new Set<string>();
@@ -98,6 +101,7 @@ export class ReviewSessionService {
     this.notifier = options.notifier;
     this.hosts = options.hosts;
     this.repositories = options.repositories;
+    this.startInstructions = options.startInstructions;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
   }
 
@@ -239,7 +243,7 @@ export class ReviewSessionService {
     const session = await this.sessions.create(
       {
         cwd: mainCheckout,
-        prompt: reviewStartPrompt(pr),
+        prompt: reviewStartPrompt(pr, this.startInstructions()),
         // A session title must hold no control character.
         title: `#${number} ${found.title}`.replace(/\p{Cc}/gu, ' '),
       },

@@ -284,6 +284,7 @@ export class Daemon {
       notifier: this.notifier,
       hosts,
       repositories: () => this.launcher.repositories(),
+      startInstructions: () => config().reviews.startInstructions,
     });
     this.reviewPoller = new ReviewPoller({
       store: this.store,

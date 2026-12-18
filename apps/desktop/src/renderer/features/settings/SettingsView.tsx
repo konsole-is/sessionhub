@@ -32,9 +32,10 @@ import { FolderList } from './FolderList.tsx';
 import { PromptsSection } from './PromptsSection.tsx';
 import { Providers } from './Providers.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
+import { ReviewsSection } from './ReviewsSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { AutoFixSection } from './AutoFixSection.tsx';
-import { autoFixOn, GitSection, OnMark } from './GitSection.tsx';
+import { GitSection, OnMark } from './GitSection.tsx';
 import { NotificationsSection } from './NotificationsSection.tsx';
 import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
@@ -266,7 +267,7 @@ export function SettingsView({
                       : item.id === 'autofix' &&
                         config.data && (
                           <span id="settings-autofix-mark" aria-hidden="true">
-                            <OnMark on={autoFixOn(config.data.reviews)} />
+                            <OnMark on={config.data.reviews.autoFix} />
                           </span>
                         )}
                   </button>
@@ -389,6 +390,8 @@ function Section({
       return <GitSection {...props} onOpenAutoFix={() => onOpen('autofix')} />;
     case 'autofix':
       return <AutoFixSection {...props} />;
+    case 'reviews':
+      return <ReviewsSection {...props} />;
     case 'repositories':
       return <RepositoriesSection {...props} />;
     case 'prompts':

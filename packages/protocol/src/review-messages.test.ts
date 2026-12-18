@@ -48,7 +48,7 @@ describe('reviewReference', () => {
 describe('review messages', () => {
   it('each start with the reference of the pull request', () => {
     for (const message of [
-      reviewStartPrompt(pr),
+      reviewStartPrompt(pr, ''),
       reviewProposeMessage(pr, []),
       reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40)),
     ])
@@ -56,13 +56,25 @@ describe('review messages', () => {
   });
 
   it('start prompt names the tools of a review session and forbids changes', () => {
-    const prompt = reviewStartPrompt(pr);
+    const prompt = reviewStartPrompt(pr, '');
     expect(prompt).toContain('Retry failed uploads');
     expect(prompt).toContain('explain_changes');
     expect(prompt).toContain('reply_to_comment');
     expect(prompt).toContain('propose_review_comments');
     expect(prompt).toContain('[sessionhub comment N');
     expect(prompt).toMatch(/do not change files, commit or push/i);
+  });
+
+  it("start prompt ends with the owner's instructions", () => {
+    const prompt = reviewStartPrompt(pr, '\n  Name the risks first.\n\nBe brief.\n');
+    expect(prompt).toBe(
+      `${reviewStartPrompt(pr, '')}\n\nThe owner's instructions:\nName the risks first.\n\nBe brief.`,
+    );
+  });
+
+  it('start prompt names no instructions while they are blank', () => {
+    expect(reviewStartPrompt(pr, ' \n ')).toBe(reviewStartPrompt(pr, ''));
+    expect(reviewStartPrompt(pr, '')).not.toContain("The owner's instructions");
   });
 
   it('propose message lists only the unresolved host threads, by the first line of their first comment', () => {

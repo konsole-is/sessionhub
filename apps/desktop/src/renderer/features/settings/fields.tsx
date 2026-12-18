@@ -172,7 +172,8 @@ export function TextSetting({
  * is not saved yet. A save that the owner cancels puts the saved value back. With `defaultValue`,
  * a value other than the default shows a button that saves the default. The button's accessible
  * name holds the label, so that two such buttons in one section differ. `children` show under
- * the text box, such as a preview.
+ * the text box. As a function, they get the text as it is now, also before a save, such as for a
+ * preview.
  */
 export function TextAreaSetting({
   label,
@@ -195,7 +196,7 @@ export function TextAreaSetting({
   rows?: number;
   readOnly?: boolean;
   faded?: boolean;
-  children?: ReactNode;
+  children?: ReactNode | ((text: string) => ReactNode);
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -239,7 +240,7 @@ export function TextAreaSetting({
           }
         }}
       />
-      {children}
+      {typeof children === 'function' ? children(draft) : children}
       {defaultValue !== undefined && value !== defaultValue && (
         <div>
           <Button

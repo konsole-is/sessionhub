@@ -184,6 +184,10 @@ The app starts a review from a picker (`StartReview.tsx`) that works like the la
 
 Each pull request carries `repoPath`, the main checkout of its repository, or null without one. The name in `origin` can be older than a rename on the code host. When no checkout has the name that the host gives, the daemon reads the current names of the local repositories with `CodeHost.currentSlugs` and compares again (`candidates.ts`).
 
+### The first prompt
+
+`reviewStartPrompt` (`packages/protocol/src/review-messages.ts`) builds the first prompt of each review session. The built-in text comes first. The owner's text from Settings > Reviews (`reviews.startInstructions`) follows under "The owner's instructions:", and an empty text adds nothing. The daemon reads the configuration at each start, so a change applies to the next review. The preview in Settings uses the same function.
+
 ### Fetch and pins
 
 `reviews.start` takes the real path of a main checkout and the number of a pull request. If a live review session for the same pull request exists, the request returns it. Otherwise the daemon fetches `refs/pull/<number>/head` and the base branch from `origin`. It uses the scratch bare repository of `fetchFromOrigin`, with the same safety rules, so no program of the repository's configuration runs. This fetch brings the file contents, because the review view reads them. Then `createSessionWorktree` makes the worktree of the session at the pull request head, on the branch `session/<id>`.
