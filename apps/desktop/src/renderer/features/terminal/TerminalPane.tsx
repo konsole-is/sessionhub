@@ -7,6 +7,7 @@ import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
+import { countCellsAsAgents } from './cell-widths.ts';
 import { cellText } from './file-links.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
@@ -127,8 +128,11 @@ export function TerminalPane({
         selectionBackground: token('--text-selection'),
       },
       cursorBlink: true,
+      // The cell widths are set through an API that xterm.js marks as proposed.
+      allowProposedApi: true,
       linkHandler,
     });
+    countCellsAsAgents(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
