@@ -204,15 +204,13 @@ it('recognizes one Codex installation through a directory alias', () => {
 describe('a config.toml that Codex rewrote', () => {
   const approvals =
     '[hooks.state]\n\n[hooks.state."hooks.json:stop:0:0"]\ntrusted_hash = "sha256:1"\n';
-  const trust =
-    '[projects."/work"]\ntrust_level = "trusted"\n\n[[skills.config]]\nname = "other"\nenabled = false\n';
+  const trust = '[projects."/work"]\ntrust_level = "trusted"\n';
   const tools = '[mcp_servers.sessionhub.tools.report_status]\napproval_mode = "approve"\n';
   const initial = '[tui]\ntheme = "dark"\n';
   const others = {
     tui: { theme: 'dark' },
     hooks: { state: { 'hooks.json:stop:0:0': { trusted_hash: 'sha256:1' } } },
     projects: { '/work': { trust_level: 'trusted' } },
-    skills: { config: [{ name: 'other', enabled: false }] },
   };
 
   /** Installs, then adds tables as Codex does: in front of the closing comment, and after it. */
@@ -297,6 +295,16 @@ describe('a config.toml that Codex rewrote', () => {
     });
     expect(uninstallCodex(home, cli).problem).toBeUndefined();
     expect(read()).toEqual(others);
+  });
+
+  it('keeps a skill rule that follows the tool approvals', () => {
+    const rule = '[[skills.config]]\nname = "other"\nenabled = false\n';
+    rewritten({ command: 'old', args: [] }, tools + '\n' + rule);
+    const skills = { config: [{ name: 'other', enabled: false }] };
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({ skills, mcp_servers: { sessionhub: { tools: approved } } });
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual({ tui: others.tui, projects: others.projects, skills });
   });
 
   it('leaves the file as it is when no table holds the server', () => {
