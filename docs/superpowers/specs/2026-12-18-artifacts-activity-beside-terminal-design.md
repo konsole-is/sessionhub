@@ -1,0 +1,83 @@
+# Artifacts and activity beside the agent terminal
+
+## Intent
+
+The owner works in the Terminal tab and wants three things there. They want to see the artifacts and the activity of the session without a switch to the Overview. They want the agent to show them the artifacts that matter now. They want to go back to a message that they sent earlier, because an old part of a conversation is hard to find by hand.
+
+## Goals
+
+- The side column of the Terminal tab has the tabs Phases, Artifacts, Activity and Shells.
+- The agent can name artifacts for the owner to look at. The column then opens Artifacts and marks them.
+- A click on a message of the owner in Activity scrolls the agent terminal to that message.
+
+## Non-goals
+
+- No copy of the conversation in the app. The owner rejected a version that shows the turn in the column.
+- No jump from other activity, such as "Added Retry plan". Only the messages of the owner are links.
+- No change to the main tabs of a session. A request of the agent never moves the owner from Changes or Git to the Terminal.
+
+## Anti-goals
+
+- A request of the agent must not take the keyboard focus from the terminal.
+- A jump must not change or send the draft in the input box of the agent.
+- A jump must not stop at the wrong message. If it is not sure, it says that it did not find the message.
+
+## Approaches to the jump
+
+1. Scroll the agent terminal. Picked by the owner. Claude Code draws on the second screen of the terminal and keeps its own history, so the app sends Page Up to the agent and reads the screen until the message shows.
+2. Show the turn in the column, from the saved conversation file. Rejected by the owner: they want the session itself at that place.
+3. Scroll the history of xterm.js. Not possible for Claude Code, because the second screen has no history. It fits an agent that prints to the first screen.
+
+A test on 2026-12-18 with Claude Code 2.1.352 and a conversation of 120 messages reached the right message in 6 of 6 tries. It took 0.3 seconds for the message before the last one, 1.4 seconds for 20 messages back and 7 seconds for the first message. A draft in the input box stayed. The test did not cover a working agent, a compacted conversation or another agent.
+
+## Design
+
+The sketch is the reference for the look: the stories `Sketches/Terminal side column`. Delete its two files, `SideColumnSketch.stories.tsx` and `SideColumnSketch.module.css`, when the real parts have stories.
+
+### The tabs
+
+- Artifacts uses the `Artifacts` component of the Overview. Activity moves out of `Overview.tsx` into a component that both places use.
+- The shells stay mounted when another tab shows, as today.
+- A tab with nothing in it does not show. The column shows when the session has phases, artifacts or shells. Activity shows whenever the column shows, but it does not open the column, because every session has activity.
+- Until the owner chooses a tab, the column shows the shells, else the phases, else the artifacts. A shell that opens still shows the shells.
+- The shortcut that switches between the phases and the shells, `Mod+Shift+P`, now goes to the next tab.
+
+### The request of the agent
+
+- A new MCP tool, `show_artifacts`, takes one or more artifacts and an optional note. The agent names an artifact by the URL or the path that it gave to `add_artifact`. An unknown artifact is an error that names it.
+- The daemon keeps one request for each session. A new request replaces the old one. The next message of the owner, or a click on Dismiss, ends it.
+- The column opens Artifacts once for each request. The note sits under the filters and above the list. The artifacts have the accent mark, and the first one scrolls into view. A filter that hides one of them gives way, as it does for a phase link.
+- If the owner goes to another tab, a dot on Artifacts says that the request is still there.
+- If the owner looks at another session or tab, the request waits and shows when they open the Terminal tab. The Overview shows the same note and marks.
+- The instructions and the sessionhub skill tell the agent to use the tool only when the owner must look at something in this turn.
+
+### The activity
+
+- Messages of the owner stand out and are buttons. Other entries are dim text. A filter shows "All" or "My messages".
+- The daemon stores a message as a message, not only as the text "You asked: ...". Old entries with that text count as messages.
+- Today a session keeps 200 entries and the app gets the newest 50. The messages of the owner get their own limit, 500 for each session, and the app gets all of them.
+
+### The jump
+
+- It runs in the app, because the app has the screen of the terminal. It goes to the bottom, then up page by page, until the message shows. Then it puts the message near the top and marks its row in Activity.
+- "Back to the latest" goes to the bottom of the conversation.
+- It compares the start of the message without spaces and line breaks, because the terminal wraps lines. The short copy of a message that Claude Code keeps on the top row does not count as a match.
+- If the owner sent the same text more than once, the jump counts the matches from the bottom.
+- A key press or a wheel turn of the owner in the terminal stops the jump.
+- If the top of the history comes first, the terminal goes back to the bottom, and Activity says "This message is no longer in the terminal."
+- The keys and the look of a message row belong to the agent, so they come from its adapter. An agent without them shows its messages as plain text. Claude Code is the first with them.
+- If the agent does not run, the messages are plain text.
+
+## Delivery
+
+1. The tabs, with the shared Activity component.
+2. The request of the agent.
+3. The jump. It starts with a test of a working agent and of a compacted conversation, because the results can change the design of this part.
+
+Parts 2 and 3 need part 1 and do not need each other.
+
+## Left to the builder
+
+- Larger steps for a far message, if they stay correct.
+- Where the request lives in the database, and how an older daemon or app acts without it.
+- The keys that reach the new tabs, by the rules of the keyboard reach design.
