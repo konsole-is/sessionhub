@@ -90,6 +90,8 @@ export interface DaemonOptions {
   processFolders?: () => Promise<string[]>;
   /** Reads the main checkout of a session in a linked worktree. Tests make it slow. */
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
+  /** How long the reminder at the end of a turn may take. Tests on a busy computer raise it. */
+  reminderTimeoutMs?: number;
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -120,6 +122,7 @@ export class Daemon {
   private readonly cliCommand: CliCommand;
   private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
+  private readonly reminderTimeoutMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
   private startedAt = -Infinity;
@@ -142,6 +145,7 @@ export class Daemon {
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
+    this.reminderTimeoutMs = options.reminderTimeoutMs ?? REMINDER_TIMEOUT_MS;
     this.config = loadConfig(this.paths.config);
     const config = () => this.config;
     closeOwnFolders(this.paths, this.env);
@@ -265,6 +269,7 @@ export class Daemon {
         const session = this.store.getSession(sessionId);
         return session ? this.changes.unexplainedWork(session) : new Map();
       },
+      earlierWorkMs: options.reminderTimeoutMs,
       covered: (sessionId, root) =>
         new Set([
           // The explanations of child sessions count, as a child can work in this folder.
@@ -501,10 +506,10 @@ export class Daemon {
     try {
       const again = event.payload.stop_hook_active === true;
       const [warning, reminder] = await Promise.all([
-        this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS),
+        this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
           this.turns.end(session.id, again || !this.config.remindToReport),
-          new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
+          new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
@@ -793,7 +798,7 @@ export class Daemon {
         const text = await this.mcp.call(caller, tool, args);
         if (!session) return { text };
         this.turns.noteCall(session.id, tool, args);
-        const warning = await this.checkoutWatch.check(session, REMINDER_TIMEOUT_MS);
+        const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
         return { text: warning ? `${text}\n\n${warning}` : text };
       },
       'daemon.stop': () => {

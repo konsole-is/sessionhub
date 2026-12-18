@@ -1220,23 +1220,17 @@ describe('daemon over its socket', () => {
   });
 
   it('names the unexplained work of its worktree at the Stop of a turn that changed nothing', async () => {
+    await restartDaemon(() => {}, { reminderTimeoutMs: 20_000 });
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     makeMarkedWorktree(session.id);
-    // On a busy computer the daemon stops its search for the files after a short time, and
-    // names them at the end of a later turn.
-    await vi.waitFor(
-      async () => {
-        await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
-        await snapshotTime();
-        const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
-        const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
-        expect(output.decision).toBe('block');
-        expect(output.reason).toContain(
-          'Earlier turns changed files that no explanation covers: demo.txt.',
-        );
-      },
-      { timeout: 15_000 },
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
+    await snapshotTime();
+    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+    expect(output.decision).toBe('block');
+    expect(output.reason).toContain(
+      'Earlier turns changed files that no explanation covers: demo.txt.',
     );
   });
 
