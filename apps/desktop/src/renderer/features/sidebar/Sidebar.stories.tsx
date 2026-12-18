@@ -15,6 +15,14 @@ const sessions: Session[] = [
     createdAt: 2,
   }),
   session({
+    id: 's8',
+    title: 'List the failed restores',
+    state: 'idle',
+    parentId: 's1',
+    createdAt: 3,
+    done: report(),
+  }),
+  session({
     id: 's3',
     title: 'Fix the cache warmup',
     state: 'waiting',

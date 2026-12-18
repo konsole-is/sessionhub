@@ -5,18 +5,24 @@ import { useSessions } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { isDone, isLive, statusText } from '../../components/sessionState.ts';
-import { groupSessions } from '../sidebar/grouping.ts';
+import { awaitsClear, groupSessions } from '../sidebar/grouping.ts';
 import styles from './Panel.module.css';
 
 const noSessions: Session[] = [];
 
-/** The floating panel: the active sessions, then the live review sessions. A click shows one in the main window. */
+/**
+ * The floating panel: the active sessions without their done children, then the live review
+ * sessions. A click shows one in the main window.
+ */
 export function Panel() {
   const { data: sessions = noSessions } = useSessions();
   const active = useMemo(() => {
     const grouped = groupSessions(sessions);
     return [
-      ...grouped.active.flatMap((group) => [group.session, ...group.children]),
+      ...grouped.active.flatMap((group) => [
+        group.session,
+        ...group.children.filter((child) => !awaitsClear(child)),
+      ]),
       ...grouped.reviews.filter(isLive),
     ];
   }, [sessions]);
