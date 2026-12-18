@@ -112,7 +112,7 @@ describe('RepositoriesSection', () => {
     );
     expect(await screen.findByText('Repository not found')).toBeVisible();
     const notesRow = await openRow(user, 'notes');
-    expect(within(notesRow).getByText(/at the saved path/i)).toBeVisible();
+    expect(within(notesRow).getByText(/in the folders it searches/i)).toBeVisible();
     expect(
       within(await openRow(user, 'widgets')).queryByRole('button', { name: /Remove the settings/ }),
     ).not.toBeInTheDocument();

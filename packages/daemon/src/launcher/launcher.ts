@@ -9,19 +9,23 @@ import {
   type RepositoryRow,
 } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
-import { matchRemote } from '../hosts/links.ts';
 import { isSeparateMainCheckout, tryGit } from '../git/git.ts';
 import { isWithin } from '../fs/folders.ts';
 
 function remoteProvider(url: string): NonNullable<RepositoryRow['provider']> {
-  const host = URL.canParse(url) ? new URL(url).hostname : url.match(/^(?:[^@/]+@)?([^/:]+):/)?.[1];
+  const host =
+    url.includes('://') && URL.canParse(url)
+      ? new URL(url).hostname
+      : url.match(/^(?:[^@/]+@)?([^/:]+):/)?.[1];
   switch (host?.toLowerCase()) {
+    case 'github.com':
+      return 'github';
     case 'gitlab.com':
       return 'gitlab';
     case 'bitbucket.org':
       return 'bitbucket';
     default:
-      return matchRemote(url)?.host === 'github' ? 'github' : 'other';
+      return 'other';
   }
 }
 
@@ -118,6 +122,7 @@ function display(path: string): string {
 
 /** Lists the folders that match what the owner types into the launcher. */
 export class Launcher {
+  private readonly limitProbe = limiter(SCAN_CONCURRENCY);
   private readonly config: () => Config;
   private cache: { at: number; repos: Promise<string[]> } | null = null;
 
@@ -171,10 +176,9 @@ export class Launcher {
    */
   async repositories(): Promise<RepositoryRow[]> {
     const found = new Set<string>();
-    const limited = limiter(SCAN_CONCURRENCY);
     await Promise.all(
       (await this.scan()).map((path) =>
-        limited(async () => {
+        this.limitProbe(async () => {
           try {
             // A linked worktree, a submodule and a main checkout made with --separate-git-dir
             // each have a .git file, not a .git folder.
@@ -195,12 +199,11 @@ export class Launcher {
   /** Only Settings needs the provider. Review sessions can skip the Git calls. */
   async settingsRepositories(): Promise<RepositoryRow[]> {
     const rows = await this.repositories();
-    const limited = limiter(SCAN_CONCURRENCY);
     await Promise.all(
       rows
         .filter((row) => row.found)
         .map((row) =>
-          limited(async () => {
+          this.limitProbe(async () => {
             const remotes = await tryGit(row.path, ['remote', '-v']);
             if (remotes === null) return;
             if (!remotes) {

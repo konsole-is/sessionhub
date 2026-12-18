@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
-import type * as gitModule from '../git/git.ts';
+import * as gitModule from '../git/git.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { findRepositories, Launcher } from './launcher.ts';
 
@@ -118,7 +118,32 @@ describe('Launcher.repositories', () => {
     ]);
   });
 
+  it('limits concurrent Git calls across overlapping settings scans', async () => {
+    const launcher = new Launcher(defaultConfig);
+    vi.spyOn(launcher, 'repositories').mockResolvedValue(
+      Array.from({ length: 20 }, (_, i) => ({ name: String(i), path: String(i), found: true })),
+    );
+    let active = 0;
+    let peak = 0;
+    const remote = vi.spyOn(gitModule, 'tryGit').mockImplementation(async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return '';
+    });
+    try {
+      await Promise.all([launcher.settingsRepositories(), launcher.settingsRepositories()]);
+      expect(peak).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(16);
+    } finally {
+      remote.mockRestore();
+    }
+  });
+
   it.each([
+    ['ssh://git@github.com:22/team/widgets.git', 'github'],
+    ['https://GitHub.com/team/widgets.git', 'github'],
+    ['gitlab.com:team/widgets.git', 'gitlab'],
     ['https://gitlab.com/team/tools/widgets.git', 'gitlab'],
     ['git@gitlab.com:team/widgets.git', 'gitlab'],
     ['ssh://git@bitbucket.org/workspace/widgets.git', 'bitbucket'],

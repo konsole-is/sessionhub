@@ -188,8 +188,8 @@ function Repository({
       <div className={styles.repository} hidden={!expanded}>
         {!row.found && (
           <p className={`${styles.hint} ${styles.missingRepository}`}>
-            The launcher couldn’t find this repository at the saved path. Its settings stay here
-            until you remove them.
+            The launcher didn’t find this repository in the folders it searches. Its settings stay
+            here until you remove them.
           </p>
         )}
         <SelectSetting<Choice>
