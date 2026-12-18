@@ -369,7 +369,7 @@ export function Sidebar({
         )}
       </button>
       <InstallNotice />
-      <VersionNotice />
+      <VersionNotice onOpenRestart={onOpenRestart} />
       <div ref={zone} className={styles.zone}>
         <div
           className={styles.list}
