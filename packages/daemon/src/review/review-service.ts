@@ -192,7 +192,7 @@ export class ReviewService {
       } catch (error) {
         if (error instanceof RateLimitError) {
           this.unreachable(host, error);
-          gitChanged(this.notifier, this.store, sessionId);
+          for (const id of this.sessionsOn(hostId)) gitChanged(this.notifier, this.store, id);
           return;
         }
         process.stderr.write(
@@ -204,6 +204,15 @@ export class ReviewService {
     // The poll stores the states, because it reports a merge when the stored state changes.
     if (changed) void this.pollAfterCurrent(sessionId);
     return states;
+  }
+
+  /** The sessions that work on a pull request or an issue of the host. */
+  private sessionsOn(hostId: string): Set<string> {
+    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const onHost = [...members.values()].filter((member) => member.ref.host === hostId);
+    return new Set(onHost.flatMap((member) => [...member.sessions.keys()]));
   }
 
   /** Polls the session with a read that starts after this call, also while another poll runs. */

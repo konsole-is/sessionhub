@@ -1121,9 +1121,10 @@ describe('ReviewService.pullRequestStates', () => {
     store.insertSession(sessionRecord({ id: 's', cwd: '/nowhere' }));
     const host = new FakeCodeHost();
     const github = { ...defaultConfig().hosts.github, enabled: true };
+    const notifier = quietNotifier();
     const reviews = new ReviewService({
       store,
-      notifier: quietNotifier(),
+      notifier,
       config: () => ({ ...defaultConfig(), hosts: { github } }),
       hosts: new HostRegistry([host]),
     });
@@ -1132,7 +1133,7 @@ describe('ReviewService.pullRequestStates', () => {
     await reviews.poll(true);
     github.enabled = enabled;
     const stored = () => store.artifactsOf(['s']).map((artifact) => artifact.pr?.state);
-    return { store, host, reviews, stored };
+    return { store, host, reviews, stored, notifier };
   }
 
   it('gives the state that the host has now, without a wait for a poll that runs', async () => {
@@ -1213,5 +1214,16 @@ describe('ReviewService.pullRequestStates', () => {
     gate.resolve();
     await polling;
     expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
+  });
+
+  it('shows a rate limit in the Git tab of each session on the host', async () => {
+    const { store, host, reviews, notifier } = await statesSetup([5]);
+    store.insertSession(sessionRecord({ id: 'other', cwd: '/nowhere' }));
+    store.addArtifact('other', { kind: 'pr', title: 'PR', url: url(6) });
+    const changed = vi.spyOn(notifier, 'changed');
+    host.fail = new RateLimitError('slow down', Date.now() + 60_000);
+    await reviews.pullRequestStates('s');
+    expect(changed).toHaveBeenCalledWith('git', 's');
+    expect(changed).toHaveBeenCalledWith('git', 'other');
   });
 });
