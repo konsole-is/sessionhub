@@ -642,7 +642,8 @@ export class ReviewSessionService {
     const review = this.reviewOf(sessionId);
     await this.sessions.refreshAgents();
     const message = reviewProposeMessage(pullRequestOf(review), review.hostThreads);
-    if (!this.sessions.sendToAgent(sessionId, message)) return false;
+    const label = { from: 'owner', purpose: 'a request to propose review comments' } as const;
+    if (!this.sessions.sendToAgent(sessionId, message, { label })) return false;
     if (!review.proposedOnce) {
       this.store.updateReview(sessionId, { proposedOnce: true });
       this.notifier.changed('reviews', sessionId);

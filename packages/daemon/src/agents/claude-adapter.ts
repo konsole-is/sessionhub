@@ -13,6 +13,8 @@ import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
+import type { AgentInbox } from './agent-inbox.ts';
+import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
 import { endDoneForPullRequest } from './done-check.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
@@ -32,6 +34,7 @@ const payloadSchema = z
     source: z.string().optional(),
     reason: z.string().optional(),
     tool_use_id: z.string().optional(),
+    permission_mode: z.string().optional(),
   })
   .passthrough();
 
@@ -53,6 +56,12 @@ const codexPayloadSchema = payloadSchema.extend({
 
 const codexEvents = new Set<string>(CODEX_HOOK_EVENTS);
 
+type InboxOf = (
+  session: SessionRecord,
+  event: HookEventParams,
+  hook: InboxFields,
+) => AgentInbox | null | undefined;
+
 export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
@@ -62,6 +71,10 @@ export interface ClaudeAdapterOptions {
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
   agentShellPid: (sessionId: string) => number | null;
+  /** Where the agent that sent an event takes messages, as `inboxOf` gives it. */
+  inboxOf?: InboxOf;
+  /** SessionService.setInbox. */
+  setInbox?: (sessionId: string, inbox: AgentInbox | null) => void;
   /** Follows the turns of the sessions, for the reminder at their end. */
   turns?: TurnReports;
   /** When this daemon started, in milliseconds since the epoch. */
@@ -222,6 +235,8 @@ export class ClaudeAdapter {
   private readonly savedCopiesDir: string;
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
+  private readonly inboxOf: InboxOf;
+  private readonly setInbox: (sessionId: string, inbox: AgentInbox | null) => void;
   private readonly turns: TurnReports | undefined;
   private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
@@ -237,7 +252,7 @@ export class ClaudeAdapter {
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
    */
-  private readonly turnComments = new Map<string, number | null>();
+  private readonly turnComments = new Map<string, TurnStart>();
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
@@ -246,6 +261,8 @@ export class ClaudeAdapter {
     this.savedCopiesDir = options.savedCopiesDir;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
+    this.inboxOf = options.inboxOf ?? (() => undefined);
+    this.setInbox = options.setInbox ?? (() => {});
     this.turns = options.turns;
     this.startedAt = options.startedAt ?? (() => -Infinity);
   }
@@ -304,6 +321,9 @@ export class ClaudeAdapter {
     }
     // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
+    const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
+    // An event from the spool can only take an inbox away.
+    if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
@@ -333,7 +353,7 @@ export class ClaudeAdapter {
         if (!spooled) void this.turns?.start(session.id, event.at);
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
-        this.turnComments.set(session.id, commentId);
+        this.turnComments.set(session.id, { commentId, at: event.at });
         if (payload.prompt && isFromOwner(payload.prompt)) {
           this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
           // A replayed message from before the request does not end it.
@@ -402,15 +422,9 @@ export class ClaudeAdapter {
           this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
-        const seen = this.turnComments.has(session.id);
-        const commentId = this.turnComments.get(session.id) ?? null;
+        const turn = this.turnComments.get(session.id) ?? null;
         this.turnComments.delete(session.id);
-        // Without the prompt of the turn, as after a restart of the daemon, the transcript
-        // tells which comment the turn answered.
-        if (
-          (commentId !== null || !seen) &&
-          collectTranscriptReplies(this.store, current, commentId, event.agent) > 0
-        )
+        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0)
           changesChanged(this.notifier, this.store, session.id);
         break;
       }
@@ -678,40 +692,63 @@ export class ClaudeAdapter {
   }
 }
 
+/** The start of a turn: its time, and the comment that its prompt holds, if any. */
+interface TurnStart {
+  commentId: number | null;
+  at: number;
+}
+
 /**
- * Adds the agent's answer from the transcript to the comment thread that the last turn
+ * Adds the agent's answer from the transcript to each comment thread that the last turn
  * answered, for agents that answered in the terminal instead of with reply_to_comment.
- * `commentId` names that thread when the caller saw the prompt of the turn; otherwise the
- * last prompt in the transcript must start with the thread's reference. At most one
- * thread gets an answer per call.
+ * Those are the thread of the prompt, and the thread of a comment that reached the agent
+ * during the turn when the answer names that comment. Without `turn`, when the caller did not see the prompt, it is the thread
+ * of the last prompt in the transcript. Returns the number of answers.
  */
 export function collectTranscriptReplies(
   store: Store,
   session: SessionRecord,
-  commentId: number | null = null,
+  turn: TurnStart | null = null,
   agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath, undefined, agent);
-  const prompt = entries.findLastIndex((entry) => entry.role === 'user');
-  const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
-  const thread = waiting.find((candidate) => candidate.id === id);
-  if (!thread) return 0;
-  const asked = thread.messages.at(-1)!.at;
-  const answer = entries
-    .slice(commentId === null ? prompt + 1 : 0)
-    .filter((entry) => entry.role === 'assistant' && entry.at > asked)
-    .at(-1);
-  if (!answer) return 0;
-  store.addMessage({
-    threadId: thread.id,
-    author: 'agent',
-    authorName: agent === 'codex' ? 'Codex' : 'Claude',
-    body: answer.text,
-    at: answer.at,
-    fromTranscript: true,
+  const last = entries.findLastIndex((entry) => entry.role === 'user');
+  /** When each comment reached the agent, and the index in `entries` from which an answer counts. */
+  const reached = new Map<number | null, { at: number; from: number; during: boolean }>();
+  entries.forEach((entry, index) => {
+    if (turn ? entry.peer && entry.at >= turn.at : index === last)
+      reached.set(commentIdOf(entry.text), { at: entry.at, from: index + 1, during: !!turn });
   });
-  return 1;
+  if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
+  let answers = 0;
+  for (const thread of waiting) {
+    const comment = reached.get(thread.id);
+    const asked = thread.messages.at(-1)!.at;
+    // The agent did not see a later message of the thread that still waits.
+    if (!comment || comment.at < asked) continue;
+    // The text after a comment that came during the turn can be about the prompt of the turn.
+    const names = new RegExp(`\\bcomment #?${thread.id}\\b`, 'i');
+    const answer = entries
+      .slice(comment.from)
+      .findLast(
+        (entry) =>
+          entry.role === 'assistant' &&
+          entry.at > asked &&
+          (!comment.during || names.test(entry.text)),
+      );
+    if (!answer) continue;
+    store.addMessage({
+      threadId: thread.id,
+      author: 'agent',
+      authorName: agent === 'codex' ? 'Codex' : 'Claude',
+      body: answer.text,
+      at: answer.at,
+      fromTranscript: true,
+    });
+    answers += 1;
+  }
+  return answers;
 }

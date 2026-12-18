@@ -948,8 +948,41 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart };
+    return { store, reviews, agents, poll, restart, host };
   }
+
+  /** A poll that runs until `gate` resolves, and then keeps what it read at its start. */
+  function slowPoll({ reviews, host }: Pick<ReturnType<typeof ciSetup>, 'reviews' | 'host'>) {
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      await gate.promise;
+      return reads;
+    });
+    return { gate, polling: reviews.poll(false) };
+  }
+
+  it('skips a refresh whose caller gave up while another poll ran', async () => {
+    const { reviews, host } = ciSetup();
+    const { gate, polling } = slowPoll({ reviews, host });
+    const caller = new AbortController();
+    const refreshed = reviews.refresh('own', caller.signal);
+    caller.abort();
+    gate.resolve();
+    await Promise.all([polling, refreshed]);
+    expect(host.reads).toHaveLength(1);
+  });
+
+  it('refreshes after a poll that already runs, so that the read is not an older one', async () => {
+    const { store, reviews, host } = ciSetup();
+    const { gate, polling } = slowPoll({ reviews, host });
+    host.answer = () => prRead({ state: 'MERGED' });
+    const refreshed = reviews.refresh('own');
+    gate.resolve();
+    await Promise.all([polling, refreshed]);
+    expect(store.artifactsOf(['own'])[0]!.pr!.state).toBe('merged');
+  });
 
   it('records a failure as due for the owning session once two reads agree', async () => {
     const { store, reviews, poll } = ciSetup();
@@ -1072,6 +1105,67 @@ describe('ReviewService CI results', () => {
     await poll(ciRead(running));
     await poll(ciRead(failing));
     expect(store.getSession('own')!.state).toBe('needs_you');
+  });
+
+  /** Session `own` as the apps show it, after it starts a wait at the time `waitingSince`. */
+  function shownWaiting({ store, reviews }: ReturnType<typeof ciSetup>, waitingSince: number) {
+    store.updateSession('own', { state: 'waiting', attention: 'a review', waitingSince });
+    return reviews.asShown([store.getSession('own')!])[0]!;
+  }
+
+  it('shows a waiting session whose agent does not hear of its failed check as needing the owner', async () => {
+    const context = ciSetup();
+    await context.poll(ciRead(failing));
+    expect(shownWaiting(context, 1)).toMatchObject({
+      state: 'needs_you',
+      attention: 'widgets #5: lint failed',
+      attentionKind: 'review',
+    });
+    await context.poll(ciRead(running));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+    await context.poll(ciRead(failing, 'c3', 'MERGED'));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+  });
+
+  it('leaves out a failed check whose read started before the wait and ended after it', async () => {
+    const context = ciSetup();
+    const { store, reviews, host, poll } = context;
+    await poll(ciRead(running));
+    host.answer = () => ciRead(failing);
+    const fetchItems = host.fetchItems.bind(host);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      clock.mockReturnValue(start + 2_000);
+      return reads;
+    });
+    await reviews.poll(true);
+    expect(store.hostItems().get(KEY)!.fetchedAt).toBe(start + 2_000);
+    expect(shownWaiting(context, start + 1_000).state).toBe('waiting');
+    await reviews.poll(true);
+    vi.restoreAllMocks();
+    expect(shownWaiting(context, start + 1_000).state).toBe('needs_you');
+  });
+
+  it('shows a failed check that the agent was told of only when a later wait leaves it failed', async () => {
+    const context = ciSetup();
+    const { agents, store, poll } = context;
+    agents.add('own');
+    await poll(ciRead(failing));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+    await poll(ciRead(failing));
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+    store.setCiResultStatus(KEY, 'sent');
+    expect(shownWaiting(context, 1).state).toBe('waiting');
+
+    const { foundAt } = store.ciResult(KEY)!;
+    // The last read is from before this wait, so the agent can have pushed a fix since.
+    expect(shownWaiting(context, foundAt + 60_000).state).toBe('waiting');
+    vi.spyOn(Date, 'now').mockReturnValue(foundAt + 120_000);
+    await poll(ciRead(failing));
+    vi.restoreAllMocks();
+    expect(shownWaiting(context, foundAt + 60_000).state).toBe('needs_you');
   });
 
   it('records the result of each tracked pull request as sent at a baseline', async () => {

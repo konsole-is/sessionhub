@@ -333,7 +333,11 @@ describe('plan changes', () => {
     if (stopped.applied) throw new Error('expected a stop');
     await service.confirmChange(stopped.pending.id, 'Scope cut');
     expect(sendToAgent).toHaveBeenCalledTimes(1);
-    expect(sendToAgent).toHaveBeenCalledWith('a', expect.stringMatching(/^\[sessionhub project\]/));
+    expect(sendToAgent).toHaveBeenCalledWith(
+      'a',
+      expect.stringMatching(/^\[sessionhub project\]/),
+      expect.objectContaining({ label: expect.objectContaining({ from: 'owner' }) }),
+    );
     expect(sendToAgent.mock.calls[0]![1]).toContain('confirmed');
   });
 
@@ -342,7 +346,11 @@ describe('plan changes', () => {
     const stopped = plan([{ kind: 'remove', stepId }], 'a');
     if (stopped.applied) throw new Error('expected a stop');
     await service.dropChange(stopped.pending.id);
-    expect(sendToAgent).toHaveBeenCalledWith('a', expect.stringMatching(/^\[sessionhub project\]/));
+    expect(sendToAgent).toHaveBeenCalledWith(
+      'a',
+      expect.stringMatching(/^\[sessionhub project\]/),
+      expect.objectContaining({ label: expect.objectContaining({ from: 'owner' }) }),
+    );
     expect(sendToAgent.mock.calls[0]![1]).toContain('dropped');
   });
 

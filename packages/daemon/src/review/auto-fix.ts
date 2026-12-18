@@ -2,7 +2,7 @@ import type { Config } from '@sessionhub/protocol';
 import type { Notifier } from '../notifier.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import type { SessionService } from '../sessions/session-service.ts';
-import type { ThreadService } from '../sessions/thread-service.ts';
+import { AUTO_FIX_PURPOSE, type ThreadService } from '../sessions/thread-service.ts';
 import type { Store } from '../store/store.ts';
 import type { ReviewService } from './review-service.ts';
 import { takesInput, withOpenQuestion } from './takes-input.ts';
@@ -100,6 +100,7 @@ export class AutoFix {
       const session = store.getSession(sessionId);
       if (!session || !takesAutoFix(store, sessions, sessionId)) continue;
       if (!takesInput(session, settings.sendWhen)) continue;
+      if (!sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)) continue;
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {
         const item = items.find((other) => other.key === key);

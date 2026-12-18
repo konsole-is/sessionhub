@@ -347,6 +347,7 @@ describe('sessions in a project', () => {
       expect.stringContaining(
         '[sessionhub project] The owner dropped your plan change "Scope cut".',
       ),
+      { label: expect.objectContaining({ from: 'owner' }) as unknown },
     );
   });
 });

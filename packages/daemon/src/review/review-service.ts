@@ -6,6 +6,7 @@ import type {
   IssueDetail,
   Message,
   PullRequestDetail,
+  Session,
   Thread,
   WaitingEntry,
 } from '@sessionhub/protocol';
@@ -23,7 +24,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksReran, checksRun, ciResultOf, type CiResult } from './ci-results.ts';
+import { checksReran, checksRun, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
@@ -42,6 +43,11 @@ interface BaseFetch {
 }
 
 const MINUTE = 60_000;
+
+const QUESTION_LOOK = 'The session asks you about review feedback in the Git tab';
+
+const waitingLook = (count: number) =>
+  `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`;
 
 /** How the daemon last reached a code host. */
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
@@ -98,12 +104,16 @@ export class ReviewService {
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private readonly getsCiResults: (sessionId: string) => boolean;
   private readonly getsAutoFix: (sessionId: string) => boolean;
-  /** The items that a read of this daemon run found, so that a stored result is not stale. */
-  private readonly readThisRun = new Set<string>();
+  /**
+   * The items that a read of this daemon run found, so that a stored result is not stale,
+   * with the start time of the last read.
+   */
+  private readonly readThisRun = new Map<string, number>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
-  private running = false;
+  /** The poll that runs now. */
+  private polling: Promise<void> | null = null;
   /** The base fetches that wait for a free slot. */
   private readonly fetchQueue: Array<[string, BaseFetch]> = [];
   /** The keys of the base fetches that wait or run, so that a poll adds no second one. */
@@ -153,8 +163,25 @@ export class ReviewService {
    * rate is not asked again before the time it gave, also when `force` is true.
    */
   async poll(force: boolean, sessionId?: string): Promise<void> {
-    if (!this.config().hosts.github.enabled || this.running) return;
-    this.running = true;
+    if (!this.config().hosts.github.enabled || this.polling) return;
+    this.polling = this.readItems(force, sessionId).finally(() => {
+      this.polling = null;
+    });
+    await this.polling;
+  }
+
+  /**
+   * Reads every pull request and issue of the session `sessionId` with a read that starts
+   * after this call. Like a forced `poll`, it keeps the last read when the host cannot be read.
+   * An aborted `signal` stops a read that did not start yet.
+   */
+  async refresh(sessionId: string, signal?: AbortSignal): Promise<void> {
+    while (this.polling) await this.polling;
+    if (signal?.aborted) return;
+    await this.poll(true, sessionId);
+  }
+
+  private async readItems(force: boolean, sessionId?: string): Promise<void> {
     const fetches = new Map<string, BaseFetch>();
     const touched = new Set<string>();
     try {
@@ -186,6 +213,7 @@ export class ReviewService {
         if (!host || (until && until > now)) continue;
         const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
         let reads = new Map<string, ItemRead>();
+        const startedAt = Date.now();
         try {
           reads = await host.fetchItems(hostMembers.map((member) => member.ref));
         } catch (error) {
@@ -201,7 +229,7 @@ export class ReviewService {
             continue;
           }
           try {
-            if (await this.keepRead(host, member, rows.get(member.key), read, fetches))
+            if (await this.keepRead(host, member, rows.get(member.key), read, startedAt, fetches))
               for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
@@ -222,10 +250,10 @@ export class ReviewService {
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
-    } finally {
-      this.running = false;
     }
     for (const id of touched) gitChanged(this.notifier, this.store, id);
+    // What asShown gives follows the reads.
+    if (touched.size > 0) this.notifier.changed('sessions');
     this.askOwners();
     // The Changes view diffs against the base branch, so keep it current: a merge of an
     // earlier pull request then shows up without a manual fetch.
@@ -251,13 +279,14 @@ export class ReviewService {
    * something new. A read that the host answered always does, because the tab shows the
    * time of the last read. A pull request with
    * artifacts also updates their status and mirrors its review threads. Rejects, after it
-   * keeps the error, when the read failed.
+   * keeps the error, when the read failed. `startedAt` is the time of the request.
    */
   private async keepRead(
     host: CodeHost,
     member: ItemMember,
     previous: HostItemRecord | undefined,
     read: ItemRead | undefined,
+    startedAt: number,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     if (read === 'missing') {
@@ -320,7 +349,7 @@ export class ReviewService {
         }
       }
     }
-    this.readThisRun.add(member.key);
+    this.readThisRun.set(member.key, startedAt);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
       for (const entry of member.artifacts) this.apply(entry, member, read);
@@ -410,9 +439,7 @@ export class ReviewService {
     // The owning session hears of failed checks from the CI result, so the owner need not.
     const toldByCi =
       tracked.sessionId === member.ownerSessionId &&
-      this.config().reviews.ciResults &&
-      !snapshot.detail.checksTruncated &&
-      this.getsCiResults(tracked.sessionId);
+      this.tellsCi(tracked.sessionId, snapshot.detail);
     // Auto-fix sends the review that requests the changes, unless the owner turned comments off.
     const toldByAutoFix =
       tracked.sessionId === member.ownerSessionId &&
@@ -731,9 +758,98 @@ export class ReviewService {
     const member = this.memberOf(key);
     if (!member) return;
     this.settle(member);
-    this.askOwner(
-      member.ownerSessionId,
-      'The session asks you about review feedback in the Git tab',
+    this.askOwner(member.ownerSessionId, QUESTION_LOOK);
+  }
+
+  /**
+   * The sessions as the apps show them. A session needs the owner, whatever its own state
+   * says, while a question that it asked with ask_owner is open. A session that waits on
+   * outside work or is idle also does while other entries wait for the owner, and a session
+   * that waits does while a check failed that its agent does not work on. The stored state
+   * does not change, because the CI results and the end of a wait depend on it.
+   */
+  asShown<T extends Session>(sessions: T[]): T[] {
+    const covered = sessions.filter(
+      ({ state, needsReopen }) =>
+        !needsReopen && (state === 'working' || state === 'waiting' || state === 'idle'),
+    );
+    if (covered.length === 0) return sessions;
+    const looks = this.looksOf(new Map(covered.map((session) => [session.id, session])));
+    return sessions.map((session) => {
+      const attention = looks.get(session.id);
+      if (attention === undefined) return session;
+      return {
+        ...session,
+        state: 'needs_you',
+        attention,
+        attentionKind: 'review',
+        attentionOptions: null,
+        waitingSince: null,
+      };
+    });
+  }
+
+  /** Why each of `sessions` needs the owner despite its state, by session id. */
+  private looksOf(sessions: ReadonlyMap<string, Session>): Map<string, string> {
+    const rows = this.store.hostItems();
+    const marks = this.store.hostItemMarks();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const asking = new Set<string>();
+    const counts = new Map<string, number>();
+    const failures = new Map<string, string>();
+    for (const member of members.values()) {
+      const session = sessions.get(member.ownerSessionId);
+      if (!session) continue;
+      const row = rows.get(member.key);
+      const entries = this.waitingOf(member, row, marks);
+      if (entries.some((entry) => entry.question !== undefined)) asking.add(session.id);
+      if (session.state === 'working') continue;
+      if (entries.length > 0)
+        counts.set(session.id, (counts.get(session.id) ?? 0) + entries.length);
+      const failure = this.unattendedFailure(session, member, row);
+      if (failure) failures.set(session.id, failure);
+    }
+    const looks = new Map(failures);
+    for (const [id, count] of counts) looks.set(id, waitingLook(count));
+    for (const id of asking) looks.set(id, QUESTION_LOOK);
+    return looks;
+  }
+
+  /**
+   * The failed checks of the item `member` as a line for the owner, when `session` waits on
+   * outside work and its agent does not work on them. Otherwise null.
+   */
+  private unattendedFailure(
+    session: Session,
+    member: ItemMember,
+    row: HostItemRecord | undefined,
+  ): string | null {
+    if (session.state !== 'waiting' || member.linkedOnly || row?.kind !== 'pr') return null;
+    const detail = row.detail as PullRequestDetail | null;
+    if (!detail || isFinal(detail)) return null;
+    const failed = failedChecks(detail);
+    if (failed.length === 0) return null;
+    const since = session.waitingSince ?? 0;
+    // The agent can push a fix just before it waits. A read that started before the wait can
+    // miss that fix, also when the read ended later.
+    const readAt = this.readThisRun.get(member.key) ?? row.fetchedAt ?? 0;
+    if (readAt <= since) return null;
+    if (this.tellsCi(session.id, detail)) {
+      const told = this.store.ciResult(member.key);
+      if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
+      // Until a turn ends after the result, the agent still has to act on it.
+      if (since <= told.foundAt) return null;
+    }
+    const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
+    return `${member.ref.repo} #${member.ref.number}: ${what} failed`;
+  }
+
+  /** True when the agent of the session `sessionId` hears of the CI result of `detail`. */
+  private tellsCi(sessionId: string, detail: PullRequestDetail): boolean {
+    return (
+      this.config().reviews.ciResults && !detail.checksTruncated && this.getsCiResults(sessionId)
     );
   }
 
@@ -757,10 +873,7 @@ export class ReviewService {
   private askOwners(): void {
     for (const [sessionId, count] of this.waitingByOwner()) {
       if (this.store.getSession(sessionId)?.attention != null) continue;
-      this.askOwner(
-        sessionId,
-        `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`,
-      );
+      this.askOwner(sessionId, waitingLook(count));
     }
   }
 
@@ -788,13 +901,13 @@ export class ReviewService {
    */
   private settle(member: ItemMember): void {
     for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    this.notifier.changed('sessions');
     const owner = this.store.getSession(member.ownerSessionId);
     if (owner?.attentionKind !== 'review' || this.waitingByOwner().has(owner.id)) return;
     this.store.updateSession(owner.id, {
       attention: null,
       ...(owner.state === 'needs_you' ? { state: 'idle' as const } : {}),
     });
-    this.notifier.changed('sessions');
   }
 
   /** The listed item `key` and its code host. Rejects when the item is no longer listed. */
@@ -808,12 +921,14 @@ export class ReviewService {
   /** Reads the item again after a write, so the Git tab shows the host's new state at once. */
   private async reread(member: ItemMember, host: CodeHost): Promise<void> {
     try {
+      const startedAt = Date.now();
       const reads = await host.fetchItems([member.ref]);
       await this.keepRead(
         host,
         member,
         this.store.hostItems().get(member.key),
         reads.get(member.key),
+        startedAt,
         new Map(),
       );
     } catch (error) {

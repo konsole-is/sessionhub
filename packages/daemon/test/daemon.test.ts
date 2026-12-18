@@ -23,13 +23,16 @@ import {
   type RpcClient,
 } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
+import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
+import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
 import { sessionRecord } from './helpers.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
@@ -189,6 +192,35 @@ describe('daemon over its socket', () => {
       expect(start).toBe(position);
       position = start! + data.length;
     }
+  });
+
+  it('shows a waiting session with a failed check as needing the owner in the list and the overview', async () => {
+    client.close();
+    await daemon.stop();
+    await startDaemon({ hosts: new HostRegistry([new FakeCodeHost()]) });
+    const { session } = await startSession();
+    const oid = '3f2a9c1d0e';
+    const check = { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED' };
+    const nodes = [{ ...check, conclusion: 'FAILURE', detailsUrl: null, databaseId: 1 }];
+    const read = prRead({
+      headRefOid: oid,
+      commits: { nodes: [{ commit: { oid, statusCheckRollup: { contexts: { nodes } } } }] },
+    } as never);
+    const url = 'https://github.com/acme/widgets/pull/5';
+    daemon.store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
+    daemon.store.saveHostItem('github:acme/widgets#5', {
+      ...read,
+      fetchedAt: Date.now(),
+      final: false,
+    });
+    const wait = { state: 'waiting', attention: 'a review', waitingSince: 1 } as const;
+    daemon.store.updateSession(session.id, wait);
+    const shown = { state: 'needs_you', attention: 'widgets #5: lint failed' };
+    expect(await client.request('sessions.list', {})).toMatchObject([shown]);
+    const overview = await client.request('overview.get', { sessionId: session.id });
+    expect(overview.session).toMatchObject(shown);
+    // The restart check still sees the wait that a restart would cut off.
+    expect((await client.request('restart.status', {})).midTurn).toMatchObject([wait]);
   });
 
   it('locates files of the session from the folder of a terminal', async () => {
@@ -611,7 +643,7 @@ describe('daemon over its socket', () => {
     });
     const { session, terminal } = await startSession();
     await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work"]');
+    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
     await client.request(
       'hooks.event',
       hookEvent(
@@ -2110,7 +2142,11 @@ describe('daemon over its socket', () => {
     });
     // sendToAgent reads the agent state that refreshAgents keeps, as its callers do.
     await daemon.sessions.refreshAgents();
-    expect(daemon.sessions.sendToAgent(session.id, 'queued comment')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'queued comment', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     expect(
       await client.request('sessions.sendPrompt', {
         sessionId: session.id,
@@ -2250,7 +2286,11 @@ describe('daemon over its socket', () => {
     const { session, terminal } = await startSession();
     const marker = join(home, 'prompt-marker');
     await daemon.sessions.refreshAgents();
-    expect(daemon.sessions.sendToAgent(session.id, 'quit')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'quit', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     expect(await daemon.sessions.sendPrompt(session.id, `touch ${marker}`, true)).toBe(false);
     expect(daemon.host.isAlive(terminal.id)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2261,7 +2301,11 @@ describe('daemon over its socket', () => {
     const { session, terminal } = await startSession();
     const refresh = daemon.sessions.refreshAgents.bind(daemon.sessions);
     await refresh();
-    expect(daemon.sessions.sendToAgent(session.id, 'first')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'first', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     const sent = daemon.sessions.sendPrompt(session.id, 'second', false);
     // The check before the Enter of the first message finds a new terminal in its place.
     vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
@@ -3169,6 +3213,52 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('sends a message to Codex through its queue, also while the owner has a draft', async () => {
+    const codex = join(home, 'codex');
+    const log = join(home, 'queue.json');
+    const queue = join(home, 'queue.mjs');
+    writeFileSync(
+      queue,
+      `import { writeFileSync } from 'node:fs';
+      writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+    writeFileSync(
+      codex,
+      `#!/bin/sh
+case "$1" in queue) exec ${process.execPath} ${queue} "$@";; esac
+exec ${process.execPath} ${fakeAgent} "$@"
+`,
+      { mode: 0o755 },
+    );
+    await setConfig({ agents: { codex: { command: codex, resume: null } } });
+    const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    expect(daemon.host.buffer(terminal!.id)).toContain('args: ["--no-daemon"]');
+
+    const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
+    await client.request('hooks.event', {
+      agent: 'codex',
+      event: 'SessionStart',
+      payload: { session_id: threadId },
+      sessionEnv: session.id,
+      configDir: null,
+      ancestors: [],
+      searchPath: process.env.PATH!,
+      at: Date.now(),
+    });
+    await client.request('terminals.write', { terminalId: terminal!.id, data: 'half a thought' });
+    await daemon.sessions.refreshAgents();
+    const label = { from: 'sessionhub', purpose: 'test' } as const;
+    expect(await daemon.sessions.deliverToAgent(session.id, '-- Fix it', { label })).toBe(true);
+    expect(JSON.parse(readFileSync(log, 'utf8'))).toEqual([
+      'queue',
+      `--thread=${threadId}`,
+      expect.stringMatching(/^--message=-- Fix it\n/),
+    ]);
+    expect(daemon.host.buffer(terminal!.id)).not.toContain('Fix it');
+  });
+
   describe('agent instructions', () => {
     let claude: string;
     const instructionsFile = (sessionId: string) =>
@@ -3181,6 +3271,14 @@ describe('daemon over its socket', () => {
         .split('\n')
         .find((text) => text.startsWith('args: '))!;
       return JSON.parse(line.slice('args: '.length).trim()) as string[];
+    };
+    /** The instructions of the session without the rule about messages, and that rule. */
+    const instructionsOf = (sessionId: string) => {
+      const text = readFileSync(instructionsFile(sessionId), 'utf8').trimEnd();
+      const code = text.match(/Sent through sessionhub, code (\w+)\./)?.[1];
+      const rule = messageRule(code!);
+      expect(text).toContain(rule);
+      return text.replace(rule, '').trim();
     };
     const setReviews = async (patch: Partial<Config['reviews']>) => {
       const config = await client.request('config.get', {});
@@ -3210,7 +3308,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       const file = instructionsFile(session.id);
       expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
-      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n');
+      expect(instructionsOf(session.id)).toBe('Report to the hub.');
       expect(statSync(file).mode & 0o777).toBe(0o600);
     });
 
@@ -3245,8 +3343,8 @@ describe('daemon over its socket', () => {
         '--append-system-prompt-file',
         file,
       ]);
-      expect(readFileSync(file, 'utf8')).toBe(
-        'Report to the hub.\n\nNo review loops.\n\nWait for CI.\n',
+      expect(instructionsOf(session.id)).toBe(
+        'Report to the hub.\n\nNo review loops.\n\nWait for CI.',
       );
     });
 
@@ -3257,12 +3355,12 @@ describe('daemon over its socket', () => {
       expect(readFileSync(instructionsFile(session.id), 'utf8')).not.toContain('Wait for CI.');
     });
 
-    it('adds nothing when the instructions are empty', async () => {
+    it('tells Claude only how sessionhub sends messages when the instructions are empty', async () => {
       await setConfig({ agentInstructions: '  ' });
       await setReviews({ autoFix: false, ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
-      expect(await argsOf(session.id)).toEqual([]);
-      expect(existsSync(instructionsFile(session.id))).toBe(false);
+      await argsOf(session.id);
+      expect(instructionsOf(session.id)).toBe('');
     });
 
     it('adds nothing for an agent that takes no instructions', async () => {
@@ -3282,7 +3380,7 @@ describe('daemon over its socket', () => {
       await argsOf(inProject.id);
       await argsOf(outside.id);
       const text = readFileSync(instructionsFile(inProject.id), 'utf8');
-      expect(text.startsWith('Report to the hub.\n\n')).toBe(true);
+      expect(text).toContain('Report to the hub.\n\n');
       expect(text.endsWith(`\n\n${PROJECT_LAUNCH_RULE}\n`)).toBe(true);
       expect(PROJECT_LAUNCH_RULE.endsWith(PROJECT_RULE)).toBe(true);
       expect(readFileSync(instructionsFile(outside.id), 'utf8')).not.toContain(PROJECT_RULE);
@@ -3298,7 +3396,7 @@ describe('daemon over its socket', () => {
         projectId,
       });
       await argsOf(session.id);
-      expect(readFileSync(instructionsFile(session.id), 'utf8')).toBe(`${PROJECT_LAUNCH_RULE}\n`);
+      expect(instructionsOf(session.id)).toBe(PROJECT_LAUNCH_RULE);
     });
 
     it('deletes the file when the session is archived', async () => {

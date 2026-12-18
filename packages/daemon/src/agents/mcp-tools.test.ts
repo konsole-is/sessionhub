@@ -22,12 +22,12 @@ import { ThreadService } from '../sessions/thread-service.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
-import { McpTools } from './mcp-tools.ts';
+import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
-function setup() {
+function setup(options: Pick<McpToolsOptions, 'refreshPullRequests'> = {}) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -52,6 +52,7 @@ function setup() {
     changes: new ChangesService(store, () => false),
     notifier,
     projects,
+    ...options,
   });
   return { store, tools, notifier, sessions, projects };
 }
@@ -804,11 +805,16 @@ describe('McpTools send_to_session', () => {
     return { ...context, send };
   }
   const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
+  const fromSession = { label: expect.objectContaining({ from: 'session' }) as unknown };
 
   it('sends to the parent when no session_id is given', async () => {
     const { tools, send } = family();
     const result = await tools.call(as('c'), 'send_to_session', { text: 'Done.' });
-    expect(send).toHaveBeenCalledWith('p', '[sessionhub message from session c "Fix API"]\nDone.');
+    expect(send).toHaveBeenCalledWith(
+      'p',
+      '[sessionhub message from session c "Fix API"]\nDone.',
+      fromSession,
+    );
     expect(result).toBe('Sent the message to session p "Release 2.0".');
   });
 
@@ -818,13 +824,14 @@ describe('McpTools send_to_session', () => {
     expect(send).toHaveBeenCalledWith(
       'd',
       '[sessionhub message from session p "Release 2.0"]\nAdd tests.',
+      fromSession,
     );
   });
 
   it('sends to its parent by id', async () => {
     const { tools, send } = family();
     await tools.call(as('c'), 'send_to_session', { text: 'Done.', session_id: 'p' });
-    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'));
+    expect(send).toHaveBeenCalledWith('p', expect.stringContaining('Done.'), fromSession);
   });
 
   it('refuses a session outside the family and lists the valid targets', async () => {
@@ -902,6 +909,7 @@ describe('McpTools send_to_session', () => {
     expect(send).toHaveBeenCalledWith(
       'p',
       '[sessionhub message from session c "Fix the API"]\nDone.',
+      fromSession,
     );
   });
 
@@ -1468,6 +1476,78 @@ describe('end_turn done', () => {
     expect(message).toContain(
       `did not read the state of the pull request ${openPr('open', 4).url}`,
     );
+  });
+
+  it('accepts done for a pull request that merged since the last read of the code host', async () => {
+    const refreshed: string[] = [];
+    const { store, tools } = setup({
+      refreshPullRequests: async (sessionId) => {
+        refreshed.push(sessionId);
+        store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+      },
+    });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 1).url });
+    store.setPullRequest(id, 'PR', openPr('open', 1).status);
+    await tools.call(caller, 'end_turn', report);
+    expect(refreshed).toEqual(['a']);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('does not read the code host for done when each pull request is merged', async () => {
+    const refreshPullRequests = vi.fn(async () => {});
+    const { store, tools } = setup({ refreshPullRequests });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', {
+      kind: 'pr',
+      title: 'PR',
+      url: openPr('merged', 1).url,
+    });
+    store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+    await tools.call(caller, 'end_turn', report);
+    expect(refreshPullRequests).not.toHaveBeenCalled();
+  });
+
+  it('checks done against the last read when the refresh fails', async () => {
+    const { store, tools } = setup({
+      refreshPullRequests: async () => {
+        throw new Error('no network');
+      },
+    });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { url, status } = openPr('open', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `The pull request ${url} is open.`,
+    );
+  });
+
+  it('checks done against the last read when the code host does not answer in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const asked = Promise.withResolvers<AbortSignal>();
+      const { store, tools } = setup({
+        refreshPullRequests: (_sessionId, signal) => {
+          asked.resolve(signal);
+          return new Promise(() => {});
+        },
+      });
+      store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+      const { url, status } = openPr('open', 1);
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+      store.setPullRequest(id, 'PR', status);
+      const refused = expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+        `The pull request ${url} is open.`,
+      );
+      const signal = await asked.promise;
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await refused;
+      expect(signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('drops a done call that a later end_turn replaced while git ran', async () => {

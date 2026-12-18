@@ -152,6 +152,7 @@ async function setup({ read = true } = {}) {
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
   return {
     store,
+    sessions,
     terminals,
     code,
     settings,
@@ -162,6 +163,7 @@ async function setup({ read = true } = {}) {
     addReviews,
     typed,
     waiting,
+    notifier,
   };
 }
 
@@ -739,6 +741,73 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('shows a session with an open question as needing the owner, and keeps its wait', async () => {
+    const { autoFix, settings, add, threads, store, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    reviews.markRead(KEY, ['IC_1', 'IC_2', 'T1']);
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it everywhere?'));
+    await autoFix.run();
+    store.updateSession('A', { state: 'working' });
+    threads.askOwner('A', store.findHostThread('A', 'IC_new')!, 'Go ahead?');
+    const shown = () => reviews.asShown([store.getSession('A')!])[0]!;
+    const asks = {
+      state: 'needs_you',
+      attention: 'The session asks you about review feedback in the Git tab',
+      attentionKind: 'review',
+      waitingSince: null,
+    };
+    expect(shown()).toMatchObject(asks);
+
+    const wait = { state: 'waiting', attention: 'CI on #5', waitingSince: 1 } as const;
+    store.updateSession('A', wait);
+    await reviews.poll(true);
+    expect(shown()).toMatchObject(asks);
+    expect(store.getSession('A')).toMatchObject(wait);
+  });
+
+  it('shows a waiting session with unread feedback as needing the owner, but not a working one', async () => {
+    const { store, reviews } = await setup({ read: false });
+    store.updateSession('A', { state: 'waiting', attention: 'CI on #5', waitingSince: 1 });
+    await reviews.poll(true);
+    const shown = () => reviews.asShown([store.getSession('A')!])[0]!;
+    const { length } = reviews.gitView('A').items[0]!.waiting;
+    expect(shown()).toMatchObject({
+      state: 'needs_you',
+      attention: `${length} ${length === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`,
+    });
+    store.updateSession('A', { state: 'working', attention: null });
+    expect(shown().state).toBe('working');
+  });
+
+  it.each([
+    { state: 'needs_you', attention: 'Wants to run rm', attentionKind: 'permission' },
+    { state: 'needs_you', attention: 'Merge now?', attentionKind: 'question' },
+    { state: 'ended' },
+    { state: 'idle', needsReopen: true },
+  ] as const)('shows a session as it is when its own state comes first: %o', async (patch) => {
+    const { store, reviews } = await setup();
+    store.updateSession('A', { attention: null, ...patch });
+    const session = store.getSession('A')!;
+    expect(reviews.asShown([session])).toEqual([session]);
+  });
+
+  it('tells the apps that the sessions changed when a question opens and when the owner reads it', async () => {
+    const { autoFix, settings, add, threads, store, reviews, notifier } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it everywhere?'));
+    await autoFix.run();
+    store.updateSession('A', { state: 'working' });
+    await new Promise((done) => setImmediate(done));
+    const changed = vi.fn();
+    notifier.on('changed', ({ topic }) => topic === 'sessions' && changed());
+    threads.askOwner('A', store.findHostThread('A', 'IC_new')!, 'Go ahead?');
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    reviews.markRead(KEY, ['IC_new']);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+  });
+
   it('clears the question when the session resolves the entry with an answer', async () => {
     const { autoFix, settings, threads, store, reviews, code, waiting } = await setup();
     settings.reviews.autoFix = true;
@@ -821,6 +890,20 @@ describe('AutoFix', () => {
     await autoFix.run();
     expect(sends()).toHaveLength(2);
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
+  });
+
+  it('records nothing as sent while the owner writes a draft', async () => {
+    const { autoFix, settings, add, store, sessions, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions.ownerTypes('term-A', 'half a thought');
+    await add({ ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 });
+    await autoFix.run();
+    expect(store.findHostThread('A', 'IC_ask')).toBeNull();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_ask');
+    sessions.ownerTypes('term-A', '\r');
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
   });
 
   it('refuses a question about a comment that is no review feedback', async () => {

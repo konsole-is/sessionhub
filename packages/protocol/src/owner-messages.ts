@@ -15,5 +15,5 @@ const notFromOwner = new RegExp(String.raw`^\s*(?:${NOT_FROM_OWNER.join('|')})`)
  * prompt is enough.
  */
 export function isFromOwner(prompt: string): boolean {
-  return !notFromOwner.test(prompt) && prompt.trim() !== PROJECT_CHANGED_NOTE;
+  return !notFromOwner.test(prompt) && !prompt.trimStart().startsWith(PROJECT_CHANGED_NOTE);
 }

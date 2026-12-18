@@ -31,6 +31,9 @@ export function ciDelivery(
   return attentionKind === 'review' ? 'drop' : 'keep';
 }
 
+const CI_PURPOSE = 'CI results';
+const ENDED_PURPOSE = 'the end of a pull request';
+
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
 
 /** A due result whose block, with its saved logs, waits for a hook of the working agent. */
@@ -74,6 +77,8 @@ export class CiSender {
   private readonly held = new Set<string>();
   /** The merged and closed pull requests that their sessions were not told about yet. */
   private ended: EndedPullRequest[] = [];
+  /** Those of `ended` whose message is on its way. */
+  private readonly telling = new Set<EndedPullRequest>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -199,25 +204,37 @@ export class CiSender {
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'passed', config().reviews.sendWhen);
     };
-    for (const [sessionId, all] of Map.groupBy(this.ended, (entry) => entry.sessionId)) {
+    for (const [sessionId, all] of Map.groupBy(
+      this.ended.filter((entry) => !this.telling.has(entry)),
+      (entry) => entry.sessionId,
+    )) {
       const delivery = deliveryOf(sessionId);
       if (delivery === 'drop') this.ended = this.ended.filter((entry) => !all.includes(entry));
-      if (delivery !== 'send') continue;
+      if (delivery !== 'send' || !sessions.takesMessage(sessionId, ENDED_PURPOSE)) continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
       const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
       // The message can wait behind other typed text, during which a turn can start or a prompt
-      // can open. So it is taken only at the write, and one that is not typed stays due.
-      const ready = () => {
-        const due = all.every((entry) => this.ended.includes(entry));
-        if (!due || deliveryOf(sessionId) !== 'send') return false;
-        this.ended = this.ended.filter((entry) => !all.includes(entry));
-        for (const { ref, state } of all)
-          store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
-        overviewChanged(notifier, store, sessionId);
-        return true;
-      };
-      sessions.sendToAgent(sessionId, text, { ready });
+      // can open. One that does not reach the agent stays due.
+      const ready = () =>
+        all.every((entry) => this.ended.includes(entry)) && deliveryOf(sessionId) === 'send';
+      for (const entry of all) this.telling.add(entry);
+      sessions
+        .deliverToAgent(sessionId, text, {
+          label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
+          ready,
+        })
+        .then((sent) => {
+          for (const entry of all) this.telling.delete(entry);
+          if (!sent) return;
+          this.ended = this.ended.filter((entry) => !all.includes(entry));
+          for (const { ref, state } of all)
+            store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
+          overviewChanged(notifier, store, sessionId);
+        })
+        .catch((error: Error) => {
+          process.stderr.write(`cannot record an ended pull request: ${error.message}\n`);
+        });
     }
   }
 
@@ -306,6 +323,7 @@ export class CiSender {
     settings: Config['reviews'],
   ): Promise<void> {
     const { store, sessions, notifier } = this.options;
+    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
     const blocks = new Map<string, string>();
     for (const entry of results) blocks.set(entry.key, await this.blockOf(session, entry));
     // During a slow download, the session, the due results and the setting can all change.
@@ -333,6 +351,7 @@ export class CiSender {
       for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);
       return;
     }
+    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
     const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [blocks.get(key)!],
@@ -341,7 +360,9 @@ export class CiSender {
     for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
     for (const { key } of sent) this.ready.delete(key);
     for (const text of ciMessages(items, withOpenQuestion(settings.ciInstructions, now)))
-      sessions.sendToAgent(session.id, text);
+      sessions.sendToAgent(session.id, text, {
+        label: { from: 'sessionhub', purpose: CI_PURPOSE },
+      });
     this.noteSent(session.id, sent);
     overviewChanged(notifier, store, session.id);
   }

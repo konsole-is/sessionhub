@@ -11,15 +11,30 @@ export function fillTemplate(template: string, values: Record<string, string>): 
   );
 }
 
-function splitWords(template: string, escapes: boolean, starts?: number[]): string[] {
+/** Where a word is in its line. */
+interface Span {
+  start: number;
+  end: number;
+}
+
+/** True when the unquoted character at the index `i` ends a command of a shell line. */
+function endsCommand(line: string, i: number): boolean {
+  // In a redirection such as 2>&1, & does not end the command.
+  if (line[i] === '&' && (line[i - 1] === '>' || line[i + 1] === '>')) return false;
+  return ';|&\n'.includes(line[i]!);
+}
+
+/** With `shell`, backslashes escape, and the end of a command also ends a word. */
+function splitWords(template: string, shell: boolean, spans?: Span[]): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
   for (let i = 0; i < template.length; i++) {
     const char = template[i]!;
-    if (word === null && !/\s/.test(char)) starts?.push(i);
+    const between = !quote && (/\s/.test(char) || (shell && endsCommand(template, i)));
+    if (word === null && !between) spans?.push({ start: i, end: template.length });
     const next = template[i + 1];
-    if (escapes && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
+    if (shell && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
       word = (word ?? '') + next;
       i++;
       continue;
@@ -30,8 +45,11 @@ function splitWords(template: string, escapes: boolean, starts?: number[]): stri
     } else if (char === '"' || char === "'") {
       quote = char;
       word ??= '';
-    } else if (/\s/.test(char)) {
-      if (word !== null) words.push(word);
+    } else if (between) {
+      if (word !== null) {
+        words.push(word);
+        if (spans) spans.at(-1)!.end = i;
+      }
       word = null;
     } else {
       word = (word ?? '') + char;
@@ -50,9 +68,41 @@ export function claudeCommand(command: string) {
   return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
 }
 
+/**
+ * Adds the shell words `words`, which start with a space, to the arguments of the agent that
+ * `command` starts: before a comment, another command or a `--` that follows them.
+ */
+export function addAgentArguments(command: string, words: string): string {
+  const codex = codexCommand(command);
+  const start = (codex.matches ? codex : claudeCommand(command)).argumentsAt;
+  const end = start === undefined ? command.length : argumentsEnd(command, start);
+  if (!words || end === command.length) return command + words;
+  return `${command.slice(0, end).trimEnd()}${words} ${command.slice(end)}`;
+}
+
+/** The index in `command` where the arguments that start at `from` end. */
+function argumentsEnd(command: string, from: number): number {
+  let quote: string | null = null;
+  let depth = 0;
+  for (let i = from; i < command.length; i++) {
+    const char = command[i]!;
+    if (char === '\\' && quote !== "'") i++;
+    else if (quote) quote = char === quote ? null : quote;
+    else if (`"'\``.includes(char)) quote = char;
+    else if (char === '(') depth++;
+    else if (char === ')') depth--;
+    else if (depth === 0) {
+      const startsWord = i === from || /\s/.test(command[i - 1]!);
+      if (startsWord && (char === '#' || /^--(?=\s|$)/.test(command.slice(i, i + 3)))) return i;
+      if (endsCommand(command, i)) return i;
+    }
+  }
+  return command.length;
+}
+
 function agentCommand(command: string, agent: string, variable: string) {
-  const starts: number[] = [];
-  const words = splitWords(command, true, starts);
+  const spans: Span[] = [];
+  const words = splitWords(command, true, spans);
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
@@ -85,13 +135,20 @@ function agentCommand(command: string, agent: string, variable: string) {
     if (word.startsWith('-')) continue;
     const program = word.split('/').at(-1);
     if (program === agent)
-      return { matches: true, home: changesHome ? null : home, exec, foreground };
+      return {
+        matches: true,
+        program: word,
+        home: changesHome ? null : home,
+        exec,
+        foreground,
+        argumentsAt: spans[index]!.end,
+      };
     if (program === 'env') {
       env = true;
       continue;
     }
     if (program === 'exec') {
-      foreground = command.slice(0, starts[index]) + command.slice(starts[index + 1]);
+      foreground = command.slice(0, spans[index]!.start) + command.slice(spans[index + 1]?.start);
       exec = true;
       continue;
     }

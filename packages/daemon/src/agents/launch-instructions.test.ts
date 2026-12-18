@@ -22,6 +22,7 @@ describe('instructionsFor', () => {
 
   it('says that Claude Code reports its turns', () => {
     expect(instructionsFor('claude')?.tracksTurns).toBe(true);
+    expect(instructionsFor('CLAUDE_CONFIG_DIR=~/team claude')?.labelsMessages).toBe(true);
   });
 
   it('gives nothing for an agent that takes no instructions', () => {

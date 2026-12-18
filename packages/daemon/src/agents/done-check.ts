@@ -28,13 +28,15 @@ export interface DoneBlocker {
  * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
  * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
- * session that do not exist.
+ * session that do not exist. The state of the pull requests is read after the promise
+ * `refreshed` resolves, which must not reject.
  */
 export async function findDoneBlockers(
   store: Store,
   session: SessionRecord,
   gitRoots: string[],
   missing: string[] = [],
+  refreshed: Promise<void> = Promise.resolve(),
 ): Promise<DoneBlocker[]> {
   // A submodule can also be a folder of the session: each folder is checked once. The walk
   // goes into the submodules of submodules too.
@@ -70,6 +72,7 @@ export async function findDoneBlockers(
         open: true,
       });
   });
+  await refreshed;
   // Read after git, with no await between here and the caller's decision, so that a status
   // report that came while git ran counts.
   items.push(...statusItems(store, session));

@@ -19,6 +19,10 @@ describe('change notes', () => {
   let projectId: string;
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
+  /** The sessions whose owner writes a draft. */
+  let drafting: Set<string>;
+  /** Whether a note reaches the agent. */
+  let reached: boolean;
 
   let delayTyping: boolean;
   let pendingTyping: Array<() => void>;
@@ -35,15 +39,18 @@ describe('change notes', () => {
     notifier = quietNotifier();
     typed = [];
     tracking = new Set(['a', 'b']);
+    drafting = new Set();
+    reached = true;
     const sessions = {
       tracksTurns: (id: string) => tracking.has(id),
       agentRunning: () => true,
       refreshAgents: async () => {},
-      sendToAgent: (id: string, text: string, options: { ready?: () => boolean } = {}) => {
+      takesMessage: (id: string) => !drafting.has(id),
+      deliverToAgent: async (id: string, text: string, options: { ready?: () => boolean } = {}) => {
         // The typing waits for the text queued before it, then checks `ready`.
         if (delayTyping) pendingTyping.push(() => type(id, text, options.ready));
         else type(id, text, options.ready);
-        return true;
+        return reached;
       },
     } as unknown as SessionService;
     projects = new ProjectService({
@@ -154,6 +161,32 @@ describe('change notes', () => {
       await flush();
       expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
       expect(projects.changedSince('b')).toBe(false);
+    });
+
+    it('keeps the note due when it does not reach the agent', async () => {
+      notes.start();
+      setState('b', { state: 'idle' });
+      reached = false;
+      changeByA();
+      await flush();
+      expect(projects.changedSince('b')).toBe(true);
+      reached = true;
+      notifier.changed('sessions', 'b');
+      await flush();
+      expect(projects.changedSince('b')).toBe(false);
+    });
+
+    it('keeps the note while the owner writes a draft', async () => {
+      notes.start();
+      setState('b', { state: 'idle' });
+      drafting.add('b');
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+      drafting.clear();
+      notifier.changed('sessions', 'b');
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
     });
 
     it('types nothing while a question waits, and the note once the session is idle', async () => {
