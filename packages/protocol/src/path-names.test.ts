@@ -29,12 +29,13 @@ describe('path names', () => {
     ['C:\\repo', 'c:/Repo/src\\A.ts', 'src/A.ts'],
     ['C:\\repo', 'C:\\repository\\a.ts', null],
     ['C:\\repo', 'src\\a.ts', null],
+    ['\\\\files\\team\\repo', '//files/team/repo/a.ts', 'a.ts'],
   ])('finds the path below %s of %s', (root, path, below) => {
     expect(pathBelow(root, path)).toBe(below);
   });
 
   it('takes only absolute paths for Windows paths', () => {
-    expect(['C:\\a', 'c:/a', '\\\\s\\a'].map(isWindowsPath)).toEqual([true, true, true]);
+    expect(['C:\\a', 'c:/a', '\\\\s\\a', '//s/a'].map(isWindowsPath)).toEqual(Array(4).fill(true));
     expect(['/a', 'a\\b', 'C:', 'https://x.io'].map(isWindowsPath)).toEqual(Array(4).fill(false));
   });
 });

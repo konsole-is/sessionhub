@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   isBelow,
-  isOnOtherShare,
+  leadsToOtherShare,
   isWithin,
   pathFromGit,
   pathInRepository,
@@ -58,13 +58,48 @@ describe('pathFromGit', () => {
   });
 });
 
-describe('isOnOtherShare', () => {
+describe('leadsToOtherShare', () => {
+  const folders = ['C:\\repo', '\\\\files\\team\\MyRepository'];
+  const leads = (path: string, links: Record<string, string> = {}) =>
+    leadsToOtherShare(path, folders, 'win32', (name) => links[name] ?? null);
+
   it('holds for a share that no folder is on, on Windows only', () => {
-    const folders = ['C:\\repo', '\\\\files\\team\\repo'];
-    expect(isOnOtherShare('\\\\other\\team\\a.ts', folders, 'win32')).toBe(true);
-    expect(isOnOtherShare('\\\\files\\team\\repo\\a.ts', folders, 'win32')).toBe(false);
-    expect(isOnOtherShare('C:\\other\\a.ts', folders, 'win32')).toBe(false);
-    expect(isOnOtherShare('//other/a.ts', folders, 'linux')).toBe(false);
+    expect(leads('\\\\other\\team\\a.ts')).toBe(true);
+    expect(leads('\\\\files\\private\\a.ts')).toBe(true);
+    expect(leads('C:\\other\\a.ts')).toBe(false);
+    expect(leadsToOtherShare('//other/team/a.ts', folders, 'linux')).toBe(false);
+  });
+
+  it('does not hold for another name of a folder on the same share', () => {
+    expect(leads('\\\\FILES\\team\\MYREPO~1\\src\\a.ts')).toBe(false);
+  });
+
+  it('holds for a link to another share, and does not look at anything on that share', () => {
+    const links: Record<string, string> = {
+      'C:\\repo\\alias': '\\\\other\\team',
+      'C:\\repo\\src\\near': '..\\alias',
+      'C:\\repo\\inside': 'C:\\repo\\src',
+    };
+    const read: string[] = [];
+    const readLink = (name: string) => {
+      read.push(name);
+      return links[name] ?? null;
+    };
+    expect(leadsToOtherShare('C:\\repo\\alias\\a.ts', folders, 'win32', readLink)).toBe(true);
+    expect(leadsToOtherShare('C:\\repo\\src\\near\\a.ts', folders, 'win32', readLink)).toBe(true);
+    expect(read.filter((name) => name.startsWith('\\\\'))).toEqual([]);
+    expect(leadsToOtherShare('C:\\repo\\inside\\a.ts', folders, 'win32', readLink)).toBe(false);
+  });
+
+  it('holds for links that make a ring', () => {
+    expect(leads('C:\\repo\\a', { 'C:\\repo\\a': 'b', 'C:\\repo\\b': 'a' })).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('reads the links of the disk, on Windows', () => {
+    const dir = realPath(mkdtempSync(join(tmpdir(), 'sessionhub-folders-')));
+    symlinkSync('\\\\other.invalid\\team', join(dir, 'alias'), 'dir');
+    expect(leadsToOtherShare(join(dir, 'alias', 'a.ts'), [dir])).toBe(true);
+    expect(leadsToOtherShare(join(dir, 'a.ts'), [dir])).toBe(false);
   });
 });
 

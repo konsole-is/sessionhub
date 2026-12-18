@@ -1,6 +1,6 @@
-/** Whether `path` is an absolute Windows path, such as `C:\repo`, `C:/repo` or `\\server\share`. */
+/** Whether `path` is an absolute Windows path, such as `C:\repo`, `C:/repo` or `//server/share`. */
 export function isWindowsPath(path: string): boolean {
-  return /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+  return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(path);
 }
 
 /** Splits a path into the folder that holds it and its last part, without a slash at the end. */

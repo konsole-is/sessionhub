@@ -41,7 +41,7 @@ import type {
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import {
   isBelow,
-  isOnOtherShare,
+  leadsToOtherShare,
   isWithin,
   pathInRepository,
   realPathOrNull,
@@ -396,7 +396,7 @@ export class ChangesService {
       const named = resolve(cwd, path);
       // The path comes from terminal output, which any program can write.
       const folders = roots.flatMap(({ root, real }) => [root, real]);
-      if (isOnOtherShare(named, folders)) return null;
+      if (leadsToOtherShare(named, folders)) return null;
       const target = realPathOrNull(named);
       if (target === null || !isFile(target)) return null;
       const owner = roots.find((candidate) => isBelow(candidate.real, target));

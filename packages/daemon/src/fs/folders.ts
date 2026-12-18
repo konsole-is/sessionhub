@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { readlinkSync, realpathSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
 /**
@@ -50,18 +50,58 @@ export function isBelow(
   return isWithin(root, path, platform) && relative(root, path) !== '';
 }
 
+const MAX_LINKS = 40;
+
+/** The target of the symlink `path`, or null when it is not one that can be read. */
+function linkTarget(path: string): string | null {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Whether the absolute path `path` is on a network share and in none of `folders`. Only
- * Windows has such paths. To open one sends the login of the owner to the server that it
- * names, so do not open such a path from a source that the owner does not control.
+ * Whether the absolute path `path` is on a network share that holds none of `folders`, or
+ * goes through a symlink to one. Only Windows has such paths. To open one sends the login of
+ * the owner to the server that it names, so do not open or resolve such a path from a source
+ * that the owner does not control.
  */
-export function isOnOtherShare(
+export function leadsToOtherShare(
   path: string,
   folders: string[],
   platform: NodeJS.Platform = process.platform,
+  readLink: (path: string) => string | null = linkTarget,
 ): boolean {
-  if (platform !== 'win32' || !/^[\\/]{2}/.test(path)) return false;
-  return !folders.some((folder) => isWithin(folder, path, platform));
+  if (platform !== 'win32') return false;
+  const rootOf = (name: string) => win32.parse(win32.resolve(name)).root;
+  const known = new Set(folders.map((folder) => rootOf(folder).toLowerCase()));
+  let current = win32.resolve(path);
+  for (let links = 0; links <= MAX_LINKS; links++) {
+    const root = rootOf(current);
+    if (root.startsWith('\\\\') && !known.has(root.toLowerCase())) return true;
+    const next = followFirstLink(current, root, readLink);
+    if (next === null) return false;
+    current = next;
+  }
+  return true;
+}
+
+/** The Windows path `path` with its first symlink replaced by the target, or null without one. */
+function followFirstLink(
+  path: string,
+  root: string,
+  readLink: (path: string) => string | null,
+): string | null {
+  const names = path.slice(root.length).split('\\').filter(Boolean);
+  let folder = root;
+  for (const [index, name] of names.entries()) {
+    const entry = win32.join(folder, name);
+    const target = readLink(entry);
+    if (target !== null) return win32.resolve(folder, target, ...names.slice(index + 1));
+    folder = entry;
+  }
+  return null;
 }
 
 /**
