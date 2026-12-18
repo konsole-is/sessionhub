@@ -148,6 +148,7 @@ interface McpServer {
  * Whether the hooks and the MCP server of a Claude configuration folder run the CLI `cli`.
  * Entries that run another copy of the CLI, such as a source checkout after the switch
  * to a packaged app, count as missing, so that the install notice offers to replace them.
+ * A skill file with other text than this version installs counts as missing too.
  */
 export function installStatus(configDirInput: string, cli: CliCommand): InstallStatus {
   const configDir = expandHome(configDirInput);
@@ -165,7 +166,10 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
   const wanted = [cli.command, ...sessionhubMcpServer(cli).args];
   const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
   const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
-  const skills = [...SKILLS.keys()].every((name) => existsSync(skillFile(configDir, name)));
+  const skills = [...SKILLS].every(([name, markdown]) => {
+    const file = skillFile(configDir, name);
+    return existsSync(file) && readFileSync(file, 'utf8') === markdown;
+  });
   const managed =
     Boolean(server) ||
     ourHookCount(settings) > 0 ||

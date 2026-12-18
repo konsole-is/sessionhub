@@ -99,6 +99,19 @@ describe('installStatus', () => {
     expect(installStatus(dir, bare)).toMatchObject(partial);
   });
 
+  it('reports a skill of another version as missing until an install replaces it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const app = cli('node', '/cli.js');
+    writeFileSync(
+      join(dir, '.claude.json'),
+      JSON.stringify({ mcpServers: { sessionhub: { command: 'node', args: ['/cli.js', 'mcp'] } } }),
+    );
+    expect((await install(dir, app)).skills).toBe(true);
+    writeFileSync(skillFile(dir), 'the text of an older version');
+    expect(installStatus(dir, app).skills).toBe(false);
+    expect((await install(dir, app)).skills).toBe(true);
+  });
+
   it('reports hooks as missing, without an error, when a matcher has no hooks array', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
     writeFileSync(
