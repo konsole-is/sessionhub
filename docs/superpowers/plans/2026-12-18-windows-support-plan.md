@@ -14,8 +14,8 @@
 
 | Task                               | Issue | Branch                           | Pull request | State |
 | ---------------------------------- | ----- | -------------------------------- | ------------ | ----- |
-| 1 CI on Windows                    | #268  | `feat/windows-support`           |              | doing |
-| 2 Named pipe                       | #269  | `feat/windows-daemon-pipe`       |              | next  |
+| 1 CI on Windows                    | #268  | `feat/windows-support`           | #276         | done  |
+| 2 Named pipe                       | #269  | `feat/windows-daemon-pipe`       |              | doing |
 | 3 Paths                            | #270  | `feat/windows-folder-paths`      |              | next  |
 | 4 Processes                        | #271  | `feat/windows-processes`         |              | next  |
 | 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` |              | next  |
@@ -59,10 +59,10 @@
 
 - Produces: `windowsPending: string[]` (paths from the repository root) and `pendingFor(project: string, platform?: NodeJS.Platform): string[]` (exclude patterns relative to that project, empty off Windows; throws when a listed file does not exist).
 
-- [ ] Add `* text=auto eol=lf` to `.gitattributes`, and make sure that `git add --renormalize .` changes no file.
-- [ ] Add the list with the 43 files that failed in the spike, and use it as `exclude` of each project.
-- [ ] Add `windows-latest` to the matrix of `check`. ShellCheck stays on Linux.
-- [ ] Push, and make sure that the Windows job is green and reports the same number of test files as Linux minus the list.
+- [x] Add `* text=auto eol=lf` to `.gitattributes`, and make sure that `git add --renormalize .` changes no file.
+- [x] Add the list with the 43 files that failed in the spike, and use it as `exclude` of each project.
+- [x] Add `windows-latest` to the matrix of `check`. ShellCheck stays on Linux.
+- [x] Push, and make sure that the Windows job is green and reports the same number of test files as Linux minus the list.
 
 ### Task 2: Named pipe
 
@@ -75,10 +75,10 @@
 
 - Produces: `resolvePaths(env, platform?)` with `socket` as `\\.\pipe\sessionhub-<32 hex characters>` on Windows; the characters come from the file `pipe-id` in the state folder, made on first use. `isPipe(path: string): boolean`.
 
-- [ ] Test: two state folders give two names, one folder gives one name twice, two processes that start together agree on one name.
-- [ ] Test: a connection that sent nothing gets no broadcast. After its first valid request it gets them.
-- [ ] Implement. For a pipe, skip `existsSync`, `chmodSync`, `rmSync` and `makePrivateDir`.
-- [ ] Take the files that now pass off the list.
+- [x] Test: two state folders give two names, one folder gives one name twice, two processes that start together agree on one name.
+- [x] Test: a connection that sent nothing gets no broadcast. After its first valid request it gets them.
+- [x] Implement. For a pipe, skip `existsSync`, `chmodSync`, `rmSync` and `makePrivateDir`.
+- [x] Take the files that now pass off the list.
 
 ### Task 3: Paths
 
