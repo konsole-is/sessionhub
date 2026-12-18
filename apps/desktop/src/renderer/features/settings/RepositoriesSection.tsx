@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { sessionWorktreePath, type Config, type RepositoryRow } from '@sessionhub/protocol';
 import { useRepositories } from '../../api/queries.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
@@ -101,6 +103,15 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
   );
 }
 
+const providers = {
+  github: { icon: 'github', label: 'GitHub' },
+  gitlab: { icon: 'gitlab', label: 'GitLab' },
+  bitbucket: { icon: 'bitbucket', label: 'Bitbucket' },
+  local: { icon: 'computer', label: 'Local only' },
+  other: { icon: 'branch', label: 'Git remote' },
+  unknown: { icon: 'branch', label: 'Provider unavailable' },
+} as const;
+
 function Repository({
   row,
   entry,
@@ -117,53 +128,105 @@ function Repository({
     change: (entry: Entry) => Entry | null,
   ) => ReturnType<SectionProps['save']>;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const provider = providers[row.provider ?? 'unknown'];
+  const count = entry?.copyFiles?.length ?? 0;
   const override = entry?.startSessionsInWorktree;
   const choice: Choice = override === undefined ? 'default' : override ? 'on' : 'off';
   const error = (field: string) => errors[`worktrees.repositories.${row.path}.${field}`];
   return (
-    <fieldset className={styles.repository}>
-      <legend className={styles.repositoryName}>{row.name}</legend>
-      <span className={styles.path}>{row.path}</span>
-      {!row.found && (
-        <span className={styles.hint}>
-          Not found in the folders that the launcher searches. Its settings stay until you remove
-          them.
+    <div role="group" aria-label={row.name}>
+      <button
+        type="button"
+        className={styles.repositorySummary}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span
+          className={styles.provider}
+          role="img"
+          aria-hidden={row.provider === 'local'}
+          aria-label={provider.label}
+          title={provider.label}
+        >
+          <Icon name={provider.icon} size={18} />
         </span>
-      )}
-      <SelectSetting<Choice>
-        label="New sessions in a worktree"
-        value={choice}
-        options={[
-          { value: 'default', label: `Default (${globalOn ? 'on' : 'off'})` },
-          { value: 'on', label: 'On' },
-          { value: 'off', label: 'Off' },
-        ]}
-        error={error('startSessionsInWorktree')}
-        onSave={(value) =>
-          setEntry('startSessionsInWorktree', ({ startSessionsInWorktree: _old, ...rest }) =>
-            value === 'default' ? rest : { ...rest, startSessionsInWorktree: value === 'on' },
-          )
-        }
-      />
-      <TextAreaSetting
-        rows={3}
-        label="More files to copy"
-        hint="Patterns that sessionhub copies in addition to the global list. Write one pattern on each line."
-        value={patternsText(entry?.copyFiles ?? [])}
-        error={error('copyFiles')}
-        onSave={(text) =>
-          setEntry('copyFiles', ({ copyFiles: _old, ...rest }) => {
-            const copyFiles = patternsList(text);
-            return copyFiles.length ? { ...rest, copyFiles } : rest;
-          })
-        }
-      />
-      {entry && (
-        <Button size="sm" variant="ghost" onClick={() => void setEntry('entry', () => null)}>
-          Remove the settings of {row.name}
-        </Button>
-      )}
-      <ErrorText error={error('entry') ?? null} />
-    </fieldset>
+        <span className={styles.repositoryInfo}>
+          <span>
+            <strong>{row.name}</strong>
+            {row.provider === 'local' && <span className={styles.localOnly}>{provider.label}</span>}
+          </span>
+          <span className={styles.path} title={row.path}>
+            {row.path}
+          </span>
+        </span>
+        <span className={styles.repositoryStatus}>
+          {!row.found && <span>Repository not found</span>}
+          {(row.provider === 'gitlab' ||
+            row.provider === 'bitbucket' ||
+            row.provider === 'other') && (
+            <span
+              className={styles.providerWarning}
+              title="You can still use worktrees and local Git commands."
+            >
+              <Icon name="warning" size={14} />
+              Unsupported provider
+            </span>
+          )}
+          {override === undefined && !count && <span>Defaults</span>}
+          {override !== undefined && <span className={styles.override}>Worktrees {choice}</span>}
+          {count > 0 && (
+            <span className={styles.override}>
+              +{count} {count === 1 ? 'pattern' : 'patterns'}
+            </span>
+          )}
+          {(error('entry') || error('copyFiles') || error('startSessionsInWorktree')) && (
+            <span className={styles.error}>Save failed</span>
+          )}
+        </span>
+      </button>
+      <div className={styles.repository} hidden={!expanded}>
+        {!row.found && (
+          <p className={`${styles.hint} ${styles.missingRepository}`}>
+            The launcher couldn’t find this repository at the saved path. Its settings stay here
+            until you remove them.
+          </p>
+        )}
+        <SelectSetting<Choice>
+          label="New sessions in a worktree"
+          value={choice}
+          options={[
+            { value: 'default', label: `Default (${globalOn ? 'on' : 'off'})` },
+            { value: 'on', label: 'On' },
+            { value: 'off', label: 'Off' },
+          ]}
+          error={error('startSessionsInWorktree')}
+          onSave={(value) =>
+            setEntry('startSessionsInWorktree', ({ startSessionsInWorktree: _old, ...rest }) =>
+              value === 'default' ? rest : { ...rest, startSessionsInWorktree: value === 'on' },
+            )
+          }
+        />
+        <TextAreaSetting
+          rows={3}
+          label="More files to copy"
+          hint="Add to the global list, one pattern per line."
+          value={patternsText(entry?.copyFiles ?? [])}
+          error={error('copyFiles')}
+          onSave={(text) =>
+            setEntry('copyFiles', ({ copyFiles: _old, ...rest }) => {
+              const copyFiles = patternsList(text);
+              return copyFiles.length ? { ...rest, copyFiles } : rest;
+            })
+          }
+        />
+        {entry && (
+          <Button size="sm" variant="ghost" onClick={() => void setEntry('entry', () => null)}>
+            Remove the settings of {row.name}
+          </Button>
+        )}
+        <ErrorText error={error('entry') ?? null} />
+      </div>
+    </div>
   );
 }

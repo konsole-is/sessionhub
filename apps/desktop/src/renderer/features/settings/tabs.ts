@@ -223,8 +223,7 @@ export const settingsTabs: readonly SettingsTab[] = [
       {
         id: 'each-repository',
         title: 'Each repository',
-        description:
-          'The repositories in the folders that the launcher searches. Each can change the settings above.',
+        description: 'Expand a repository to override the defaults above.',
         words: ['repository', 'worktree', 'override', 'files to copy'],
       },
     ],

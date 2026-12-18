@@ -108,6 +108,40 @@ describe('Launcher', () => {
 });
 
 describe('Launcher.repositories', () => {
+  it('reports local only when Git confirms there are no remotes', async () => {
+    const { home, dir } = testRepo();
+    mkdirSync(join(home, 'broken', '.git'), { recursive: true });
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect(await launcher.settingsRepositories()).toEqual([
+      { name: 'broken', path: join(home, 'broken'), found: true },
+      { name: 'widgets', path: dir, found: true, provider: 'local' },
+    ]);
+  });
+
+  it.each([
+    ['https://gitlab.com/team/tools/widgets.git', 'gitlab'],
+    ['git@gitlab.com:team/widgets.git', 'gitlab'],
+    ['ssh://git@bitbucket.org/workspace/widgets.git', 'bitbucket'],
+    ['https://bitbucket.org/workspace/widgets', 'bitbucket'],
+    ['https://gitlab.com.example.com/team/widgets', 'other'],
+  ])('identifies the provider of %s without contacting it', async (url, provider) => {
+    const { home, dir, git } = testRepo();
+    git(dir, 'remote', 'add', 'origin', url);
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    expect((await launcher.settingsRepositories())[0]?.provider).toBe(provider);
+  });
+
+  it('recognizes a named GitHub remote and prefers origin without exposing URLs', async () => {
+    const { home, dir, git } = testRepo();
+    const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
+    git(dir, 'remote', 'add', 'backup', 'git@github.com:org/widgets.git');
+    expect((await launcher.settingsRepositories())[0]?.provider).toBe('github');
+    git(dir, 'remote', 'add', 'origin', 'https://owner:secret@example.com/widgets.git');
+    expect(await launcher.settingsRepositories()).toEqual([
+      { name: 'widgets', path: dir, found: true, provider: 'other' },
+    ]);
+  });
+
   it('repositories lists main checkouts and leaves out linked worktrees', async () => {
     const { home, dir, git } = testRepo();
     git(dir, 'worktree', 'add', '-q', '-b', 'side', join(home, 'widgets-side'));

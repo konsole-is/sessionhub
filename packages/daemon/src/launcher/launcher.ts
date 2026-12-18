@@ -9,8 +9,21 @@ import {
   type RepositoryRow,
 } from '@sessionhub/protocol';
 import { expandHome } from '../config.ts';
-import { isSeparateMainCheckout } from '../git/git.ts';
+import { matchRemote } from '../hosts/links.ts';
+import { isSeparateMainCheckout, tryGit } from '../git/git.ts';
 import { isWithin } from '../fs/folders.ts';
+
+function remoteProvider(url: string): NonNullable<RepositoryRow['provider']> {
+  const host = URL.canParse(url) ? new URL(url).hostname : url.match(/^(?:[^@/]+@)?([^/:]+):/)?.[1];
+  switch (host?.toLowerCase()) {
+    case 'gitlab.com':
+      return 'gitlab';
+    case 'bitbucket.org':
+      return 'bitbucket';
+    default:
+      return matchRemote(url)?.host === 'github' ? 'github' : 'other';
+  }
+}
 
 const SKIP = new Set([
   'node_modules',
@@ -177,6 +190,31 @@ export class Launcher {
     return [...paths]
       .sort()
       .map((path) => ({ name: basename(path), path, found: found.has(path) }));
+  }
+
+  /** Only Settings needs the provider. Review sessions can skip the Git calls. */
+  async settingsRepositories(): Promise<RepositoryRow[]> {
+    const rows = await this.repositories();
+    const limited = limiter(SCAN_CONCURRENCY);
+    await Promise.all(
+      rows
+        .filter((row) => row.found)
+        .map((row) =>
+          limited(async () => {
+            const remotes = await tryGit(row.path, ['remote', '-v']);
+            if (remotes === null) return;
+            if (!remotes) {
+              row.provider = 'local';
+              return;
+            }
+            const lines = remotes.split('\n');
+            const primary = lines.find((line) => line.startsWith('origin\t')) ?? lines[0]!;
+            const url = primary.split('\t')[1]?.split(' ')[0];
+            row.provider = remoteProvider(url ?? '');
+          }),
+        ),
+    );
+    return rows;
   }
 
   private scan(): Promise<string[]> {
