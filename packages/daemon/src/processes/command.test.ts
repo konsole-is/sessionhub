@@ -63,6 +63,18 @@ describe('run', () => {
       await expect.poll(() => isAlive(Number(error.stdout)), { timeout: 3000 }).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'sends the given signal to a program that writes more than the limit',
+    async () => {
+      const script = `process.on('SIGTERM', () => {}); console.log('x'.repeat(5000)); setTimeout(() => {}, 3000);`;
+      const options = { maxBuffer: 1000, killSignal: 'SIGKILL' } as const;
+      const start = performance.now();
+      await expect(run(process.execPath, ['-e', script], options)).rejects.toThrow('maxBuffer');
+      // With SIGTERM, it goes on until its timer ends.
+      expect(performance.now() - start).toBeLessThan(2500);
+    },
+  );
+
   it('fails with ENOENT for a program that is not installed', async () => {
     await expect(run('sessionhub-no-such-program', [])).rejects.toMatchObject({ code: 'ENOENT' });
   });

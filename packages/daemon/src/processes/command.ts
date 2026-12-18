@@ -105,7 +105,7 @@ export function run(
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const start = commandFor(command, args, { env: options.env });
-    const { timeout, killSignal, ...rest } = options;
+    const { timeout, ...rest } = options;
     const settings = { ...rest, windowsHide: true, ...start.options };
     const job = process.platform === 'win32' ? windowsJob() : null;
     const child = execFile(start.command, start.args, settings, (error, stdout, stderr) => {
@@ -127,7 +127,7 @@ export function run(
         ? undefined
         : setTimeout(() => {
             timedOut = true;
-            child.kill(killSignal);
+            child.kill(options.killSignal);
             job?.end();
             child.stdout?.destroy();
             child.stderr?.destroy();

@@ -129,13 +129,17 @@ export function windowsJob(): WindowsJob {
       const start = assign(pid, 0n);
       if (start === null) return;
       // Node.js cannot start a program in a job, so the program can already have started
-      // others. An older process with this parent id belongs to an earlier process `pid`.
-      const added = new Set([pid]);
-      for (let size = 0; size < added.size;) {
-        size = added.size;
-        for (const each of windowsProcesses())
-          if (added.has(each.ppid) && !added.has(each.pid) && assign(each.pid, start) !== null)
-            added.add(each.pid);
+      // others. A process that is older than its parent belongs to an earlier process with
+      // the same id.
+      const starts = new Map([[pid, start]]);
+      for (let size = 0; size < starts.size;) {
+        size = starts.size;
+        for (const each of windowsProcesses()) {
+          const parentStart = starts.get(each.ppid);
+          if (parentStart === undefined || starts.has(each.pid)) continue;
+          const own = assign(each.pid, parentStart);
+          if (own !== null) starts.set(each.pid, own);
+        }
       }
     },
     end: () => void endJob(job, 1),
