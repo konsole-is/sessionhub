@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 packages the app for Linux and macOS and publishes
+# Pushing a tag such as v0.2.0 packages the app for Linux, macOS and Windows and publishes
 # a GitHub release with the packages. The tag must match apps/desktop/package.json
 # and packages/protocol/src/version.ts.
 # A manual run packages and tests the app without a release.
@@ -23,8 +23,12 @@ jobs:
             launcher: apps/desktop/dist/mac-arm64/sessionhub.app/Contents/Resources/bin/sessionhub
             # macos-latest is arm64: the x64 app runs under Rosetta 2.
             x64_launcher: apps/desktop/dist/mac/sessionhub.app/Contents/Resources/bin/sessionhub
+          - os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +46,10 @@ jobs:
           grep -qxF "export const VERSION = '${GITHUB_REF_NAME#v}';" packages/protocol/src/version.ts
       - run: make deps
       - run: make dist
-      - run: scripts/smoke-test-package.sh "$LAUNCHER"
+      - if: runner.os == 'Windows'
+        run: scripts/test-windows-installer.sh apps/desktop/dist/*.exe
+      - if: matrix.launcher
+        run: scripts/smoke-test-package.sh "$LAUNCHER"
         env:
           LAUNCHER: ${{ matrix.launcher }}
       - name: Smoke-test the x64 app under Rosetta 2
@@ -61,6 +68,7 @@ jobs:
           path: |
             apps/desktop/dist/*.deb
             apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.exe
           if-no-files-found: error
 
   publish:

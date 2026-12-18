@@ -65,7 +65,11 @@ jobs:
           if-no-files-found: ignore
 
   e2e-app:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,11 +82,16 @@ jobs:
           cache: pnpm
       - run: make deps
       # Ubuntu lets Electron use its sandbox only with an AppArmor profile.
-      - run: make dev-sandbox
-      - run: xvfb-run --auto-servernum make e2e-app
-      - if: failure()
+      - if: runner.os == 'Linux'
+        run: make dev-sandbox
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum make e2e-app
+      - if: runner.os == 'Windows'
+        run: make e2e-app
+      # The traces of failed tests, and a picture of the window after each test.
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-app-traces
+          name: e2e-app-${{ matrix.os }}
           path: test-results/
           if-no-files-found: ignore

@@ -1,6 +1,6 @@
 name: Package
 
-# Packages the app for Linux and runs the smoke test when a pull request changes what
+# Packages the app for Linux and Windows and runs the smoke test when a pull request changes what
 # the package holds or how it is built: the build files, the launcher, the bundled CLI,
 # the packages, or the toolchain and dependency files.
 on:
@@ -20,6 +20,7 @@ on:
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - scripts/smoke-test-package.sh
+      - scripts/test-windows-installer.sh
   workflow_dispatch:
 
 permissions:
@@ -31,8 +32,15 @@ concurrency:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,4 +52,7 @@ jobs:
           cache: pnpm
       - run: make deps
       - run: make dist
-      - run: scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub
+      - if: runner.os == 'Windows'
+        run: scripts/test-windows-installer.sh apps/desktop/dist/*.exe
+      - if: runner.os == 'Linux'
+        run: scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub
