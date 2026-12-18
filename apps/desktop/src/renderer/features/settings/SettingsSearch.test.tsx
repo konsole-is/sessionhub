@@ -20,8 +20,14 @@ describe('The sidebar of Settings', () => {
     expect(tabButton('Notifications')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('marks whether auto-fix is on, also for a screen reader', async () => {
+  it('marks Auto-fix Off while only CI results go to the session, also for a screen reader', async () => {
     await openSettings('general', { autoFix: false, ciResults: true });
+    expect(tabButton('Auto-fix')).toHaveTextContent('Off');
+    expect(tabButton('Auto-fix')).toHaveAccessibleDescription('Off');
+  });
+
+  it('marks Auto-fix On while review feedback goes to the session, also for a screen reader', async () => {
+    await openSettings('general', { autoFix: true, ciResults: false });
     expect(tabButton('Auto-fix')).toHaveTextContent('On');
     expect(tabButton('Auto-fix')).toHaveAccessibleDescription('On');
   });

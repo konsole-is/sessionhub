@@ -46,17 +46,17 @@ describe('The Git tab of Settings', () => {
 describe('The Auto-fix card in Git', () => {
   const card = () => screen.getByRole('region', { name: 'Auto-fix' });
 
-  it('says On while only CI results go to the session', async () => {
+  it('says Off while only CI results go to the session', async () => {
     await openSettings('git', { autoFix: false, ciResults: true });
-    expect(card()).toHaveTextContent('On');
+    expect(within(card()).getByText('Off')).toBeInTheDocument();
     expect(card()).toHaveTextContent(
       'Review feedback waits for you. CI results go to the session too.',
     );
   });
 
-  it('says Off while neither review feedback nor CI results go to the session', async () => {
-    await openSettings('git', { autoFix: false, ciResults: false });
-    expect(card()).toHaveTextContent('Off');
+  it('says On while review feedback goes to the session', async () => {
+    await openSettings('git', { autoFix: true, ciResults: false });
+    expect(within(card()).getByText('On')).toBeInTheDocument();
   });
 
   it('says when review feedback goes to the session', async () => {
