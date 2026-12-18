@@ -28,7 +28,16 @@ The owner works in the Terminal tab and wants three things there. They want to s
 2. Show the turn in the column, from the saved conversation file. Rejected by the owner: they want the session itself at that place.
 3. Scroll the history of xterm.js. Not possible for Claude Code, because the second screen has no history. It fits an agent that prints to the first screen.
 
-A test on 2026-12-18 with Claude Code 2.1.352 and a conversation of 120 messages reached the right message in 6 of 6 tries. It took 0.3 seconds for the message before the last one, 1.4 seconds for 20 messages back and 7 seconds for the first message. A draft in the input box stayed. The test did not cover a working agent, a compacted conversation or another agent.
+A test on 2026-12-18 with Claude Code 2.1.352 and a conversation of 120 messages reached the right message in 6 of 6 tries. It took 0.3 seconds for the message before the last one, 1.4 seconds for 20 messages back and 7 seconds for the first message. A draft in the input box stayed.
+
+A second test on the same day used xterm.js 6.0.0, the terminal of the app, with code, tables, emoji, wide characters and long lines. It compared the text and the style of every cell.
+
+- With correct emoji widths, the screen after each of 5 jumps was the same as after a full redraw. Back at the bottom, only the blinking cursor of Claude Code was different.
+- While Claude Code wrote an answer, two jumps reached their message, and the view stayed there as new text came. The finished answer was complete and in order.
+- After `/compact` in a running session, the older messages were still there, and two jumps reached them.
+- With the emoji widths that the app uses today, a row with an emoji gets wrong letters, such as "whith" for "with". The mouse wheel alone causes the same damage, so this fault is in the app now.
+
+The tests did not cover a compacted conversation that is resumed later, or another agent.
 
 ## Design
 
@@ -70,11 +79,12 @@ The sketch is the reference for the look: the stories `Sketches/Terminal side co
 
 ## Delivery
 
-1. The tabs, with the shared Activity component.
-2. The request of the agent.
-3. The jump. It starts with a test of a working agent and of a compacted conversation, because the results can change the design of this part.
+1. The emoji widths of the terminal: xterm.js gets its Unicode 11 add-on, `@xterm/addon-unicode11`, so that it counts an emoji as two cells, as Claude Code does. This is a fix of its own.
+2. The tabs, with the shared Activity component.
+3. The request of the agent.
+4. The jump.
 
-Parts 2 and 3 need part 1 and do not need each other.
+Part 3 needs part 2. Part 4 needs parts 1 and 2.
 
 ## Left to the builder
 
