@@ -75,6 +75,14 @@ function agentCommand(command: string, agent: string, variable: string) {
       changesHome = true;
     if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+    if (
+      (exec && /^-[cl]*a$/.test(word)) ||
+      (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))
+    ) {
+      index++;
+      continue;
+    }
+    if (word.startsWith('-')) continue;
     const program = word.split('/').at(-1);
     if (program === agent)
       return { matches: true, home: changesHome ? null : home, exec, foreground };
@@ -87,14 +95,7 @@ function agentCommand(command: string, agent: string, variable: string) {
       exec = true;
       continue;
     }
-    if (
-      (exec && /^-[cl]*a$/.test(word)) ||
-      (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))
-    ) {
-      index++;
-      continue;
-    }
-    if (program !== 'command' && !word.startsWith('-')) break;
+    if (program !== 'command') break;
   }
   return { matches: false, home: null, exec: false };
 }
