@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
+import { RpcError } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -57,6 +58,7 @@ export interface TerminalHostOptions {
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
   private checkedHelper = false;
+  private closingAll = false;
   private readonly readGroups: ForegroundGroupReader | null;
   /** The last foreground process group read for each terminal. */
   private readonly groups = new Map<string, number>();
@@ -72,8 +74,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       (process.platform === 'darwin' ? foregroundGroupsFromPs : null);
   }
 
-  /** Kills a process that still runs with the same id, and keeps only the new one. */
+  /**
+   * Kills a process that still runs with the same id, and keeps only the new one. Throws an
+   * RpcError once killAll started.
+   */
   spawn(options: SpawnOptions): void {
+    if (this.closingAll) throw new RpcError('sessionhub is stopping', 'unavailable');
     this.groups.delete(options.id);
     const previous = this.running.get(options.id);
     if (previous) {
@@ -242,13 +248,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * program that starts while its terminal closes runs on after the daemon.
    */
   async killAll(): Promise<void> {
+    this.closingAll = true;
     for (const [id, entry] of [...this.running]) {
       this.kill(id);
       // node-pty can crash when the shells of two terminals end at the same time on Windows.
       if (process.platform === 'win32') await Promise.race([entry.exited, sleep(200)]);
     }
-    const end = Date.now() + STOP_MS;
-    while ([...closing].some(hasPrograms) && Date.now() < end) await sleep(50);
+    const start = Date.now();
+    while ([...closing].some(hasPrograms) && Date.now() < start + STOP_MS + END_MS) {
+      if (Date.now() >= start + STOP_MS) for (const programs of closing) endPrograms(programs);
+      await sleep(50);
+    }
     for (const programs of closing) finishClosing(programs);
   }
 
@@ -286,6 +296,11 @@ const closed = new WeakSet<pty.IPty>();
 const PROGRAMS_END_MS = 6000;
 /** The time that the programs of all terminals get to end when the daemon stops on Windows. */
 const STOP_MS = 2000;
+/**
+ * The time after that to end the rest. A program that never ran ends only after one second,
+ * and others can start until then.
+ */
+const END_MS = 1500;
 /** The programs of the terminals that closed less than PROGRAMS_END_MS ago on Windows. */
 const closing = new Set<WindowsTerminalPrograms>();
 

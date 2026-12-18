@@ -741,12 +741,13 @@ export class SessionService {
 
   /**
    * Waits until no cleanup holds the folder of the session. Throws for a session that is
-   * archived or being archived.
+   * archived or being archived, and once the daemon stops.
    */
   private async waitToOpen(sessionId: string): Promise<void> {
     this.rejectArchived(sessionId);
     await this.waitForCleanup(this.get(sessionId).cwd);
     this.rejectArchived(sessionId);
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
   }
 
   /**
@@ -992,6 +993,7 @@ export class SessionService {
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
       if (
         session.usesCodex !== undefined &&

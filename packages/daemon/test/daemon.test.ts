@@ -3213,6 +3213,20 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('opens no terminal while the daemon stops, and leaves the session for the next start', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    const before = daemon.sessions.get(session.id);
+    daemon.sessions.beginStop();
+    for (const open of ['terminals.openShell', 'sessions.reopen'] as const)
+      await expect(client.request(open, { sessionId: session.id })).rejects.toThrow(
+        'sessionhub is stopping',
+      );
+    expect(daemon.sessions.get(session.id)).toEqual(before);
+    const terminals = await client.request('terminals.list', { sessionId: session.id });
+    expect(terminals.filter((terminal) => terminal.alive)).toEqual([]);
+  });
+
   it('sends a message to Codex through its queue, also while the owner has a draft', async () => {
     const codex = join(home, 'codex');
     const log = join(home, 'queue.json');

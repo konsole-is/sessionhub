@@ -209,6 +209,14 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
     [hostPid, hostHandle, hostStart] = [pid, handle, start];
   }
   if (hostHandle === 0) return null;
+  /** False when `pid` is newer than its child `handle`, so that it is the id of a later process. */
+  const isParent = (pid: number, handle: number): boolean => {
+    const parent = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+    if (parent === 0) return true;
+    const [started, childStarted] = [startTime(times, parent), startTime(times, handle)];
+    close(parent);
+    return started === null || childStarted === null || started <= childStarted;
+  };
   /**
    * Calls `use` with a handle of each program of the terminal, and gives their number. Until a
    * program connects to its terminal, Windows names its parent as its console host. Only its
@@ -227,7 +235,8 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
         // The two low bits are flags.
         const host = Number(bytes.readBigUInt64LE() & ~3n);
         let age: bigint | null = null;
-        if (host === ppid && !pids.has(ppid)) age = ageBeforeFirstRun(times, handle, hostStart);
+        if (host === ppid && !(pids.has(ppid) && isParent(ppid, handle)))
+          age = ageBeforeFirstRun(times, handle, hostStart);
         if (age !== null && !windowsProcessEnvironment(pid)?.includes(variable)) age = null;
         if (host === hostPid || age !== null) found++;
         if (host === hostPid || (age !== null && age > NEVER_RAN_AGE)) use(handle);

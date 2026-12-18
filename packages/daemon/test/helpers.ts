@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { resolvePaths, shellQuote, type Paths } from '@sessionhub/protocol/node';
 import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
@@ -25,7 +25,7 @@ export const fakeAgent = slashed(
   fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url)),
 );
 /** The command that starts the fake agent in a shell. */
-export const fakeAgentCommand = `${slashed(process.execPath)} ${fakeAgent}`;
+export const fakeAgentCommand = `${shellQuote(slashed(process.execPath))} ${shellQuote(fakeAgent)}`;
 
 /** Puts Node.js in the folder `dir` under the name `codex`, and gives its path for a shell. */
 export function fakeCodex(dir: string): string {
