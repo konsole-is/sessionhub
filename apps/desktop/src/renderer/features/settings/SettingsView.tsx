@@ -12,6 +12,7 @@ import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructi
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -484,7 +485,11 @@ function Agents(props: SectionProps) {
         <SelectSetting
           label="Default agent"
           value={config.defaultAgent}
-          options={Object.keys(config.agents).map((agent) => ({ value: agent, label: agent }))}
+          options={Object.entries(config.agents).map(([agent, { command }]) => ({
+            value: agent,
+            label: agent,
+            icon: <AgentIcon agent={agent} command={command} />,
+          }))}
           error={errors.defaultAgent}
           onSave={(defaultAgent) =>
             save('defaultAgent', (current) => ({ ...current, defaultAgent }))

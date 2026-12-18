@@ -675,6 +675,48 @@
   appearance: none;
 }
 
+/* Only a select with the base appearance draws the icons of its options. */
+.selectIcons,
+.selectIcons::picker(select) {
+  appearance: base-select;
+}
+
+.selectIcons::picker-icon {
+  display: none;
+}
+
+.selectIcons::picker(select) {
+  margin-block: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.selectIcons button,
+.selectIcons option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.selectIcons option {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.selectIcons option:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--accent-tint);
+}
+
+.selectIcons option::checkmark {
+  order: 1;
+  margin-left: auto;
+}
+
 .select:focus-visible,
 .textarea:focus {
   border-color: var(--accent-line);

@@ -165,6 +165,14 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe('TerminalView header', () => {
+  it('shows the logo of the agent beside its name and folder', () => {
+    setup(0);
+    const bar = within(agentRegion()).getByText('/work/widgets-api').parentElement!;
+    expect(bar.querySelector('[data-provider]')).toHaveAttribute('data-provider', 'claude');
+  });
+});
+
 describe('TerminalView shell rows', () => {
   it('stacks the shell rows, top to bottom, in one strip to the right of the agent terminal', async () => {
     setup(2);

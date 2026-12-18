@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
 import { platform } from '../../platform.ts';
@@ -129,8 +130,10 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         </label>
       )}
       <footer className={styles.footer}>
-        <span>
-          Enter starts <strong>{agent ?? 'the agent'}</strong>
+        <span className={styles.agent}>
+          Enter starts
+          {agent && <AgentIcon agent={agent} command={config?.agents[agent]?.command} />}
+          <strong>{agent ?? 'the agent'}</strong>
         </span>
         <span>Shift+Enter starts in the main checkout</span>
         {agents.length > 1 && <span>Tab picks another agent</span>}

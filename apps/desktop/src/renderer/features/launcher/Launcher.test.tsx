@@ -96,6 +96,17 @@ describe('Launcher', () => {
     });
   });
 
+  it('shows the logo of the agent that Tab picked', async () => {
+    installBridge({ 'launcher.search': () => entries, 'config.get': () => defaultConfig() });
+    show(client());
+    await screen.findByText('Tab picks another agent');
+    const logo = (agent: string) =>
+      screen.getByText(agent).parentElement!.querySelector('[data-provider]');
+    expect(logo('claude')).toHaveAttribute('data-provider', 'claude');
+    await userEvent.setup().keyboard('{Tab}');
+    expect(logo('codex')).toHaveAttribute('data-provider', 'codex');
+  });
+
   it('keeps the focus in the field when an option is clicked', async () => {
     installBridge({ 'launcher.search': () => entries });
     show(client());
