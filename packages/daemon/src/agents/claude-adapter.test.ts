@@ -1270,6 +1270,25 @@ describe('Codex hooks', () => {
     return { send, store };
   }
 
+  it('follows a fork from the recorded Codex process only', () => {
+    const { send, store } = managed();
+    send('SessionStart');
+    const fork = { session_id: 'forked', source: 'fork' };
+    expect(
+      send('SessionStart', fork, {
+        ancestors: [900, 750, 800, SHELL],
+        ancestorNames: ['sh', 'codex', 'codex', 'bash'],
+      }),
+    ).toBeNull();
+    send('SessionStart', fork);
+    expect(send('UserPromptSubmit', { session_id: 'forked', prompt: 'Continue' })).not.toBeNull();
+    expect(store.getSession('hosted')).toMatchObject({
+      agentSessionId: 'forked',
+      state: 'working',
+    });
+    expect(send('Stop')).toBeNull();
+  });
+
   it('previews the original Codex task without injected launch instructions', () => {
     const { send, store } = managed();
     send('SessionStart');

@@ -473,7 +473,8 @@ export class ClaudeAdapter {
     }
     if (this.stale || event.event !== 'SessionStart') return false;
     const ended = session.state === 'ended';
-    if (!ended && !['clear', 'resume'].includes(payload.source ?? '')) return false;
+    const fork = event.agent === 'codex' && payload.source === 'fork';
+    if (!ended && !fork && !['clear', 'resume'].includes(payload.source ?? '')) return false;
     // A Claude that the agent started has the recorded Claude farther up its chain.
     if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
     if (!ended || spooled || !own || (recorded && isAlive(recorded.pid))) return false;
