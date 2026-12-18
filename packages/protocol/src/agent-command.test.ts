@@ -48,3 +48,8 @@ it.each([
   expect(addAgentArguments(command, ' --new')).toBe(expected);
   expect(addAgentArguments(command, '')).toBe(command);
 });
+
+it('recognizes an agent by its full path on Windows', () => {
+  expect(claudeCommand('C:/Users/jon/.local/bin/claude.exe --model opus').matches).toBe(true);
+  expect(codexCommand('"C:\\Program Files\\codex.cmd"').matches).toBe(true);
+});

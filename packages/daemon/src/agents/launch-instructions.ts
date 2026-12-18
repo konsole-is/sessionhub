@@ -43,3 +43,13 @@ export function instructionsFor(command: string): AgentInstructions | null {
   const name = claudeCommand(command).matches ? 'claude' : programName(command);
   return BY_PROGRAM.get(name) ?? null;
 }
+
+/**
+ * Whether a word of a shell command is `claude` or a full path to it. A relative path can
+ * lead into the folder of the session, and a path with a drive is relative outside Windows.
+ */
+export function isDirectClaude(word: string, platform = process.platform): boolean {
+  return platform === 'win32'
+    ? /^([a-z]:\/[\w@%+=:,./-]*|\/[\w@%+=:,./-]*)?claude(\.exe|\.cmd)?$/i.test(word)
+    : /^(\/[\w@%+=:,./-]*)?claude$/.test(word);
+}

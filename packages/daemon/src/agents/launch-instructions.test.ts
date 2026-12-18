@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { instructionsFor, programName } from './launch-instructions.ts';
+import { instructionsFor, isDirectClaude, programName } from './launch-instructions.ts';
 
 describe('programName', () => {
   it('is the file name of the first word', () => {
@@ -51,5 +51,21 @@ describe('untrustedCodeArgs', () => {
       '--strict-mcp-config',
     ]);
     vi.unstubAllEnvs();
+  });
+});
+
+describe('isDirectClaude', () => {
+  it('takes the name or a full path, and no path that the repository can hold', () => {
+    for (const word of ['claude', '/usr/local/bin/claude'])
+      expect(isDirectClaude(word, 'linux')).toBe(true);
+    for (const word of ['./claude', 'bin/claude', 'C:/bin/claude', '/bin/claude;x', '$X/claude'])
+      expect(isDirectClaude(word, 'linux')).toBe(false);
+  });
+
+  it('takes a path with a drive only on Windows', () => {
+    for (const word of ['claude', 'claude.exe', 'C:/Users/jon/bin/claude.exe', '/c/bin/claude'])
+      expect(isDirectClaude(word, 'win32')).toBe(true);
+    for (const word of ['./claude', 'C:claude', 'C:bin/claude', 'C:\\bin\\claude'])
+      expect(isDirectClaude(word, 'win32')).toBe(false);
   });
 });

@@ -24,7 +24,7 @@ import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
-import { instructionsFor } from '../agents/launch-instructions.ts';
+import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
@@ -1925,7 +1925,7 @@ export class SessionService {
       this.isCodex(agent) ||
       !instructionsFor(command) ||
       !program ||
-      (program !== 'claude' && !/^\/[\w@%+=:,./-]*claude$/.test(program)) ||
+      !isDirectClaude(program) ||
       (args.length > 0 && !resume) ||
       (model !== undefined && model !== '--model {model}') ||
       (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))
