@@ -96,7 +96,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     vi.unstubAllEnvs();
     // An agent or git process of the session can still write in the folder for a moment after
     // the daemon stops, and macOS then fails the delete with ENOTEMPTY.
-    rmSync(repo.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(repo.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
@@ -374,7 +374,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('starts Claude Code without the settings and MCP servers of the repository', async () => {
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     // No Claude configuration exists: the server comes from the sessionhub command.
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, 'no-claude-config'));
     client.close();
@@ -425,7 +425,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('launches one agent, for untrusted code, when a reopen comes while the session starts', async () => {
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     client.close();
     await daemon.stop();
     // The first look at the main checkout holds the start for a while.
@@ -473,7 +473,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('launches each session in a review worktree for untrusted code, on start and on resume', async () => {
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     const config = await client.request('config.get', {});
     await client.request('config.set', {
       config: {
@@ -589,7 +589,7 @@ describe('reviews.candidates', () => {
   afterEach(async () => {
     client?.close();
     await daemon?.stop();
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 

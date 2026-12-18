@@ -16,7 +16,7 @@ import { delimiter, join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
 
-export { answerChallenge } from './server-proof.ts';
+export { answerChallenge, requireProof } from './server-proof.ts';
 
 export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];

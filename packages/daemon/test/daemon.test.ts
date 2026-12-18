@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,17 +21,16 @@ import {
   type Config,
   type RpcClient,
 } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { connectToDaemon, requireProof, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
-import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
-import { slashed } from '../../../test/platform.ts';
+import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
@@ -50,6 +49,10 @@ function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   });
 }
 
+/** Waits while the daemon reads the files of the session at the start of a turn. */
+const snapshotTime = () =>
+  new Promise((done) => setTimeout(done, process.platform === 'win32' ? 1500 : 300));
+
 function gitRepo(dir: string): void {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
@@ -58,6 +61,14 @@ function gitRepo(dir: string): void {
   writeFileSync(join(dir, 'restore.go'), 'package app\n\nfunc restore() {\n\treturn\n}\n');
   git('add', '.');
   git('commit', '-q', '-m', 'init');
+}
+
+/** A connection to the daemon without the client, for a test that writes the frames itself. */
+async function connectRaw({ socket, socketKey }: Paths): Promise<Socket> {
+  const connection = connect(socket);
+  await new Promise((resolve) => connection.once('connect', resolve));
+  if (socketKey !== null) await requireProof(connection, socketKey);
+  return connection;
 }
 
 describe('daemon over its socket', () => {
@@ -268,7 +279,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
@@ -387,7 +398,7 @@ describe('daemon over its socket', () => {
       const env = { sessionEnv: session.id };
       const { asked } = ciNotes('CI failed.');
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-      await new Promise((done) => setTimeout(done, 300));
+      await snapshotTime();
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
       const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
       const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
@@ -433,6 +444,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
       const { asked, noteCall } = ciNotes('CI passed.');
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
       noteCall(session.id, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #5' });
       const answer = await client.request(
@@ -449,6 +461,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
       const { asked, noteCall } = ciNotes(null);
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
       noteCall(session.id, 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
       await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
@@ -461,7 +474,7 @@ describe('daemon over its socket', () => {
     const env = { sessionEnv: session.id };
     const caller = { sessionEnv: session.id, parentPid: 0 };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     await client.request('mcp.call', {
       caller,
@@ -487,7 +500,7 @@ describe('daemon over its socket', () => {
     const env = { sessionEnv: session.id };
     const caller = { sessionEnv: session.id, parentPid: 0 };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     await client.request('mcp.call', {
       caller,
       tool: 'end_turn',
@@ -513,7 +526,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     const agent = { sessionId: session.id, kind: 'agent' as const, title: '', cwd: repo };
     daemon.store.insertTerminal({ ...agent, id: 'old-run' });
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
@@ -536,7 +549,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     expect(
       await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env)),
@@ -548,7 +561,7 @@ describe('daemon over its socket', () => {
       hookEvent(name, { session_id: 'abc', cwd: repo, ...payload });
     await client.request('hooks.event', event('SessionStart', {}));
     await client.request('hooks.event', event('UserPromptSubmit', { prompt: 'Fix it' }));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     expect(await client.request('hooks.event', event('Stop', {}))).toBeNull();
   });
@@ -558,7 +571,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
@@ -1030,7 +1043,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     makeMarkedWorktree(session.id);
     const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
@@ -1094,7 +1107,7 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
@@ -1109,7 +1122,7 @@ describe('daemon over its socket', () => {
     const env = { sessionEnv: session.id };
     const caller = { sessionEnv: session.id, parentPid: 0 };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     writeFileSync(join(worktree, 'fix.txt'), 'fix\n');
     writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
     const { text } = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
@@ -1165,7 +1178,7 @@ describe('daemon over its socket', () => {
     const first = client
       .request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env))
       .then(() => (answered = true));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     expect(answered).toBe(false);
     hold = null;
     release();
@@ -1210,7 +1223,7 @@ describe('daemon over its socket', () => {
     const env = { sessionEnv: session.id };
     makeMarkedWorktree(session.id);
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
-    await new Promise((done) => setTimeout(done, 300));
+    await snapshotTime();
     const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
     const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
     expect(output.decision).toBe('block');
@@ -1324,7 +1337,7 @@ describe('daemon over its socket', () => {
     });
   });
   it('survives frames that are not requests and only calls its own methods', async () => {
-    const socket = connect(paths.socket);
+    const socket = await connectRaw(paths);
     socket.setEncoding('utf8');
     let answer = '';
     socket.on('data', (chunk: string) => (answer += chunk));
@@ -1360,7 +1373,7 @@ describe('daemon over its socket', () => {
 
   it('starts programs without the variables of a parent Claude Code session', async () => {
     await setConfig({
-      externalTerminal: 'sh -c "env > {dir}/external.env"',
+      externalTerminal: `sh -c "env > '{dir}/external.env'"`,
       agents: {
         fake: {
           command: fakeAgentCommand,
@@ -1396,7 +1409,7 @@ describe('daemon over its socket', () => {
   });
 
   it('opens the folder of a session in the editor, at line 1', async () => {
-    await setConfig({ editor: 'sh -c "echo {file} {line} {dir} > {dir}/editor.out"' });
+    await setConfig({ editor: `sh -c "echo '{file}' {line} '{dir}' > '{dir}/editor.out'"` });
     const session = await client.request('sessions.create', { cwd: repo });
     expect(await client.request('sessions.openInEditor', { sessionId: session.id })).toBeNull();
     const out = join(repo, 'editor.out');
@@ -1405,11 +1418,13 @@ describe('daemon over its socket', () => {
   });
 
   it('refuses to open the editor for a session whose folder is gone', async () => {
-    await setConfig({ editor: 'sh -c "echo opened > {dir}/editor.out"' });
+    await setConfig({ editor: `sh -c "echo opened > '{dir}/editor.out'"` });
     const folder = join(home, 'gone');
     mkdirSync(folder);
     const session = await client.request('sessions.create', { cwd: folder });
-    rmSync(folder, { recursive: true });
+    // Windows keeps a folder while a program works in it.
+    await daemon.sessions.stop(session.id);
+    rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
     await expect(
       client.request('sessions.openInEditor', { sessionId: session.id }),
     ).rejects.toMatchObject({ code: 'invalid', message: `${session.cwd} is not a folder` });
@@ -1775,7 +1790,9 @@ describe('daemon over its socket', () => {
     const folder = join(home, 'gone');
     mkdirSync(folder);
     const session = await client.request('sessions.create', { cwd: folder });
-    rmSync(folder, { recursive: true });
+    // Windows keeps a folder while a program works in it.
+    await daemon.sessions.stop(session.id);
+    rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
     await expect(
       client.request('terminals.openExternal', { sessionId: session.id }),
     ).rejects.toMatchObject({ message: `${session.cwd} is not a folder` });
@@ -2496,12 +2513,9 @@ describe('daemon over its socket', () => {
       const shell = await client.request('terminals.openShell', { sessionId: other.id });
       await client.request('terminals.write', {
         terminalId: shell.id,
-        data: `cd '${slashed(created.path)}'\r`,
+        data: `cd '${slashed(created.path)}' && echo > '${slashed(join(home, 'moved'))}'\r`,
       });
-      for (let tries = 0; !(await processFolders()).includes(created.path); tries++) {
-        if (tries > 200) throw new Error('the shell did not change its folder');
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitFor(() => existsSync(join(home, 'moved')));
       await client.request('sessions.archive', {
         sessionId: archived.id,
         running: 'archive',
@@ -2522,7 +2536,7 @@ describe('daemon over its socket', () => {
           return [];
         },
       });
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const created = sessionWorktree('scan0q0q');
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
@@ -2741,7 +2755,7 @@ describe('daemon over its socket', () => {
 
     it('refuses an external terminal for an archived session, also while its cleanup runs', async () => {
       const cleanup = await holdCleanup();
-      await setConfig({ externalTerminal: 'sh -c "touch {dir}/opened"' });
+      await setConfig({ externalTerminal: `sh -c "touch '{dir}/opened'"` });
       const created = sessionWorktree('extern0o');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
@@ -2762,7 +2776,7 @@ describe('daemon over its socket', () => {
 
     it('opens an external terminal in a worktree under cleanup only after the cleanup ended', async () => {
       const cleanup = await holdCleanup();
-      await setConfig({ externalTerminal: 'sh -c "touch {dir}/opened"' });
+      await setConfig({ externalTerminal: `sh -c "touch '{dir}/opened'"` });
       const created = sessionWorktree('extern0p');
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
@@ -2785,7 +2799,7 @@ describe('daemon over its socket', () => {
 
     it('refuses the editor for an archived session, also while its cleanup runs', async () => {
       const cleanup = await holdCleanup();
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const created = sessionWorktree('editor0q');
       const session = await client.request('sessions.create', { cwd: created.path });
       daemon.store.updateSession(session.id, { createdWorktree: created });
@@ -2806,7 +2820,7 @@ describe('daemon over its socket', () => {
 
     it('opens the editor in a worktree under cleanup only after the cleanup ended', async () => {
       const cleanup = await holdCleanup();
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const created = sessionWorktree('editor0r');
       const archivedSession = await client.request('sessions.create', { cwd: created.path });
       const other = await client.request('sessions.create', { cwd: created.path });
@@ -2911,7 +2925,7 @@ describe('daemon over its socket', () => {
     });
 
     it('fails a file editor that waited for a cleanup that removed its folder', async () => {
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const { created, other, archived, release } = await heldArchive('files0t0', false);
       const opened = client.request('files.openInEditor', {
         sessionId: other.id,
@@ -2929,7 +2943,7 @@ describe('daemon over its socket', () => {
     });
 
     it('opens a worktree in the editor only after a cleanup that kept it', async () => {
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const { created, other, archived, release } = await heldArchive('trees0u0', false, true);
       const opened = client.request('worktrees.openInEditor', {
         sessionId: other.id,
@@ -2943,7 +2957,7 @@ describe('daemon over its socket', () => {
     });
 
     it('fails a worktree editor that waited for a cleanup that removed the worktree', async () => {
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const { created, other, archived, release } = await heldArchive('trees1v0', false);
       // The marker says that the other session made the worktree, so its Worktrees tab
       // lists it, but the other session does not work in it.
@@ -2962,7 +2976,7 @@ describe('daemon over its socket', () => {
     });
 
     it('keeps a worktree that a file editor reserved while it looked up the file', async () => {
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const created = sessionWorktree('lookup0w');
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
@@ -2994,7 +3008,7 @@ describe('daemon over its socket', () => {
     });
 
     it('keeps a worktree that the worktree editor reserved while it looked up the worktree', async () => {
-      await setConfig({ editor: 'sh -c "touch {dir}/edited"' });
+      await setConfig({ editor: `sh -c "touch '{dir}/edited'"` });
       const created = sessionWorktree('lookup1x');
       const session = await client.request('sessions.create', { cwd: repo });
       daemon.store.updateSession(session.id, { createdWorktree: created });
@@ -3512,16 +3526,18 @@ exec ${process.execPath} ${fakeAgent} "$@"
     });
   });
 
-  it('keeps its state folder private, also when they existed with wider permissions', async () => {
-    await restartDaemon(() => chmodSync(paths.stateDir, 0o755));
-    expect(statSync(paths.stateDir).mode & 0o777).toBe(0o700);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'keeps its state folder private, also when they existed with wider permissions',
+    async () => {
+      await restartDaemon(() => chmodSync(paths.stateDir, 0o755));
+      expect(statSync(paths.stateDir).mode & 0o777).toBe(0o700);
+    },
+  );
 
   it('closes the connection of a client that does not read its terminal output', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    const slow = connect(paths.socket);
-    await new Promise((resolve) => slow.once('connect', resolve));
+    const slow = await connectRaw(paths);
     const closed = new Promise((resolve) => slow.once('close', resolve));
     slow.write(
       JSON.stringify({ id: 1, method: 'terminals.attach', params: { terminalId: terminal!.id } }) +
@@ -3537,10 +3553,13 @@ exec ${process.execPath} ${fakeAgent} "$@"
     expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
   });
 
-  it('starts over a socket file that a crashed daemon left behind', async () => {
-    await restartDaemon(() => writeFileSync(paths.socket, ''));
-    expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
-  });
+  it.skipIf(windowsLacks('socket files'))(
+    'starts over a socket file that a crashed daemon left behind',
+    async () => {
+      await restartDaemon(() => writeFileSync(paths.socket, ''));
+      expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+    },
+  );
 
   it('stops when a client asks it to, and leaves the process to its owner', async () => {
     await client.request('daemon.stop', {});
@@ -3987,9 +4006,13 @@ exec ${process.execPath} ${fakeAgent} "$@"
         'git',
         `for arg; do [ "$arg" = reset ] && sleep 20; done\nexec '${real}' "$@"`,
       );
-      const git = (...args: string[]) =>
-        execFileSync(real, args, { cwd: repo, encoding: 'utf8' }).trim();
       const saved = process.env.PATH;
+      const git = (...args: string[]) =>
+        execFileSync('git', args, {
+          cwd: repo,
+          encoding: 'utf8',
+          env: { ...process.env, PATH: saved },
+        }).trim();
       process.env.PATH = `${bin}${delimiter}${saved}`;
       try {
         const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);

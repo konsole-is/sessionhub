@@ -14,7 +14,7 @@ const homes: string[] = [];
 
 afterEach(() => {
   for (const home of homes.splice(0))
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** The diff of the file `path` from the text `before` to the text `after`, as git gives it. */

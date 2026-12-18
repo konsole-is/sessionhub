@@ -5,6 +5,7 @@
 export function windowsLacks(
   _what:
     | 'file modes'
+    | 'socket files'
     | 'FIFOs'
     | 'names with these characters'
     | 'process groups'
