@@ -6,7 +6,7 @@ tracking_issue: #236
 sub_pr_approval: manual
 sub_pr_review_loop: off
 sub_pr_target: main
-status: foundational-wave
+status: consumers
 ---
 
 # Keyboard reach everywhere: orchestration state
@@ -20,12 +20,12 @@ Settings came from standing instructions: the owner merges every pull request (a
 
 ## PRs / worktrees
 
-| Issue | Branch                            | Worktree path                                        | PR (to base) | Status      |
-| ----- | --------------------------------- | ---------------------------------------------------- | ------------ | ----------- |
-| #237  | feat/keyboard-parts-and-page-zone | /home/aegir/Documents/konsole-is/sessionhub-b4aa8b1a | not opened   | in-progress |
-| #238  | feat/keyboard-git-tab             | same                                                 | not opened   | not-started |
-| #239  | feat/keyboard-changes-review      | same                                                 | not opened   | not-started |
-| #240  | feat/keyboard-phases-and-headers  | same                                                 | not opened   | not-started |
+| Issue | Branch                            | Worktree path                                        | PR (to base) | Status             |
+| ----- | --------------------------------- | ---------------------------------------------------- | ------------ | ------------------ |
+| #237  | feat/keyboard-parts-and-page-zone | /home/aegir/Documents/konsole-is/sessionhub-b4aa8b1a | #242 (main)  | open, head 84d8d4b |
+| #238  | feat/keyboard-git-tab             | same                                                 | not opened   | in-progress        |
+| #239  | feat/keyboard-changes-review      | same                                                 | not opened   | not-started        |
+| #240  | feat/keyboard-phases-and-headers  | same                                                 | not opened   | not-started        |
 
 ## Stacks
 
@@ -37,16 +37,17 @@ Settings came from standing instructions: the owner merges every pull request (a
 
 ## Contracts
 
-| Name            | Realization              | Realized in | Status  |
-| --------------- | ------------------------ | ----------- | ------- |
-| `useParts`      | code in the bottom layer | #237        | pending |
-| part attributes | data-only                | n/a         | locked  |
-| `useArrowList`  | code in the bottom layer | #237        | pending |
+| Name            | Realization              | Realized in | Status |
+| --------------- | ------------------------ | ----------- | ------ |
+| `useParts`      | code in the bottom layer | #237        | locked |
+| part attributes | data-only                | n/a         | locked |
+| `useArrowList`  | code in the bottom layer | #237        | locked |
 
 ## Bubble-up log
 
-- _No concerns yet._
+- `FilterMenu` is a part of its own (`data-part` on its root), so every view with parts reaches its menus with Shift and an arrow. A wrapper div would change the width of the menu button.
 
 ## Local review
 
-- _Not run yet._
+- #242: reviewed by the orchestrator. One fix: a part marked `data-part-self` takes the focus before its current item.
+- #238: reviewed by the orchestrator, no findings.

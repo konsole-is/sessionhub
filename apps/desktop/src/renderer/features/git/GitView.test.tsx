@@ -1,10 +1,18 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { GitView as GitViewData, HostItem, HostState } from '@sessionhub/protocol';
+import type { Move } from '../../keys/focus-map.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
-import { issueItem, prItem, pullRequestDetail, waitingComment } from '../../test/git.ts';
+import {
+  issueDetail,
+  issueItem,
+  prItem,
+  pullRequestDetail,
+  waitingComment,
+} from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { GitView } from './GitView.tsx';
 
@@ -334,5 +342,132 @@ describe('GitView', () => {
     await user.click(await screen.findByRole('tab', { name: 'Checks' }));
     await user.click(screen.getByRole('link', { name: 'test' }));
     expect(bridge.openUrl).toHaveBeenCalledWith('https://example.com/checks/1');
+  });
+});
+
+/** Runs Shift and an arrow from the focused element, as the key listener of the app does. */
+const move = (step: Move) => {
+  let claimed = false;
+  act(() => {
+    claimed = claimMove(document.activeElement!, step);
+  });
+  return claimed;
+};
+
+describe('GitView with the keyboard', () => {
+  it('goes from a row to the item header with Shift Right, and back with Shift Left', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    act(() => row.focus());
+    expect(move('right')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('tab', { name: 'Summary' })).toHaveFocus();
+    expect(move('left')).toBe(true);
+    expect(row).toHaveFocus();
+  });
+
+  it('moves from the main column that the tab shortcut focuses into the item and to the rows', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    await screen.findByRole('link', { name: 'Add widget export' });
+    const main = document.querySelector<HTMLElement>('[data-main-scroller]')!;
+    act(() => main.focus());
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
+    act(() => main.focus());
+    expect(move('left')).toBe(true);
+    expect(row).toHaveFocus();
+  });
+
+  it('keeps the open item on Shift Down from a row that no part move takes', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
+    act(() => row.focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('goes from the filters to the selected row with Shift Down', async () => {
+    show(view([prItem(5), issueItem(7)]));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /#7\s*Export widgets/ }));
+    act(() => screen.getByRole('radio', { name: 'All' }).focus());
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('button', { name: /#7\s*Export widgets/ })).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveFocus();
+  });
+
+  it('passes through the Session menu between the filters and the rows', async () => {
+    showTree([prItem(5), from(prItem(6), 'c1')]);
+    act(() => screen.getByRole('radio', { name: 'All' }).focus());
+    await screen.findByRole('button', { name: /^Session/ });
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('button', { name: /^Session/ })).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(rowOf(/#5/)).toHaveFocus();
+  });
+
+  it('walks the Summary actions with Down and Up', async () => {
+    show(view([prItem(5, { waiting: [waitingComment()] })]));
+    const actions = within(await screen.findByRole('tabpanel')).getAllByRole('button', {
+      name: /Waits for you|Merge|Checks/,
+    });
+    const user = userEvent.setup();
+    act(() => actions[0]!.focus());
+    await user.keyboard('{ArrowDown}');
+    expect(actions[1]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(actions[0]).toHaveFocus();
+  });
+
+  it('walks the commits and the checks with Down', async () => {
+    const user = userEvent.setup();
+    show(
+      view([
+        prItem(5, {
+          pullRequest: pullRequestDetail({
+            commits: [
+              { oid: 'aaa1111', message: 'First', author: 'alice', committedAt: 1 },
+              { oid: 'bbb2222', message: 'Second', author: 'alice', committedAt: 2 },
+            ],
+            commitCount: 2,
+            checks: [
+              { name: 'lint', state: 'failed', url: 'https://example.com/checks/2' },
+              { name: 'test', state: 'passed', url: null },
+            ],
+          }),
+        }),
+      ]),
+    );
+    await user.click(await screen.findByRole('tab', { name: 'Commits' }));
+    const commits = within(screen.getByRole('tabpanel')).getAllByRole('listitem');
+    await user.tab();
+    expect(commits[0]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(commits[1]).toHaveFocus();
+
+    await user.click(screen.getByRole('tab', { name: 'Checks' }));
+    act(() => screen.getByRole('link', { name: 'lint' }).focus());
+    await user.keyboard('{ArrowDown}');
+    expect(within(screen.getByRole('tabpanel')).getByText('test')).toHaveFocus();
+  });
+
+  it('walks the pull requests of an issue with Down', async () => {
+    const user = userEvent.setup();
+    const link = (number: number) => ({
+      repo: 'acme/widgets',
+      number,
+      url: `https://github.com/acme/widgets/pull/${number}`,
+      title: `Fix ${number}`,
+      closes: true,
+    });
+    show(view([issueItem(7, { issue: issueDetail({ pullRequests: [link(8), link(9)] }) })]));
+    await user.click(await screen.findByRole('tab', { name: /Pull requests/ }));
+    act(() => screen.getByRole('link', { name: /#8/ }).focus());
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('link', { name: /#9/ })).toHaveFocus();
   });
 });

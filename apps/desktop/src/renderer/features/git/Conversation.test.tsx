@@ -2,6 +2,8 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GitView as GitViewData, HostItem, Thread } from '@sessionhub/protocol';
+import type { Move } from '../../keys/focus-map.ts';
+import { claimMove } from '../../keys/FocusZones.tsx';
 import { thread as changesThread } from '../../test/changes.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { prItem, pullRequestDetail } from '../../test/git.ts';
@@ -829,5 +831,46 @@ describe('The private chat with the session', () => {
       expect.objectContaining({ entry: { kind: 'conflict', id: 'conflict' }, body: '', fix: true }),
       expect.objectContaining({ body: 'Keep ours.', fix: true }),
     ]);
+  });
+});
+
+describe('Conversation with the keyboard', () => {
+  const move = (step: Move) => {
+    let claimed = false;
+    act(() => {
+      claimed = claimMove(document.activeElement!, step);
+    });
+    return claimed;
+  };
+
+  it('walks the filters, each entry and the Comment box with Shift Down and Shift Up', async () => {
+    show(item());
+    await openConversation();
+    act(() => filter('All').focus());
+    expect(move('down')).toBe(true);
+    expect(entry('erin commented')).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(entry('src/export.ts lines 10-12')).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(entry('carol requested changes')).toHaveFocus();
+    expect(move('down')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Comment on GitHub' })).toHaveFocus();
+    expect(move('up')).toBe(true);
+    expect(entry('carol requested changes')).toHaveFocus();
+  });
+
+  it('leaves the filter as it is on Shift Right', async () => {
+    show(item());
+    await openConversation();
+    const radios = within(screen.getByRole('radiogroup', { name: 'Show entries' })).getAllByRole(
+      'radio',
+    );
+    const last = radios.at(-1)!;
+    const user = userEvent.setup();
+    await user.click(radios[0]!);
+    act(() => radios[0]!.focus());
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+    expect(last).toHaveAttribute('aria-checked', 'false');
   });
 });
