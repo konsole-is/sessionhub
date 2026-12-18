@@ -34,7 +34,7 @@ import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex, sessionRecord } from './helpers.ts';
+import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -900,7 +900,7 @@ describe('daemon over its socket', () => {
       await setConfig({ agents: { ...agents, fake: { ...agents.fake!, command } } });
     };
     const other = await client.request('sessions.create', { cwd: repo });
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     writeFileSync(claude, `#!/bin/sh\nexec ${fakeAgentCommand}\n`);
     chmodSync(claude, 0o755);
     await useCommand(`${claude} --model opus`);
@@ -1178,7 +1178,8 @@ describe('daemon over its socket', () => {
     const first = client
       .request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env))
       .then(() => (answered = true));
-    await snapshotTime();
+    // Less than FIRST_SNAPSHOT_WAIT_MS, after which the hook gets its answer anyway.
+    await new Promise((done) => setTimeout(done, 300));
     expect(answered).toBe(false);
     hold = null;
     release();
@@ -2356,7 +2357,7 @@ describe('daemon over its socket', () => {
     const worktree = join(home, 'made-by-agent');
     writeFileSync(
       wrapper,
-      `git worktree add -q ${worktree} -b feat/made\n` +
+      `git worktree add -q '${slashed(worktree)}' -b feat/made\n` +
         `env > '${slashed(join(home, 'agent.env'))}'\n` +
         `exec ${fakeAgentCommand} "$@"\n`,
     );
@@ -2386,7 +2387,8 @@ describe('daemon over its socket', () => {
     const worktree = join(home, 'listed-worktree');
     writeFileSync(
       wrapper,
-      `git worktree add -q ${worktree} -b feat/listed\n` + `exec ${fakeAgentCommand} "$@"\n`,
+      `git worktree add -q '${slashed(worktree)}' -b feat/listed\n` +
+        `exec ${fakeAgentCommand} "$@"\n`,
     );
     await setConfig({ agents: { fake: { command: `/bin/sh ${slashed(wrapper)}`, resume: null } } });
     const { session } = await startSession();
@@ -3292,12 +3294,9 @@ exec ${process.execPath} ${fakeAgent} "$@"
       join(paths.stateDir, 'agent-instructions', `${sessionId}.md`);
     const argsOf = async (sessionId: string) => {
       const [terminal] = await client.request('terminals.list', { sessionId });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
-      const line = daemon.host
-        .buffer(terminal!.id)
-        .split('\n')
-        .find((text) => text.startsWith('args: '))!;
-      return JSON.parse(line.slice('args: '.length).trim()) as string[];
+      const printed = () => /args: (\[.*?\])/.exec(oneLine(daemon.host.buffer(terminal!.id)))?.[1];
+      await waitFor(() => printed() !== undefined);
+      return JSON.parse(printed()!) as string[];
     };
     /** The instructions of the session without the rule about messages, and that rule. */
     const instructionsOf = (sessionId: string) => {
@@ -3316,7 +3315,7 @@ exec ${process.execPath} ${fakeAgent} "$@"
 
     beforeEach(async () => {
       // A program named claude that is the fake agent, so that the Claude side is used.
-      claude = join(home, 'bin', 'claude');
+      claude = slashed(join(home, 'bin', 'claude'));
       mkdirSync(join(home, 'bin'));
       writeFileSync(claude, `#!/bin/sh\nexec ${fakeAgentCommand} "$@"\n`, {
         mode: 0o755,
@@ -3336,7 +3335,7 @@ exec ${process.execPath} ${fakeAgent} "$@"
       const file = instructionsFile(session.id);
       expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
       expect(instructionsOf(session.id)).toBe('Report to the hub.');
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      if (!windowsLacks('file modes')) expect(statSync(file).mode & 0o777).toBe(0o600);
     });
 
     it('puts the file before the prompt arguments', async () => {
@@ -3538,13 +3537,13 @@ exec ${process.execPath} ${fakeAgent} "$@"
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     const slow = await connectRaw(paths);
+    slow.pause();
     const closed = new Promise((resolve) => slow.once('close', resolve));
     slow.write(
       JSON.stringify({ id: 1, method: 'terminals.attach', params: { terminalId: terminal!.id } }) +
         '\n',
     );
     await waitFor(() => slow.readableLength > 0);
-    slow.pause();
     const chunk = 'x'.repeat(1024 * 1024);
     for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length);
     slow.resume();

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
-import { testDaemonPaths } from '../../test/helpers.ts';
+import { oneLine, testDaemonPaths } from '../../test/helpers.ts';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
 import { Daemon, type DaemonOptions } from '../daemon.ts';
 import { HostUnavailableError } from '../hosts/code-host.ts';
@@ -168,7 +168,9 @@ describe('review sessions', { timeout: 30_000 }, () => {
     });
     const session = await start();
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('Name the risks first.'));
+    await waitFor(() =>
+      oneLine(daemon.host.buffer(terminal!.id)).includes('Name the risks first.'),
+    );
   });
 
   it('gives the same session to a second start, and to two starts at once', async () => {
