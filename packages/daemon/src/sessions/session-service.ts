@@ -1156,6 +1156,7 @@ export class SessionService {
   codexHome(agent: string): string | null {
     if (!this.isCodex(agent)) return null;
     const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    if (home === null) return null;
     const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
     return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
   }

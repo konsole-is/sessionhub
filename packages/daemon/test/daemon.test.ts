@@ -524,6 +524,8 @@ describe('daemon over its socket', () => {
         dynamic: { command: 'CODEX_HOME="$ROOT/work" codex', resume: null },
         other: { command: 'custom', resume: null },
         team: { command: 'CLAUDE_CONFIG_DIR=~/team claude', resume: null },
+        isolated: { command: 'env HOME=/tmp/user codex', resume: null },
+        custom: { command: 'HOME=/tmp/user claude', resume: null },
       },
     });
     const check = (profile: string) => client.request('install.status', { profile });
@@ -540,6 +542,13 @@ describe('daemon over its socket', () => {
       { agent: 'codex', configDir: '', problem: expect.any(String) },
     ]);
     expect(await check('other')).toEqual([]);
+    for (const name of ['isolated', 'custom'])
+      expect
+        .soft(await check(name))
+        .toMatchObject([{ configDir: '', problem: expect.any(String) }]);
+    expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+      expect.objectContaining({ configDir: join(home, 'team') }),
+    );
     expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
       expect.objectContaining({ configDir: dir, available: expect.any(Boolean) }),
     );

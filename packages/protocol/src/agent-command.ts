@@ -52,12 +52,15 @@ export function claudeCommand(command: string) {
 function agentCommand(command: string, agent: string, variable: string) {
   const words = splitWords(command, true);
   let home: string | undefined;
+  let changesHome = false;
   let env = false;
   let exec = false;
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (env && (word === '-u' || word === '--unset')) {
-      if (words[++index] === variable) home = `~/.${agent}`;
+      const key = words[++index];
+      if (key === 'HOME') changesHome = true;
+      if (key === variable) home = `~/.${agent}`;
       continue;
     }
     if (
@@ -65,10 +68,12 @@ function agentCommand(command: string, agent: string, variable: string) {
       ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
       home = `~/.${agent}`;
+    if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
+      changesHome = true;
     if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);
-    if (program === agent) return { matches: true, home, exec };
+    if (program === agent) return { matches: true, home: changesHome ? null : home, exec };
     if (program === 'env') {
       env = true;
       continue;
@@ -86,5 +91,5 @@ function agentCommand(command: string, agent: string, variable: string) {
     }
     if (program !== 'command' && !word.startsWith('-')) break;
   }
-  return { matches: false, home, exec: false };
+  return { matches: false, home: changesHome ? null : home, exec: false };
 }

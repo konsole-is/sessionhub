@@ -769,6 +769,12 @@ export class Daemon {
     };
   }
 
+  private claudeHome(home: string | null | undefined): string | null {
+    if (home === null) return null;
+    const dir = expandHome(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+  }
+
   private profileStatus(profile: string): InstallStatus[] {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
@@ -776,10 +782,8 @@ export class Daemon {
     const claude = claudeCommand(agents[profile]!.command);
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
-    const dir = codex
-      ? this.sessions.codexHome(profile)
-      : expandHome(claude.home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
-    if (!dir || !isAbsolute(dir) || /[$`\\]/.test(dir))
+    const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
+    if (!dir)
       return [
         {
           agent,
@@ -795,7 +799,7 @@ export class Daemon {
     return [
       codex
         ? codexStatus(dir, this.cliCommand, this.env.HOME)
-        : { ...installStatus(resolve(dir), this.cliCommand), agent: 'claude' },
+        : { ...installStatus(dir, this.cliCommand), agent: 'claude' },
     ];
   }
 
@@ -806,7 +810,12 @@ export class Daemon {
    */
   private knownConfigDirs(): string[] {
     const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir, this.env.HOME)));
-    if (this.env.CLAUDE_CONFIG_DIR) dirs.add(expandHome(this.env.CLAUDE_CONFIG_DIR, this.env.HOME));
+    for (const { command } of Object.values(this.config.agents)) {
+      const claude = claudeCommand(command);
+      if (!claude.matches || (!this.env.CLAUDE_CONFIG_DIR && claude.home === undefined)) continue;
+      const dir = this.claudeHome(claude.home);
+      if (dir) dirs.add(dir);
+    }
     for (const { configDir } of this.store.listSessions())
       if (configDir && isAbsolute(configDir) && holdsClaudeConfig(configDir)) dirs.add(configDir);
     return [...dirs];
