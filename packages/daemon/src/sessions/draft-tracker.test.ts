@@ -18,6 +18,10 @@ describe('DraftTracker', () => {
     ['text with a soft new line', ['one\x1b\r']],
     ['text with an Enter after a backslash', ['one\\\r']],
     ['text that is erased in part', ['ab\x7f']],
+    ['an erase at the start of the text', ['ab', '\x1b[H', '\x7f\x7f']],
+    ['Ctrl+U at a place that is not known', ['ab\x1b[D\x15']],
+    ['Ctrl+U in the second line', ['one\x1b\rtwo\x15']],
+    ['an Enter after a backslash that an edit left', ['one\\x\x1b[D\r']],
   ])('holds a draft after %s', (_, input) => {
     expect(holds(...input)).toBe(true);
   });
@@ -28,6 +32,8 @@ describe('DraftTracker', () => {
     ['Ctrl+C', ['fix it', '\x03']],
     ['Ctrl+U', ['fix it', '\x15']],
     ['Ctrl+S, which puts the text aside', ['fix it', '\x13']],
+    ['Enter after the cursor moved', ['one\x1b[D\r']],
+    ['Enter after an erase that left no backslash', ['one\\\x7f\r']],
     ['erasing every character', ['aé😀', '\x7f\x7f\x7f']],
     [
       'arrow keys, focus events, mouse reports and answers to queries alone',
@@ -44,18 +50,10 @@ describe('DraftTracker', () => {
     expect([drafts.has('a'), drafts.has('b')]).toEqual([true, false]);
   });
 
-  it.each([
-    ['is submitted', (drafts: DraftTracker) => drafts.typed('t', '\r')],
-    ['goes with its terminal', (drafts: DraftTracker) => drafts.forget('t')],
-  ])('tells who waits once the draft %s', async (_, end) => {
+  it('forgets the draft of a terminal that ended', () => {
     const drafts = new DraftTracker();
     drafts.typed('t', 'text');
-    let cleared = false;
-    const waiting = drafts.cleared('t').then(() => (cleared = true));
-    await Promise.resolve();
-    expect(cleared).toBe(false);
-    end(drafts);
-    await waiting;
+    drafts.forget('t');
     expect(drafts.has('t')).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { CODEX_HOOK_EVENTS, codexTask } from './codex-events.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, statSync, writeFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
-import { ClaudeInbox, deliversIn } from './claude-inbox.ts';
+import type { InboxFields } from './inbox-of.ts';
 import type { TurnReports } from './turn-reports.ts';
 import { endDoneForPullRequest } from './done-check.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
@@ -39,14 +40,39 @@ const payloadSchema = z
 
 type Payload = z.infer<typeof payloadSchema>;
 
+/** The form of an agent session id. sessionhub puts it into a `--resume` command line. */
+const AGENT_SESSION_ID = /^\w[\w-]*$/;
+
+const codexPayloadSchema = payloadSchema.extend({
+  session_id: z.string().regex(AGENT_SESSION_ID),
+  transcript_path: z
+    .string()
+    .nullish()
+    .transform((path) => path ?? undefined),
+  turn_id: z.string().nullish(),
+  agent_id: z.null().optional(),
+  agent_type: z.null().optional(),
+});
+
+const codexEvents = new Set<string>(CODEX_HOOK_EVENTS);
+
+type InboxOf = (
+  session: SessionRecord,
+  event: HookEventParams,
+  hook: InboxFields,
+) => AgentInbox | null | undefined;
+
 export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
+  isCodex?: (agent: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
   agentShellPid: (sessionId: string) => number | null;
+  /** Where the agent that sent an event takes messages, as `inboxOf` gives it. */
+  inboxOf?: InboxOf;
   /** SessionService.setInbox. */
   setInbox?: (sessionId: string, inbox: AgentInbox | null) => void;
   /** Follows the turns of the sessions, for the reminder at their end. */
@@ -93,9 +119,6 @@ function commentIdOf(prompt: string): number | null {
   const id = prompt.match(/^\[sessionhub comment (\d+) /)?.[1];
   return id === undefined ? null : Number(id);
 }
-
-/** The form of a Claude session id. sessionhub puts it into a `--resume` command line. */
-const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
 /** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
 function createdUrlIn(value: unknown, depth = 0): string | null {
@@ -203,7 +226,7 @@ function isTemporary(path: string): boolean {
 }
 
 /**
- * Turns Claude Code hook events into session state, activity and artifacts. It also
+ * Turns Claude Code and Codex hook events into session state, activity and artifacts. It also
  * registers sessions that started outside sessionhub.
  */
 export class ClaudeAdapter {
@@ -212,11 +235,14 @@ export class ClaudeAdapter {
   private readonly savedCopiesDir: string;
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
+  private readonly inboxOf: InboxOf;
   private readonly setInbox: (sessionId: string, inbox: AgentInbox | null) => void;
   private readonly turns: TurnReports | undefined;
   private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
+  private readonly isCodex: (agent: string) => boolean;
+  private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, string>();
   /** The Claude of the agent terminal of each session. */
   private readonly agentClaudes = new Map<string, HookClaude>();
@@ -229,11 +255,13 @@ export class ClaudeAdapter {
   private readonly turnComments = new Map<string, number | null>();
 
   constructor(options: ClaudeAdapterOptions) {
+    this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
+    this.inboxOf = options.inboxOf ?? (() => undefined);
     this.setInbox = options.setInbox ?? (() => {});
     this.turns = options.turns;
     this.startedAt = options.startedAt ?? (() => -Infinity);
@@ -245,9 +273,13 @@ export class ClaudeAdapter {
    * of another Claude in the session. `spooled` is true for an event read from the spool.
    */
   handle(event: HookEventParams, spooled = false): SessionRecord | null {
-    const parsed = payloadSchema.safeParse(event.payload);
+    const codex = event.agent === 'codex';
+    if (codex && !codexEvents.has(event.event)) return null;
+    const parsed = (codex ? codexPayloadSchema : payloadSchema).safeParse(event.payload);
     if (!parsed.success) return null;
     const payload = parsed.data;
+    if (codex && payload.hook_event_name && payload.hook_event_name !== event.event) return null;
+    if (codex && payload.tool_name === 'request_user_input') payload.tool_name = 'AskUserQuestion';
     if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
@@ -256,18 +288,41 @@ export class ClaudeAdapter {
     // steps back must drop no live event.
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
+    const turnBoundary = ['UserPromptSubmit', 'SessionEnd', 'SessionStart'].includes(event.event);
+    if (codex) {
+      if (this.stale || session.state === 'archived') return null;
+      const active = this.codexTurns.get(session.id);
+      if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
+      if (!session.outside) {
+        const shell = this.agentShellPid(session.id);
+        if (shell !== null && event.ancestors.length && !event.ancestors.includes(shell))
+          return null;
+        if (!this.agentProcessRunning(session.id) && !spooled) return null;
+        if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
+          return null;
+        if (
+          spooled &&
+          event.at <= this.startedAt() &&
+          session.state === 'starting' &&
+          (shell !== null || event.event !== 'SessionStart')
+        )
+          return null;
+      }
+    }
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (codex) {
+      if (event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string') {
+        this.codexTurns.set(session.id, payload.turn_id);
+      } else if (turnBoundary) {
+        this.codexTurns.delete(session.id);
+      }
+    }
     // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
-    // Without a known permission mode, the session can hold a message that the daemon then
-    // counts as delivered.
-    if (!spooled && event.inbox && payload.permission_mode)
-      this.setInbox(
-        session.id,
-        deliversIn(payload.permission_mode) ? new ClaudeInbox(event.inbox, event.configDir) : null,
-      );
+    const inbox = spooled ? undefined : this.inboxOf(session, event, payload);
+    if (inbox !== undefined) this.setInbox(session.id, inbox);
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
@@ -295,6 +350,7 @@ export class ClaudeAdapter {
         )
           this.store.updateSession(session.id, { done: null });
         if (!spooled) void this.turns?.start(session.id, event.at);
+        if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
         if (payload.prompt && isFromOwner(payload.prompt)) {
@@ -372,11 +428,17 @@ export class ClaudeAdapter {
         // tells which comment the turn answered.
         if (
           (commentId !== null || !seen) &&
-          collectTranscriptReplies(this.store, current, commentId) > 0
+          collectTranscriptReplies(this.store, current, commentId, event.agent) > 0
         )
           changesChanged(this.notifier, this.store, session.id);
         break;
       }
+      case 'Interrupt':
+        this.turns?.forget(session.id);
+        this.turnComments.delete(session.id);
+        this.pendingTools.delete(session.id);
+        this.setState(session, 'idle');
+        break;
       case 'SessionEnd':
         this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
@@ -409,6 +471,15 @@ export class ClaudeAdapter {
   ): boolean {
     const own = hookClaude(event);
     const recorded = this.agentClaudes.get(session.id);
+    if (
+      event.agent === 'codex' &&
+      recorded &&
+      own &&
+      own.pid !== recorded.pid &&
+      session.state !== 'starting' &&
+      session.state !== 'ended'
+    )
+      return false;
     const record = () => {
       if (own) this.agentClaudes.set(session.id, own);
     };
@@ -417,12 +488,14 @@ export class ClaudeAdapter {
       return true;
     }
     if (payload.session_id === session.agentSessionId) {
-      if (!this.stale && !recorded) record();
+      if (!this.stale && (!recorded || (event.agent === 'codex' && session.state === 'ended')))
+        record();
       return true;
     }
     if (this.stale || event.event !== 'SessionStart') return false;
     const ended = session.state === 'ended';
-    if (!ended && !['clear', 'resume'].includes(payload.source ?? '')) return false;
+    const fork = event.agent === 'codex' && payload.source === 'fork';
+    if (!ended && !fork && !['clear', 'resume'].includes(payload.source ?? '')) return false;
     // A Claude that the agent started has the recorded Claude farther up its chain.
     if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
     if (!ended || spooled || !own || (recorded && isAlive(recorded.pid))) return false;
@@ -460,11 +533,16 @@ export class ClaudeAdapter {
   private resolveSession(event: HookEventParams, payload: Payload): SessionRecord | null {
     if (event.sessionEnv) {
       const hosted = this.store.getSession(event.sessionEnv);
-      if (hosted) return hosted;
+      if (hosted) {
+        const codex = hosted.usesCodex ?? this.isCodex(hosted.agent);
+        if (event.agent === 'codex') return codex && !hosted.outside ? hosted : null;
+        return codex ? null : hosted;
+      }
+      if (event.agent === 'codex') return null;
     }
     if (!payload.session_id) return null;
-    const known = this.store.findSessionByAgentId('claude', payload.session_id);
-    if (known) return known;
+    const known = this.store.findSessionByAgentId(event.agent, payload.session_id);
+    if (known) return event.agent === 'codex' && !known.outside ? null : known;
     const cwd = existingFolder(payload.cwd);
     if (!cwd) return null;
     const now = event.at;
@@ -472,7 +550,8 @@ export class ClaudeAdapter {
       id: randomUUID(),
       title: basename(cwd),
       cwd,
-      agent: 'claude',
+      agent: event.agent,
+      usesCodex: event.agent === 'codex',
       state: 'idle',
       outside: true,
       parentId: null,
@@ -493,7 +572,7 @@ export class ClaudeAdapter {
     this.store.insertSession(record);
     this.store.addActivity(
       record.id,
-      `Found a Claude session in ${cwd} outside sessionhub`,
+      `Found a ${event.agent === 'codex' ? 'Codex' : 'Claude'} session in ${cwd} outside sessionhub`,
       'info',
       now,
     );
@@ -629,11 +708,12 @@ export function collectTranscriptReplies(
   store: Store,
   session: SessionRecord,
   commentId: number | null = null,
+  agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
-  const entries = transcriptEntries(session.transcriptPath);
+  const entries = transcriptEntries(session.transcriptPath, undefined, agent);
   const prompt = entries.findLastIndex((entry) => entry.role === 'user');
   const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
   const thread = waiting.find((candidate) => candidate.id === id);
@@ -647,7 +727,7 @@ export function collectTranscriptReplies(
   store.addMessage({
     threadId: thread.id,
     author: 'agent',
-    authorName: 'Claude',
+    authorName: agent === 'codex' ? 'Codex' : 'Claude',
     body: answer.text,
     at: answer.at,
     fromTranscript: true,

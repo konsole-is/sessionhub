@@ -7,12 +7,20 @@ import { fakeSpeech } from './speech.ts';
 type Handlers = { [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>> };
 
 /**
- * Installs a fake `window.sessionhub`. A method without a handler rejects. `speech` is a
+ * Installs a fake `window.sessionhub`. Profiles default to no integration. Other missing handlers reject. `speech` is a
  * fakeSpeech, which tests drive through its `ready`, `fail` and `emit`.
  */
 export function installBridge(handlers: Handlers = {}) {
   const request = vi.fn(async (method: MethodName, params: unknown) => {
     const handler = handlers[method] as ((params: unknown) => unknown) | undefined;
+    if (
+      !handler &&
+      method === 'install.status' &&
+      params &&
+      typeof params === 'object' &&
+      'profile' in params
+    )
+      return [];
     if (!handler) throw new Error(`no handler for ${method}`);
     return handler(params);
   });

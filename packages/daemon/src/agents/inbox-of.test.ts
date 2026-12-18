@@ -1,0 +1,76 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import type { HookEventParams } from '@sessionhub/protocol';
+import { sessionRecord } from '../../test/helpers.ts';
+import { ClaudeInbox } from './claude-inbox.ts';
+import { CodexInbox } from './codex-inbox.ts';
+import { codexLaunchArgs } from './codex-launch.ts';
+import { inboxOf, type InboxFields } from './inbox-of.ts';
+
+const event = (agent: string, patch: Partial<HookEventParams> = {}): HookEventParams => ({
+  agent,
+  event: 'SessionStart',
+  payload: {},
+  sessionEnv: 'S',
+  configDir: null,
+  ancestors: [],
+  inbox: { address: '/run/a.sock', token: 't' },
+  searchPath: '/session/bin',
+  at: 1,
+  ...patch,
+});
+const of = (command: string, from: HookEventParams, hook: InboxFields) =>
+  inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), command, from, hook, { HOME: '/home/me' });
+
+it('gives the message socket of a Claude Code session that delivers at once', () => {
+  expect(
+    of('claude', event('claude', { configDir: '/none' }), { permission_mode: 'default' }),
+  ).toBeInstanceOf(ClaudeInbox);
+  expect(of('claude', event('claude'), { permission_mode: 'plan' })).toBeNull();
+  expect(of('claude', event('claude'), {})).toBeUndefined();
+});
+
+it('gives no inbox while the settings of the owner hold messages', () => {
+  const configDir = mkdtempSync(join(tmpdir(), 'claude-'));
+  writeFileSync(join(configDir, 'settings.json'), '{"crossSessionInbound":"hold"}');
+  const from = event('claude', { configDir });
+  expect(of('claude', from, { permission_mode: 'default' })).toBeNull();
+});
+
+it('gives no inbox for a Claude that another agent started', () => {
+  expect(of('gemini', event('claude'), { permission_mode: 'default' })).toBeUndefined();
+});
+
+it('runs the Codex program of the session, with its PATH and its folder', () => {
+  const inbox = of('~/bin/codex --search', event('codex', { configDir: '/codex' }), {
+    session_id: 'T',
+  });
+  expect(inbox).toBeInstanceOf(CodexInbox);
+  expect(inbox).toMatchObject({
+    options: {
+      program: '/home/me/bin/codex',
+      threadId: 'T',
+      cwd: '/r',
+      env: { PATH: '/session/bin', CODEX_HOME: '/codex' },
+    },
+  });
+});
+
+it('gives no Codex inbox before the event tells the session id and the PATH', () => {
+  expect(of('codex', event('codex'), {})).toBeUndefined();
+  expect(of('codex', event('codex', { searchPath: undefined }), { session_id: 'T' })).toBe(
+    undefined,
+  );
+});
+
+it.each([
+  ['codex', ['--no-daemon']],
+  ['codex resume x', ['--no-daemon']],
+  ['codex --no-daemon', []],
+  ['codex --remote=unix:///x', []],
+  ['claude', []],
+])('starts %s apart from the shared Codex server when it can', (command, args) => {
+  expect(codexLaunchArgs(command)).toEqual(args);
+});

@@ -2,20 +2,21 @@ import type { Artifact, ArtifactKind, PullRequestStatus } from '@sessionhub/prot
 import type { Tone } from '../../components/Badge.tsx';
 import { plural } from '../../components/format.ts';
 
-export type ArtifactFilter = 'all' | Exclude<ArtifactKind, 'other'>;
+export type ArtifactFilter = 'all' | ArtifactKind;
 
 export const filterLabels: Record<ArtifactFilter, string> = {
   all: 'All',
   pr: 'Pull requests',
   issue: 'Issues',
-  claude: 'Claude artifacts',
+  claude: 'Agent artifacts',
   file: 'Files',
+  other: 'Links',
 };
 
 /** The filters worth showing: "All" and each kind the session has. */
 export function availableFilters(artifacts: Artifact[]): ArtifactFilter[] {
   const kinds = new Set(artifacts.map((artifact) => artifact.kind));
-  return (['all', 'pr', 'issue', 'claude', 'file'] as const).filter(
+  return (['all', 'pr', 'issue', 'claude', 'file', 'other'] as const).filter(
     (filter) => filter === 'all' || kinds.has(filter),
   );
 }

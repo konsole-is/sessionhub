@@ -51,6 +51,34 @@ const show = (
   return { onSelect, onOpenProject, unmount: view.unmount };
 };
 
+describe('Sidebar done children', () => {
+  const done = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+
+  it('shows a done child under its active parent with a Stop button that stops it', async () => {
+    const { request } = installBridge({ 'sessions.stop': () => null });
+    show([
+      session({ id: 'parent', title: 'Port the daemon', state: 'working' }),
+      session({ id: 'child', title: 'Named pipes', parentId: 'parent', done }),
+    ]);
+    expect(screen.getByRole('button', { name: /Named pipes.*Done/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop Port the daemon' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Clear the done sessions' }),
+    ).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Stop Named pipes' }));
+    expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 'child' });
+  });
+
+  it('shows no Stop button on a child that is not done', () => {
+    installBridge();
+    show([
+      session({ id: 'parent', title: 'Port the daemon', state: 'working' }),
+      session({ id: 'child', title: 'Named pipes', parentId: 'parent' }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Stop Named pipes' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Sidebar reviews', () => {
   it('lists a review session under Reviews by its pull request, not among the sessions', async () => {
     installBridge();

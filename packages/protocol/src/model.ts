@@ -54,6 +54,8 @@ export interface Session {
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
+  /** The provider at launch, even if the owner later changes or deletes the profile. */
+  usesCodex?: boolean;
   workspaces: string[];
   /**
    * The git repository of `cwd`: the folder name of its main checkout and, when `cwd` is
@@ -385,6 +387,7 @@ export interface ArtifactRequest {
 }
 
 export interface Overview {
+  canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;
   /** The last message of the agent, read from its transcript, when no report exists. */
@@ -884,7 +887,18 @@ export interface RestartStatus {
   needsReopen: Session[];
 }
 
+export function integrationConfigured(status: InstallStatus): boolean {
+  return (
+    !status.problem && status.hooks && status.mcp && (status.skills ?? status.agent !== 'codex')
+  );
+}
+
 export interface InstallStatus {
+  managed?: boolean;
+  available?: boolean;
+  agent?: 'claude' | 'codex';
+  skills?: boolean;
+  problem?: string;
   configDir: string;
   hooks: boolean;
   mcp: boolean;

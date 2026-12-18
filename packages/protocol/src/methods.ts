@@ -48,6 +48,8 @@ export interface HookEventParams {
   /** The process name of each of `ancestors`, empty when it could not be read. */
   ancestorNames?: string[];
   inbox?: AgentInboxAddress;
+  /** The `PATH` of the agent, which can differ from the one of the daemon. */
+  searchPath?: string;
   at: number;
 }
 
@@ -403,8 +405,15 @@ export interface Methods {
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
   'config.get': { params: Record<string, never>; result: Config };
   'config.set': { params: { config: Config }; result: Config };
-  'install.status': { params: { configDir?: string }; result: InstallStatus[] };
-  'install.run': { params: { configDir: string }; result: InstallStatus };
+  'install.status': {
+    params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
+    result: InstallStatus[];
+  };
+  'install.run': {
+    params: { configDir: string; agent?: 'claude' | 'codex' };
+    result: InstallStatus;
+  };
+  'install.remove': Methods['install.run'];
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };

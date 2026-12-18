@@ -77,6 +77,8 @@ function agentName(agent: string): string {
   return agent === 'claude' ? 'Claude' : agent;
 }
 
+export const AUTO_FIX_PURPOSE = 'new review feedback to handle';
+
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
 
@@ -352,7 +354,7 @@ export class ThreadService {
     for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);
     for (const text of texts)
       this.sessions.sendToAgent(sessionId, text, {
-        label: { from: 'sessionhub', purpose: 'new review feedback to handle' },
+        label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
       });
     if (sent.size > 0) this.changed(sessionId);
     return sent;

@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import { codexCommand, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -451,6 +451,13 @@ export function TerminalView({
         <header ref={agentBar} className={styles.bar}>
           <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
           <span>{session.agent}</span>
+          {agent &&
+            !session.hooksSeen &&
+            (session.usesCodex ??
+              (session.agent === 'codex' ||
+                codexCommand(config?.agents[session.agent]?.command ?? '').matches)) && (
+              <span role="status">No hook events yet. Check /hooks.</span>
+            )}
           <span className={styles.cwd}>{session.cwd}</span>
           <span className={styles.tools}>
             {agent && onPrompts && (

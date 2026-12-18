@@ -162,6 +162,25 @@ describe('Overview', () => {
     expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
   });
 
+  it('shows a terminal-only permission wait without answer buttons', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          canAnswerPermission: false,
+          session: session({
+            agent: 'work',
+            state: 'needs_you',
+            attention: 'Wants to run make',
+            attentionKind: 'permission',
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByText('Wants to run make')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  });
+
   it('offers Allow and Deny for a permission prompt, whatever its text', async () => {
     installBridge({
       'overview.get': () =>

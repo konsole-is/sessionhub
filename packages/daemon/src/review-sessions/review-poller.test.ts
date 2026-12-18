@@ -493,6 +493,21 @@ describe('the review poller', { timeout: 30_000 }, () => {
     expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head);
   });
 
+  it('queues one new-head message at a time, and goes on with the poll', async () => {
+    let deliver!: (sent: boolean) => void;
+    vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
+      () => new Promise((resolve) => (deliver = resolve)),
+    );
+    const head = push({ 'added.txt': 'new\nmore\n' });
+    answer(head);
+    await env.daemon.reviewPoller.poll();
+    await env.daemon.reviewPoller.poll();
+    expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toHaveLength(1);
+    expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(env.repo.head);
+    deliver(true);
+    await vi.waitFor(() => expect(env.daemon.store.review(session.id)?.notifiedHead).toBe(head));
+  });
+
   it('sends no new-head message once the pull request merged', async () => {
     vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
     const head = push({ 'added.txt': 'new\nmore\n' });

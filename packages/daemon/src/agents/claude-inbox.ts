@@ -23,7 +23,7 @@ export function deliversIn(mode: string): boolean {
 }
 
 /** True when the user settings in `configDir` let messages from other processes in. */
-function settingsAccept(configDir: string): boolean {
+export function settingsAccept(configDir = join(homedir(), '.claude')): boolean {
   const file = readRegularFile(join(configDir, 'settings.json'), MAX_SETTINGS_BYTES, {
     followSymlinks: true,
   });

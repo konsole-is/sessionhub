@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import type { AgentInbox, OpenInbox } from './agent-inbox.ts';
 
 const QUEUE_MS = 10_000;
@@ -38,9 +38,10 @@ export class CodexInbox implements AgentInbox {
       );
     }).then(
       () => true,
-      (error: Error) => {
-        const reason = error.message.split('\n', 1)[0]!.slice(0, 200);
-        process.stderr.write(`codex queue failed: ${reason}\n`);
+      (error: ExecFileException) => {
+        // The text of the error holds the command line, and so the message.
+        process.stderr.write(`codex queue failed: ${error.code ?? error.signal}
+`);
         return false;
       },
     );

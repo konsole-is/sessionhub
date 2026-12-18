@@ -68,33 +68,4 @@ function followLinks(file: string): string {
   throw new Error(`too many symlinks at ${file}`);
 }
 
-/**
- * Puts values such as `{file}` into a command template and splits it into words.
- * Quotes group a part of a word, as in a shell: `--dir="{dir}"` is one word. A value
- * never splits a word, also when it holds spaces.
- */
-export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  const words: string[] = [];
-  let word: string | null = null;
-  let quote: string | null = null;
-  for (const char of template) {
-    if (quote) {
-      if (char === quote) quote = null;
-      else word += char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      word ??= '';
-    } else if (/\s/.test(char)) {
-      if (word !== null) words.push(word);
-      word = null;
-    } else {
-      word = (word ?? '') + char;
-    }
-  }
-  if (word !== null) words.push(word);
-  return words.map((part) =>
-    part.replace(/\{(\w+)\}/g, (match, key: string) =>
-      Object.hasOwn(values, key) ? values[key]! : match,
-    ),
-  );
-}
+export { fillTemplate } from '@sessionhub/protocol';

@@ -13,11 +13,13 @@ import type {
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
+  codexCommand,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
@@ -48,7 +50,7 @@ import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts'
 import { DraftTracker } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
-import { hookArgs } from '../agents/launch-hooks.ts';
+import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
   createSessionWorktree,
@@ -203,6 +205,12 @@ export class SessionService {
   /** Where the agent in each agent terminal takes messages, by terminal id. */
   private readonly inboxes = new Map<string, AgentInbox>();
   private readonly drafts = new DraftTracker();
+  /** The keys of the owner that wait until a message is submitted, by terminal id. */
+  private readonly heldKeys = new Map<string, string[]>();
+  /** What waits for the draft in each agent terminal, as the activity log names it. */
+  private readonly waitsForDraft = new Map<string, Set<string>>();
+  /** Wakes each message that waits, when a session changes. */
+  private readonly wakes: (() => void)[] = [];
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
@@ -252,6 +260,9 @@ export class SessionService {
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
+    this.notifier.on('changed', ({ topic }) => {
+      if (topic === 'sessions') for (const wake of this.wakes.splice(0)) wake();
+    });
     this.config = options.config;
     this.env = options.env ?? process.env;
     this.readProcesses = options.readProcesses ?? readProcesses;
@@ -354,6 +365,23 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
+    if (internal.untrustedCode || this.inUntrustedCode(folder))
+      this.requireIsolatedLaunch(
+        agent,
+        agentConfig.command,
+        model ? template : undefined,
+        params.prompt ? agentConfig.prompt : undefined,
+      );
+    const usesCodex = agent === 'codex' || codexCommand(agentConfig.command).matches;
+    let prompt = params.prompt;
+    if (prompt && usesCodex) {
+      // Codex can leave installed hooks pending approval until after the first prompt.
+      const context = this.launchInstructions(params.projectId !== undefined, false);
+      if (context) {
+        prompt = codexLaunchPrompt(context, prompt);
+        rejectUnsafePrompt(prompt, false);
+      }
+    }
     const id = randomUUID();
     // Holds a place among the parent's children while the start awaits, so that
     // starts at the same time cannot pass the limit together.
@@ -394,6 +422,7 @@ export class SessionService {
           title,
           titleBy,
           agent,
+          usesCodex,
           model,
           parentId,
           placed,
@@ -431,9 +460,9 @@ export class SessionService {
         agentConfig.command +
         (model !== null && template !== undefined ? modelArgs(template) : '') +
         this.launchArgs(record.id, agentConfig.command);
-      const command = params.prompt ? `${start} ${promptArgs}` : start;
+      const command = prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(now, command, {
-        ...(params.prompt ? { SESSIONHUB_PROMPT: params.prompt } : {}),
+        ...(prompt ? { SESSIONHUB_PROMPT: prompt } : {}),
         ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
       });
       this.notifier.changed('sessions');
@@ -471,6 +500,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    usesCodex: boolean,
     model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
@@ -482,12 +512,13 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      usesCodex,
       model,
       state: 'starting',
       outside: false,
       parentId,
       agentSessionId: null,
-      configDir: null,
+      configDir: this.codexHome(agent),
       transcriptPath: null,
       attention: null,
       needsReopen: false,
@@ -937,13 +968,24 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
+    const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
+    if (this.inUntrustedCode(session.cwd))
+      this.requireIsolatedLaunch(session.agent, resume, model ? template : undefined);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (
+        session.usesCodex !== undefined &&
+        (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
+      )
+        throw new RpcError(
+          `Restore the original ${session.agent} profile to resume this session.`,
+          'invalid',
+        );
       if (model !== null && template === undefined)
         throw new RpcError(
           `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
@@ -957,6 +999,8 @@ export class SessionService {
       }
       this.store.updateSession(sessionId, {
         outside: false,
+        usesCodex: codex,
+        ...(codex ? { hooksSeen: false } : {}),
         state: 'starting',
         needsReopen: false,
         endedAt: null,
@@ -966,7 +1010,10 @@ export class SessionService {
         resume +
           (model !== null && template !== undefined ? modelArgs(template) : '') +
           this.launchArgs(sessionId, resume),
-        model !== null ? { SESSIONHUB_MODEL: model } : {},
+        {
+          ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+          ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
+        },
       );
     }
     for (const terminal of terminals) {
@@ -1132,10 +1179,33 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  /** The command that starts the agent called `agent`. */
+  commandOf(agent: string): string {
+    return this.agentConfig(agent)?.command ?? agent;
+  }
+
+  isCodexSession(session: Session): boolean {
+    return session.usesCodex ?? this.isCodex(session.agent);
+  }
+
+  isCodex(agent: string): boolean {
+    return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
+  }
+
+  /** A dynamic shell expression cannot safely name a trust record. */
+  codexHome(agent: string): string | null {
+    if (!this.isCodex(agent)) return null;
+    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    if (home === null) return null;
+    const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+  }
+
   /** True when the agent of the session reports the start and end of each turn. */
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.tracksTurns ?? false);
   }
 
@@ -1143,6 +1213,7 @@ export class SessionService {
   hookNotes(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.hookNotes ?? false);
   }
 
@@ -1191,21 +1262,76 @@ export class SessionService {
     if (!terminal) return;
     if (inbox) this.inboxes.set(terminal.id, inbox);
     else this.inboxes.delete(terminal.id);
+    if (inbox) this.draftGone(sessionId, terminal.id);
   }
 
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
+    const held = this.heldKeys.get(terminalId);
+    if (held) {
+      held.push(data);
+      return;
+    }
     const terminal = this.store.getTerminal(terminalId);
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     // The keys that answer a dialog of the agent do not go into its input box.
-    if (session && (takesInput(session, 'now') || session.state === 'starting'))
+    if (session && (takesInput(session, 'now') || session.state === 'starting')) {
       this.drafts.typed(terminalId, data);
+      if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
+    }
     this.host.write(terminalId, data);
+  }
+
+  /** Writes the keys that the owner pressed while a message was submitted. */
+  private releaseKeys(terminalId: string): void {
+    const held = this.heldKeys.get(terminalId);
+    this.heldKeys.delete(terminalId);
+    for (const data of held ?? []) this.ownerTypes(terminalId, data);
+  }
+
+  /** Tells those that wait for the draft in the terminal to look again. */
+  private draftGone(sessionId: string, terminalId: string): void {
+    if (this.waitsForDraft.delete(terminalId)) this.notifier.changed('sessions', sessionId);
+  }
+
+  /**
+   * True when a message does not have to wait for a draft of the owner. Otherwise the activity
+   * log names `purpose` as what waits, and the sessions count as changed once the draft is gone.
+   * A sender that looks again at each change keeps its message until then.
+   */
+  takesMessage(sessionId: string, purpose: string): boolean {
+    const id = this.agentTerminal(sessionId)?.id;
+    if (id === undefined || this.inboxes.has(id) || !this.drafts.has(id)) return true;
+    this.noteWait(sessionId, id, purpose);
+    return false;
+  }
+
+  private noteWait(sessionId: string, terminalId: string, purpose: string): void {
+    const waits = this.waitsForDraft.get(terminalId) ?? new Set();
+    this.waitsForDraft.set(terminalId, waits);
+    if (waits.has(purpose)) return;
+    waits.add(purpose);
+    this.store.addActivity(
+      sessionId,
+      `A message waits until you send or clear your draft: ${purpose}`,
+    );
+    this.statusChanged(sessionId);
+  }
+
+  /** True while a dialog of the agent takes each key as its answer. */
+  private dialogOpen(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    return session?.state === 'needs_you' && !takesInput(session, 'now');
+  }
+
+  /** Resolves at the next change of a session. */
+  private nextChange(): Promise<void> {
+    return new Promise((resolve) => this.wakes.push(resolve));
   }
 
   /**
    * Sends a message to the agent: through its inbox, or else as typed input, which waits
-   * while the input box holds a draft of the owner. The message can also wait behind others:
+   * while the input box holds a draft of the owner or a dialog is open. The message can also wait behind others:
    * `ready`, when given, runs once, just before the message goes out, and when it returns
    * false, nothing is sent. Returns false when the agent does not run. Await refreshAgents
    * first, so that no text reaches a shell whose agent just exited.
@@ -1234,9 +1360,10 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     const before = this.messages.get(id);
-    const mustWait = before || this.typing.has(id) || this.drafts.has(id);
+    const mustWait =
+      before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
     if (!mustWait && !this.inboxes.has(id))
-      return this.queueTyping(sessionId, text, true, options.ready);
+      return this.queueTyping(sessionId, text, true, options.ready ?? (() => true));
     const sent = (before ?? Promise.resolve())
       .then(() => this.deliver(sessionId, id, text, options))
       .catch((error: Error) => {
@@ -1257,34 +1384,41 @@ export class SessionService {
     { label, ready }: SendOptions,
   ): Promise<boolean> {
     let due = ready ?? (() => true);
-    const inbox = await this.inboxes.get(terminalId)?.open();
-    if (inbox) {
-      if (!(await this.stillRuns(sessionId, terminalId)) || !due()) {
-        inbox.close();
+    let failed: AgentInbox | undefined;
+    for (;;) {
+      const inbox = this.inboxes.get(terminalId);
+      const open = inbox && inbox !== failed ? await inbox.open() : null;
+      if (!(await this.stillRuns(sessionId, terminalId))) {
+        open?.close();
         return false;
       }
-      if (await inbox.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
-        return true;
-      due = () => true;
-    }
-    let told = false;
-    for (;;) {
-      if (this.drafts.has(terminalId) && !told) {
-        told = true;
-        this.store.addActivity(
-          sessionId,
-          `A message waits until you send or clear your draft: ${label.purpose}`,
-        );
-        this.statusChanged(sessionId);
+      // A hook can change where the agent takes messages during the waits.
+      if (this.inboxes.get(terminalId) !== inbox) {
+        open?.close();
+        continue;
       }
-      await this.drafts.cleared(terminalId);
-      if (!(await this.stillRuns(sessionId, terminalId))) return false;
-      let drafted = false;
+      if (open) {
+        if (!due()) {
+          open.close();
+          return false;
+        }
+        due = () => true;
+        if (await open.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
+          return true;
+      }
+      failed = inbox;
+      const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
+      if (waits()) {
+        if (this.drafts.has(terminalId)) this.noteWait(sessionId, terminalId, label.purpose);
+        await this.nextChange();
+        continue;
+      }
+      let held = false;
       const typed = await this.queueTyping(sessionId, text, true, () => {
-        drafted = this.drafts.has(terminalId);
-        return !drafted && due();
+        held = waits();
+        return !held && due();
       });
-      if (!drafted) return typed === true;
+      if (!held) return typed === true;
     }
   }
 
@@ -1294,7 +1428,10 @@ export class SessionService {
     return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === terminalId;
   }
 
-  /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
+  /**
+   * Queues the typing of `text`, and gives its result, or null when the agent does not run.
+   * Only a message has `ready`. Its Enter waits while a dialog of the agent is open.
+   */
   private queueTyping(
     sessionId: string,
     text: string,
@@ -1319,12 +1456,25 @@ export class SessionService {
         this.drafts.typed(id, input);
         return true;
       }
-      await pause(SUBMIT_DELAY_MS);
-      if (!(await this.stillRuns(sessionId, id))) return false;
-      this.host.write(id, SUBMIT);
-      this.drafts.typed(id, SUBMIT);
-      await pause(SUBMIT_DELAY_MS);
-      return true;
+      // Keys of the owner between the text and the Enter would go out with the message.
+      this.heldKeys.set(id, []);
+      try {
+        await pause(SUBMIT_DELAY_MS);
+        while (ready && this.dialogOpen(sessionId)) {
+          this.releaseKeys(id);
+          await this.nextChange();
+          if (!(await this.stillRuns(sessionId, id))) return false;
+          this.heldKeys.set(id, []);
+        }
+        if (!(await this.stillRuns(sessionId, id))) return false;
+        this.host.write(id, SUBMIT);
+        this.drafts.typed(id, SUBMIT);
+        this.draftGone(sessionId, id);
+        await pause(SUBMIT_DELAY_MS);
+        return true;
+      } finally {
+        this.releaseKeys(id);
+      }
     };
     const before = this.typing.get(id);
     const afterWait = () => type(true);
@@ -1380,7 +1530,7 @@ export class SessionService {
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission') return false;
+    if (session.attentionKind !== 'permission' || this.isCodexSession(session)) return false;
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -1579,6 +1729,7 @@ export class SessionService {
     const mainCheckout = realPath(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
+    const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
@@ -1586,8 +1737,9 @@ export class SessionService {
       startFolder: folder,
       mainCheckout,
       settings,
-      agent,
-      configDir: null,
+      agent: this.isCodex(agent) ? 'codex' : agent,
+      configDir,
+      ...(this.isCodex(agent) && !configDir ? { preparerFor: () => null } : {}),
       signal: this.stopSignal.signal,
     });
     const { path, branch } = made.created;
@@ -1653,6 +1805,16 @@ export class SessionService {
     return Object.hasOwn(agents, agent) ? agents[agent] : undefined;
   }
 
+  /** The current instructions for a launch, resume or context compaction. */
+  launchInstructions(inProject: boolean, tracksTurns: boolean): string {
+    return [
+      agentInstructionsText(this.config(), { tracksTurns }),
+      inProject ? PROJECT_LAUNCH_RULE : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
   /**
    * Writes the instructions of the settings for the session that `command` starts, with the
    * project launch rule last for a project session, and gives the shell-quoted words, with a space
@@ -1665,9 +1827,8 @@ export class SessionService {
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
       const text = [
-        agentInstructionsText(this.config(), { tracksTurns: instructions.tracksTurns }),
         instructions.labelsMessages ? messageRule(this.newMessageCode(sessionId)) : '',
-        this.projects?.projectOf(sessionId) ? PROJECT_LAUNCH_RULE : '',
+        this.launchInstructions(!!this.projects?.projectOf(sessionId), instructions.tracksTurns),
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -1686,25 +1847,49 @@ export class SessionService {
 
   /**
    * The words, with a space before them, that the start or resume command `command` of the
-   * session gets: its instructions, the hooks of sessionhub for an agent that takes them at
-   * launch, and for a worktree of untrusted code the words that keep its agent from running a
-   * command that the code configures.
+   * session gets: its instructions, the words that let its hooks tell their session, and for a
+   * worktree of untrusted code the words that keep its agent from running a command that the
+   * code configures.
    */
   private launchArgs(sessionId: string, command: string): string {
     const instructions = this.instructionArgs(sessionId, command);
-    const untrusted = this.inUntrustedCode(sessionId)
+    const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
-    const words = [...untrusted, ...hookArgs(command, this.cliCommand)];
+    const words = [...untrusted, ...codexLaunchArgs(command)];
     return instructions + words.map((word) => ` ${shellQuote(word)}`).join('');
+  }
+
+  private requireIsolatedLaunch(
+    agent: string,
+    command: string,
+    model?: string,
+    prompt?: string,
+  ): void {
+    // Even a direct Claude command can load repository settings with extra flags.
+    const [program, ...args] = command.split(/ +/).filter(Boolean);
+    const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
+    if (
+      this.isCodex(agent) ||
+      !instructionsFor(command) ||
+      !program ||
+      (program !== 'claude' && !/^\/[\w@%+=:,./-]*claude$/.test(program)) ||
+      (args.length > 0 && !resume) ||
+      (model !== undefined && model !== '--model {model}') ||
+      (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))
+    )
+      throw new RpcError(
+        'Use a direct Claude command to isolate project settings in an untrusted review.',
+        'invalid',
+      );
   }
 
   /**
    * True when the folder of the session is in a worktree that a session created for code
    * that the owner does not trust, also when another session created it.
    */
-  private inUntrustedCode(sessionId: string): boolean {
-    const cwd = realPathOrSame(this.get(sessionId).cwd);
+  private inUntrustedCode(folder: string): boolean {
+    const cwd = realPathOrSame(folder);
     return this.store
       .listSessions()
       .some(
@@ -1780,6 +1965,12 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
+    // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
+    const { foreground } = codexCommand(command);
+    if (foreground) {
+      // Evaluate the quoted profile inside the existing shell, including its local variables.
+      command = basename(shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
+    }
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
@@ -1802,6 +1993,8 @@ export class SessionService {
     this.histories.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);
+    this.heldKeys.delete(terminalId);
+    this.waitsForDraft.delete(terminalId);
     let terminal: TerminalRecord;
     try {
       terminal = this.findTerminal(terminalId);

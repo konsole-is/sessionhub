@@ -152,6 +152,7 @@ async function setup({ read = true } = {}) {
   const waiting = () => reviews.gitView('A').items[0]!.waiting;
   return {
     store,
+    sessions,
     terminals,
     code,
     settings,
@@ -821,6 +822,20 @@ describe('AutoFix', () => {
     await autoFix.run();
     expect(sends()).toHaveLength(2);
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
+  });
+
+  it('records nothing as sent while the owner writes a draft', async () => {
+    const { autoFix, settings, add, store, sessions, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions.ownerTypes('term-A', 'half a thought');
+    await add({ ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 });
+    await autoFix.run();
+    expect(store.findHostThread('A', 'IC_ask')).toBeNull();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_ask');
+    sessions.ownerTypes('term-A', '\r');
+    await autoFix.run();
+    await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
   });
 
   it('refuses a question about a comment that is no review feedback', async () => {

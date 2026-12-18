@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { RpcClient } from '@sessionhub/protocol';
+import { integrationConfigured, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { chooseInstall, codexReminder, interactive, prepareSession } from './commands/setup.ts';
 import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
@@ -12,19 +13,113 @@ const usage = `sessionhub: one window for every agent session
 Usage:
   sessionhub open [folder] [--agent <name>] [--prompt <text>] [--title <text>]
   sessionhub status
-  sessionhub install [--config-dir <folder>]
-  sessionhub uninstall [--config-dir <folder>]
+  sessionhub install [--agent claude|codex|both] [--config-dir <folder>] [--status]
+  sessionhub uninstall [--agent claude|codex|both] [--config-dir <folder>]
   sessionhub daemon start|stop|status|run
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
+
+In a terminal, sessionhub install offers setup for detected agents.
+For scripts, use --agent to avoid a prompt. Noninteractive installs default to Claude.
 `;
 
-/** The --config-dir of `args`, or $CLAUDE_CONFIG_DIR, or ~/.claude. */
-function configDirArg(args: string[]): string {
-  const { values } = parseArgs({ args, options: { 'config-dir': { type: 'string' } } });
-  // The daemon runs in another folder, so a relative path is resolved here.
-  const given = values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR;
-  return given && !given.startsWith('~') ? resolve(given) : (given ?? '~/.claude');
+async function removeClaude(configDir: string): Promise<number> {
+  const { uninstall, mcpRemoveCommand } = await import('@sessionhub/daemon/install');
+  const result = await uninstall(configDir);
+  if (!result.found) {
+    process.stderr.write(`sessionhub: ${result.configDir} does not exist. Nothing to remove.\n`);
+    return 1;
+  }
+  const removed = [
+    result.hooks && 'the hooks',
+    result.skill && 'the skill',
+    result.mcp && 'the MCP server',
+  ].filter(Boolean);
+  process.stdout.write(
+    removed.length > 0
+      ? `Removed from ${result.configDir}: ${removed.join(', ')}.\n`
+      : `Nothing ${result.mcpLeftIn ? 'else ' : ''}to remove in ${result.configDir}.\n`,
+  );
+  if (!result.mcpLeftIn) return 0;
+  const reason = result.mcpError ?? 'claude was not found';
+  process.stderr.write(
+    `sessionhub: ${reason}, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
+  );
+  return result.mcpError ? 1 : 0;
+}
+
+async function setup(command: 'install' | 'uninstall', args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      agent: { type: 'string' },
+      'config-dir': { type: 'string' },
+      status: { type: 'boolean' },
+    },
+  });
+  const selected =
+    command === 'install' &&
+    !values.status &&
+    values.agent === undefined &&
+    values['config-dir'] === undefined &&
+    interactive()
+      ? await chooseInstall()
+      : (values.agent ?? 'claude');
+  if (selected === undefined) return 1;
+  if (selected !== 'claude' && selected !== 'codex' && selected !== 'both')
+    throw new Error('--agent must be claude, codex or both');
+  if (selected === 'both' && values['config-dir'] !== undefined)
+    throw new Error('Use CLAUDE_CONFIG_DIR and CODEX_HOME with --agent both');
+  if (command === 'uninstall' && values.status)
+    throw new Error('Use install --status to check the installation');
+
+  let failed = false;
+  for (const agent of ['claude', 'codex'] as const) {
+    if (selected !== 'both' && selected !== agent) continue;
+    const home = agent === 'codex' ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR;
+    const given = values['config-dir'] || home || `~/.${agent}`;
+    const configDir = given.startsWith('~') ? given : resolve(given);
+    try {
+      if (command === 'uninstall' && agent === 'claude') {
+        if (await removeClaude(configDir)) failed = true;
+        continue;
+      }
+      const params = agent === 'claude' ? { configDir } : { agent, configDir };
+      const status = await withDaemon(async (client) => {
+        if (values.status || agent === 'codex') {
+          // Older daemons ignore the agent and would write Claude files into the Codex home.
+          const [current] = await client.request('install.status', params);
+          if (!current || (agent === 'codex' && current.agent !== 'codex'))
+            throw new Error('Restart the daemon to use this integration.');
+          if (values.status) return current;
+        }
+        return client.request(command === 'install' ? 'install.run' : 'install.remove', params);
+      }, 120_000);
+      const label = agent === 'codex' ? 'Codex' : 'Claude';
+      const action =
+        agent === 'claude' && selected !== 'both' && !values.status ? 'Installed into' : label;
+      const skills =
+        status.skills !== undefined || agent === 'codex'
+          ? `, skills ${status.skills ? 'yes' : 'no'}`
+          : '';
+      process.stdout.write(
+        `${action} ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}${skills}.\n`,
+      );
+      if (status.problem) {
+        process.stderr.write(`${label}: ${status.problem}\n`);
+        failed = true;
+      }
+      if (command === 'install') {
+        if (!integrationConfigured(status)) failed = true;
+        if (agent === 'codex' && status.hooks) process.stdout.write(codexReminder);
+      }
+    } catch (error) {
+      if (selected !== 'both') throw error;
+      process.stderr.write(`${agent}: ${(error as Error).message}\n`);
+      failed = true;
+    }
+  }
+  return failed ? 1 : 0;
 }
 
 /** Runs `work` on a connection to the daemon. Each request fails after `timeoutMs`. */
@@ -142,14 +237,16 @@ async function run(argv: string[]): Promise<number> {
           title: { type: 'string' },
         },
       });
-      const session = await withDaemon((client) =>
-        client.request('sessions.create', {
+      const session = await withDaemon(async (client) => {
+        if (interactive() && !(await prepareSession(client, values.agent ?? ''))) return;
+        return client.request('sessions.create', {
           cwd: resolve(positionals[0] ?? process.cwd()),
           ...(values.agent ? { agent: values.agent } : {}),
           ...(values.prompt ? { prompt: values.prompt } : {}),
           ...(values.title ? { title: values.title } : {}),
-        }),
-      );
+        });
+      });
+      if (!session) return 1;
       process.stdout.write(`Started "${session.title}" in ${session.cwd}.\n`);
       return 0;
     }
@@ -167,45 +264,9 @@ async function run(argv: string[]): Promise<number> {
       }
       return 0;
     }
-    case 'install': {
-      const configDir = configDirArg(rest);
-      // The install runs up to three `claude mcp` commands, each with a 30 s limit.
-      const status = await withDaemon(
-        (client) => client.request('install.run', { configDir }),
-        120_000,
-      );
-      process.stdout.write(
-        `Installed into ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}.\n`,
-      );
-      return status.hooks && status.mcp ? 0 : 1;
-    }
-    case 'uninstall': {
-      const configDir = configDirArg(rest);
-      const { uninstall, mcpRemoveCommand } = await import('@sessionhub/daemon/install');
-      const result = await uninstall(configDir);
-      if (!result.found) {
-        process.stderr.write(
-          `sessionhub: ${result.configDir} does not exist. Nothing to remove.\n`,
-        );
-        return 1;
-      }
-      const removed = [
-        result.hooks && 'the hooks',
-        result.skill && 'the skill',
-        result.mcp && 'the MCP server',
-      ].filter(Boolean);
-      process.stdout.write(
-        removed.length > 0
-          ? `Removed from ${result.configDir}: ${removed.join(', ')}.\n`
-          : `Nothing ${result.mcpLeftIn ? 'else ' : ''}to remove in ${result.configDir}.\n`,
-      );
-      if (!result.mcpLeftIn) return 0;
-      const reason = result.mcpError ?? 'claude was not found';
-      process.stderr.write(
-        `sessionhub: ${reason}, so the MCP server is still registered in ${result.mcpLeftIn}. To remove it, run:\n  ${mcpRemoveCommand(result.configDir)}\n`,
-      );
-      return result.mcpError ? 1 : 0;
-    }
+    case 'install':
+    case 'uninstall':
+      return setup(command, rest);
     case undefined:
     case 'help':
     case '--help':

@@ -375,12 +375,86 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written.map(([, data]) => data)).toEqual(['draft']);
   });
 
-  it('does not count the key that answers a permission prompt as a draft', async () => {
-    const { host, store, sessionService } = running();
-    store.updateSession('A', { state: 'needs_you', attention: 'ls', attentionKind: 'permission' });
+  const dialog = { state: 'needs_you', attention: 'ls', attentionKind: 'permission' } as const;
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('keeps a message while a permission prompt is open, whose keys are no draft', async () => {
+    const { host, store, notifier, sessionService } = running();
+    store.updateSession('A', dialog);
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
     sessionService.ownerTypes('term-A', '1');
-    expect(await sessionService.deliverToAgent('A', 'one', { label })).toBe(true);
+    await tick();
+    expect(host.written.map(([, data]) => data)).toEqual(['1']);
+    store.updateSession('A', { state: 'working' });
+    notifier.changed('sessions', 'A');
+    expect(await sent).toBe(true);
     expect(host.written.map(([, data]) => data)).toEqual(['1', 'one', '\r']);
+  });
+
+  it('presses no Enter into a permission prompt that opens after the text', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    store.updateSession('A', dialog);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    sessionService.ownerTypes('term-A', '1');
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '1']);
+    store.updateSession('A', { state: 'working' });
+    notifier.changed('sessions', 'A');
+    expect(await sent).toBe(true);
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '1', '\r']);
+  });
+
+  it('writes keys that the owner presses during the typing after the Enter', async () => {
+    const { host, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    sessionService.ownerTypes('term-A', 'my ');
+    sessionService.ownerTypes('term-A', 'draft');
+    expect(await sent).toBe(true);
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'my ', 'draft']);
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
+  });
+
+  it('sends nothing through an inbox that goes away while it opens', async () => {
+    const { host, sessionService } = running();
+    const { state, inbox } = fakeInbox();
+    const open = async () => {
+      sessionService.setInbox('A', null);
+      return inbox.open();
+    };
+    sessionService.setInbox('A', { open });
+    expect(await sessionService.deliverToAgent('A', 'one', { label })).toBe(true);
+    expect(state).toMatchObject({ got: [], closed: 1 });
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '\r']);
+  });
+
+  it('hands the messages that wait for a draft to an inbox that comes', async () => {
+    const { host, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'half a');
+    const first = sessionService.deliverToAgent('A', 'one', { label });
+    const second = sessionService.deliverToAgent('A', 'two', { label });
+    await tick();
+    const { state, inbox } = fakeInbox();
+    sessionService.setInbox('A', inbox);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(state.got.map((text) => text.split('\n')[0])).toEqual(['one', 'two']);
+    expect(host.written.map(([, data]) => data)).toEqual(['half a']);
+  });
+
+  it('tells the senders to look again once the draft is gone', async () => {
+    const { notifier, sessionService } = running();
+    const { inbox } = fakeInbox();
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(true);
+    sessionService.ownerTypes('term-A', 'half a');
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
+    await tick();
+    const changed = vi.fn();
+    notifier.on('changed', changed);
+    sessionService.ownerTypes('term-A', '\r');
+    await tick();
+    expect(changed).toHaveBeenCalledWith({ topic: 'sessions', sessionId: 'A' });
+    sessionService.ownerTypes('term-A', 'half a');
+    sessionService.setInbox('A', inbox);
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(true);
   });
 });
 
