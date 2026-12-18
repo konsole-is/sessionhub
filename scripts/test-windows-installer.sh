@@ -18,16 +18,27 @@ silently() {
   MSYS2_ARG_CONV_EXCL='*' "$@" /S
 }
 
+# The programs of sessionhub that still run after a few seconds, or nothing.
+left_running() {
+  for _ in 1 2 3 4 5; do
+    running=$(tasklist //FI "IMAGENAME eq sessionhub.exe" //NH | grep -i sessionhub || true)
+    [ -n "$running" ] || return 0
+    sleep 1
+  done
+  echo "$running"
+}
+
 [ ! -e "$app" ] || fail "sessionhub is already installed in $app"
 silently "$setup" || fail "the installation failed"
 "$(dirname "$0")/smoke-test-package.sh" "$launcher"
+[ -z "$(left_running)" ] || fail "the smoke test left a program running: $(left_running)"
 [ -d "$app/resources/app/node_modules/sherpa-onnx-win-x64" ] || fail "the speech library is missing"
 
 "$launcher" daemon start || fail "the daemon did not start"
 powershell -NoProfile -Command "& '$(cygpath -w "$launcher.cmd")' daemon status; exit \$LASTEXITCODE" ||
   fail "sessionhub.cmd does not run in PowerShell"
 silently "$setup" || fail "the update failed"
-if "$launcher" daemon status; then fail "the update left the old daemon running"; fi
+[ -z "$(left_running)" ] || fail "the update left the old daemon running"
 "$launcher" daemon start || fail "the daemon did not start after the update"
 
 # The uninstaller copies itself to a temporary folder, and its first process ends at once.
