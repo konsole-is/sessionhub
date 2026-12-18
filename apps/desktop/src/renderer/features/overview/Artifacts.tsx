@@ -4,7 +4,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { IconButton } from '../../components/Button.tsx';
-import { Chip } from '../../components/Chip.tsx';
+import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
@@ -146,13 +146,13 @@ export function Artifacts({
       ) : (
         <>
           {filters.length > 2 && (
-            <div className={styles.chips}>
+            <ChipRow>
               {filters.map((item) => (
                 <Chip key={item} pressed={item === active} onClick={() => choose(item)}>
                   {filterLabels[item]}
                 </Chip>
               ))}
-            </div>
+            </ChipRow>
           )}
           {asked && (
             <RequestNote
