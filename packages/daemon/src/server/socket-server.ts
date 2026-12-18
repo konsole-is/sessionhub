@@ -53,9 +53,11 @@ export class SocketServer {
   private nextId = 1;
   private key: string | null = null;
   private readonly handlers: Handlers;
+  private readonly challengeTimeoutMs: number;
 
-  constructor(handlers: Handlers) {
+  constructor(handlers: Handlers, challengeTimeoutMs = 5000) {
     this.handlers = handlers;
+    this.challengeTimeoutMs = challengeTimeoutMs;
     this.server = createServer((socket) => this.accept(socket));
   }
 
@@ -147,12 +149,16 @@ export class SocketServer {
     };
     socket.on('close', () => this.connections.delete(connection));
     socket.on('error', () => socket.destroy());
-    if (this.key === null) socket.on('data', onData);
-    else
-      answerChallenge(socket, this.key).then(
+    if (this.key === null) return void socket.on('data', onData);
+    // Another user can open the pipe but never send a challenge. A limit on the number of
+    // such connections would let that user keep the owner out.
+    const timer = setTimeout(() => socket.destroy(), this.challengeTimeoutMs);
+    answerChallenge(socket, this.key)
+      .then(
         () => socket.on('data', onData),
         () => socket.destroy(),
-      );
+      )
+      .finally(() => clearTimeout(timer));
   }
 
   private async dispatch(

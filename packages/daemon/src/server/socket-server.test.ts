@@ -64,6 +64,17 @@ describe('SocketServer', () => {
     expect(received).toBe('');
   });
 
+  it('closes a connection that sends no challenge in time, and keeps one that did', async () => {
+    server = new SocketServer({ hello: () => ({ pid: 7 }) } as unknown as Handlers, 200);
+    const socket = newSocket();
+    await server.listen({ socket, socketKey: 'key' });
+    const client = await connectToDaemon({ socket, socketKey: 'key' });
+    const silent = connect(socket);
+    await new Promise((resolve) => silent.once('close', resolve));
+    expect(await client.request('hello', { client: 'cli' })).toEqual({ pid: 7 });
+    client.close();
+  });
+
   it('refuses a second server on the socket, and listens again after the first one closed', async () => {
     const path = newSocket();
     server = new SocketServer({} as Handlers);
