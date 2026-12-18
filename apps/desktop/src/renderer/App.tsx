@@ -25,13 +25,14 @@ import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
 import { SidebarResizer, useSidebarWidth } from './features/sidebar/SidebarResizer.tsx';
 import { useSessionSwitcher } from './features/switcher/useSessionSwitcher.ts';
-import { itemStep, nextZone, pageZone, type Move, type Zone } from './keys/focus-map.ts';
+import { itemStep, nextZone, pageZone, shellZone, type Move, type Zone } from './keys/focus-map.ts';
 import {
   FocusZonesProvider,
   claimMove,
   focusMainScrollerWhenReady,
   useFocusZone,
   useZoneRegistry,
+  type ZoneRegistry,
 } from './keys/FocusZones.tsx';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
@@ -67,12 +68,16 @@ function focusPaneHandle(zone: Zone | null) {
   document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
 }
 
-/** Closes the shell whose pane holds the focus, through its Close button, so a failure shows there. */
-function closeFocusedShell() {
-  document.activeElement
-    ?.closest('[data-shell]')
-    ?.querySelector<HTMLButtonElement>('[data-close-shell]')
-    ?.click();
+/**
+ * Closes the open shell of the row that holds the focus, else of the row that last held it, else
+ * of the top row. Nothing while the phases show in place of the shells.
+ */
+function closeShell(zones: ZoneRegistry) {
+  const focused = zones.zoneOf(document.activeElement);
+  const zone =
+    focused?.kind === 'shell' ? focused : shellZone(zones.shellRowCount(), zones.lastShellRow());
+  // Through the Close button, so a failure shows in the row.
+  if (zone) zones.elementOf(zone)?.querySelector<HTMLButtonElement>('[data-close-shell]')?.click();
 }
 
 export function App() {
@@ -353,8 +358,10 @@ export function App() {
           setTab(next);
         }
       } else if (action === 'shell' && hosted) openShell(selected.id);
-      else if (action === 'closeShell') closeFocusedShell();
-      else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
+      else if (action === 'closeShell') {
+        // A shell that does not show must not close, and a held key closes one shell only.
+        if (tab === 'terminal' && !event.repeat) closeShell(zones);
+      } else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
       else if (action === 'prompts' && hosted) {
         const closing = promptsFor === selected.id;
         setTab('terminal');

@@ -38,6 +38,21 @@ export interface Layout {
 const zone = <K extends Zone['kind']>(kind: K) => ({ kind }) as Extract<Zone, { kind: K }>;
 
 /**
+ * The shell row that the keys mean while the focus is outside the shells: the row that last had
+ * the focus, else the top row. Null without shell rows.
+ */
+export function shellZone(
+  shellRows: number,
+  lastShellRow: number | null,
+): Extract<Zone, { kind: 'shell' }> | null {
+  if (shellRows === 0) return null;
+  return {
+    kind: 'shell',
+    row: lastShellRow !== null && lastShellRow < shellRows ? lastShellRow : 0,
+  };
+}
+
+/**
  * The zone that a move goes to, or null when the move goes nowhere. Nothing wraps around. In
  * the sessions list, the header buttons and the tab row, a move along `itemStep` steps through
  * the items first: nextZone gives where it goes past the last item in that direction, such as
@@ -67,14 +82,7 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('tabs');
       if (move === 'right' && layout.phases) return zone('phases');
-      if (move !== 'right' || layout.shellRows === 0) return null;
-      return {
-        kind: 'shell',
-        row:
-          layout.lastShellRow !== null && layout.lastShellRow < layout.shellRows
-            ? layout.lastShellRow
-            : 0,
-      };
+      return move === 'right' ? shellZone(layout.shellRows, layout.lastShellRow) : null;
     case 'shell':
       if (move === 'left') return zone('agent');
       if (move === 'up')

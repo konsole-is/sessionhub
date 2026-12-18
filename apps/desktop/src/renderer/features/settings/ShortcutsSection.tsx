@@ -24,7 +24,7 @@ const actionLabels: Record<ActionId, string> = {
   tab3: 'Changes tab',
   tab4: 'Git tab',
   shell: 'Open a shell',
-  closeShell: 'Close the focused shell',
+  closeShell: 'Close the focused or last used shell',
   phases: 'Show the phases or the shells',
   nextShellTab: 'Next shell tab in a row',
   prevShellTab: 'Previous shell tab in a row',
