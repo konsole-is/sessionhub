@@ -1,7 +1,8 @@
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isAlive } from '../../test/helpers.ts';
 import { commandFor, run } from './command.ts';
 
 const newFolder = () => mkdtempSync(join(tmpdir(), 'sessionhub-command-'));
@@ -9,11 +10,33 @@ const newFolder = () => mkdtempSync(join(tmpdir(), 'sessionhub-command-'));
 describe('commandFor', () => {
   it('changes nothing on Linux and macOS', () => {
     const command = { command: 'code', args: ['a b', '%PATH%'], options: {} };
-    expect(commandFor('code', ['a b', '%PATH%'], {}, 'linux')).toEqual(command);
+    expect(commandFor('code', ['a b', '%PATH%'], { platform: 'linux' })).toEqual(command);
   });
 
   it('names a program that is not on PATH in a way that no folder can hold', () => {
-    expect(commandFor('gh', [], { PATH: newFolder() }, 'win32').command).toBe('gh <not found>');
+    expect(commandFor('gh', [], { env: { PATH: newFolder() }, platform: 'win32' }).command).toBe(
+      'gh <not found>',
+    );
+  });
+});
+
+describe.runIf(process.platform === 'win32')('commandFor on Windows', () => {
+  const withProgram = (name: string) => {
+    const dir = newFolder();
+    writeFileSync(join(dir, name), '');
+    return dir;
+  };
+
+  it('takes a relative path from the folder that the program starts in', () => {
+    const cwd = withProgram('editor.exe');
+    expect(commandFor('./editor', [], { cwd }).command).toBe(join(cwd, 'editor.exe'));
+  });
+
+  it('takes the PATH that Node.js gives the program when the environment has two', () => {
+    const [old, own] = [withProgram('tool.exe'), withProgram('tool.exe')];
+    expect(commandFor('tool', [], { env: { Path: old, PATH: own } }).command).toBe(
+      join(own, 'tool.exe'),
+    );
   });
 });
 
@@ -58,6 +81,20 @@ describe.runIf(process.platform === 'win32')('run on Windows', () => {
   it('refuses an argument of two lines for a batch file', async () => {
     const { env } = withTool();
     await expect(run('tool', ['a\nb'], { env })).rejects.toThrow('two lines');
+  });
+
+  it('ends the program that a batch file runs when the time is over', async () => {
+    const dir = newFolder();
+    const file = join(dir, 'pid');
+    writeFileSync(
+      join(dir, 'stuck.js'),
+      `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000);`,
+    );
+    writeFileSync(join(dir, 'stuck.cmd'), `@"${process.execPath}" "%~dp0stuck.js"\r\n`);
+    const env = { ...process.env, PATH: dir };
+    await expect(run('stuck', [], { env, timeout: 3000 })).rejects.toMatchObject({ killed: true });
+    const pid = Number(readFileSync(file, 'utf8'));
+    await expect.poll(() => isAlive(pid), { timeout: 4000 }).toBe(false);
   });
 
   it('does not run a program of the current folder', async () => {

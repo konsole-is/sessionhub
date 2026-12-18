@@ -41,6 +41,9 @@ function load() {
     read: kernel32.func(
       'bool __stdcall ReadProcessMemory(intptr, uint64, _Out_ uint8*, uintptr, void*)',
     ),
+    createJob: kernel32.func('intptr __stdcall CreateJobObjectW(void*, void*)'),
+    assignToJob: kernel32.func('bool __stdcall AssignProcessToJobObject(intptr, intptr)'),
+    endJob: kernel32.func('bool __stdcall TerminateJobObject(intptr, uint32)'),
     query: ntdll.func(
       'int32 __stdcall NtQueryInformationProcess(intptr, uint32, _Out_ uint8*, uint32, void*)',
     ),
@@ -73,6 +76,35 @@ export function windowsProcesses(): WindowsProcess[] {
   } finally {
     api.close(snapshot);
   }
+}
+
+const PROCESS_TERMINATE = 0x1;
+const PROCESS_SET_QUOTA = 0x100;
+
+/** A group of programs: those that were added, and every program that one of them starts. */
+export interface WindowsJob {
+  /** Adds the process `pid`. Nothing happens when it already ended. */
+  add(pid: number): void;
+  /** Ends all programs of the job. */
+  end(): void;
+  /** Lets the programs run on without the job. Call it once, as the last call. */
+  close(): void;
+}
+
+/** Creates a job. Create it before its program starts, so that no program of it is missed. */
+export function windowsJob(): WindowsJob {
+  const { open, close, createJob, assignToJob, endJob } = (api ??= load());
+  const job = createJob(null, null) as number;
+  return {
+    add: (pid) => {
+      const handle = open(PROCESS_TERMINATE | PROCESS_SET_QUOTA, false, pid) as number;
+      if (handle === 0) return;
+      assignToJob(job, handle);
+      close(handle);
+    },
+    end: () => void endJob(job, 1),
+    close: () => void close(job),
+  };
 }
 
 const PROCESS_QUERY_INFORMATION = 0x400;

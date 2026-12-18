@@ -8,6 +8,16 @@ import { Notifier } from '../src/notifier.ts';
 import { openDatabase } from '../src/store/db.ts';
 import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
 
+/** Whether a process with this id runs. */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The longest Unix socket path, in bytes, that macOS takes. Linux takes 107. */
 const MAX_SOCKET_PATH = 103;
 

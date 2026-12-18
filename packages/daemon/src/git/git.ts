@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
 import {
@@ -18,7 +18,7 @@ import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
 import { pathFromGit, realPath } from '../fs/folders.ts';
 import { commandFor } from '../processes/command.ts';
-import { stopTree, TREE_OPTIONS } from '../processes/stop-tree.ts';
+import { spawnTree, stopTree } from '../processes/stop-tree.ts';
 
 /**
  * Settings that keep the repository's own configuration from running commands: an agent
@@ -62,11 +62,10 @@ function spawnGit(
   timeout = GIT_TIMEOUT,
   withInput = false,
 ): ChildProcess {
-  const start = commandFor('git', args, env);
-  const child = spawn(start.command, start.args, {
+  const start = commandFor('git', args, { env });
+  const child = spawnTree(start.command, start.args, {
     cwd,
     env,
-    ...TREE_OPTIONS,
     ...start.options,
     stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });

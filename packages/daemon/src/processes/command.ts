@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { extname, isAbsolute, join, resolve } from 'node:path';
+import { windowsJob } from '@sessionhub/protocol/windows';
 
 /** What to pass to `spawn` or `execFile` to run a program. */
 export interface Command {
@@ -16,20 +17,23 @@ const EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
 const found = new Map<string, string>();
 
 /**
- * How to start the program `command`, a name on PATH or a path, with `args`. Only Windows
- * changes the command, for two reasons. It looks for a name in the current folder before
- * PATH, so a repository with a `git.exe` in it could run its own program. And only
- * `cmd.exe` can run a batch file, such as the `claude.cmd` and `code.cmd` on PATH. Throws
- * for an argument that a batch file cannot take.
+ * How to start the program `command`, a name on PATH or a path, with `args`, in the `env`
+ * and `cwd` that it gets. Only Windows changes the command: it looks for a name in the
+ * current folder before PATH, so a repository with a `git.exe` in it could run its own
+ * program, and only `cmd.exe` can run a batch file, such as the `claude.cmd` and `code.cmd`
+ * on PATH. Throws for an argument that a batch file cannot take.
  */
 export function commandFor(
   command: string,
   args: string[],
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  {
+    env = process.env,
+    cwd = process.cwd(),
+    platform = process.platform,
+  }: { env?: NodeJS.ProcessEnv; cwd?: string; platform?: NodeJS.Platform } = {},
 ): Command {
   if (platform !== 'win32') return { command, args, options: {} };
-  const file = programFile(command, env);
+  const file = programFile(command, env, cwd);
   // No file can have this name, so the start fails with ENOENT and looks in no folder.
   if (!file) return { command: `${command} <not found>`, args, options: {} };
   if (!/\.(bat|cmd)$/i.test(file)) return { command: file, args, options: {} };
@@ -42,7 +46,7 @@ export function commandFor(
 }
 
 /** The file that the program name or path `command` stands for, or null when there is none. */
-function programFile(command: string, env: NodeJS.ProcessEnv): string | null {
+function programFile(command: string, env: NodeJS.ProcessEnv, cwd: string): string | null {
   const isFile = (file: string) => {
     try {
       return statSync(file).isFile();
@@ -54,9 +58,13 @@ function programFile(command: string, env: NodeJS.ProcessEnv): string | null {
     EXTENSIONS.includes(extname(file).toLowerCase())
       ? [file]
       : EXTENSIONS.map((extension) => file + extension);
-  if (/[\\/]/.test(command)) return names(resolve(command)).find(isFile) ?? null;
-  // A copy of process.env keeps the case of each name, and Windows writes "Path".
-  const path = Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1] ?? '';
+  if (/[\\/]/.test(command)) return names(resolve(cwd, command)).find(isFile) ?? null;
+  // A copy of process.env keeps the case of each name, and Windows writes "Path". Of two
+  // such names, Node.js gives the program the first one in sorted order.
+  const name = Object.keys(env)
+    .sort()
+    .find((each) => each.toUpperCase() === 'PATH');
+  const path = (name && env[name]) ?? '';
   const key = `${path}\0${command}`;
   const known = found.get(key);
   if (known && isFile(known)) return known;
@@ -96,11 +104,16 @@ export function run(
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const start = commandFor(command, args, options.env);
+    const start = commandFor(command, args, { env: options.env });
     const settings = { ...options, windowsHide: true, ...start.options };
-    execFile(start.command, start.args, settings, (error, stdout, stderr) => {
+    const job = process.platform === 'win32' ? windowsJob() : null;
+    const child = execFile(start.command, start.args, settings, (error, stdout, stderr) => {
+      // `execFile` killed only the program itself, and a batch file runs in a `cmd.exe`.
+      if (child.killed) job?.end();
+      job?.close();
       if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
+    if (child.pid) job?.add(child.pid);
   });
 }

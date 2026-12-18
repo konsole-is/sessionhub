@@ -32,7 +32,7 @@ export function spawnDetached(
   if (!existsSync(cwd))
     return Promise.reject(new RpcError(`the folder ${cwd} does not exist`, 'invalid'));
   return new Promise((resolve, reject) => {
-    const start = commandFor(command, args, env);
+    const start = commandFor(command, args, { env, cwd });
     const child = spawn(start.command, start.args, {
       cwd,
       env: childEnv(env),
