@@ -105,15 +105,32 @@ export function run(
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const start = commandFor(command, args, { env: options.env });
-    const settings = { ...options, windowsHide: true, ...start.options };
+    const { timeout, killSignal, ...rest } = options;
+    const settings = { ...rest, windowsHide: true, ...start.options };
     const job = process.platform === 'win32' ? windowsJob() : null;
     const child = execFile(start.command, start.args, settings, (error, stdout, stderr) => {
-      // `execFile` killed only the program itself, and a batch file runs in a `cmd.exe`.
-      if (child.killed) job?.end();
+      clearTimeout(timer);
+      // At the output limit, `execFile` kills only the program itself.
+      if (error) job?.end();
       job?.close();
-      if (error) reject(Object.assign(error, { stdout, stderr }));
+      if (timedOut)
+        reject(Object.assign(new Error(`${command} timed out`), { killed: true, stdout, stderr }));
+      else if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
     if (child.pid) job?.add(child.pid);
+    let timedOut = false;
+    // With its own timeout, `execFile` reports success when the program ended in time and a
+    // helper still holds the output.
+    const timer =
+      timeout === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            child.kill(killSignal);
+            job?.end();
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+          }, timeout);
   });
 }

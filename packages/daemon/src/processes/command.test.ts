@@ -54,6 +54,15 @@ describe('run', () => {
     });
   });
 
+  it('fails at the timeout when the program ended and a helper still holds the output', async () => {
+    const script = `const helper = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { stdio: 'inherit', detached: true }); helper.unref(); console.log(helper.pid); process.exit(0);`;
+    const result = run(process.execPath, ['-e', script], { timeout: 1500 });
+    const error = (await result.catch((reason: unknown) => reason)) as { stdout: string };
+    expect(error).toMatchObject({ killed: true, message: expect.stringContaining('timed out') });
+    if (process.platform === 'win32')
+      await expect.poll(() => isAlive(Number(error.stdout)), { timeout: 3000 }).toBe(false);
+  });
+
   it('fails with ENOENT for a program that is not installed', async () => {
     await expect(run('sessionhub-no-such-program', [])).rejects.toMatchObject({ code: 'ENOENT' });
   });
