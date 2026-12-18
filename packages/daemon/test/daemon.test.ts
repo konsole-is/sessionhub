@@ -557,7 +557,7 @@ describe('daemon over its socket', () => {
       ['shell', undefined],
     ]);
     const { agents } = await client.request('config.get', {});
-    const agent = { ...agents[session.agent]!, command: '/usr/local/bin/claude' };
+    const agent = { ...agents[session.agent]!, command: '/usr/local/bin/claude --model opus' };
     await setConfig({ agents: { ...agents, [session.agent]: agent } });
     expect(await histories()).toEqual([
       ['agent', '❯ '],

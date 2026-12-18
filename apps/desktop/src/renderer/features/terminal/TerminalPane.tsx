@@ -10,7 +10,12 @@ import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
 import { cellText } from './file-links.ts';
-import { jumpToMessage, type HistoryScreen, type JumpResult } from './history-jump.ts';
+import {
+  jumpToMessage,
+  type HistoryScreen,
+  type JumpResult,
+  type ScreenRow,
+} from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
@@ -54,7 +59,7 @@ export interface TerminalHandle {
    * the second screen, where it keeps its own history.
    */
   jumpTo(history: TerminalHistory, text: string, newer: number): Promise<JumpResult>;
-  /** Scrolls the agent to the bottom of its conversation. */
+  /** Stops a jump, and scrolls the agent to the bottom of its conversation. */
   toLatest(history: TerminalHistory): void;
 }
 
@@ -63,10 +68,28 @@ const DRAW_START = 200;
 /** How long no output comes when the agent finished a draw, in milliseconds. */
 const DRAW_QUIET = 25;
 
-/** The screen of a terminal, for a search through the history of its agent. */
-function historyScreen(term: Terminal, terminalId: string): HistoryScreen {
+function screenRow(term: Terminal, y: number): ScreenRow {
+  const buffer = term.buffer.active;
+  const line = buffer.getLine(buffer.viewportY + y);
+  const cell = line?.getCell(0);
+  return {
+    text: line?.translateToString(true) ?? '',
+    background:
+      !cell || cell.isBgDefault() ? null : `${cell.getBgColorMode()}:${cell.getBgColor()}`,
+  };
+}
+
+/** Whether an agent draws on the second screen. Once it ends, the keys reach its shell. */
+const hasAgent = (term: Terminal) => term.buffer.active.type === 'alternate';
+
+/** The screen of a terminal, for a search that stops when the agent ends. */
+function historyScreen(term: Terminal, terminalId: string, stop: AbortController): HistoryScreen {
   return {
     send: async (keys) => {
+      if (!hasAgent(term)) {
+        stop.abort();
+        return [];
+      }
       await new Promise<void>((resolve) => {
         const finish = () => {
           parsed.dispose();
@@ -82,11 +105,7 @@ function historyScreen(term: Terminal, terminalId: string): HistoryScreen {
         });
         void request('terminals.write', { terminalId, data: keys }).catch(finish);
       });
-      const buffer = term.buffer.active;
-      return Array.from(
-        { length: term.rows },
-        (_, y) => buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? '',
-      );
+      return Array.from({ length: term.rows }, (_, y) => screenRow(term, y));
     },
   };
 }
@@ -116,12 +135,14 @@ export function TerminalPane({
       jumpTo: async (history, text, newer) => {
         jump.current?.abort();
         const term = terminal.current;
-        if (term?.buffer.active.type !== 'alternate') return 'missing';
-        const { signal } = (jump.current = new AbortController());
-        return jumpToMessage(historyScreen(term, terminalId), history, text, newer, signal);
+        if (!term || !hasAgent(term)) return 'missing';
+        const stop = (jump.current = new AbortController());
+        const screen = historyScreen(term, terminalId, stop);
+        return jumpToMessage(screen, history, text, newer, stop.signal);
       },
       toLatest: (history) => {
         jump.current?.abort();
+        if (!terminal.current || !hasAgent(terminal.current)) return;
         void request('terminals.write', { terminalId, data: history.toEnd }).catch(() => {});
       },
     }),

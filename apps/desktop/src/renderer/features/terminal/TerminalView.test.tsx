@@ -10,6 +10,7 @@ import {
   type Overview,
   type Phase,
   type ProjectView,
+  type SessionState,
   type Terminal,
 } from '@sessionhub/protocol';
 import { Dialog } from '../../components/Dialog.tsx';
@@ -31,7 +32,10 @@ vi.mock('@xterm/xterm', () => ({
       active: {
         type: 'alternate',
         viewportY: 0,
-        getLine: (y: number) => ({ translateToString: () => agentScreen.rows[y] }),
+        getLine: (y: number) => ({
+          translateToString: () => agentScreen.rows[y],
+          getCell: () => ({ isBgDefault: () => true }),
+        }),
       },
       onBufferChange() {},
     };
@@ -87,8 +91,10 @@ function Harness({
   projectId = null,
   sideActions,
   visible = true,
+  state = 'idle',
 }: {
   projectId?: string | null;
+  state?: SessionState;
   sideActions?: Ref<SideActions>;
   visible?: boolean;
 }) {
@@ -98,7 +104,7 @@ function Harness({
   return (
     <FocusZonesProvider value={zones}>
       <TerminalView
-        session={session({ state: 'idle', projectId })}
+        session={session({ state, projectId })}
         connectionEpoch={1}
         placement={placement}
         onPlacement={setPlacement}
@@ -618,9 +624,20 @@ describe('TerminalView side column', () => {
           return null;
         },
       });
-      const { client } = renderWithQueries(<Harness />);
+      const { client, rerender } = renderWithQueries(<Harness />);
       await userEvent.click(await sideTab(/^Activity$/));
-      return { sent, client };
+      /** A message of the owner to a session arrives. */
+      const sends = (sessionId: string) => {
+        const before = withPhases(twoPhases)['overview.get']();
+        const sentNow = { ...before.activity[0]!, id: 2, sessionId, text: 'And now?' };
+        act(() =>
+          client.setQueryData(['overview', 's1'], {
+            ...before,
+            activity: [sentNow, ...before.activity],
+          }),
+        );
+      };
+      return { sent, sends, rerender };
     };
     const message = { name: /Fix the restore/ };
     const back = { name: 'Back to the latest' };
@@ -639,18 +656,45 @@ describe('TerminalView side column', () => {
 
     it('ends when the owner sends a new message', async () => {
       agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];
-      const { client } = await openActivity({ history });
+      const { sends } = await openActivity({ history });
       await userEvent.click(screen.getByRole('button', message));
       await screen.findByRole('button', back);
       expect(screen.getByRole('button', message)).toHaveAttribute('aria-current', 'true');
-      const before = withPhases(twoPhases)['overview.get']();
-      act(() =>
-        client.setQueryData(['overview', 's1'], {
-          ...before,
-          activity: [{ ...before.activity[0]!, id: 2, text: 'And now?' }, ...before.activity],
-        }),
-      );
+      sends('s1');
       await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+    });
+
+    it('stays when the owner sends a message to a session below this one', async () => {
+      agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];
+      const { sends } = await openActivity({ history });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      sends('child');
+      expect(await screen.findByText(/And now\?/)).toBeInTheDocument();
+      expect(screen.getByRole('button', back)).toBeInTheDocument();
+      expect(screen.getByRole('button', message)).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('stops the search and goes to the bottom for a new message, such as a saved prompt', async () => {
+      agentScreen.rows = ['Welcome', 'Nothing here'];
+      const { sent, sends } = await openActivity({ history });
+      await userEvent.click(screen.getByRole('button', message));
+      sends('s1');
+      await waitFor(() => expect(sent.length).toBeGreaterThan(1));
+      // Longer than the search waits for one redraw.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+      expect(sent).toEqual(['END', 'END']);
+    });
+
+    it('offers no jump once the agent ended, while its shell still runs', async () => {
+      agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];
+      const { rerender } = await openActivity({ history });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      rerender(<Harness state="ended" />);
+      expect(screen.getByText('Fix the restore')).toBeInTheDocument();
+      expect(screen.queryByRole('button', message)).toBeNull();
+      expect(screen.queryByRole('button', back)).toBeNull();
     });
 
     it('says that the terminal no longer has the message', async () => {

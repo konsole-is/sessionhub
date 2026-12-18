@@ -1042,7 +1042,7 @@ export class SessionService {
 
   terminals(sessionId: string): Terminal[] {
     const command = this.agentConfig(this.store.getSession(sessionId)?.agent ?? '')?.command;
-    const history = command === undefined ? undefined : terminalHistoryOf(basename(command));
+    const history = command === undefined ? undefined : terminalHistoryOf(command);
     return this.store.terminalsOf(sessionId).map((terminal) => ({
       ...terminal,
       alive: this.host.isAlive(terminal.id),

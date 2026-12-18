@@ -368,11 +368,21 @@ export function TerminalView({
   };
 
   const activity = overview.data?.activity ?? [];
-  const lastMessage = activity.find((entry) => entry.kind === 'message')?.id;
+  // A message to a session below this one does not move this terminal.
+  const lastMessage = activity.find(
+    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
+  )?.id;
   // A new message of the owner moves the agent to its latest text, which ends the jump.
   const jumped =
     lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;
-  const history = agent?.history;
+  // The shell that started the agent keeps the terminal alive after the agent ends.
+  const running = session.state === 'ended' || session.state === 'archived' ? undefined : agent;
+  const history = running?.history;
+  const overtaken = lastJump?.state === 'moving' && !jumped;
+  useEffect(() => {
+    // The search did not stop by itself, and it could leave an old message on the screen.
+    if (overtaken && history) agentPane.current?.toLatest(history);
+  }, [overtaken, history]);
   const jump: MessageJump | undefined = history && {
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
     missing: jumped?.state === 'missing',
@@ -380,7 +390,7 @@ export function TerminalView({
       const pane = agentPane.current;
       if (!pane) return;
       const started: Jump = {
-        terminalId: agent.id,
+        terminalId: running.id,
         lastMessage,
         entryId: entry.id,
         state: 'moving',

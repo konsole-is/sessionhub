@@ -19,6 +19,8 @@ class FakeTerminal {
   disposedProviders = 0;
   /** The text of each line, one character per cell. */
   lines: string[] = [];
+  /** The color behind each line, or none for the color of the terminal. */
+  backgrounds: Array<number | undefined> = [];
   written: string[] = [];
   pasted: string[] = [];
   writesAfterDispose = 0;
@@ -34,7 +36,13 @@ class FakeTerminal {
         return {
           length: text.length,
           translateToString: () => text,
-          getCell: (x: number) => ({ getChars: () => text[x] ?? '', getWidth: () => 1 }),
+          getCell: (x: number) => ({
+            getChars: () => text[x] ?? '',
+            getWidth: () => 1,
+            isBgDefault: () => this.backgrounds[y] === undefined,
+            getBgColorMode: () => 0,
+            getBgColor: () => this.backgrounds[y],
+          }),
         };
       },
     },
@@ -180,6 +188,24 @@ describe('TerminalPane', () => {
       const { pane, sent } = open();
       expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('missing');
       expect(sent).toEqual([]);
+    });
+
+    it('reads where a message ends from the color behind its rows', async () => {
+      const { pane, term } = open();
+      term.switchScreen('alternate');
+      term.lines = ['Welcome', '❯ ok', '', '  now fix it', '', 'Done.'];
+      term.backgrounds = [undefined, 8, 8, 8];
+      expect(await pane.jumpTo(history, 'ok\n\nnow fix it', 0)).toBe('found');
+    });
+
+    it('sends no keys to the shell once the agent ends', async () => {
+      const { pane, term, sent } = open();
+      term.switchScreen('alternate');
+      const jump = pane.jumpTo(history, 'Not here', 0);
+      term.switchScreen('normal');
+      expect(await jump).toBe('stopped');
+      pane.toLatest(history);
+      expect(sent).toEqual(['END']);
     });
 
     it('stops when the owner presses a key or turns the wheel in the terminal', async () => {

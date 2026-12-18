@@ -1,30 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { jumpToMessage, looksSame } from './history-jump.ts';
+import { jumpToMessage, looksSame, type ScreenRow } from './history-jump.ts';
 
 const history = { toEnd: 'end', pageUp: 'page', up: 'up', down: 'down', messageMark: '❯ ' };
 const ROWS = 20;
 const COLS = 40;
 
-/** A message as the agent shows it: wrapped, with the mark on its first row. */
-function wrapped(text: string): string[] {
+const plain = (text: string): ScreenRow => ({ text, background: null });
+
+/** A message as the agent shows it: wrapped, on one background, with the mark on its first row. */
+function wrapped(message: string, background: string | null): ScreenRow[] {
   const rows: string[] = [];
-  for (let at = 0; at < text.length; at += COLS - 2)
-    rows.push(`${at === 0 ? '❯ ' : '  '}${text.slice(at, at + COLS - 2)}`);
-  return rows;
+  for (const line of message.split('\n')) {
+    if (line === '') rows.push('');
+    for (let at = 0; at < line.length; at += COLS - 2)
+      rows.push(`${rows.length === 0 ? '❯ ' : '  '}${line.slice(at, at + COLS - 2)}`);
+  }
+  return rows.map((text) => ({ text, background }));
 }
 
 /**
  * An agent with a conversation of these messages, each with an answer. It keeps a copy of the
- * message above the screen on the top row, and an input box with a draft at the bottom.
+ * message above the screen on the top row, and an input box with a draft at the bottom. Above
+ * the bottom, it draws a hint over the last row of the conversation.
  */
-function agentWith(messages: string[], { lines = 7, onSend = (_: string) => {} } = {}) {
-  const text: string[] = ['Welcome'];
+function agentWith(
+  messages: string[],
+  {
+    lines = 7,
+    onSend = (_: string) => {},
+    draft = 'my draft',
+    background = 'grey' as string | null,
+    under = [] as string[],
+  } = {},
+) {
+  const text: ScreenRow[] = [plain('Welcome')];
   const starts: number[] = [];
   messages.forEach((message, index) => {
     starts.push(text.length);
-    text.push(...wrapped(message), '');
-    for (let line = 0; line < lines; line++) text.push(`  answer ${index} line ${line}`);
-    text.push('');
+    text.push(...wrapped(message, background), ...under.map(plain), plain(''));
+    for (let line = 0; line < lines; line++) text.push(plain(`  answer ${index} line ${line}`));
+    text.push(plain(''));
   });
   const height = ROWS - 4;
   const bottom = Math.max(0, text.length - height);
@@ -34,10 +49,15 @@ function agentWith(messages: string[], { lines = 7, onSend = (_: string) => {} }
     const above = starts.findLastIndex((start) => start < top);
     if (above !== -1 && top !== bottom) {
       const message = messages[above]!;
-      rows[0] = `❯ ${message.length > COLS - 3 ? `${message.slice(0, COLS - 3)}…` : message}`;
+      const copy = message.length > COLS - 3 ? `${message.slice(0, COLS - 3)}…` : message;
+      rows[0] = { text: `❯ ${copy}`, background };
     }
-    while (rows.length < height) rows.push('');
-    return [...rows, '────', '❯ my draft', '────', '  status'];
+    if (top !== bottom) {
+      const last = rows.at(-1)!;
+      rows[rows.length - 1] = { ...last, text: `${last.text.padEnd(20)} Jump to bottom` };
+    }
+    while (rows.length < height) rows.push(plain(''));
+    return [...rows, ...['────', `❯\u00a0${draft}`, '────', '  status'].map(plain)];
   };
   return {
     /** The index of the message that starts on each row of the screen. */
@@ -107,6 +127,40 @@ describe('jumpToMessage', () => {
     const agent = agentWith(['ok', ...many.slice(0, 9), 'ok, do it', 'done']);
     expect(await jump(agent, 'ok')).toBe('found');
     expect(agent.shown()).toContain(0);
+  });
+
+  it('does not take the first paragraph of a message for a whole one', async () => {
+    // Each number of lines puts the long message on other rows, also half below the screen.
+    for (let lines = 1; lines < 12; lines++) {
+      const longer = 'ok\n\nnow fix the regression';
+      const agent = agentWith(['ok', ...many.slice(0, 4), longer, ...many.slice(4, 8)], { lines });
+      expect(await jump(agent, 'ok')).toBe('found');
+      expect(agent.shown(), `${lines} lines`).toContain(0);
+      expect(await jump(agent, longer)).toBe('found');
+      expect(agent.shown(), `${lines} lines`).toContain(5);
+    }
+  });
+
+  it('finds a short message with rows of the agent right under it, such as an image', async () => {
+    const agent = agentWith(['look [Image #1]', ...many.slice(0, 5)], {
+      under: ['  ⎿  [Image #1]'],
+    });
+    expect(await jump(agent, 'look [Image #1]')).toBe('found');
+    expect(agent.shown()).toContain(0);
+  });
+
+  it('does not take a draft in the input box for a message', async () => {
+    const agent = agentWith(many, { draft: many[3]! });
+    expect(await jump(agent, many[3]!)).toBe('found');
+    expect(agent.shown()).toContain(3);
+  });
+
+  it('finds a message in a terminal without colors', async () => {
+    const agent = agentWith(['ok', ...many], { background: null });
+    expect(await jump(agent, 'ok')).toBe('found');
+    expect(agent.shown()).toContain(0);
+    expect(await jump(agent, many[9]!)).toBe('found');
+    expect(agent.shown()).toContain(10);
   });
 
   it('goes back to the bottom when the message is gone', async () => {

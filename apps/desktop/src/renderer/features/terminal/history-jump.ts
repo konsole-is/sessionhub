@@ -1,9 +1,15 @@
 import type { TerminalHistory } from '@sessionhub/protocol';
 
+export interface ScreenRow {
+  text: string;
+  /** The color behind the start of the row, or null for the color of the terminal. */
+  background: string | null;
+}
+
 /** The screen of an agent that keeps its own history. */
 export interface HistoryScreen {
   /** Sends keys to the agent, and returns the rows of the screen after the agent drew again. */
-  send(keys: string): Promise<string[]>;
+  send(keys: string): Promise<ScreenRow[]>;
 }
 
 export type JumpResult = 'found' | 'missing' | 'stopped';
@@ -37,28 +43,38 @@ export function looksSame(a: string, b: string): boolean {
   return one.start === other.start && one.whole === other.whole;
 }
 
+/**
+ * The text of the message that starts on row y. The agent draws all rows of a message, also the
+ * blank ones, on one background. Without colors, the message ends at its first blank row.
+ */
+function messageAt(rows: ScreenRow[], y: number, mark: string): string {
+  const { text, background } = rows[y]!;
+  let message = text.slice(mark.length);
+  for (const next of rows.slice(y + 1)) {
+    if (next.text.startsWith(mark) || next.background !== background) break;
+    if (background === null && next.text.trim() === '') break;
+    message += next.text;
+  }
+  return squash(message);
+}
+
 /** The rows, from the top, where a message that matches starts. */
-function matches(rows: string[], mark: string, { start, whole }: Wanted): number[] {
+function matches(rows: ScreenRow[], mark: string, { start, whole }: Wanted): number[] {
   const found: number[] = [];
   rows.forEach((row, y) => {
-    if (!row.startsWith(mark)) return;
-    let joined = squash(row.slice(mark.length));
-    // The text up to the first blank row, which tells "ok" from "ok, do it".
-    let paragraph = joined;
-    let inParagraph = true;
-    for (const next of rows.slice(y + 1)) {
-      if (next.startsWith(mark) || (!inParagraph && joined.length >= start.length)) break;
-      if (next.trim() === '') inParagraph = false;
-      joined += squash(next);
-      if (inParagraph) paragraph += squash(next);
-    }
-    if (joined.startsWith(start) && (!whole || start.startsWith(paragraph))) found.push(y);
+    if (!row.text.startsWith(mark)) return;
+    const message = messageAt(rows, y, mark);
+    if (whole ? message === start : message.startsWith(start)) found.push(y);
   });
   return found;
 }
 
 /** How many rows the text moved down from one screen to the next. */
-function movedDown(before: string[], after: string[]): number {
+function movedDown(from: ScreenRow[], to: ScreenRow[]): number {
+  const [before, after] = [from, to].map((rows) => rows.map(({ text }) => text)) as [
+    string[],
+    string[],
+  ];
   // The input box under the conversation does not move, so it says nothing.
   let end = Math.min(before.length, after.length);
   while (end > 0 && before[end - 1] === after[end - 1]) end--;
@@ -73,10 +89,8 @@ function movedDown(before: string[], after: string[]): number {
   return best.by;
 }
 
-const sameTop = (a: string[], b: string[]) => {
-  const half = Math.ceil(a.length / 2);
-  return a.slice(0, half).join('\n') === b.slice(0, half).join('\n');
-};
+const sameTop = (a: ScreenRow[], b: ScreenRow[]) =>
+  a.slice(0, Math.ceil(a.length / 2)).every(({ text }, y) => text === b[y]?.text);
 
 /**
  * Scrolls the agent to the message that starts with text, and puts it near the top. It
