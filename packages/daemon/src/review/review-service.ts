@@ -21,6 +21,7 @@ import {
   type ItemRead,
   type PullRequestRef,
   type PullRequestSnapshot,
+  type PullRequestState,
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
@@ -171,13 +172,61 @@ export class ReviewService {
   }
 
   /**
-   * Reads every pull request and issue of the session `sessionId` with a read that starts
-   * after this call. Like a forced `poll`, it keeps the last read when the host cannot be read.
-   * An aborted `signal` stops a read that did not start yet.
+   * The state that the code host gives now for each pull request of the session `sessionId`
+   * that the last poll did not find merged or closed, by URL. A pull request whose host cannot
+   * be read gives no entry. A rate limit of the host holds for this read and for the polls. When
+   * a state is new, a poll of the session starts in the background.
    */
-  async refresh(sessionId: string, signal?: AbortSignal): Promise<void> {
+  async pullRequestStates(sessionId: string): Promise<Map<string, PullRequestState>> {
+    const states = new Map<string, PullRequestState>();
+    if (!this.config().hosts.github.enabled) return states;
+    const open = this.store.trackedPullRequests().flatMap((tracked) => {
+      const ref = tracked.sessionId === sessionId ? this.hosts.parseUrl(tracked.url) : null;
+      const last = tracked.pr?.state ?? null;
+      return ref && last !== 'merged' && last !== 'closed' ? [{ url: tracked.url, ref, last }] : [];
+    });
+    let changed = false;
+    const reads = [...Map.groupBy(open, ({ ref }) => ref.host)].map(async ([hostId, asked]) => {
+      const host = this.hosts.get(hostId);
+      const until = this.reach.get(hostId)?.rateLimitedUntil;
+      if (!host || (until && until > Date.now())) return;
+      try {
+        const found = await host.pullRequestStates(asked.map(({ ref }) => ref));
+        for (const { url, ref, last } of asked) {
+          const state = found.get(itemKey(ref));
+          if (!state) continue;
+          states.set(url, state);
+          if (state !== last) changed = true;
+        }
+      } catch (error) {
+        if (error instanceof RateLimitError) {
+          this.unreachable(host, error);
+          for (const id of this.sessionsOn(hostId)) gitChanged(this.notifier, this.store, id);
+          return;
+        }
+        process.stderr.write(
+          `${host.displayName} read of pull request states failed: ${(error as Error).message}\n`,
+        );
+      }
+    });
+    await Promise.all(reads);
+    // The poll stores the states, because it reports a merge when the stored state changes.
+    if (changed) void this.pollAfterCurrent(sessionId);
+    return states;
+  }
+
+  /** The sessions that work on a pull request or an issue of the host. */
+  private sessionsOn(hostId: string): Set<string> {
+    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const onHost = [...members.values()].filter((member) => member.ref.host === hostId);
+    return new Set(onHost.flatMap((member) => [...member.sessions.keys()]));
+  }
+
+  /** Polls the session with a read that starts after this call, also while another poll runs. */
+  private async pollAfterCurrent(sessionId: string): Promise<void> {
     while (this.polling) await this.polling;
-    if (signal?.aborted) return;
     await this.poll(true, sessionId);
   }
 
@@ -240,8 +289,17 @@ export class ReviewService {
           }
         }
         if (blocked) this.unreachable(host, blocked);
-        else if (reads.size > 0)
-          this.reach.set(hostId, { error: null, rateLimitedUntil: null, readAt: Date.now() });
+        else if (reads.size > 0) {
+          // The poll starts only without a limit, so a limit that still holds is from a state
+          // read that ran at the same time.
+          const limit = this.reach.get(hostId)?.rateLimitedUntil ?? null;
+          const readAt = Date.now();
+          this.reach.set(hostId, {
+            error: null,
+            rateLimitedUntil: limit !== null && limit > readAt ? limit : null,
+            readAt,
+          });
+        }
         // A change of how the host is reached shows in the Git tab of each of its sessions.
         if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
           for (const member of members.values())

@@ -12,6 +12,8 @@ import {
   type ItemRef,
   type PullRequestCandidate,
   type PullRequestForReview,
+  type PullRequestRef,
+  type PullRequestState,
   type SubmitReviewInput,
   DescriptionChangedError,
   slugOf,
@@ -27,11 +29,13 @@ import {
   type ReviewRequests,
 } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
+import { pullRequestStates } from './pull-request-states.ts';
 import { submitReview } from './submit-review.ts';
 import {
   itemsQuery,
   fetchRemainingPages,
   GraphqlError,
+  stateOf,
   toSnapshot,
   type GraphqlRunner,
   type PullRequestNode,
@@ -197,6 +201,10 @@ export class GithubHost implements CodeHost {
     return this.login;
   }
 
+  pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestState>> {
+    return pullRequestStates(this.graphql, refs);
+  }
+
   findPullRequests(queries: BranchQuery[]): Promise<Map<string, PullRequestCandidate[]>> {
     return findPullRequests(this.graphql, queries);
   }
@@ -344,14 +352,7 @@ export class GithubHost implements CodeHost {
       baseRefOid: pr.baseRefOid,
       headRefName: pr.headRefName,
       headRefOid: pr.headRefOid,
-      state:
-        pr.state === 'MERGED'
-          ? 'merged'
-          : pr.state === 'CLOSED'
-            ? 'closed'
-            : pr.isDraft
-              ? 'draft'
-              : 'open',
+      state: stateOf(pr),
       viewerIsAuthor: pr.viewerDidAuthor,
       reviewRequested: asksFor(data.viewer.login, pr),
     };

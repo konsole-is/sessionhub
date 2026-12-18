@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
+import type { PullRequestState } from '../hosts/code-host.ts';
 
 /**
  * How long git may take for one folder. The MCP client gives up on a call after 120
@@ -28,15 +29,15 @@ export interface DoneBlocker {
  * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
  * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
- * session that do not exist. The state of the pull requests is read after the promise
- * `refreshed` resolves, which must not reject.
+ * session that do not exist. The promise `states` gives the states that the code hosts report
+ * now, by URL, and must not reject. A pull request without an entry counts with its stored state.
  */
 export async function findDoneBlockers(
   store: Store,
   session: SessionRecord,
   gitRoots: string[],
   missing: string[] = [],
-  refreshed: Promise<void> = Promise.resolve(),
+  states: Promise<ReadonlyMap<string, PullRequestState>> = Promise.resolve(new Map()),
 ): Promise<DoneBlocker[]> {
   // A submodule can also be a folder of the session: each folder is checked once. The walk
   // goes into the submodules of submodules too.
@@ -72,20 +73,24 @@ export async function findDoneBlockers(
         open: true,
       });
   });
-  await refreshed;
+  const current = await states;
   // Read after git, with no await between here and the caller's decision, so that a status
   // report that came while git ran counts.
   items.push(...statusItems(store, session));
   for (const pr of store.trackedPullRequests()) {
     if (pr.sessionId !== session.id) continue;
-    if (!pr.pr)
+    const stored = pr.pr?.state;
+    // A poll can store a merge after the code host gave the states.
+    const ended = stored === 'merged' || stored === 'closed';
+    const state = ended ? stored : (current.get(pr.url) ?? stored);
+    if (!state)
       items.push({
         key: pr.url,
         why: `sessionhub did not read the state of the pull request ${pr.url} yet.`,
         open: true,
       });
-    else if (pr.pr.state === 'open' || pr.pr.state === 'draft')
-      items.push({ key: pr.url, why: `The pull request ${pr.url} is ${pr.pr.state}.`, open: true });
+    else if (state === 'open' || state === 'draft')
+      items.push({ key: pr.url, why: `The pull request ${pr.url} is ${state}.`, open: true });
   }
   // Numbered with the finished items, so that a key does not pass to another item when one
   // of two items with one title finishes.
