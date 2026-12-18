@@ -141,7 +141,7 @@ describe('Artifacts with a request of the agent', () => {
     );
 
   it('shows the note, marks the artifacts and shows one that the filter hides', async () => {
-    localStorage.setItem('sessionhub.artifactFilter', 'files');
+    localStorage.setItem('sessionhub.artifactFilter', 'file');
     render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={asked} />);
     expect(screen.getByRole('status')).toHaveTextContent(
       'The agent asks you to look at these 2 artifacts',
@@ -149,7 +149,7 @@ describe('Artifacts with a request of the agent', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Read the plan.');
     expect(marked()).toEqual(['2', '3']);
     expect(document.body).toHaveFocus();
-    expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('files');
+    expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('file');
   });
 
   it('scrolls to the first artifact once the list shows, and not again for the same request', () => {

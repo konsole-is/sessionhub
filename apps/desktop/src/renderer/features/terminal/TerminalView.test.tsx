@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,7 @@ import {
   type ProjectView,
   type Terminal,
 } from '@sessionhub/protocol';
+import { Dialog } from '../../components/Dialog.tsx';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -726,6 +727,20 @@ describe('TerminalView side column', () => {
       expect(await screen.findByRole('img', agentAsks)).toBeInTheDocument();
       expect(shellTextarea).toHaveFocus();
       expect(row).toBeVisible();
+    });
+
+    it('does not hide the shells while a dialog is open', async () => {
+      const { client } = setupArtifacts(twoPhases, [1]);
+      const [row] = await rows();
+      const dialog = render(
+        <Dialog label="Open the file" onClose={vi.fn()}>
+          <button type="button">Open</button>
+        </Dialog>,
+      );
+      arrives(client, asks(1));
+      expect(await screen.findByRole('img', agentAsks)).toBeInTheDocument();
+      expect(row).toBeVisible();
+      dialog.unmount();
     });
   });
 
