@@ -133,3 +133,10 @@ it('rejects a registry that claims ownership of unrelated TOML', () => {
   expect(uninstallCodex(home, cli).problem).toBeTruthy();
   expect(readFileSync(config, 'utf8')).toBe(all);
 });
+
+it('recognizes the same home with or without a trailing slash', () => {
+  expect(installCodex(home + '/', cli).configDir).toBe(home);
+  expect(codexStatus(home, cli).hooks).toBe(true);
+  expect(uninstallCodex(home, cli).problem).toBeUndefined();
+  expect(existsSync(skill)).toBe(false);
+});

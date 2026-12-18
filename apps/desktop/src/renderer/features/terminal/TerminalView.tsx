@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import { codexCommand, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -342,9 +342,12 @@ export function TerminalView({
       >
         <header className={styles.bar}>
           <span>{session.agent}</span>
-          {agent && session.agent === 'codex' && !session.hooksSeen && (
-            <span role="status">No hook events yet. Check /hooks.</span>
-          )}
+          {agent &&
+            !session.hooksSeen &&
+            (session.agent === 'codex' ||
+              codexCommand(config?.agents[session.agent]?.command ?? '').matches) && (
+              <span role="status">No hook events yet. Check /hooks.</span>
+            )}
           <span className={styles.cwd}>{session.cwd}</span>
           <span className={styles.tools}>
             {agent && onPrompts && (

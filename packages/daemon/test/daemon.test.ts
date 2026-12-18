@@ -569,7 +569,7 @@ describe('daemon over its socket', () => {
     }
   });
 
-  it.each(['codex', 'env CODEX_HOME=/tmp/profile codex'])(
+  it.each(['codex', 'env CODEX_HOME=/tmp/profile codex', 'env -u OPENAI_API_KEY codex'])(
     'refuses %s in untrusted reviews before creating a worktree',
     async (command) => {
       await setConfig({

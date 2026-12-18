@@ -1,6 +1,6 @@
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -694,7 +694,7 @@ export class Daemon {
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
         if (agent === 'codex' || agent === 'both') {
           const homes = new Set([
-            expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME),
+            resolve(expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME)),
           ]);
           if (!configDir) {
             for (const name of Object.keys(this.config.agents)) {

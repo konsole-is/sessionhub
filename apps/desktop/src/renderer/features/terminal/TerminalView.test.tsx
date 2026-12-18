@@ -63,14 +63,18 @@ const terminal = (patch: Partial<Terminal>): Terminal => ({
 const shell = (number: number) =>
   terminal({ id: `sh${number}`, kind: 'shell', title: `Shell ${number}` });
 
-function Harness({ projectId = null }: { projectId?: string | null }) {
+function Harness({ projectId = null, profile }: { projectId?: string | null; profile?: string }) {
   const zones = useZoneRegistry();
   const [placement, setPlacement] = useState<Placement>([]);
   const [side, setSide] = useState<Side | null>(null);
   return (
     <FocusZonesProvider value={zones}>
       <TerminalView
-        session={session({ state: 'idle', projectId })}
+        session={session({
+          state: 'idle',
+          projectId,
+          ...(profile ? { agent: profile, hooksSeen: false } : {}),
+        })}
         connectionEpoch={1}
         placement={placement}
         onPlacement={setPlacement}
@@ -163,6 +167,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it('points named Codex profiles without events to hook approval', async () => {
+  const config = defaultConfig();
+  config.agents.work = { command: 'env -u OPENAI_API_KEY codex', resume: null };
+  installBridge({
+    'config.get': () => config,
+    'terminals.list': () => [terminal({})],
+    'terminals.attach': () => ({ buffer: '', end: 0 }),
+    'terminals.detach': () => null,
+    'terminals.resize': () => null,
+  });
+  renderWithQueries(<Harness profile="work" />);
+  expect(await screen.findByText(/Check \/hooks/)).toBeVisible();
 });
 
 describe('TerminalView shell rows', () => {

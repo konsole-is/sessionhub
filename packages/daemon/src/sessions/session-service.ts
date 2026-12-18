@@ -12,6 +12,7 @@ import type {
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
+  codexCommand,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
@@ -150,18 +151,6 @@ const TERMINAL_EXIT_MS = 2000;
 export const MAX_NESTING = 3;
 /** The most child sessions of one session that run at the same time. */
 export const MAX_LIVE_CHILDREN = 10;
-
-function codexCommand(command: string) {
-  const words = fillTemplate(command, {});
-  let home: string | undefined;
-  for (const word of words) {
-    if (word.startsWith('CODEX_HOME=')) home = word.slice('CODEX_HOME='.length);
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
-    if (['env', 'command', 'exec'].includes(basename(word)) || word.startsWith('-')) continue;
-    return { matches: basename(word) === 'codex', home };
-  }
-  return { matches: false, home };
-}
 
 /** The name of a program without its folder, and without the `-` of a login shell. */
 function programName(path: string): string {
@@ -1171,7 +1160,7 @@ export class SessionService {
     if (!this.isCodex(agent)) return null;
     const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
     const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
-    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? dir : null;
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
   }
 
   /** True when the agent of the session reports the start and end of each turn. */

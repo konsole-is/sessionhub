@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -143,6 +143,7 @@ function reconcile(
   action: Action,
   home: string,
 ): InstallStatus {
+  configDir = resolve(configDir);
   const status: InstallStatus = {
     agent: 'codex',
     configDir,
