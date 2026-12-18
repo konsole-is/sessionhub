@@ -154,9 +154,11 @@ export function windowsJob(): WindowsJob {
 
 /** The programs of a terminal. A program with a window of its own, such as an editor, is not one. */
 export interface WindowsTerminalPrograms {
+  /** Whether a program still runs in the terminal, also after it closed. */
+  remain(): boolean;
   /** Ends the programs that still run in the terminal, also after it closed. */
   end(): void;
-  /** Lets go of the terminal. After that, `end` does nothing. */
+  /** Lets go of the terminal. After that, the others find no program. */
   close(): void;
 }
 
@@ -186,19 +188,28 @@ export function windowsTerminalPrograms(): WindowsTerminalPrograms | null {
     [hostPid, hostHandle, hostStart] = [pid, handle, start];
   }
   if (hostHandle === 0) return null;
+  /** Calls `use` with a handle of each program of the terminal, and gives their number. */
+  const each = (access: number, use: (handle: number) => void): number => {
+    if (hostHandle === 0) return 0;
+    let found = 0;
+    for (const { pid } of windowsProcesses()) {
+      const handle = open(access, false, pid) as number;
+      if (handle === 0) continue;
+      const bytes = Buffer.alloc(8);
+      // The two low bits are flags.
+      if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0)
+        if (Number(bytes.readBigUInt64LE() & ~3n) === hostPid) {
+          found++;
+          use(handle);
+        }
+      close(handle);
+    }
+    return found;
+  };
   return {
+    remain: () => each(PROCESS_QUERY_LIMITED_INFORMATION, () => {}) > 0,
     end: () => {
-      if (hostHandle === 0) return;
-      for (const { pid } of windowsProcesses()) {
-        const access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
-        const handle = open(access, false, pid) as number;
-        if (handle === 0) continue;
-        const bytes = Buffer.alloc(8);
-        // The two low bits are flags.
-        if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0)
-          if (Number(bytes.readBigUInt64LE() & ~3n) === hostPid) terminate(handle, 1);
-        close(handle);
-      }
+      each(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, (handle) => terminate(handle, 1));
     },
     close: () => {
       if (hostHandle !== 0) close(hostHandle);

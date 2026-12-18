@@ -44,4 +44,18 @@ describe.runIf(process.platform === 'win32')('a closed terminal on Windows', () 
     host.kill('other');
     await host.waitForExit('other', 200);
   });
+
+  it('leaves no program behind when the daemon stops', async () => {
+    const host = new TerminalHost();
+    const env = { SystemRoot: process.env.SystemRoot! };
+    const code = `process.on('SIGHUP', () => {}); setInterval(() => {}, 1000); console.log('pid=' + process.pid + ';')`;
+    host.spawn({ id: 't', shell: process.execPath, args: ['-e', code], cwd: tmpdir(), env });
+    await expect.poll(() => host.buffer('t'), { timeout: 5000 }).toMatch(/pid=\d+;/);
+    const pid = Number(/pid=(\d+);/.exec(host.buffer('t'))![1]);
+    const start = performance.now();
+    await host.killAll();
+    // Windows itself ends it after 5 seconds.
+    expect(performance.now() - start).toBeLessThan(4000);
+    await expect.poll(() => isAlive(pid), { timeout: 500 }).toBe(false);
+  });
 });

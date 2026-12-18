@@ -32,10 +32,11 @@ export function findGitBash(env: NodeJS.ProcessEnv = process.env): string {
 
 /** The folders above the programs of the git on PATH, nearest first. */
 function gitFolders(env: NodeJS.ProcessEnv): string[] {
-  const start = commandFor('git', ['--exec-path'], env);
   let current: string;
   try {
+    const start = commandFor('git', ['--exec-path'], { env });
     const options = {
+      env,
       encoding: 'utf8',
       timeout: 5000,
       windowsHide: true,

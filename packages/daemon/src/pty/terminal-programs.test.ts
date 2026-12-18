@@ -22,7 +22,7 @@ vi.mock('node-pty', () => ({
 vi.mock('@sessionhub/protocol/windows', async (original) => ({
   ...(await original<object>()),
   windowsTerminalPrograms: () => {
-    const programs = { end: vi.fn(), close: vi.fn() };
+    const programs = { remain: () => false, end: vi.fn(), close: vi.fn() };
     opened.programs.push(programs);
     return programs;
   },

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
 import {
   windowsTerminalPrograms,
@@ -233,8 +234,19 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     await Promise.race([entry.exited, delay(timeoutMs)]);
   }
 
-  killAll(): void {
-    for (const id of this.running.keys()) this.kill(id);
+  /**
+   * Closes all terminals. On Windows, it resolves once their programs ended, because a
+   * program that starts while its terminal closes runs on after the daemon.
+   */
+  async killAll(): Promise<void> {
+    for (const [id, entry] of [...this.running]) {
+      this.kill(id);
+      // node-pty can crash when the shells of two terminals end at the same time on Windows.
+      if (process.platform === 'win32') await Promise.race([entry.exited, sleep(200)]);
+    }
+    const end = Date.now() + STOP_MS;
+    while ([...closing].some(hasPrograms) && Date.now() < end) await sleep(50);
+    for (const programs of closing) finishClosing(programs);
   }
 
   /**
@@ -269,6 +281,10 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 const closed = new WeakSet<pty.IPty>();
 /** The time that Windows gives the programs of a closed terminal to end is 5 seconds. */
 const PROGRAMS_END_MS = 6000;
+/** The time that the programs of all terminals get to end when the daemon stops on Windows. */
+const STOP_MS = 2000;
+/** The programs of the terminals that closed less than PROGRAMS_END_MS ago on Windows. */
+const closing = new Set<WindowsTerminalPrograms>();
 
 /**
  * Signals the shell of a terminal. Windows has no signals: there, both close the terminal,
@@ -281,10 +297,10 @@ function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGK
       closed.add(terminal);
       terminal.kill();
       // A program that starts while the terminal closes is not told, and runs on without it.
-      setTimeout(() => {
-        endPrograms(programs);
-        programs?.close();
-      }, PROGRAMS_END_MS).unref();
+      if (programs) {
+        closing.add(programs);
+        setTimeout(() => finishClosing(programs), PROGRAMS_END_MS).unref();
+      }
     }
     if (name === 'SIGKILL') endPrograms(programs);
   } catch {
@@ -298,6 +314,20 @@ function programsOfNewest(): WindowsTerminalPrograms | null {
   } catch (error) {
     process.stderr.write(`could not find a terminal: ${(error as Error).message}\n`);
     return null;
+  }
+}
+
+function finishClosing(programs: WindowsTerminalPrograms): void {
+  if (!closing.delete(programs)) return;
+  endPrograms(programs);
+  programs.close();
+}
+
+function hasPrograms(programs: WindowsTerminalPrograms): boolean {
+  try {
+    return programs.remain();
+  } catch {
+    return false;
   }
 }
 

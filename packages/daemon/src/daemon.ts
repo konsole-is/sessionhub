@@ -390,7 +390,7 @@ export class Daemon {
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         await polling;
-        this.host.killAll();
+        await this.host.killAll();
         await this.server.close();
         this.store.db.close();
       } finally {
