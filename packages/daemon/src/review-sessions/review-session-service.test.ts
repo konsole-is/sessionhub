@@ -81,6 +81,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       title: 'Faster export',
       author: 'mona',
       baseRefName: 'main',
+      baseRefOid: repo.baseTip,
       headRefName: 'faster-export',
       state: 'open',
       viewerIsAuthor: false,
@@ -116,6 +117,23 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(worktreeGit(session.cwd, 'rev-parse', 'HEAD')).toBe(repo.head);
     const listed = await client.request('sessions.list', {});
     expect(listed.find((each) => each.id === session.id)!.review).toMatchObject({ number: 1 });
+  });
+
+  it('shows the changes of a pull request that a merge commit put on the base branch', async () => {
+    const url = 'https://github.com/acme/widgets/pull/1';
+    const other = join(repo.home, 'other');
+    repo.git(other, 'fetch', '-q', 'origin', 'refs/pull/1/head');
+    repo.git(other, 'merge', '-q', '--no-ff', '-m', 'merge', 'FETCH_HEAD');
+    repo.git(other, 'push', '-q', 'origin', 'main');
+    host.reviewable.set('acme/widgets#1', {
+      ...host.reviewable.get('acme/widgets#1')!,
+      state: 'merged',
+    });
+    const link = await client.request('reviews.resolveLink', { url });
+    const session = await client.request('reviews.start', { repo: link!.repoPath!, number: 1 });
+    const view = await client.request('reviews.get', { sessionId: session.id });
+    expect(view.base).toBe(repo.mergeBase);
+    expect(view.workspace.diff.map((file) => file.path)).toContain('changed.txt');
   });
 
   it('gives the start prompt to the agent', async () => {
@@ -647,6 +665,7 @@ describe('reviews.candidates', () => {
       author: 'ada',
       headRefName: 'feat/export',
       baseRefName: 'main',
+      baseRefOid: 'b'.repeat(40),
       state: 'merged' as const,
       viewerIsAuthor: false,
       reviewRequested: true,

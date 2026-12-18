@@ -302,7 +302,7 @@ export class GithubHost implements CodeHost {
     const [owner, name] = slug.split('/');
     if (!Number.isSafeInteger(number) || number <= 0) return null;
     const answer = await this.graphql(
-      `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } ${REVIEW_REQUESTS} } } }`,
+      `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName baseRefOid headRefName viewerDidAuthor author { login } ${REVIEW_REQUESTS} } } }`,
     ).catch((error: unknown) => {
       // GitHub answers a missing repository or pull request with a NOT_FOUND error.
       if (
@@ -323,6 +323,7 @@ export class GithubHost implements CodeHost {
               state: 'OPEN' | 'CLOSED' | 'MERGED';
               isDraft: boolean;
               baseRefName: string;
+              baseRefOid: string;
               headRefName: string;
               viewerDidAuthor: boolean;
               author: { login: string } | null;
@@ -338,6 +339,7 @@ export class GithubHost implements CodeHost {
       // GitHub gives no author for a deleted account.
       author: pr.author?.login ?? 'ghost',
       baseRefName: pr.baseRefName,
+      baseRefOid: pr.baseRefOid,
       headRefName: pr.headRefName,
       state:
         pr.state === 'MERGED'

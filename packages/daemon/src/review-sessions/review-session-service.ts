@@ -223,7 +223,17 @@ export class ReviewSessionService {
         `could not fetch pull request #${number} and ${found.baseRefName} from the origin of ${mainCheckout}`,
         'unavailable',
       );
-    const base = await mergeBase(mainCheckout, fetched.head, fetched.baseTip);
+    let baseTip = fetched.baseTip;
+    if (found.state === 'merged') {
+      // After a merge commit, the base branch holds the head, so its tip gives an empty diff.
+      baseTip = found.baseRefOid;
+      if (!(await fetchCommits(mainCheckout, [baseTip], this.fetchTimeoutMs)))
+        throw new RpcError(
+          `could not fetch the base of the merged pull request #${number} from the origin of ${mainCheckout}`,
+          'unavailable',
+        );
+    }
+    const base = await mergeBase(mainCheckout, fetched.head, baseTip);
     if (!base)
       throw new RpcError(
         `pull request #${number} has no commit in common with ${found.baseRefName}`,

@@ -123,6 +123,8 @@ export interface PullRequestForReview {
   title: string;
   author: string;
   baseRefName: string;
+  /** The commit of the base branch that the host compares with: for a merged one, from before the merge. */
+  baseRefOid: string;
   headRefName: string;
   state: PullRequestStatus['state'];
   /** True when the owner wrote the pull request. */
