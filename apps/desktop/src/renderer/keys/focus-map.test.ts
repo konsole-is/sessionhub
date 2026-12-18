@@ -8,7 +8,7 @@ const tabs: Zone = { kind: 'tabs' };
 const panel: Zone = { kind: 'panel' };
 const agent: Zone = { kind: 'agent' };
 const shell = (row: number): Zone => ({ kind: 'shell', row });
-const phases: Zone = { kind: 'phases' };
+const sideBody: Zone = { kind: 'sideBody' };
 const page: Zone = { kind: 'page' };
 const agentBar: Zone = { kind: 'agentBar' };
 const shellBar = (row: number): Zone => ({ kind: 'shellBar', row });
@@ -18,7 +18,7 @@ const twoShells: Layout = {
   shellRows: 2,
   tab: 'terminal',
   lastShellRow: null,
-  phases: false,
+  sideBody: false,
   page: false,
   sideTabs: false,
 };
@@ -62,7 +62,7 @@ describe('nextZone', () => {
         shellRows: 0,
         tab: 'overview',
         lastShellRow: null,
-        phases: false,
+        sideBody: false,
         page: false,
         sideTabs: false,
       }),
@@ -72,7 +72,7 @@ describe('nextZone', () => {
         shellRows: 0,
         tab: 'changes',
         lastShellRow: null,
-        phases: false,
+        sideBody: false,
         page: false,
         sideTabs: false,
       }),
@@ -82,7 +82,7 @@ describe('nextZone', () => {
         shellRows: 0,
         tab: 'changes',
         lastShellRow: null,
-        phases: false,
+        sideBody: false,
         page: false,
         sideTabs: false,
       }),
@@ -106,7 +106,7 @@ describe('nextZone', () => {
         shellRows: 0,
         tab: 'terminal',
         lastShellRow: null,
-        phases: false,
+        sideBody: false,
         page: false,
         sideTabs: false,
       }),
@@ -121,26 +121,26 @@ describe('nextZone', () => {
     expect(nextZone(agent, 'right', { ...twoShells, lastShellRow: 2 })).toEqual(shell(0));
   });
 
-  it('goes from the agent terminal to the phases when they show in place of the shells', () => {
-    const phasesShown: Layout = {
+  it('goes from the agent terminal to the side body when it shows in place of the shells', () => {
+    const bodyShown: Layout = {
       shellRows: 0,
       tab: 'terminal',
       lastShellRow: 1,
-      phases: true,
+      sideBody: true,
       page: false,
       sideTabs: false,
     };
-    expect(nextZone(agent, 'right', phasesShown)).toEqual(phases);
-    expect(nextZone(phases, 'left', phasesShown)).toEqual(agent);
-    expect(nextZone(phases, 'up', phasesShown)).toEqual(tabs);
-    expect(nextZone(phases, 'right', phasesShown)).toBeNull();
-    expect(nextZone(phases, 'down', phasesShown)).toBeNull();
+    expect(nextZone(agent, 'right', bodyShown)).toEqual(sideBody);
+    expect(nextZone(sideBody, 'left', bodyShown)).toEqual(agent);
+    expect(nextZone(sideBody, 'up', bodyShown)).toEqual(tabs);
+    expect(nextZone(sideBody, 'right', bodyShown)).toBeNull();
+    expect(nextZone(sideBody, 'down', bodyShown)).toBeNull();
   });
 });
 
 describe('nextZone in the terminal headers', () => {
   const sideShown: Layout = { ...twoShells, sideTabs: true };
-  const phasesShown: Layout = { ...twoShells, shellRows: 0, phases: true, sideTabs: true };
+  const bodyShown: Layout = { ...twoShells, shellRows: 0, sideBody: true, sideTabs: true };
 
   it.each<[string, Zone, Move, Layout, Zone]>([
     ['agent header, Shift Up: tab row', agentBar, 'up', twoShells, tabs],
@@ -153,10 +153,10 @@ describe('nextZone in the terminal headers', () => {
     ['top shell header, Shift Up: side tabs', shellBar(0), 'up', sideShown, sideTabs],
     ['lower shell header, Shift Up: the shell above', shellBar(1), 'up', twoShells, shell(0)],
     ['shell header, Shift Left: agent terminal', shellBar(1), 'left', twoShells, agent],
-    ['phases, Shift Up: side tabs', phases, 'up', phasesShown, sideTabs],
+    ['side body, Shift Up: side tabs', sideBody, 'up', bodyShown, sideTabs],
     ['side tabs, Shift Up: tab row', sideTabs, 'up', sideShown, tabs],
     ['side tabs, Shift Left: agent header', sideTabs, 'left', sideShown, agentBar],
-    ['side tabs, Shift Down: phases', sideTabs, 'down', phasesShown, phases],
+    ['side tabs, Shift Down: side body', sideTabs, 'down', bodyShown, sideBody],
     ['side tabs, Shift Down: top shell header', sideTabs, 'down', sideShown, shellBar(0)],
   ])('%s', (_, from, move, layout, to) => {
     expect(nextZone(from, move, layout)).toEqual(to);

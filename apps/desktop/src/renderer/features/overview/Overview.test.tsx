@@ -296,7 +296,9 @@ describe('Overview', () => {
             createdAt: 1000,
           },
         ],
-        activity: [{ id: 1, sessionId: 's1', at: 1000, text: 'You asked: fix it', tone: 'info' }],
+        activity: [
+          { id: 1, sessionId: 's1', at: 1000, text: 'fix it', tone: 'info', kind: 'message' },
+        ],
       });
 
     describe('the keyboard', () => {
@@ -332,7 +334,7 @@ describe('Overview', () => {
         await user.keyboard('{ArrowRight}');
         expect(tab(/Activity/)).toHaveFocus();
         expect(tab(/Activity/)).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByText('You asked: fix it')).toBeInTheDocument();
+        expect(screen.getByText('fix it')).toBeInTheDocument();
         await user.keyboard('{ArrowRight}{ArrowRight}');
         expect(tab(/Worktrees/)).toHaveFocus();
         await user.keyboard('{ArrowLeft}');
@@ -415,18 +417,18 @@ describe('Overview', () => {
         'aria-selected',
         'true',
       );
-      expect(screen.queryByText('You asked: fix it')).not.toBeInTheDocument();
+      expect(screen.queryByText('fix it')).not.toBeInTheDocument();
     });
 
     it('shows the activity on its tab, and opens on that tab the next time', async () => {
       installBridge({ 'overview.get': () => withLists() });
       const first = show();
       await userEvent.setup().click(await screen.findByRole('tab', { name: 'Activity 1' }));
-      expect(screen.getByText('You asked: fix it')).toBeInTheDocument();
+      expect(screen.getByText('fix it')).toBeInTheDocument();
       expect(screen.queryByText('Fix the restore')).not.toBeInTheDocument();
       first.unmount();
       show();
-      expect(await screen.findByText('You asked: fix it')).toBeInTheDocument();
+      expect(await screen.findByText('fix it')).toBeInTheDocument();
     });
 
     it('shows the worktrees of the session on their tab, with their number', async () => {

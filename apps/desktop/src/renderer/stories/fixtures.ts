@@ -1,4 +1,4 @@
-import type { Artifact, PullRequestStatus } from '@sessionhub/protocol';
+import type { Activity, Artifact, PullRequestStatus } from '@sessionhub/protocol';
 
 export { session } from '../test/fixtures.ts';
 
@@ -70,3 +70,34 @@ export const artifacts: Artifact[] = [
     url: 'http://localhost:6006/?path=/story/settings--general',
   }),
 ];
+
+/** The activity of a session, newest first, with messages that the owner sent. */
+export const activity: Activity[] = (
+  [
+    ['event', 'Added Storybook: Settings, General'],
+    ['message', 'Can the settings page show the retries too?'],
+    ['event', 'Added feat: retry failed restores'],
+    ['event', 'Wants to run make test'],
+    [
+      'message',
+      'Option 2. Keep the number of retries in the settings, and do not retry when the disk is full.',
+    ],
+    ['event', 'Added Retry plan'],
+    [
+      'message',
+      'Write me a short plan with the options for the retry, and say which one you would pick.',
+    ],
+    ['event', 'Added Restores fail when the disk is full'],
+    [
+      'message',
+      'Restores fail now and then in production. Find out why before you change anything.',
+    ],
+  ] as const
+).map(([kind, text], index) => ({
+  id: 100 - index,
+  sessionId: 's1',
+  at: now - index * 11 * 60_000,
+  text,
+  tone: text.startsWith('Wants') ? 'attention' : 'info',
+  kind,
+}));
