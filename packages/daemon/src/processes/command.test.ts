@@ -2,11 +2,13 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAlive } from '../../test/helpers.ts';
 import { commandFor, run } from './command.ts';
 
 const newFolder = () => mkdtempSync(join(tmpdir(), 'sessionhub-command-'));
+
+afterEach(() => void vi.restoreAllMocks());
 
 describe('commandFor', () => {
   it('changes nothing on Linux and macOS', () => {
@@ -18,6 +20,18 @@ describe('commandFor', () => {
     expect(commandFor('gh', [], { env: { PATH: newFolder() }, platform: 'win32' }).command).toBe(
       'gh <not found>',
     );
+  });
+
+  it('finds a program that a later install put earlier on PATH', () => {
+    const [first, second] = [newFolder(), newFolder()];
+    const find = () =>
+      commandFor('tool', [], { env: { PATH: `${first};${second}` }, platform: 'win32' }).command;
+    writeFileSync(join(second, 'tool.exe'), '');
+    expect(find()).toBe(join(second, 'tool.exe'));
+    writeFileSync(join(first, 'tool.exe'), '');
+    const later = Date.now() + 61_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    expect(find()).toBe(join(first, 'tool.exe'));
   });
 });
 

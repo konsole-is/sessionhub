@@ -13,8 +13,10 @@ export interface Command {
 /** The extensions that Windows runs, in the order that it looks for them. */
 const EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
 
-/** The program files that a name led to, by the PATH and the name. */
-const found = new Map<string, string>();
+/** The program files that a name led to, by the PATH and the name, and when. */
+const found = new Map<string, { file: string; at: number }>();
+/** An install can put another file earlier on PATH, so a file is looked up again after this time. */
+const FOUND_MS = 60_000;
 
 /**
  * How to start the program `command`, a name on PATH or a path, with `args`, in the `env`
@@ -69,13 +71,13 @@ function programFile(command: string, env: NodeJS.ProcessEnv, cwd: string): stri
   const path = (name && env[name]) ?? '';
   const key = `${path}\0${command}`;
   const known = found.get(key);
-  if (known && isFile(known)) return known;
+  if (known && Date.now() - known.at < FOUND_MS && isFile(known.file)) return known.file;
   for (const entry of path.split(';')) {
     const folder = entry.replaceAll('"', '');
     if (!isAbsolute(folder)) continue;
     const file = names(join(folder, command)).find(isFile);
     if (!file) continue;
-    found.set(key, file);
+    found.set(key, { file, at: Date.now() });
     return file;
   }
   return null;
