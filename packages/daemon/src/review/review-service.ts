@@ -164,9 +164,11 @@ export class ReviewService {
   /**
    * Reads every pull request and issue of the session `sessionId` with a read that starts
    * after this call. Like a forced `poll`, it keeps the last read when the host cannot be read.
+   * An aborted `signal` stops a read that did not start yet.
    */
-  async refresh(sessionId: string): Promise<void> {
+  async refresh(sessionId: string, signal?: AbortSignal): Promise<void> {
     while (this.polling) await this.polling;
+    if (signal?.aborted) return;
     await this.poll(true, sessionId);
   }
 

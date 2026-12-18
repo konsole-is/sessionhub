@@ -1501,13 +1501,28 @@ describe('end_turn done', () => {
     expect(refreshPullRequests).not.toHaveBeenCalled();
   });
 
+  it('checks done against the last read when the refresh fails', async () => {
+    const { store, tools } = setup({
+      refreshPullRequests: async () => {
+        throw new Error('no network');
+      },
+    });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { url, status } = openPr('open', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+      `The pull request ${url} is open.`,
+    );
+  });
+
   it('checks done against the last read when the code host does not answer in time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const asked = Promise.withResolvers<void>();
+      const asked = Promise.withResolvers<AbortSignal>();
       const { store, tools } = setup({
-        refreshPullRequests: () => {
-          asked.resolve();
+        refreshPullRequests: (_sessionId, signal) => {
+          asked.resolve(signal);
           return new Promise(() => {});
         },
       });
@@ -1518,9 +1533,11 @@ describe('end_turn done', () => {
       const refused = expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
         `The pull request ${url} is open.`,
       );
-      await asked.promise;
+      const signal = await asked.promise;
+      expect(signal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(20_000);
       await refused;
+      expect(signal.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }

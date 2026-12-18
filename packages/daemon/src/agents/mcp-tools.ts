@@ -44,8 +44,11 @@ export interface McpToolsOptions {
   projects: ProjectService;
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
-  /** Reads the pull requests of the session from their code hosts again. */
-  refreshPullRequests?: (sessionId: string) => Promise<void>;
+  /**
+   * Reads the pull requests of the session from their code hosts again. The signal aborts
+   * when nobody waits for the read any more.
+   */
+  refreshPullRequests?: (sessionId: string, signal: AbortSignal) => Promise<void>;
   /**
    * Stores the proposals of a review session in order with the other changes of its review.
    * Without it, `propose_review_comments` stores them at once.
@@ -146,7 +149,7 @@ export class McpTools {
   private readonly notifier: Notifier;
   private readonly projects: ProjectService;
   private readonly dropDone: (sessionId: string) => void;
-  private readonly refreshPullRequests: (sessionId: string) => Promise<void>;
+  private readonly refreshPullRequests: NonNullable<McpToolsOptions['refreshPullRequests']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
@@ -286,13 +289,17 @@ export class McpTools {
       return above ? [above] : [];
     });
     const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
-    await this.refreshOpenPullRequests(session.id);
-    return { blockers: await findDoneBlockers(this.store, current, roots, missing), current };
+    const refreshed = this.refreshOpenPullRequests(session.id);
+    return {
+      blockers: await findDoneBlockers(this.store, current, roots, missing, refreshed),
+      current,
+    };
   }
 
   /**
    * Reads the pull requests of the session again when the last read found one open: an agent
-   * often ends its turn right after a merge, before the next poll.
+   * often ends its turn right after a merge, before the next poll. Never rejects: without a
+   * new read, the last one stands.
    */
   private async refreshOpenPullRequests(sessionId: string): Promise<void> {
     const open = this.store
@@ -304,14 +311,20 @@ export class McpTools {
           tracked.pr?.state !== 'closed',
       );
     if (!open) return;
+    const waiting = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, REFRESH_MS);
+      timer = setTimeout(() => {
+        waiting.abort();
+        resolve();
+      }, REFRESH_MS);
       timer.unref();
     });
-    await Promise.race([this.refreshPullRequests(sessionId), late]).finally(() =>
-      clearTimeout(timer),
-    );
+    const refresh = this.refreshPullRequests(sessionId, waiting.signal).catch((error: Error) => {
+      process.stderr.write(`pull request refresh failed: ${error.message}\n`);
+    });
+    await Promise.race([refresh, late]);
+    clearTimeout(timer);
   }
 
   private async checkDone(
