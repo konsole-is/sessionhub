@@ -104,8 +104,11 @@ export class ReviewService {
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private readonly getsCiResults: (sessionId: string) => boolean;
   private readonly getsAutoFix: (sessionId: string) => boolean;
-  /** The items that a read of this daemon run found, so that a stored result is not stale. */
-  private readonly readThisRun = new Set<string>();
+  /**
+   * The items that a read of this daemon run found, so that a stored result is not stale,
+   * with the start time of the last read.
+   */
+  private readonly readThisRun = new Map<string, number>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -210,6 +213,7 @@ export class ReviewService {
         if (!host || (until && until > now)) continue;
         const before = JSON.stringify({ ...this.reach.get(hostId), readAt: null });
         let reads = new Map<string, ItemRead>();
+        const startedAt = Date.now();
         try {
           reads = await host.fetchItems(hostMembers.map((member) => member.ref));
         } catch (error) {
@@ -225,7 +229,7 @@ export class ReviewService {
             continue;
           }
           try {
-            if (await this.keepRead(host, member, rows.get(member.key), read, fetches))
+            if (await this.keepRead(host, member, rows.get(member.key), read, startedAt, fetches))
               for (const id of member.sessions.keys()) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
@@ -275,13 +279,14 @@ export class ReviewService {
    * something new. A read that the host answered always does, because the tab shows the
    * time of the last read. A pull request with
    * artifacts also updates their status and mirrors its review threads. Rejects, after it
-   * keeps the error, when the read failed.
+   * keeps the error, when the read failed. `startedAt` is the time of the request.
    */
   private async keepRead(
     host: CodeHost,
     member: ItemMember,
     previous: HostItemRecord | undefined,
     read: ItemRead | undefined,
+    startedAt: number,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
     if (read === 'missing') {
@@ -344,7 +349,7 @@ export class ReviewService {
         }
       }
     }
-    this.readThisRun.add(member.key);
+    this.readThisRun.set(member.key, startedAt);
     if (read.kind === 'pr' && !member.linkedOnly) this.keepCiResult(member, previous, read.detail);
     if (read.kind === 'pr' && member.artifacts.length > 0) {
       for (const entry of member.artifacts) this.apply(entry, member, read);
@@ -827,8 +832,10 @@ export class ReviewService {
     const failed = failedChecks(detail);
     if (failed.length === 0) return null;
     const since = session.waitingSince ?? 0;
-    // The agent can push a fix just before it waits, and an older read does not show it.
-    if ((row.fetchedAt ?? 0) <= since) return null;
+    // The agent can push a fix just before it waits. A read that started before the wait can
+    // miss that fix, also when the read ended later.
+    const readAt = this.readThisRun.get(member.key) ?? row.fetchedAt ?? 0;
+    if (readAt <= since) return null;
     if (this.tellsCi(session.id, detail)) {
       const told = this.store.ciResult(member.key);
       if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
@@ -914,12 +921,14 @@ export class ReviewService {
   /** Reads the item again after a write, so the Git tab shows the host's new state at once. */
   private async reread(member: ItemMember, host: CodeHost): Promise<void> {
     try {
+      const startedAt = Date.now();
       const reads = await host.fetchItems([member.ref]);
       await this.keepRead(
         host,
         member,
         this.store.hostItems().get(member.key),
         reads.get(member.key),
+        startedAt,
         new Map(),
       );
     } catch (error) {

@@ -1137,6 +1137,27 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, 1).state).toBe('waiting');
   });
 
+  it('leaves out a failed check whose read started before the wait and ended after it', async () => {
+    const context = ciSetup();
+    const { store, reviews, host, poll } = context;
+    await poll(ciRead(running));
+    host.answer = () => ciRead(failing);
+    const fetchItems = host.fetchItems.bind(host);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      clock.mockReturnValue(start + 2_000);
+      return reads;
+    });
+    await reviews.poll(true);
+    expect(store.hostItems().get(KEY)!.fetchedAt).toBe(start + 2_000);
+    expect(shownWaiting(context, start + 1_000).state).toBe('waiting');
+    await reviews.poll(true);
+    vi.restoreAllMocks();
+    expect(shownWaiting(context, start + 1_000).state).toBe('needs_you');
+  });
+
   it('shows a failed check that the agent was told of only when a later wait leaves it failed', async () => {
     const context = ciSetup();
     const { agents, store, poll } = context;
