@@ -32,7 +32,8 @@ import { SocketServer } from './server/socket-server.ts';
 import { spawnDetached } from './sessions/child-process.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
-import { AutoFix } from './review/auto-fix.ts';
+import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
+import { endedWithWait } from './review/takes-input.ts';
 import { CiSender } from './review/ci-sender.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
@@ -174,6 +175,10 @@ export class Daemon {
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
       getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+      // Without turn reports, nothing tells when the agent takes a message, so the owner must
+      // see what waits.
+      getsAutoFix: (id) =>
+        this.sessions.tracksTurns(id) && takesAutoFix(this.store, this.sessions, id),
     });
     this.threads = new ThreadService({
       store: this.store,
@@ -418,11 +423,7 @@ export class Daemon {
               : null,
           )
         : event.event === 'Stop'
-          ? this.ciSender.take(
-              session.id,
-              'stop',
-              this.store.getSession(session.id)?.state === 'waiting',
-            )
+          ? this.ciSender.take(session.id, 'stop', endedWithWait(this.store.getSession(session.id)))
           : null;
     if (event.event !== 'Stop') {
       // An edit that the agent makes before the first snapshot would not warn.
