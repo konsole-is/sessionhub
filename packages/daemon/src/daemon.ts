@@ -165,6 +165,7 @@ export class Daemon {
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
+      shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
     });
     this.projects = new ProjectService({

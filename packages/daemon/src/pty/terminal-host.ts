@@ -10,6 +10,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
 export interface SpawnOptions {
@@ -20,11 +21,14 @@ export interface SpawnOptions {
   env: Record<string, string>;
   cols?: number;
   rows?: number;
+  /** On Windows, the file where the shell writes whether it runs a command. */
+  stateFile?: string;
 }
 
 interface Running {
   process: pty.IPty;
   scrollback: Scrollback;
+  stateFile: string | null;
   exited: Promise<void>;
   /** Only on Windows, until the terminal closes or its shell exits. */
   programs: WindowsTerminalPrograms | null;
@@ -41,7 +45,8 @@ const GROUPS_REFRESH_MS = 1000;
 export interface TerminalHostOptions {
   /**
    * Reads the foreground process groups of the shells. Without it, Linux reads /proc for
-   * each question, and other systems run `ps` for all shells every second.
+   * each question, and macOS runs `ps` for all shells every second. Windows has no process
+   * groups: there each shell writes its own state (`SpawnOptions.stateFile`).
    */
   readForegroundGroups?: ForegroundGroupReader;
 }
@@ -62,7 +67,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     super();
     this.readGroups =
       options.readForegroundGroups ??
-      (process.platform === 'linux' ? null : foregroundGroupsFromPs);
+      (process.platform === 'darwin' ? foregroundGroupsFromPs : null);
   }
 
   /** Kills a process that still runs with the same id, and keeps only the new one. */
@@ -84,8 +89,13 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     });
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
-    const programs = process.platform === 'win32' ? programsOfNewest() : null;
-    const entry: Running = { process: child, scrollback: new Scrollback(), exited, programs };
+    const entry: Running = {
+      process: child,
+      scrollback: new Scrollback(),
+      stateFile: options.stateFile ?? null,
+      exited,
+      programs: process.platform === 'win32' ? programsOfNewest() : null,
+    };
     this.running.set(options.id, entry);
     if (this.readGroups && !this.groupsTimer) {
       this.groupsTimer = setInterval(() => {
@@ -106,6 +116,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       if (this.running.get(options.id) !== entry) return;
       this.running.delete(options.id);
       this.groups.delete(options.id);
+      if (entry.stateFile) removeShellState(entry.stateFile);
       if (this.running.size === 0 && this.groupsTimer) {
         clearInterval(this.groupsTimer);
         this.groupsTimer = null;
@@ -158,13 +169,18 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   /**
    * True when the shell of the terminal runs a job in the foreground, such as an agent
-   * or a script that starts one. Off Linux the answer can be old; await refreshForeground
+   * or a script that starts one. On macOS the answer can be old; await refreshForeground
    * first for a fresh one. Null when the terminal is not running or its process groups
    * cannot be read.
    */
   runsJob(id: string): boolean | null {
     const pid = this.pid(id);
     if (pid === null) return null;
+    const stateFile = this.running.get(id)?.stateFile;
+    if (stateFile) {
+      const state = readShellState(stateFile);
+      return state === null ? null : state === 'busy';
+    }
     const group = this.readGroups ? this.groups.get(id) : foregroundGroupFromProc(pid);
     return group === undefined || group === null ? null : group !== pid;
   }
@@ -221,8 +237,18 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     for (const id of this.running.keys()) this.kill(id);
   }
 
-  /** Resolves once the terminal prints its first output, or after the timeout. */
-  waitForOutput(id: string, timeoutMs: number): Promise<void> {
+  /**
+   * Resolves once the terminal prints its first output, or after the timeout. A shell with a
+   * state file must show its first prompt: Windows itself prints to a new terminal.
+   */
+  async waitForOutput(id: string, timeoutMs: number): Promise<void> {
+    const stateFile = this.running.get(id)?.stateFile;
+    if (stateFile) {
+      const end = Date.now() + timeoutMs;
+      while (readShellState(stateFile) !== 'idle' && this.isAlive(id) && Date.now() < end)
+        await delay(25);
+      return;
+    }
     return new Promise((resolve) => {
       if (this.buffer(id).length > 0) return resolve();
       const done = () => {
