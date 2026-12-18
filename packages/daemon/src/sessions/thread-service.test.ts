@@ -463,6 +463,50 @@ describe('SessionService with a draft or an inbox', () => {
     expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
   });
 
+  it('keeps keys from before a permission prompt out of it, and passes on those that answer it', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    sessionService.ownerTypes('term-A', 'mine\r');
+    store.updateSession('A', dialog);
+    sessionService.ownerTypes('term-A', '2');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '2']);
+    store.updateSession('A', { state: 'working' });
+    notifier.changed('sessions', 'A');
+    expect(await sent).toBe(true);
+    await tick();
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '2', '\r', 'mine\r']);
+  });
+
+  it('keeps keys from a permission prompt that opens right after the Enter', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    await vi.waitFor(() => expect(host.written).toHaveLength(2));
+    sessionService.ownerTypes('term-A', 'mine\r');
+    store.updateSession('A', dialog);
+    expect(await sent).toBe(true);
+    await tick();
+    expect(host.written).toHaveLength(2);
+    store.updateSession('A', { state: 'working' });
+    notifier.changed('sessions', 'A');
+    await tick();
+    expect(host.written.at(-1)).toEqual(['term-A', 'mine\r']);
+  });
+
+  it.each([
+    ['before the Enter', 1],
+    ['after the Enter', 2],
+  ])('drops the held keys when the agent exits %s', async (_, writes) => {
+    const { host, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    await vi.waitFor(() => expect(host.written).toHaveLength(writes));
+    sessionService.ownerTypes('term-A', 'rm it\r');
+    host.exited.add('term-A');
+    expect(await sent).toBe(writes === 2);
+    await tick();
+    expect(host.written).toHaveLength(writes);
+  });
+
   it('sends nothing through an inbox that goes away while it opens', async () => {
     const { host, sessionService } = running();
     const { state, inbox } = fakeInbox();

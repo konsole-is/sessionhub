@@ -201,7 +201,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class SessionService {
   private loggedUnreadableGroups = false;
   /** The message that each agent terminal types now, by terminal id. */
-  private readonly typing = new Map<string, Promise<boolean>>();
+  private readonly typing = new Map<string, Promise<void>>();
   /** The last message that waits to go out to each agent terminal, by terminal id. */
   private readonly messages = new Map<string, Promise<boolean>>();
   /** Where the agent in each agent terminal takes messages, by terminal id. */
@@ -1274,13 +1274,13 @@ export class SessionService {
 
   /** Writes what the owner types in the app into a terminal. */
   ownerTypes(terminalId: string, data: string): void {
+    const terminal = this.store.getTerminal(terminalId);
+    const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
-    if (held) {
+    if (held && !(session && this.dialogOpen(session.id))) {
       held.push(data);
       return;
     }
-    const terminal = this.store.getTerminal(terminalId);
-    const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
       this.drafts.typed(terminalId, data);
@@ -1289,11 +1289,22 @@ export class SessionService {
     this.host.write(terminalId, data);
   }
 
-  /** Writes the keys that the owner pressed while a message was submitted. */
-  private releaseKeys(terminalId: string): void {
-    const held = this.heldKeys.get(terminalId);
+  /**
+   * Writes the keys that the owner pressed while text was submitted. They are for the input box
+   * of the agent, so they wait while a dialog is open, and are dropped when the agent exited.
+   */
+  private async releaseKeys(sessionId: string, terminalId: string): Promise<void> {
+    while (this.heldKeys.get(terminalId)?.length) {
+      if (!(await this.stillRuns(sessionId, terminalId))) break;
+      if (!this.dialogOpen(sessionId)) {
+        const held = this.heldKeys.get(terminalId) ?? [];
+        this.heldKeys.delete(terminalId);
+        for (const data of held) this.ownerTypes(terminalId, data);
+        return;
+      }
+      await this.nextChange();
+    }
     this.heldKeys.delete(terminalId);
-    for (const data of held ?? []) this.ownerTypes(terminalId, data);
   }
 
   /** Tells those that wait for the draft in the terminal to look again. */
@@ -1469,33 +1480,30 @@ export class SessionService {
       }
       // Keys of the owner between the text and the Enter would go out with the message.
       this.heldKeys.set(id, []);
-      try {
-        await pause(SUBMIT_DELAY_MS);
-        for (;;) {
-          if (!(await this.stillRuns(sessionId, id))) return false;
-          // No wait can come between this look and the Enter, which would answer a dialog.
-          if (!ready || !this.dialogOpen(sessionId)) break;
-          this.releaseKeys(id);
-          await this.nextChange();
-          this.heldKeys.set(id, []);
-        }
-        this.host.write(id, SUBMIT);
-        this.drafts.typed(id, SUBMIT);
-        this.draftGone(sessionId, id);
-        await pause(SUBMIT_DELAY_MS);
-        return true;
-      } finally {
-        this.releaseKeys(id);
+      await pause(SUBMIT_DELAY_MS);
+      for (;;) {
+        if (!(await this.stillRuns(sessionId, id))) return false;
+        // No wait can come between this look and the Enter, which would answer a dialog.
+        if (!ready || !this.dialogOpen(sessionId)) break;
+        await this.nextChange();
       }
+      this.host.write(id, SUBMIT);
+      this.drafts.typed(id, SUBMIT);
+      this.draftGone(sessionId, id);
+      await pause(SUBMIT_DELAY_MS);
+      return true;
     };
     const before = this.typing.get(id);
     const afterWait = () => type(true);
     const typed = before ? before.then(afterWait, afterWait) : type(false);
-    this.typing.set(id, typed);
+    // The next text waits for the held keys too, but the sender of this one does not.
+    const release = () => this.releaseKeys(sessionId, id);
+    const released = typed.then(release, release);
+    this.typing.set(id, released);
     const done = () => {
-      if (this.typing.get(id) === typed) this.typing.delete(id);
+      if (this.typing.get(id) === released) this.typing.delete(id);
     };
-    void typed.then(done, done);
+    void released.then(done, done);
     return typed.catch(() => false);
   }
 
@@ -1507,12 +1515,13 @@ export class SessionService {
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     await this.refreshAgents();
-    if (!this.queueTyping(sessionId, text, submit)) return false;
+    const typed = this.queueTyping(sessionId, text, submit);
+    if (!typed) return false;
     if (submit) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
     }
-    return (await this.typing.get(this.agentTerminal(sessionId)!.id)) === true;
+    return typed;
   }
 
   /**

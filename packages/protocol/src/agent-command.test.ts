@@ -41,6 +41,8 @@ it.each([
   ['codex --profile a#b 2>&1 | tee log', 'codex --profile a#b 2>&1 --new | tee log'],
   ['claude --model $(cat m | head -1); echo', 'claude --model $(cat m | head -1) --new ; echo'],
   ["claude --name 'it; is' \\; && x", "claude --name 'it; is' \\; --new && x"],
+  ['codex\necho ready', 'codex --new \necho ready'],
+  ['codex; echo ready', 'codex --new ; echo ready'],
   ['custom # note', 'custom # note --new'],
 ])('adds words to the arguments of the agent in %s', (command, expected) => {
   expect(addAgentArguments(command, ' --new')).toBe(expected);

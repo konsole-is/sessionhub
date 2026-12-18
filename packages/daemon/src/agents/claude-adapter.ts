@@ -701,8 +701,8 @@ interface TurnStart {
 /**
  * Adds the agent's answer from the transcript to each comment thread that the last turn
  * answered, for agents that answered in the terminal instead of with reply_to_comment.
- * Those are the thread of the prompt and the threads of comments that reached the agent
- * during the turn. Without `turn`, when the caller did not see the prompt, it is the thread
+ * Those are the thread of the prompt, and the thread of a comment that reached the agent
+ * during the turn when the answer names that comment. Without `turn`, when the caller did not see the prompt, it is the thread
  * of the last prompt in the transcript. Returns the number of answers.
  */
 export function collectTranscriptReplies(
@@ -716,21 +716,29 @@ export function collectTranscriptReplies(
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath, undefined, agent);
   const last = entries.findLastIndex((entry) => entry.role === 'user');
-  /** The index in `entries` from which an answer counts, by the id of the comment. */
-  const askedAt = new Map<number | null, number>();
-  if (turn) askedAt.set(turn.commentId, 0);
+  /** When each comment reached the agent, and the index in `entries` from which an answer counts. */
+  const reached = new Map<number | null, { at: number; from: number; during: boolean }>();
   entries.forEach((entry, index) => {
     if (turn ? entry.peer && entry.at >= turn.at : index === last)
-      askedAt.set(commentIdOf(entry.text), index + 1);
+      reached.set(commentIdOf(entry.text), { at: entry.at, from: index + 1, during: !!turn });
   });
+  if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
   let answers = 0;
   for (const thread of waiting) {
-    const from = askedAt.get(thread.id);
-    if (from === undefined) continue;
+    const comment = reached.get(thread.id);
     const asked = thread.messages.at(-1)!.at;
+    // The agent did not see a later message of the thread that still waits.
+    if (!comment || comment.at < asked) continue;
+    // The text after a comment that came during the turn can be about the prompt of the turn.
+    const names = new RegExp(`\\bcomment #?${thread.id}\\b`, 'i');
     const answer = entries
-      .slice(from)
-      .findLast((entry) => entry.role === 'assistant' && entry.at > asked);
+      .slice(comment.from)
+      .findLast(
+        (entry) =>
+          entry.role === 'assistant' &&
+          entry.at > asked &&
+          (!comment.during || names.test(entry.text)),
+      );
     if (!answer) continue;
     store.addMessage({
       threadId: thread.id,

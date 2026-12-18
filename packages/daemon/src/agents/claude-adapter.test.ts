@@ -1208,7 +1208,7 @@ describe('collectTranscriptReplies', () => {
       user('10:01:40', '[Request interrupted by user]'),
       agent('10:02:00', 'Fixed it.'),
     ]);
-    const env = { sessionEnv: 'hosted' };
+    const env = { sessionEnv: 'hosted', at: Date.parse('2026-12-13T10:01:00Z') };
     adapter.handle(
       hook('UserPromptSubmit', { prompt: `[sessionhub comment ${id} · f0.go line 1]` }, env),
     );
@@ -1298,9 +1298,9 @@ describe('collectTranscriptReplies', () => {
     expect(last(id)).toMatchObject({ author: 'you' });
   });
 
-  it('answers a comment that reached the agent during a turn that another prompt started', () => {
-    const { store, threads, write, last } = setupThreads(2);
-    const [early, added] = threads;
+  it('answers a comment that came during a turn only with text that names it and follows its last message', () => {
+    const { store, threads, write, last } = setupThreads(4);
+    const [early, named, unnamed, followed] = threads as [number, number, number, number];
     const adapter = new ClaudeAdapter({
       store,
       notifier: quietNotifier(),
@@ -1316,22 +1316,29 @@ describe('collectTranscriptReplies', () => {
       isMeta: true,
       origin: { kind: 'peer' },
     });
+    store.addMessage({
+      threadId: followed,
+      author: 'you',
+      authorName: 'You',
+      body: 'And this?',
+      at: Date.parse('2026-12-13T10:01:40Z'),
+    });
     write([
-      peer('10:00:40', early!),
-      agent('10:00:50', 'An earlier turn.'),
+      peer('10:00:40', early),
       user('10:01:00', 'Run the tests'),
-      peer('10:01:30', added!),
-      agent('10:02:00', 'The tests pass, and it is for speed.'),
+      ...[named, unnamed, followed].map((id) => peer('10:01:30', id)),
+      agent('10:02:00', `Comment ${named}: for speed. Comment ${followed} and ${early}: yes.`),
+      agent('10:02:10', 'The tests pass.'),
     ]);
     const env = { sessionEnv: 'hosted' };
     const at = Date.parse('2026-12-13T10:01:00Z');
     adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, { ...env, at }));
     adapter.handle(hook('Stop', {}, env));
-    expect(last(added!)).toMatchObject({
+    expect(last(named)).toMatchObject({
       author: 'agent',
       body: expect.stringContaining('for speed'),
     });
-    expect(last(early!)).toMatchObject({ author: 'you' });
+    for (const id of [early, unnamed, followed]) expect(last(id)).toMatchObject({ author: 'you' });
   });
 
   it('gives a comment queued during another turn no answer from that turn', () => {
