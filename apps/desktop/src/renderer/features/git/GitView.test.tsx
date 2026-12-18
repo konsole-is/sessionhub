@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { GitView as GitViewData, HostItem, HostState } from '@sessionhub/protocol';
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import {
@@ -119,6 +120,21 @@ describe('GitView', () => {
     await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
     expect(screen.getByRole('radio', { name: 'Issues' })).toHaveAttribute('aria-checked', 'true');
     expect(rowOf(/#7/)).toBeInTheDocument();
+  });
+
+  it('keeps the open item when it leaves the filter, until the owner chooses a filter', async () => {
+    const user = userEvent.setup();
+    const second = prItem(9, { title: 'Fix import', waiting: [waitingComment()] });
+    let items = [prItem(5, { waiting: [waitingComment()] }), second];
+    installBridge({ 'git.get': () => view(items) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await user.click(await screen.findByRole('radio', { name: 'Waits for me' }));
+    items = [prItem(5), second];
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    await waitFor(() => expect(numbers(list())).toEqual(['#9']));
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('#5');
+    await user.click(screen.getByRole('radio', { name: 'Waits for me' }));
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('#9');
   });
 
   it('keeps the list reachable with Tab when a filter hides the selected item', async () => {
