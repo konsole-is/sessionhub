@@ -52,7 +52,9 @@ sessionhub install
 
 Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. Setup installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose.
 
-You can also open **Install integrations** in the sidebar. It suggests setup for detected agents with missing components. To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
+You can also connect an agent in the app. If sessionhub finds an agent that is not connected, or an integration that is incomplete or out of date, the sidebar shows a card with **Connect** or **Repair**. To see each configuration folder, or to remove an integration, open **Settings** > **Agents** > **Integrations**.
+
+To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
 
 | Goal                              | Command                                                       |
 | --------------------------------- | ------------------------------------------------------------- |
@@ -70,7 +72,7 @@ Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.code
 
 1. In Codex, open `/hooks`, review the SessionHub commands and approve them if you trust them. Restart Codex.
 2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the server.
-3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and use **Repair Codex** in the sidebar.
+3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and make sure that **Settings** > **Agents** > **Integrations** shows Codex as **Connected**.
 
 Run `sessionhub uninstall --agent codex` to remove the integration. Sessionhub keeps edited entries and skills that another Codex home still uses.
 

@@ -33,6 +33,7 @@ export const keys = {
   allFiles: ['file'] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
+  installChange: ['installChange'] as const,
   config: ['config'] as const,
   launcher: (query: string) => ['launcher', query] as const,
   repositories: ['repositories'] as const,
@@ -193,7 +194,12 @@ export const useRestartStatus = () =>
   });
 
 export const useInstallStatus = () =>
-  useQuery({ queryKey: keys.install, queryFn: () => request('install.status', { agent: 'both' }) });
+  useQuery({
+    queryKey: keys.install,
+    queryFn: () => request('install.status', { agent: 'both' }),
+    // The CLI and the agents change these files too, so a page that opens reads them again.
+    staleTime: 0,
+  });
 
 /** The query of the configuration, for useConfig and for a read outside a component. */
 export const configQuery = {

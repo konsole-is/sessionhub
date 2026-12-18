@@ -139,6 +139,14 @@ function ourHookCount(settings: Settings): number {
     .filter((hook) => typeof hook?.command === 'string' && OURS.test(hook.command)).length;
 }
 
+function readableText(file: string): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 interface McpServer {
   command?: string;
   args?: string[];
@@ -148,6 +156,8 @@ interface McpServer {
  * Whether the hooks and the MCP server of a Claude configuration folder run the CLI `cli`.
  * Entries that run another copy of the CLI, such as a source checkout after the switch
  * to a packaged app, count as missing, so that the install notice offers to replace them.
+ * A skill file that cannot be read, or with other text than this version installs, counts as
+ * missing too.
  */
 export function installStatus(configDirInput: string, cli: CliCommand): InstallStatus {
   const configDir = expandHome(configDirInput);
@@ -165,7 +175,9 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
   const wanted = [cli.command, ...sessionhubMcpServer(cli).args];
   const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
   const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
-  const skills = [...SKILLS.keys()].every((name) => existsSync(skillFile(configDir, name)));
+  const skills = [...SKILLS].every(
+    ([name, markdown]) => readableText(skillFile(configDir, name)) === markdown,
+  );
   const managed =
     Boolean(server) ||
     ourHookCount(settings) > 0 ||

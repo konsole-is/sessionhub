@@ -1,6 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Project, RestartStatus, Session } from '@sessionhub/protocol';
 import { session } from '../../stories/fixtures.ts';
+import {
+  claudeConnected,
+  claudeIncomplete,
+  codexAbsent,
+  codexConnected,
+  integrationAnswers,
+} from '../../stories/integrations.ts';
 import { groupSessions } from './grouping.ts';
 import { Sidebar } from './Sidebar.tsx';
 
@@ -237,3 +244,45 @@ export const OlderDaemon: Story = {
     bridge: { daemonVersion: '0.1.0', handlers: { 'restart.status': () => restart } },
   },
 };
+
+const withIntegrations = (answers: ReturnType<typeof integrationAnswers>): Story => ({
+  parameters: { bridge: { handlers: { 'restart.status': () => restart, ...answers } } },
+  beforeEach: () => {
+    const key = 'install.dismissed.codex:/home/owner/.codex';
+    localStorage.removeItem(key);
+    return () => localStorage.removeItem(key);
+  },
+});
+
+/** Every agent works, so the sidebar says nothing about the integrations. */
+export const IntegrationsConnected: Story = withIntegrations(
+  integrationAnswers([claudeConnected, codexConnected]),
+);
+
+/** Codex is on the PATH and not connected. Connect shows what comes next. */
+export const IntegrationToConnect: Story = withIntegrations(
+  integrationAnswers([claudeConnected, codexAbsent]),
+);
+
+/** An update changed the skills, so Claude Code needs a repair. */
+export const IntegrationToRepair: Story = withIntegrations(
+  integrationAnswers([claudeIncomplete, codexConnected]),
+);
+
+/** The repair fails: click Repair to see the reason. */
+export const IntegrationRepairFails: Story = withIntegrations(
+  integrationAnswers(
+    [claudeIncomplete, codexConnected],
+    '/home/owner/.claude/settings.json is not valid JSON. Correct it, then try again.',
+  ),
+);
+
+/** Many folders need a repair: the cards scroll, and the sessions keep their place. */
+export const IntegrationsInManyFolders: Story = withIntegrations(
+  integrationAnswers(
+    ['', '-work', '-home', '-lab', '-old'].map((suffix) => ({
+      ...claudeIncomplete,
+      configDir: `/home/owner/.claude${suffix}`,
+    })),
+  ),
+);

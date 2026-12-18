@@ -29,6 +29,7 @@ import {
   type SaveOutcome,
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
+import { IntegrationsSection } from './IntegrationsSection.tsx';
 import { PromptsSection } from './PromptsSection.tsx';
 import { Providers } from './Providers.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
@@ -484,6 +485,7 @@ function Agents(props: SectionProps) {
       <SettingsGroup id="providers" card={false}>
         <Providers {...props} />
       </SettingsGroup>
+      <IntegrationsSection />
       <SettingsGroup id="new-sessions">
         <SelectSetting
           label="Default agent"

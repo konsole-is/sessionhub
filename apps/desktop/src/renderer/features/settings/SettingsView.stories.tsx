@@ -1,6 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { defaultConfig, type Config, type RepositoryRow } from '@sessionhub/protocol';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
+import {
+  claudeConnected,
+  claudeIncomplete,
+  codexAbsent,
+  codexConnected,
+  integrationAnswers,
+} from '../../stories/integrations.ts';
 import { SettingsView } from './SettingsView.tsx';
 
 const config = (): Config => {
@@ -28,6 +35,7 @@ const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
   handlers: {
     'config.get': config,
     'repositories.list': () => repositories,
+    ...integrationAnswers([claudeConnected, codexConnected]),
     ...patch.handlers,
   },
 });
@@ -45,6 +53,14 @@ type Story = StoryObj<typeof meta>;
 export const General: Story = { args: { initialSection: 'general' } };
 
 export const Agents: Story = { args: { initialSection: 'agents' } };
+
+/** Claude Code needs a repair, and Codex is not connected. The buttons work. */
+export const AgentsToConnect: Story = {
+  args: { initialSection: 'agents' },
+  parameters: {
+    bridge: daemon({ handlers: integrationAnswers([claudeIncomplete, codexAbsent]) }),
+  },
+};
 
 export const Terminal: Story = { args: { initialSection: 'terminal' } };
 
