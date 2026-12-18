@@ -131,7 +131,7 @@ export class MainCheckoutWatch {
   private readonly seen = new Set<string>();
   /** The warning of a check that finished after its caller stopped waiting. */
   private readonly late = new Map<string, string>();
-  /** The attention of a warning, until the end of a turn shows it. */
+  /** The attention of a warning, until the end of the turn. */
   private readonly unshown = new Map<string, string>();
   /** The running check of each session. Checks of one session run one after the other. */
   private readonly running = new Map<string, Promise<string | null>>();
@@ -195,16 +195,16 @@ export class MainCheckoutWatch {
   }
 
   /**
-   * Marks the session again as needing the owner for its last warning, when the session
-   * has no attention. Call it at the end of a turn that the agent does not go on with,
-   * since the next tool of the agent clears the attention.
+   * Marks the session again as needing the owner for the warning of the turn, when the
+   * session has no attention. Call it at the end of each turn that the agent does not go on
+   * with, since the next tool of the agent clears the attention. A warning counts for one
+   * end of a turn, also when another attention hides it there.
    */
   turnEnded(sessionId: string): void {
     const attention = this.unshown.get(sessionId);
+    this.unshown.delete(sessionId);
     const session = this.store.getSession(sessionId);
     if (!attention || !session || session.state === 'ended' || session.state === 'archived') return;
-    if (session.attention !== null && session.attentionKind !== 'checkout') return;
-    this.unshown.delete(sessionId);
     if (session.attention !== null) return;
     this.setAttention(sessionId, attention);
   }

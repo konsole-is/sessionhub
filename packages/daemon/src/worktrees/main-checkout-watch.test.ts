@@ -394,4 +394,26 @@ describe('MainCheckoutWatch', () => {
       attentionKind: 'checkout',
     });
   });
+
+  it.each([
+    { wait: 'outside work', state: 'waiting', attention: 'CI on #120', attentionKind: null },
+    { wait: 'an answer', state: 'needs_you', attention: 'Merge now?', attentionKind: 'question' },
+  ] as const)(
+    'does not mark a later turn for a warning of a turn that ended with a wait for $wait',
+    async ({ state, attention, attentionKind }) => {
+      const { dir, watch, check, session, store } = setup();
+      await check();
+      writeFileSync(join(dir, 'notes.txt'), 'notes\n');
+      expect(await check()).toContain('notes.txt');
+      store.updateSession('s', { state, attention, attentionKind });
+      watch.turnEnded('s');
+      expect(session()).toMatchObject({ state, attention });
+      // The next turn changes nothing in the main checkout and ends with no attention.
+      store.updateSession('s', { state: 'working', attention: null });
+      expect(await check()).toBeNull();
+      store.updateSession('s', { state: 'idle', attention: null });
+      watch.turnEnded('s');
+      expect(session()).toMatchObject({ state: 'idle', attention: null });
+    },
+  );
 });
