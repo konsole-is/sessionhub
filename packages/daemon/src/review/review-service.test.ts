@@ -959,7 +959,7 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart };
+    return { store, host, reviews, agents, poll, restart };
   }
 
   it('records a failure as due for the owning session once two reads agree', async () => {
