@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { openTarget } from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
@@ -35,10 +36,13 @@ describe('openAction', () => {
     expect(openAction(folder('results'))).toBe('open');
   });
 
-  it('reveals a file with an execute bit, even with a plain extension', () => {
-    expect(openAction(file('build', 0o755))).toBe('reveal');
-    expect(openAction(file('notes.txt', 0o755))).toBe('reveal');
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'reveals a file with an execute bit, even with a plain extension',
+    () => {
+      expect(openAction(file('build', 0o755))).toBe('reveal');
+      expect(openAction(file('notes.txt', 0o755))).toBe('reveal');
+    },
+  );
 
   it('reveals each file type that it does not know as plain', () => {
     for (const name of [

@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
 import { MARKER_FILE } from './hooks.ts';
+import { pathFromGit, realPathOrNull } from '../fs/folders.ts';
 
 /** A linked worktree of a repository, as git lists it. */
 export interface LinkedWorktree {
@@ -41,13 +42,14 @@ export async function linkedWorktrees(
   }
   const valueOf = (record: string[], key: string) =>
     record.find((field) => field === key || field.startsWith(`${key} `))?.slice(key.length + 1);
-  const main = realPath(valueOf(records[0]!, 'worktree') ?? '') ?? dirname(common);
+  const main =
+    realPathOrNull(valueOf(records[0]!, 'worktree') ?? '') ?? dirname(pathFromGit(common));
   const found: LinkedWorktree[] = [];
   for (const record of records.slice(1)) {
     const value = (key: string) => valueOf(record, key);
     const listed = value('worktree');
     if (!listed || value('prunable') !== undefined || value('bare') !== undefined) continue;
-    const path = realPath(listed);
+    const path = realPathOrNull(listed);
     if (!path) continue;
     const folder = admin.get(path);
     const branch = value('branch');
@@ -77,7 +79,7 @@ function adminFolders(common: string): Map<string, string> {
     try {
       // `gitdir` holds the path of the worktree's `.git` file.
       const target = readFileSync(join(folder, 'gitdir'), 'utf8').trim();
-      const path = realPath(dirname(isAbsolute(target) ? target : resolve(folder, target)));
+      const path = realPathOrNull(dirname(isAbsolute(target) ? target : resolve(folder, target)));
       if (path) folders.set(path, folder);
     } catch {
       // A folder that git is still writing, or one that is not a worktree's.
@@ -110,13 +112,5 @@ function createdAt(folder: string): number {
     return statSync(join(folder, 'commondir')).mtimeMs;
   } catch {
     return 0;
-  }
-}
-
-function realPath(path: string): string | null {
-  try {
-    return realpathSync(path);
-  } catch {
-    return null;
   }
 }

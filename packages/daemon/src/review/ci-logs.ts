@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, posix } from 'node:path';
 import type { HostCheck } from '@sessionhub/protocol';
 import { tryGit } from '../git/git.ts';
 
@@ -8,7 +8,7 @@ import { tryGit } from '../git/git.ts';
 export const CI_LOG_LIMIT = 5 * 1024 * 1024;
 
 const ROOT = '.sessionhub';
-const LOGS = join(ROOT, 'ci-logs');
+const LOGS = posix.join(ROOT, 'ci-logs');
 const MIB = 1024 * 1024;
 
 /** The saved log of one failed check. */
@@ -43,7 +43,7 @@ export function logFileName(checkName: string): string {
  */
 function noLinkOn(folder: string, rel: string): boolean {
   let path = folder;
-  for (const part of rel.split(sep)) {
+  for (const part of rel.split('/')) {
     path = join(path, part);
     try {
       if (lstatSync(path).isSymbolicLink()) return false;
@@ -57,7 +57,7 @@ function noLinkOn(folder: string, rel: string): boolean {
 /** The folder, relative to the session folder, of the logs of the repository `slug`. */
 function repoDir(slug: string): string {
   const [owner = '', repo = ''] = slug.split('/');
-  return join(LOGS, safeName(owner, 'owner'), safeName(repo, 'repo'));
+  return posix.join(LOGS, safeName(owner, 'owner'), safeName(repo, 'repo'));
 }
 
 /** The last CI_LOG_LIMIT bytes of `log`, from a line start, after a line that says it was cut. */
@@ -94,7 +94,7 @@ export async function saveCiLogs(
   failed: HostCheck[],
   fetchLog: (logId: string) => Promise<string>,
 ): Promise<SavedLog[]> {
-  const dir = join(repoDir(slug), `${number}-${shortSha(commit)}`);
+  const dir = posix.join(repoDir(slug), `${number}-${shortSha(commit)}`);
   const used = new Set<string>();
   const saved: SavedLog[] = [];
   let excluded = false;
@@ -112,10 +112,11 @@ export async function saveCiLogs(
       let name = logFileName(check.name);
       for (let n = 2; used.has(name); n++) name = logFileName(`${check.name}-${n}`);
       used.add(name);
-      if (!noLinkOn(folder, join(dir, name))) throw new Error('its path holds a symbolic link');
+      if (!noLinkOn(folder, posix.join(dir, name)))
+        throw new Error('its path holds a symbolic link');
       await mkdir(join(folder, dir), { recursive: true });
       await writeFile(join(folder, dir, name), text);
-      saved.push({ check, path: join(dir, name), bytes: Buffer.byteLength(text) });
+      saved.push({ check, path: posix.join(dir, name), bytes: Buffer.byteLength(text) });
     } catch (error) {
       process.stderr.write(
         `cannot save the CI log of ${check.name}: ${(error as Error).message}\n`,

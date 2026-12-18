@@ -19,6 +19,7 @@ import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
+import { isWindowsPath, pathBelow } from '@sessionhub/protocol';
 
 interface Located {
   workspace: Workspace;
@@ -38,28 +39,36 @@ function locate(view: View, ref: FileRef | null): Located | null {
   return null;
 }
 
+/** `path` from the folder `root`, or null when it is absolute and not below `root`. */
+function pathFrom(root: string, path: string): string | null {
+  if (path.startsWith('/') || isWindowsPath(path)) return pathBelow(root, path);
+  const plain = isWindowsPath(root) ? path.replaceAll('\\', '/') : path;
+  return plain.replace(/^\.\//, '');
+}
+
+/** The path of the changed file that `path` names. On Windows, case does not count. */
+function changedPath(workspace: Workspace, path: string): string | null {
+  const paths = workspace.changes.flatMap((change) => change.files.map((file) => file.path));
+  if (paths.includes(path)) return path;
+  if (!isWindowsPath(workspace.root)) return null;
+  return paths.find((candidate) => candidate.toLowerCase() === path.toLowerCase()) ?? null;
+}
+
 /**
  * The file at `path`: a changed file of a workspace whose root holds it, or of any workspace
  * for a relative path. Else the path in the first workspace, which shows that it has no changes.
  */
 function fileAt(view: View, path: string): FileRef | null {
   for (const workspace of view.workspaces) {
-    const relative = path.startsWith(`${workspace.root}/`)
-      ? path.slice(workspace.root.length + 1)
-      : path.startsWith('/')
-        ? null
-        : path.replace(/^\.\//, '');
-    if (relative !== null && locate(view, { root: workspace.root, path: relative }))
-      return { root: workspace.root, path: relative };
+    const relative = pathFrom(workspace.root, path);
+    const changed = relative === null ? null : changedPath(workspace, relative);
+    if (changed !== null) return { root: workspace.root, path: changed };
   }
   const workspace =
-    view.workspaces.find((candidate) => path.startsWith(`${candidate.root}/`)) ??
+    view.workspaces.find((candidate) => pathBelow(candidate.root, path) !== null) ??
     view.workspaces[0];
   if (!workspace) return null;
-  return {
-    root: workspace.root,
-    path: path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path,
-  };
+  return { root: workspace.root, path: pathFrom(workspace.root, path) ?? path };
 }
 
 function firstFile(view: View): FileRef | null {

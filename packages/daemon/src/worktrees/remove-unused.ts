@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
-import { isWithin, realOrSame } from './folders-in-use.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
+import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
  * Removes a session worktree and its branch when the session left no trace in it: HEAD is
@@ -64,9 +64,9 @@ export async function deleteBranchAt(
 async function holdsWorktree(path: string, env: NodeJS.ProcessEnv): Promise<boolean | null> {
   const worktrees = await worktreeList(path, env);
   if (worktrees === null) return null;
-  const root = realOrSame(path);
+  const root = realPathOrSame(path);
   return worktrees
-    .map((worktree) => realOrSame(worktree.path))
+    .map((worktree) => realPathOrSame(worktree.path))
     .some((folder) => folder !== root && isWithin(root, folder));
 }
 

@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
-import { isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { isAbsolute, join, posix, resolve } from 'node:path';
 import type { z } from 'zod';
 import type {
   Artifact,
@@ -33,6 +33,7 @@ import {
 } from './done-check.ts';
 import { phaseLinkText, readPhaseLink } from './phase-links.ts';
 import { toolSchemas, type ToolName } from './tool-schemas.ts';
+import { pathInRepository } from '../fs/folders.ts';
 
 export interface McpToolsOptions {
   store: Store;
@@ -115,7 +116,8 @@ function sessionLabel(session: SessionRecord): string {
  * Throws for a path outside `root`.
  */
 function repoPath(root: string, path: string): string {
-  const relativePath = isAbsolute(path) ? relative(root, path) : path;
+  // An agent on Windows can write a path with either slash.
+  const relativePath = pathInRepository(root, isAbsolute(path) ? path : join(root, path));
   const normalized = posix
     .normalize(relativePath)
     .replace(/^(\.\/)+/, '')

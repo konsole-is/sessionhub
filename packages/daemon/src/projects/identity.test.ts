@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore } from '../../test/helpers.ts';
 import type { Store } from '../store/store.ts';
 import { loadIdentity, publicKeyOf } from './identity.ts';
@@ -46,12 +47,15 @@ describe('loadIdentity', () => {
     expect(first.deviceSeed).toHaveLength(32);
   });
 
-  it('writes the seed to a file that only the owner can read', () => {
-    const identity = loadIdentity(store, stateDir);
-    const file = join(stateDir, 'device.seed');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(readFileSync(file).equals(identity.deviceSeed)).toBe(true);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'writes the seed to a file that only the owner can read',
+    () => {
+      const identity = loadIdentity(store, stateDir);
+      const file = join(stateDir, 'device.seed');
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(readFileSync(file).equals(identity.deviceSeed)).toBe(true);
+    },
+  );
 
   it('leaves only the seed file in the state folder', () => {
     loadIdentity(store, stateDir);
@@ -70,16 +74,19 @@ describe('loadIdentity', () => {
   it('makes the state folder when it is missing', () => {
     const missing = join(stateDir, 'state');
     expect(loadIdentity(store, missing).deviceSeed).toHaveLength(32);
-    expect(statSync(missing).mode & 0o777).toBe(0o700);
+    if (!windowsLacks('file modes')) expect(statSync(missing).mode & 0o777).toBe(0o700);
   });
 
-  it('closes a seed file that is open to others before it reads it', () => {
-    const first = loadIdentity(store, stateDir);
-    const file = join(stateDir, 'device.seed');
-    chmodSync(file, 0o644);
-    expect(loadIdentity(store, stateDir).deviceSeed.equals(first.deviceSeed)).toBe(true);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'closes a seed file that is open to others before it reads it',
+    () => {
+      const first = loadIdentity(store, stateDir);
+      const file = join(stateDir, 'device.seed');
+      chmodSync(file, 0o644);
+      expect(loadIdentity(store, stateDir).deviceSeed.equals(first.deviceSeed)).toBe(true);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    },
+  );
 
   it('takes the member id that the store already holds', () => {
     store.setValue('member_id', 'kept');

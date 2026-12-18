@@ -12,6 +12,7 @@ import { Icon, type IconName } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { itemState } from '../git/git.ts';
 import styles from './Overview.module.css';
+import { basename } from '../../components/format.ts';
 
 const phaseLabel: Record<Phase['state'], string> = {
   done: 'Done',
@@ -265,11 +266,6 @@ function itemStates(artifacts: Artifact[], items: HostItem[]): ReadonlyMap<strin
 function openArtifact(artifact: Artifact): void {
   if (artifact.url) void bridge().openUrl(artifact.url);
   else if (artifact.path) void bridge().openPath(artifact.path);
-}
-
-/** The last part of a path, such as "Phases.tsx". */
-function basename(path: string): string {
-  return path.replace(/\/+$/, '').split('/').pop() || path;
 }
 
 /** The name of a web page by its host, such as "example.com". */

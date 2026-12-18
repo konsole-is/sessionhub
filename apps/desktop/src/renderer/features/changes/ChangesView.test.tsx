@@ -218,6 +218,24 @@ describe('ChangesView', () => {
     });
   });
 
+  it.each(['retry.go', '.\\RETRY.go', 'c:/Work/widgets-api/Retry.go'])(
+    'shows the diff of a file in a Windows folder for the path %s',
+    async (path) => {
+      const shown = changesView();
+      installBridge({
+        'changes.get': () => ({
+          ...shown,
+          workspaces: shown.workspaces.map((each) => ({ ...each, root: 'C:\\work\\widgets-api' })),
+        }),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path, line: 20, nonce: 1 }} />);
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText(/no changes now/)).toBeNull();
+    },
+  );
+
   it('scrolls to a thread that arrived while the view was hidden', async () => {
     let current = changesView();
     installBridge({

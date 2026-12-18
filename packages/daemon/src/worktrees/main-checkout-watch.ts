@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { headCommitOrFail, repository, uncommittedFilesOrFail } from '../git/git.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { realOrSame } from './folders-in-use.ts';
+import { realPathOrSame } from '../fs/folders.ts';
 
 /** The most file paths that a warning names. */
 const NAMED_FILES = 5;
@@ -96,7 +96,7 @@ async function watchedRepository(
   const repo = await repository(session.cwd);
   if (!repo?.worktree) return null;
   const created = session.createdWorktree;
-  if (created?.mainCheckout && realOrSame(created.path) === realOrSame(repo.worktree))
+  if (created?.mainCheckout && realPathOrSame(created.path) === realPathOrSame(repo.worktree))
     return { main: created.mainCheckout, worktree: repo.worktree };
   // Git names the git folder of the repository, which is the main checkout only when it
   // holds a ".git" entry. A git folder elsewhere does not lead back to its checkout.

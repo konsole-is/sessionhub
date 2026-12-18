@@ -45,9 +45,7 @@ function ordinal(day: number): string {
   return `${day}${suffix}`;
 }
 
-export function basename(path: string): string {
-  return path.split('/').filter(Boolean).at(-1) ?? path;
-}
+export { folderName as basename } from '@sessionhub/protocol';
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;

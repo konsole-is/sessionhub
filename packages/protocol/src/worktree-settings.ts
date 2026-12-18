@@ -1,4 +1,5 @@
 import type { Config } from './config.ts';
+import { splitPath } from './path-names.ts';
 
 /** The worktree settings that apply to one repository. */
 export interface RepositoryWorktreeSettings {
@@ -36,13 +37,8 @@ export function resolveWorktreeSettings(
  * each `{id}` by `id`. It does not expand `~` and changes nothing else in the template.
  */
 export function sessionWorktreePath(template: string, mainCheckout: string, id: string): string {
-  const trimmed = mainCheckout.replace(/\/+$/, '');
-  const slash = trimmed.lastIndexOf('/');
-  const values: Record<string, string> = {
-    repoParent: trimmed.slice(0, slash),
-    repo: trimmed.slice(slash + 1),
-    id,
-  };
+  const { parent, name: repo } = splitPath(mainCheckout);
+  const values: Record<string, string> = { repoParent: parent, repo, id };
   // One pass, so a placeholder inside a filled-in value stays as it is.
   return template.replace(/\{(repoParent|repo|id)\}/g, (_match, name: string) => values[name]!);
 }
