@@ -25,6 +25,19 @@ describe('Panel', () => {
     expect(screen.getByText('1 need you')).toBeInTheDocument();
   });
 
+  it('leaves out a done child of an active session', async () => {
+    const done = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+    installBridge({
+      'sessions.list': () => [
+        session({ id: 'top', title: 'Plan the release' }),
+        session({ id: 'child', title: 'Write the notes', parentId: 'top', done }),
+      ],
+    });
+    renderWithQueries(<Panel />);
+    expect(await screen.findByText('Plan the release')).toBeInTheDocument();
+    expect(screen.queryByText('Write the notes')).not.toBeInTheDocument();
+  });
+
   it('lists a live review session after the active sessions and counts it when it needs the owner', async () => {
     const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
     installBridge({

@@ -1,9 +1,12 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
 import { useConfig, useLauncher, useProjects } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
 import { platform } from '../../platform.ts';
+import { SetupDialog } from './SetupDialog.tsx';
 import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
 
@@ -21,7 +24,7 @@ const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
  */
 const projectKey = platform === 'mac' ? 'Ctrl+Alt+J' : 'Alt+J';
 
-/** Finds a folder by name or path and starts an agent for it, in a project if the owner picks one. */
+/** Checks the chosen profile and offers setup before starting an agent for the selected folder. */
 export function Launcher({ onClose, onStart }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
@@ -44,19 +47,57 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
   const optionId = (position: number) => `${listId}-${position}`;
   // One start for each launcher, also when Enter comes twice before the launcher closes.
   const started = useRef(false);
-  const start = (entry: { path: string; name: string }, inMainCheckout = false) => {
+  const field = useRef<HTMLInputElement>(null);
+  const [checking, setChecking] = useState(false);
+  const [setup, setSetup] = useState<{
+    start: StartRequest;
+    status?: InstallStatus;
+    error?: string;
+  }>();
+  const start = async (entry: { path: string; name: string }, inMainCheckout = false) => {
     if (started.current) return;
     started.current = true;
-    onStart({
+    setChecking(true);
+    const selection: StartRequest = {
       cwd: entry.path,
       name: entry.name,
       ...(agent ? { agent } : {}),
       ...(inMainCheckout ? { inMainCheckout: true } : {}),
       ...(projectId ? { projectId } : {}),
-    });
+    };
+    let rows: InstallStatus[];
+    try {
+      rows = await request('install.status', { profile: agent ?? '' });
+    } catch (error) {
+      setSetup({ start: selection, error: (error as Error).message });
+      return;
+    }
+    if (!field.current) return;
+    // Older daemons ignore the profile and return unrelated Claude folders without an agent.
+    const status = rows[0];
+    if (rows.length === 1 && status?.agent && !integrationConfigured(status)) {
+      setSetup({ start: selection, status });
+    } else {
+      onStart(selection);
+    }
   };
 
+  if (setup) {
+    return (
+      <SetupDialog
+        {...setup}
+        onStart={onStart}
+        onCancel={() => {
+          started.current = false;
+          setChecking(false);
+          setSetup(undefined);
+        }}
+      />
+    );
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (checking) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setIndex(Math.min(active + 1, entries.length - 1));
@@ -71,13 +112,15 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
       setAgentIndex(agentIndex + (event.shiftKey ? agents.length - 1 : 1));
     } else if (event.key === 'Enter' && entries[active] && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      start(entries[active], event.shiftKey);
+      void start(entries[active], event.shiftKey);
     }
   };
 
   return (
     <Dialog label="Open a repo" onClose={onClose} top width={620}>
       <input
+        ref={field}
+        readOnly={checking}
         className={styles.input}
         value={query}
         placeholder="Type a repo name or a path"
@@ -93,6 +136,11 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         }}
         onKeyDown={onKeyDown}
       />
+      {checking && (
+        <p className={styles.none} role="status">
+          Checking integrations…
+        </p>
+      )}
       <ul id={listId} className={styles.results} role="listbox" aria-label="Folders">
         {entries.map((entry, position) => (
           <li
@@ -103,7 +151,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
             onMouseEnter={() => setIndex(position)}
             // Keeps the focus in the field, which owns the keyboard of the list.
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => start(entry)}
+            onClick={() => void start(entry)}
           >
             <span className={styles.name}>{entry.name}</span>
             <span className={styles.detail}>{entry.detail}</span>
@@ -116,6 +164,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         <label className={styles.project}>
           <span>Project</span>
           <select
+            disabled={checking}
             ref={projectField}
             value={projectId}
             onChange={(event) => setProjectId(event.target.value)}

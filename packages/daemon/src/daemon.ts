@@ -1,11 +1,18 @@
+import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
-import type { CliCommand, Paths } from '@sessionhub/protocol/node';
+import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
-import { FEATURES, RpcError, VERSION } from '@sessionhub/protocol';
-import { ClaudeAdapter } from './agents/claude-adapter.ts';
+import {
+  claudeCommand,
+  FEATURES,
+  RpcError,
+  VERSION,
+  type InstallStatus,
+} from '@sessionhub/protocol';
+import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
@@ -23,7 +30,13 @@ import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
-import { install, installStatus } from './install/claude-install.ts';
+import {
+  codexStatus,
+  installCodex,
+  managedCodexHomes,
+  uninstallCodex,
+} from './install/codex-install.ts';
+import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
@@ -114,6 +127,7 @@ export class Daemon {
   private spoolTimer: NodeJS.Timeout | null = null;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
+  private readonly pendingStops = new Map<string, HookEventParams>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -274,6 +288,7 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
+      isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       startedAt: () => this.startedAt,
     });
@@ -313,6 +328,10 @@ export class Daemon {
     // Spooled events are older than this start, so recovery has the last word.
     this.drainSpool();
     this.sessions.recoverAfterStart();
+    for (const session of this.store.listSessions()) {
+      if (this.sessions.isCodexSession(session) && session.needsReopen)
+        collectTranscriptReplies(this.store, session, null, 'codex');
+    }
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
@@ -380,10 +399,14 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     return {
       session: publicSession(session),
+      canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
       status,
       lastMessage:
         !status && session.transcriptPath
-          ? (lastAssistantMessage(session.transcriptPath)?.text ?? null)
+          ? (lastAssistantMessage(
+              session.transcriptPath,
+              this.sessions.isCodexSession(session) ? 'codex' : 'claude',
+            )?.text ?? null)
           : null,
       children: children.map(publicSession),
       artifacts: this.store.artifactsOf([sessionId, ...below]),
@@ -407,10 +430,15 @@ export class Daemon {
    * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
-    const session = this.handleHook(params);
     const event = params as HookEventParams;
+    if (event?.agent === 'codex' && event.event === 'SessionStart')
+      await this.sessions.refreshAgents();
+    const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
-    if (session && event.event === 'UserPromptSubmit') this.mcp.newTurn(session.id);
+    if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
+      this.pendingStops.delete(session.id);
+      this.mcp.newTurn(session.id);
+    }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     // Taken before the first wait: the end of the turn also wakes the sender, which would
@@ -433,6 +461,19 @@ export class Daemon {
         this.checkoutWatch.see(session),
         new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
+      if (event.agent === 'codex' && event.event === 'SessionStart') {
+        const additionalContext = this.sessions.launchInstructions(
+          !!this.projects.projectOf(session.id),
+          true,
+        );
+        return additionalContext
+          ? {
+              stdout: JSON.stringify({
+                hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext },
+              }),
+            }
+          : null;
+      }
       if (!ci) return null;
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
@@ -448,6 +489,7 @@ export class Daemon {
     const agentRun = () =>
       this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
     const run = agentRun();
+    this.pendingStops.set(session.id, event);
     try {
       const again = event.payload.stop_hook_active === true;
       const [warning, reminder] = await Promise.all([
@@ -457,9 +499,8 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
         ]).catch(() => null),
       ]);
-      // A stop and a reopen of the session while the checks ran started a new run of the
-      // agent: this Stop is about the old one.
-      if (agentRun() !== run) return null;
+      // An interrupt, another turn or a replacement terminal makes this answer stale.
+      if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
       if (!reminder && !warning && !ci) {
         this.checkoutWatch.turnEnded(session.id);
         return null;
@@ -481,6 +522,7 @@ export class Daemon {
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
+      if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
       this.ciSender.release(session.id);
       this.changeNotes.release(session.id);
     }
@@ -495,7 +537,7 @@ export class Daemon {
     // The agents that the stop kills report their end. The hook spools such an event, and
     // the next start reads it.
     if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
-    if (event.agent !== 'claude')
+    if (event.agent !== 'claude' && event.agent !== 'codex')
       throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
     if (event.id !== undefined) {
       // A hook spools an event when the daemon did not answer in time, also when the
@@ -675,11 +717,60 @@ export class Daemon {
         this.notifier.changed('git');
         return this.config;
       },
-      'install.status': ({ configDir }) => {
+      'install.status': ({ configDir, agent, profile }) => {
+        if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
-        return dirs.map((dir) => installStatus(dir, this.cliCommand));
+        const statuses =
+          agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
+        if (agent === 'codex' || agent === 'both') {
+          const homes = new Set([
+            resolve(expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME)),
+          ]);
+          if (!configDir) {
+            for (const home of managedCodexHomes(this.env.HOME)) homes.add(resolve(home));
+            for (const name of Object.keys(this.config.agents)) {
+              const home = this.sessions.codexHome(name);
+              if (home) homes.add(home);
+            }
+            for (const session of this.store.listSessions()) {
+              const dir = session.configDir;
+              if (dir && isAbsolute(dir) && this.sessions.isCodexSession(session))
+                homes.add(resolve(dir));
+            }
+          }
+          const seen = new Set<string>();
+          for (const home of homes) {
+            const path = realPathOrSame(home);
+            if (seen.has(path)) continue;
+            seen.add(path);
+            statuses.push(codexStatus(home, this.cliCommand, this.env.HOME));
+          }
+        }
+        if (agent !== 'both') return statuses;
+        const found = availableAgents(this.env);
+        return statuses.map((status) => ({
+          ...status,
+          available: found.includes(status.agent ?? 'claude'),
+        }));
       },
-      'install.run': ({ configDir }) => install(configDir, this.cliCommand),
+      'install.run': ({ configDir, agent }) =>
+        agent === 'codex'
+          ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
+          : install(configDir, this.cliCommand),
+      'install.remove': async ({ configDir, agent }) => {
+        if (agent === 'codex')
+          return uninstallCodex(
+            expandHome(configDir, this.env.HOME),
+            this.cliCommand,
+            this.env.HOME,
+          );
+        const removed = await uninstall(configDir);
+        const status = installStatus(configDir, this.cliCommand);
+        if (removed.mcpLeftIn)
+          status.problem =
+            removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
+        return status;
+      },
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': async ({ caller, tool, args }) => {
         let session: SessionRecord | null = null;
@@ -701,13 +792,53 @@ export class Daemon {
     };
   }
 
+  private claudeHome(home: string | null | undefined): string | null {
+    if (home === null) return null;
+    const dir = expandHome(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
+    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+  }
+
+  private profileStatus(profile: string): InstallStatus[] {
+    const agents = this.config.agents;
+    if (!Object.hasOwn(agents, profile)) return [];
+    const codex = this.sessions.isCodex(profile);
+    const claude = claudeCommand(agents[profile]!.command);
+    if (!codex && !claude.matches && profile !== 'claude') return [];
+    const agent = codex ? 'codex' : 'claude';
+    const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
+    if (!dir)
+      return [
+        {
+          agent,
+          configDir: '',
+          hooks: false,
+          mcp: false,
+          problem:
+            'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
+            agent +
+            ' --config-dir <folder> in a terminal.',
+        },
+      ];
+    return [
+      codex
+        ? codexStatus(dir, this.cliCommand, this.env.HOME)
+        : { ...installStatus(dir, this.cliCommand), agent: 'claude' },
+    ];
+  }
+
   /**
    * Configuration folders from the settings, and folders that sessions reported. A
    * reported folder counts only when it is absolute and holds a Claude configuration,
    * since any hook caller can report one.
    */
   private knownConfigDirs(): string[] {
-    const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir)));
+    const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir, this.env.HOME)));
+    for (const { command } of Object.values(this.config.agents)) {
+      const claude = claudeCommand(command);
+      if (!claude.matches || (!this.env.CLAUDE_CONFIG_DIR && claude.home === undefined)) continue;
+      const dir = this.claudeHome(claude.home);
+      if (dir) dirs.add(dir);
+    }
     for (const { configDir } of this.store.listSessions())
       if (configDir && isAbsolute(configDir) && holdsClaudeConfig(configDir)) dirs.add(configDir);
     return [...dirs];

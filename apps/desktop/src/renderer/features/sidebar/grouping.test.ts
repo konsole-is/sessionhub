@@ -145,6 +145,61 @@ describe('groupSessions', () => {
     expect(grouped.done.map((item) => item.id)).toEqual(['parent']);
     expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
   });
+
+  describe('a done session below another session', () => {
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+
+    it('stays in its place under its active parent, open or ended, and not under done', () => {
+      const grouped = groupSessions([
+        session('parent', { state: 'working' }),
+        session('open', { parentId: 'parent', createdAt: 1, done }),
+        session('busy', { parentId: 'parent', createdAt: 2, state: 'working' }),
+        session('closed', { parentId: 'parent', createdAt: 3, state: 'ended', endedAt: 4, done }),
+      ]);
+      expect(grouped.active).toHaveLength(1);
+      expect(grouped.active[0]!.children.map((child) => child.id)).toEqual([
+        'open',
+        'busy',
+        'closed',
+      ]);
+      expect(grouped.done).toEqual([]);
+      expect(grouped.ended).toEqual([]);
+      expect(navigationOrder(grouped)).toEqual(['parent', 'open', 'busy', 'closed']);
+    });
+
+    it('moves to ended when the owner clears it', () => {
+      const grouped = groupSessions([
+        session('parent', { state: 'working' }),
+        session('child', {
+          parentId: 'parent',
+          state: 'ended',
+          endedAt: 2,
+          done: { ...done, clearedAt: 2 },
+        }),
+      ]);
+      expect(grouped.active[0]!.children).toEqual([]);
+      expect(grouped.ended.map((item) => item.id)).toEqual(['child']);
+    });
+
+    it('moves to done when no session above it is active', () => {
+      const grouped = groupSessions([
+        session('parent', { done: { ...done, at: 2 } }),
+        session('child', { parentId: 'parent', done }),
+      ]);
+      expect(grouped.active).toEqual([]);
+      expect(grouped.done.map((item) => item.id)).toEqual(['parent', 'child']);
+    });
+
+    it('stays under an active session higher up when the session between them is done too', () => {
+      const grouped = groupSessions([
+        session('top'),
+        session('between', { parentId: 'top', done }),
+        session('leaf', { parentId: 'between', done }),
+      ]);
+      expect(grouped.active[0]!.children.map((child) => child.id)).toEqual(['between', 'leaf']);
+      expect(grouped.done).toEqual([]);
+    });
+  });
 });
 
 describe('review sessions', () => {

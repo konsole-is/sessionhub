@@ -1,12 +1,40 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  statSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
 
 export { answerChallenge } from './server-proof.ts';
+
+export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];
+  const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
+  return (['claude', 'codex'] as const).filter((name) =>
+    dirs.some((dir) =>
+      extensions.some((extension) => {
+        const file = join(dir, name + extension);
+        try {
+          accessSync(file, constants.X_OK);
+          return statSync(file).isFile();
+        } catch {
+          return false;
+        }
+      }),
+    ),
+  );
+}
 
 /** Folders and files of sessionhub, following the XDG base directory rules. */
 export interface Paths {

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
-import { connectToDaemon } from '@sessionhub/protocol/node';
+import { connectToDaemon, shellQuote } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { testRepoWithPullRequest } from '../src/worktrees/test-repo.ts';
@@ -12,6 +12,18 @@ import { FakeCodeHost } from './fake-code-host.ts';
 import { testDaemonPaths } from './helpers.ts';
 
 const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
+
+export function fakeClaude(home: string): string {
+  const program = join(home, 'claude');
+  writeFileSync(
+    program,
+    `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(fakeAgent)} "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  return program;
+}
 
 /**
  * A daemon with the fake agent and a fake GitHub that has the pull request acme/widgets#1 of
@@ -38,7 +50,7 @@ export async function reviewDaemon() {
   writeFileSync(
     paths.config,
     JSON.stringify({
-      agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+      agents: { fake: { command: fakeClaude(home), resume: null } },
       defaultAgent: 'fake',
       hosts: { github: { enabled: false } },
       roots: [repo.home],

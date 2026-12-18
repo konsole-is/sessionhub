@@ -29,12 +29,13 @@ describe('artifact filters', () => {
   const artifacts = [artifact(1, 'pr'), artifact(2, 'file'), artifact(3, 'other')];
 
   it('offers "All" and only the kinds the session has', () => {
-    expect(availableFilters(artifacts)).toEqual(['all', 'pr', 'file']);
+    expect(availableFilters(artifacts)).toEqual(['all', 'pr', 'file', 'other']);
   });
 
   it('shows every artifact under "All" and one kind under its filter', () => {
     expect(filterArtifacts(artifacts, 'all')).toHaveLength(3);
     expect(filterArtifacts(artifacts, 'pr').map((item) => item.id)).toEqual([1]);
+    expect(filterArtifacts(artifacts, 'other').map((item) => item.id)).toEqual([3]);
   });
 });
 
