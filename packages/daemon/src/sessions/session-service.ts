@@ -354,8 +354,9 @@ export class SessionService {
         model ? template : undefined,
         params.prompt ? agentConfig.prompt : undefined,
       );
+    const usesCodex = agent === 'codex' || codexCommand(agentConfig.command).matches;
     let prompt = params.prompt;
-    if (prompt && this.isCodex(agent)) {
+    if (prompt && usesCodex) {
       // Codex can leave installed hooks pending approval until after the first prompt.
       const context = this.launchInstructions(params.projectId !== undefined, false);
       if (context) {
@@ -403,6 +404,7 @@ export class SessionService {
           title,
           titleBy,
           agent,
+          usesCodex,
           model,
           parentId,
           placed,
@@ -480,6 +482,7 @@ export class SessionService {
     title: string | undefined,
     titleBy: 'owner' | 'agent',
     agent: string,
+    usesCodex: boolean,
     model: string | null,
     parentId: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
@@ -491,6 +494,7 @@ export class SessionService {
       title: title || basename(folder),
       cwd,
       agent,
+      usesCodex,
       model,
       state: 'starting',
       outside: false,
@@ -956,6 +960,14 @@ export class SessionService {
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+      if (
+        session.usesCodex !== undefined &&
+        (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
+      )
+        throw new RpcError(
+          `Restore the original ${session.agent} profile to resume this session.`,
+          'invalid',
+        );
       if (model !== null && template === undefined)
         throw new RpcError(
           `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
@@ -969,6 +981,7 @@ export class SessionService {
       }
       this.store.updateSession(sessionId, {
         outside: false,
+        usesCodex: codex,
         ...(codex ? { hooksSeen: false } : {}),
         state: 'starting',
         needsReopen: false,
@@ -1148,6 +1161,10 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  isCodexSession(session: Session): boolean {
+    return session.usesCodex ?? this.isCodex(session.agent);
+  }
+
   isCodex(agent: string): boolean {
     return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
   }
@@ -1165,7 +1182,7 @@ export class SessionService {
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (session && this.isCodex(session.agent)) return session.hooksSeen;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.tracksTurns ?? false);
   }
 
@@ -1173,7 +1190,7 @@ export class SessionService {
   hookNotes(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (session && this.isCodex(session.agent)) return session.hooksSeen;
+    if (session && this.isCodexSession(session)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.hookNotes ?? false);
   }
 
@@ -1325,7 +1342,7 @@ export class SessionService {
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission' || this.isCodex(session.agent)) return false;
+    if (session.attentionKind !== 'permission' || this.isCodexSession(session)) return false;
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;

@@ -398,8 +398,9 @@ export function TerminalView({
           <span>{session.agent}</span>
           {agent &&
             !session.hooksSeen &&
-            (session.agent === 'codex' ||
-              codexCommand(config?.agents[session.agent]?.command ?? '').matches) && (
+            (session.usesCodex ??
+              (session.agent === 'codex' ||
+                codexCommand(config?.agents[session.agent]?.command ?? '').matches)) && (
               <span role="status">No hook events yet. Check /hooks.</span>
             )}
           <span className={styles.cwd}>{session.cwd}</span>

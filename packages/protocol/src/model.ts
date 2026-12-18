@@ -54,6 +54,8 @@ export interface Session {
   /** True from a start of the daemon until the session reopens. The daemon reopens it on its own. */
   needsReopen: boolean;
   hooksSeen: boolean;
+  /** The provider at launch, even if the owner later changes or deletes the profile. */
+  usesCodex?: boolean;
   workspaces: string[];
   /**
    * The git repository of `cwd`: the folder name of its main checkout and, when `cwd` is

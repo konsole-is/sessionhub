@@ -512,9 +512,9 @@ export class ClaudeAdapter {
     if (event.sessionEnv) {
       const hosted = this.store.getSession(event.sessionEnv);
       if (hosted) {
-        if (event.agent === 'codex')
-          return this.isCodex(hosted.agent) && !hosted.outside ? hosted : null;
-        return this.isCodex(hosted.agent) ? null : hosted;
+        const codex = hosted.usesCodex ?? this.isCodex(hosted.agent);
+        if (event.agent === 'codex') return codex && !hosted.outside ? hosted : null;
+        return codex ? null : hosted;
       }
       if (event.agent === 'codex') return null;
     }
@@ -529,6 +529,7 @@ export class ClaudeAdapter {
       title: basename(cwd),
       cwd,
       agent: event.agent,
+      usesCodex: event.agent === 'codex',
       state: 'idle',
       outside: true,
       parentId: null,
@@ -685,7 +686,7 @@ export function collectTranscriptReplies(
   store: Store,
   session: SessionRecord,
   commentId: number | null = null,
-  agent = session.agent,
+  agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);

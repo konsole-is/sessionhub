@@ -323,7 +323,7 @@ export class Daemon {
     this.drainSpool();
     this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
-      if (this.sessions.isCodex(session.agent) && session.needsReopen)
+      if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
     this.resuming = this.sessions.resumeAfterStart();
@@ -393,13 +393,13 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     return {
       session: publicSession(session),
-      canAnswerPermission: !session.outside && !this.sessions.isCodex(session.agent),
+      canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
       status,
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(
               session.transcriptPath,
-              this.sessions.isCodex(session.agent) ? 'codex' : 'claude',
+              this.sessions.isCodexSession(session) ? 'codex' : 'claude',
             )?.text ?? null)
           : null,
       children: children.map(publicSession),
@@ -727,7 +727,7 @@ export class Daemon {
             }
             for (const session of this.store.listSessions()) {
               const dir = session.configDir;
-              if (dir && isAbsolute(dir) && this.sessions.isCodex(session.agent))
+              if (dir && isAbsolute(dir) && this.sessions.isCodexSession(session))
                 homes.add(resolve(dir));
             }
           }

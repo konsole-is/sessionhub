@@ -12,6 +12,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
+    ALTER TABLE sessions DROP COLUMN uses_codex;
     DROP TABLE artifact_requests;
     ALTER TABLE activity DROP COLUMN kind;
     ALTER TABLE sessions DROP COLUMN model;
@@ -304,8 +305,9 @@ describe('Store', () => {
     texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
     const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
-    old.db.exec(`DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 2};`);
+    old.db
+      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 3};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -722,8 +724,9 @@ describe('Store projects', () => {
       .user_version;
     fresh.insertSession(sessionRecord({ id: 'a' }));
     dropProjectTables(fresh.db);
-    fresh.db.exec(`DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 3}`);
+    fresh.db
+      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 4}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

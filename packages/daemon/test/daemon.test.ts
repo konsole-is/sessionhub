@@ -625,17 +625,41 @@ describe('daemon over its socket', () => {
     const { session } = await startSession();
     const profile = join(home, '.work');
     const env = { agent: 'codex', sessionEnv: session.id, configDir: profile };
-    await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'main' }, env));
+    const transcript = join(home, 'rollout.jsonl');
+    writeFileSync(
+      transcript,
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        type: 'event_msg',
+        payload: { type: 'agent_message', message: 'Ready to build' },
+      }),
+    );
+    await client.request(
+      'hooks.event',
+      hookEvent('SessionStart', { session_id: 'main', transcript_path: transcript }, env),
+    );
+    await setConfig({
+      agents: { claude: { command: 'claude', resume: null } },
+      defaultAgent: 'claude',
+    });
     await client.request(
       'hooks.event',
       hookEvent('PermissionRequest', { session_id: 'main', tool_name: 'Bash' }, env),
     );
     const overview = await client.request('overview.get', { sessionId: session.id });
-    expect
-      .soft(overview)
-      .toMatchObject({ canAnswerPermission: false, session: { state: 'needs_you' } });
+    expect.soft(overview).toMatchObject({
+      canAnswerPermission: false,
+      lastMessage: 'Ready to build',
+      session: { state: 'needs_you' },
+    });
+    expect.soft(daemon.sessions.tracksTurns(session.id)).toBe(true);
+    expect.soft(daemon.sessions.hookNotes(session.id)).toBe(true);
     const homes = await client.request('install.status', { agent: 'codex' });
     expect(homes.map((item) => item.configDir)).toContain(profile);
+    await client.request('sessions.stop', { sessionId: session.id });
+    await expect(client.request('sessions.reopen', { sessionId: session.id })).rejects.toThrow(
+      'Restore the original work profile',
+    );
   });
 
   it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
@@ -711,7 +735,11 @@ describe('daemon over its socket', () => {
 
   it('invalidates an outstanding completion check on Codex interruption', async () => {
     const { session } = await startSession();
-    daemon.store.updateSession(session.id, { agent: 'codex', agentSessionId: 'native' });
+    daemon.store.updateSession(session.id, {
+      agent: 'codex',
+      usesCodex: true,
+      agentSessionId: 'native',
+    });
     const newTurn = vi.spyOn(daemon.mcp, 'newTurn');
     await client.request(
       'hooks.event',
@@ -722,7 +750,11 @@ describe('daemon over its socket', () => {
 
   it('discards a Stop reminder when Codex interrupts the turn during the check', async () => {
     const { session } = await startSession();
-    daemon.store.updateSession(session.id, { agent: 'codex', agentSessionId: 'native' });
+    daemon.store.updateSession(session.id, {
+      agent: 'codex',
+      usesCodex: true,
+      agentSessionId: 'native',
+    });
     const send = (name: string) =>
       client.request(
         'hooks.event',
