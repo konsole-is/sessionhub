@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +8,7 @@ import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 /** Folders and files of sessionhub, following the XDG base directory rules. */
 export interface Paths {
   runtimeDir: string;
+  /** The socket file of the daemon, or on Windows its named pipe. */
   socket: string;
   stateDir: string;
   database: string;
@@ -19,9 +22,18 @@ export interface Paths {
 /**
  * `SESSIONHUB_RUNTIME_DIR`, `SESSIONHUB_STATE_DIR` and `SESSIONHUB_CONFIG_DIR` name the
  * folders themselves: no `sessionhub` folder is added below them.
+ *
+ * On Windows, the first read of `socket` makes the file that holds the name of the pipe,
+ * and throws when that file cannot be made.
  */
-export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
-  const home = env.HOME ?? homedir();
+export function resolvePaths(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Paths {
+  const windows = platform === 'win32';
+  // Git Bash sets HOME for the programs that it starts, also to a network drive, so HOME
+  // can differ between a hook and the daemon. USERPROFILE is the same for both.
+  const home = (windows ? env.USERPROFILE : undefined) ?? env.HOME ?? homedir();
   const runtimeDir =
     env.SESSIONHUB_RUNTIME_DIR ?? join(env.XDG_RUNTIME_DIR ?? join(home, '.cache'), 'sessionhub');
   const stateDir =
@@ -29,9 +41,12 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     join(env.XDG_STATE_HOME ?? join(home, '.local', 'state'), 'sessionhub');
   const configDir =
     env.SESSIONHUB_CONFIG_DIR ?? join(env.XDG_CONFIG_HOME ?? join(home, '.config'), 'sessionhub');
+  let pipe: string | undefined;
   return {
     runtimeDir,
-    socket: join(runtimeDir, 'daemon.sock'),
+    get socket() {
+      return windows ? (pipe ??= pipeName(stateDir)) : join(runtimeDir, 'daemon.sock');
+    },
     stateDir,
     database: join(stateDir, 'sessionhub.db'),
     spool: join(stateDir, 'spool.jsonl'),
@@ -40,6 +55,53 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     log: join(stateDir, 'daemon.log'),
     savedCopies: join(stateDir, 'saved'),
   };
+}
+
+const PIPE_PREFIX = '\\\\.\\pipe\\';
+
+/** Whether a socket path names a Windows named pipe, which has no file, folder or mode. */
+export function isPipe(socketPath: string): boolean {
+  return socketPath.startsWith(PIPE_PREFIX);
+}
+
+/**
+ * The named pipe of the daemon that keeps its state in `stateDir`. All users of a computer
+ * share the pipe names, so a name that another user can guess lets them listen on it first.
+ * The random part of the name is made once, and only the owner can read its file.
+ */
+function pipeName(stateDir: string): string {
+  const file = join(stateDir, 'pipe-id');
+  const id = readPipeId(file) ?? makePipeId(file, stateDir);
+  return `${PIPE_PREFIX}sessionhub-${id}`;
+}
+
+function readPipeId(file: string): string | null {
+  try {
+    const id = readFileSync(file, 'utf8');
+    return /^[0-9a-f]{32}$/.test(id) ? id : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function makePipeId(file: string, stateDir: string): string {
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const draft = `${file}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  writeFileSync(draft, randomBytes(16).toString('hex'), { mode: 0o600, flag: 'wx' });
+  try {
+    // The link fails when another process made the file first, and that name then counts.
+    linkSync(draft, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    // A file with other content, such as after a disk error, names no pipe.
+    if (readPipeId(file) === null) renameSync(draft, file);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+  const id = readPipeId(file);
+  if (id === null) throw new Error(`${file} does not hold the name of a pipe`);
+  return id;
 }
 
 /** A command line that runs the sessionhub CLI, without the CLI's own arguments. */

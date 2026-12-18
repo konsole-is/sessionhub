@@ -1,5 +1,11 @@
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { cliCommandFromEnv, daemonEnv, resolvePaths, shellQuote } from './node.ts';
+import { cliCommandFromEnv, daemonEnv, isPipe, resolvePaths, shellQuote } from './node.ts';
 
 describe('resolvePaths', () => {
   it('uses each SESSIONHUB_*_DIR folder as it is given', () => {
@@ -10,19 +16,78 @@ describe('resolvePaths', () => {
       SESSIONHUB_CONFIG_DIR: '/tmp/config',
     });
     expect(paths).toMatchObject({
-      socket: '/tmp/run/daemon.sock',
-      database: '/tmp/state/sessionhub.db',
-      config: '/tmp/config/config.json',
+      runtimeDir: '/tmp/run',
+      database: join('/tmp/state/sessionhub.db'),
+      config: join('/tmp/config/config.json'),
     });
   });
 
   it('adds a sessionhub folder below the XDG folders', () => {
     const paths = resolvePaths({ HOME: '/home/test', XDG_RUNTIME_DIR: '/run/user/1000' });
     expect(paths).toMatchObject({
-      socket: '/run/user/1000/sessionhub/daemon.sock',
-      database: '/home/test/.local/state/sessionhub/sessionhub.db',
-      config: '/home/test/.config/sessionhub/config.json',
+      runtimeDir: join('/run/user/1000/sessionhub'),
+      database: join('/home/test/.local/state/sessionhub/sessionhub.db'),
+      config: join('/home/test/.config/sessionhub/config.json'),
     });
+  });
+
+  it('puts the socket file into the runtime folder on Linux and macOS', () => {
+    for (const platform of ['linux', 'darwin'] as const)
+      expect(resolvePaths({ SESSIONHUB_RUNTIME_DIR: '/tmp/run' }, platform).socket).toBe(
+        join('/tmp/run', 'daemon.sock'),
+      );
+  });
+});
+
+describe('resolvePaths on Windows', () => {
+  const PIPE = /^\\\\\.\\pipe\\sessionhub-[0-9a-f]{32}$/;
+  const newFolder = () => mkdtempSync(join(tmpdir(), 'sessionhub-pipe-'));
+  const socketOf = (stateDir: string) =>
+    resolvePaths({ SESSIONHUB_STATE_DIR: stateDir }, 'win32').socket;
+
+  it('gives each state folder a named pipe of its own, and the same one each time', () => {
+    const dir = newFolder();
+    const socket = socketOf(dir);
+    expect(socket).toMatch(PIPE);
+    expect(isPipe(socket)).toBe(true);
+    expect(socketOf(dir)).toBe(socket);
+    expect(socketOf(newFolder())).not.toBe(socket);
+    expect(readdirSync(dir)).toEqual(['pipe-id']);
+  });
+
+  it('writes nothing before the socket is read', () => {
+    const dir = newFolder();
+    expect(resolvePaths({ SESSIONHUB_STATE_DIR: dir }, 'win32').stateDir).toBe(dir);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('gives processes that start together one name', async () => {
+    const dir = join(newFolder(), 'state');
+    const module = new URL('./node.ts', import.meta.url).href;
+    const script = `const { resolvePaths } = await import('${module}');
+      console.log(resolvePaths({ SESSIONHUB_STATE_DIR: process.argv[1] }, 'win32').socket);`;
+    const runs = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, dir], {
+          cwd: fileURLToPath(new URL('.', import.meta.url)),
+        }),
+      ),
+    );
+    const names = new Set(runs.map(({ stdout }) => stdout.trim()));
+    expect(names.size).toBe(1);
+    expect([...names][0]).toMatch(PIPE);
+  });
+
+  it('makes a new name when the file holds something else', () => {
+    const dir = newFolder();
+    writeFileSync(join(dir, 'pipe-id'), '');
+    expect(socketOf(dir)).toMatch(PIPE);
+    expect(socketOf(dir)).toBe(socketOf(dir));
+  });
+
+  it('takes the home folder from USERPROFILE, because Git Bash changes HOME', () => {
+    const paths = resolvePaths({ HOME: '/h', USERPROFILE: '/users/jon' }, 'win32');
+    expect(paths.configDir).toBe(join('/users/jon/.config/sessionhub'));
   });
 });
 
