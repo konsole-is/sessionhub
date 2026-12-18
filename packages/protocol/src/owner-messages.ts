@@ -1,3 +1,5 @@
+import { PROJECT_CHANGED_NOTE } from './project-messages.ts';
+
 const NOT_FROM_OWNER = [
   // What sessionhub types.
   String.raw`\[sessionhub[ \]]`,
@@ -13,5 +15,5 @@ const notFromOwner = new RegExp(String.raw`^\s*(?:${NOT_FROM_OWNER.join('|')})`)
  * prompt is enough.
  */
 export function isFromOwner(prompt: string): boolean {
-  return !notFromOwner.test(prompt);
+  return !notFromOwner.test(prompt) && prompt.trim() !== PROJECT_CHANGED_NOTE;
 }

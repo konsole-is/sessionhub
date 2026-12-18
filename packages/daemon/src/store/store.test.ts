@@ -297,6 +297,8 @@ describe('Store', () => {
       'You asked: [sessionhub] #4 was merged.',
       'You asked: Auto-fix: 2 new entries of review feedback on app #4.',
       'You asked: CI results: 1 result on app #4.',
+      'You asked: The project changed since you last read it. Call read_project.',
+      'You asked: CI results: 1 result needs investigation',
       'Reopened',
     ];
     texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
@@ -310,9 +312,10 @@ describe('Store', () => {
     expect(entries.filter((entry) => entry.kind === 'message').map((entry) => entry.text)).toEqual([
       'Fix the restore',
       'Auto-fix: add a button for new sessions',
+      'CI results: 1 result needs investigation',
     ]);
     expect(entries.filter((entry) => entry.kind === 'event').map((entry) => entry.text)).toEqual(
-      texts.filter((_, index) => index !== 0 && index !== 2),
+      texts.filter((text) => !/Fix the restore|add a button|needs investigation/.test(text)),
     );
     store.db.close();
   });

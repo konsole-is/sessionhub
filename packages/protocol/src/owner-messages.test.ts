@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { autoFixMessages } from './auto-fix-messages.ts';
 import { ciMessages } from './ci-messages.ts';
 import { isFromOwner } from './owner-messages.ts';
+import { PROJECT_CHANGED_NOTE } from './project-messages.ts';
 import { reviewReference } from './review-messages.ts';
 
 describe('isFromOwner', () => {
@@ -11,6 +12,7 @@ describe('isFromOwner', () => {
       ...autoFixMessages(items, 'Fix them.'),
       ...ciMessages(items, 'Fix the failures.'),
       reviewReference('acme/app', 4),
+      PROJECT_CHANGED_NOTE,
       '[sessionhub comment 3 · a.ts line 1]\nWhy?',
       '[sessionhub] app #4 was merged.',
     ])
@@ -27,6 +29,7 @@ describe('isFromOwner', () => {
       'Fix the restore',
       'Auto-fix: add a button for new sessions',
       'CI results: where do I see them?',
+      'CI results: 1 result needs investigation',
       '<button> has no label',
       'What does [sessionhub comment 3] say?',
     ])
