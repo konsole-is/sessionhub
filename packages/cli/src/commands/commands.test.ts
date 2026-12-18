@@ -9,13 +9,14 @@ import {
 } from 'node:fs';
 import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolvePaths, shellQuote } from '@sessionhub/protocol/node';
 import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
+import { writeProgram } from '../../../daemon/test/fake-program.ts';
 
 const bin = fileURLToPath(new URL('../../bin/sessionhub.js', import.meta.url));
 
@@ -365,8 +366,8 @@ describe('sessionhub daemon', () => {
     const env = isolatedEnv();
     const fakeBin = join(env.HOME!, 'bin');
     mkdirSync(fakeBin);
-    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    env.PATH = `${fakeBin}:${env.PATH}`;
+    writeProgram(fakeBin, 'claude', 'exit 0');
+    env.PATH = `${fakeBin}${delimiter}${env.PATH}`;
     const work = join(env.HOME!, 'work');
     mkdirSync(work);
     const cli = (...args: string[]) =>
@@ -463,10 +464,8 @@ describe('sessionhub uninstall, when claude mcp remove fails', () => {
     const env = isolatedEnv();
     const fakeBin = join(env.HOME!, 'bin');
     mkdirSync(fakeBin);
-    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\necho refused >&2\nexit 1\n', {
-      mode: 0o755,
-    });
-    env.PATH = `${fakeBin}:${env.PATH}`;
+    writeProgram(fakeBin, 'claude', 'echo refused >&2\nexit 1');
+    env.PATH = `${fakeBin}${delimiter}${env.PATH}`;
     const dir = join(env.HOME!, 'claude-config');
     mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
     writeFileSync(
