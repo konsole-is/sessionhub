@@ -346,14 +346,22 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
-    if (
-      agentProgram(agentConfig.command) === 'codex' &&
-      (internal.untrustedCode || this.inUntrustedCode(folder))
-    )
+    if (this.isCodex(agent) && (internal.untrustedCode || this.inUntrustedCode(folder)))
       throw new RpcError(
         'Codex cannot isolate project settings in an untrusted review.',
         'invalid',
       );
+    let prompt = params.prompt;
+    if (prompt && this.isCodex(agent)) {
+      const home = expandHome(this.env.CODEX_HOME || '~/.codex', this.env.HOME);
+      if (!codexStatus(home, this.cliCommand, this.env.HOME).hooks) {
+        const context = this.launchInstructions(params.projectId !== undefined, false);
+        if (context) {
+          prompt = `SessionHub instructions:\n${context}\n\n${prompt}`;
+          rejectUnsafePrompt(prompt, false);
+        }
+      }
+    }
     const id = randomUUID();
     // Holds a place among the parent's children while the start awaits, so that
     // starts at the same time cannot pass the limit together.
@@ -431,14 +439,6 @@ export class SessionService {
         agentConfig.command +
         (model !== null && template !== undefined ? modelArgs(template) : '') +
         this.launchArgs(record.id, agentConfig.command);
-      let prompt = params.prompt;
-      if (prompt && agentProgram(agentConfig.command) === 'codex') {
-        const home = expandHome(this.env.CODEX_HOME || '~/.codex', this.env.HOME);
-        if (!codexStatus(home, this.cliCommand, this.env.HOME).hooks) {
-          const context = this.launchInstructions(record.id, false);
-          if (context) prompt = [context, prompt].join('\n\n');
-        }
-      }
       const command = prompt ? `${start} ${promptArgs}` : start;
       await this.startAgentTerminal(now, command, {
         ...(prompt ? { SESSIONHUB_PROMPT: prompt } : {}),
@@ -945,7 +945,7 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
-    const codex = agentProgram(resume) === 'codex';
+    const codex = this.isCodex(session.agent) || agentProgram(resume) === 'codex';
     if (codex && this.inUntrustedCode(session.cwd))
       throw new RpcError(
         'Codex cannot isolate project settings in an untrusted review.',
@@ -1150,11 +1150,15 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
+  isCodex(agent: string): boolean {
+    return agent === 'codex' || agentProgram(this.agentConfig(agent)?.command ?? '') === 'codex';
+  }
+
   /** True when the agent of the session reports the start and end of each turn. */
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (command && agentProgram(command) === 'codex') return session?.hooksSeen === true;
+    if (session && this.isCodex(session.agent)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.tracksTurns ?? false);
   }
 
@@ -1162,7 +1166,7 @@ export class SessionService {
   hookNotes(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (command && agentProgram(command) === 'codex') return session?.hooksSeen === true;
+    if (session && this.isCodex(session.agent)) return session.hooksSeen;
     return !!command && (instructionsFor(command)?.hookNotes ?? false);
   }
 
@@ -1520,8 +1524,8 @@ export class SessionService {
       startFolder: folder,
       mainCheckout,
       settings,
-      agent,
-      configDir: null,
+      agent: this.isCodex(agent) ? 'codex' : agent,
+      configDir: this.isCodex(agent) ? (this.env.CODEX_HOME ?? null) : null,
       signal: this.stopSignal.signal,
     });
     const { path, branch } = made.created;
@@ -1588,10 +1592,10 @@ export class SessionService {
   }
 
   /** The current instructions for a launch, resume or context compaction. */
-  launchInstructions(sessionId: string, tracksTurns: boolean): string {
+  launchInstructions(inProject: boolean, tracksTurns: boolean): string {
     return [
       agentInstructionsText(this.config(), { tracksTurns }),
-      this.projects?.projectOf(sessionId) ? PROJECT_LAUNCH_RULE : '',
+      inProject ? PROJECT_LAUNCH_RULE : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1608,7 +1612,10 @@ export class SessionService {
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
-      const text = this.launchInstructions(sessionId, instructions.tracksTurns);
+      const text = this.launchInstructions(
+        !!this.projects?.projectOf(sessionId),
+        instructions.tracksTurns,
+      );
       if (!text) {
         rmSync(file, { force: true });
         return '';

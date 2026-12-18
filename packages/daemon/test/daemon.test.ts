@@ -538,8 +538,8 @@ describe('daemon over its socket', () => {
     const command = join(home, 'codex');
     symlinkSync(process.execPath, command);
     await setConfig({
-      agents: { codex: { command: `${command} ${fakeAgent}`, resume: null } },
-      defaultAgent: 'codex',
+      agents: { work: { command: `${command} ${fakeAgent}`, resume: null } },
+      defaultAgent: 'work',
     });
     const sessions = [await startSession(), await startSession()];
     const ids = sessions.map(({ session }) => session.id);
@@ -569,14 +569,27 @@ describe('daemon over its socket', () => {
     }
   });
 
-  it('refuses Codex in untrusted reviews before creating a worktree', async () => {
+  it.each(['codex', 'env CODEX_HOME=/tmp/profile codex'])(
+    'refuses %s in untrusted reviews before creating a worktree',
+    async (command) => {
+      await setConfig({
+        agents: { codex: { command, resume: 'codex resume {id}' } },
+        defaultAgent: 'codex',
+      });
+      await expect(
+        daemon.sessions.create({ cwd: repo, agent: 'codex' }, 'owner', { untrustedCode: true }),
+      ).rejects.toThrow(/untrusted/);
+    },
+  );
+
+  it('checks the complete Codex fallback prompt before starting a session', async () => {
     await setConfig({
-      agents: { codex: { command: 'codex', resume: 'codex resume {id}' } },
+      agents: { codex: { command: 'codex', resume: null } },
       defaultAgent: 'codex',
+      agentInstructions: '- Always test.\0',
     });
-    await expect(
-      daemon.sessions.create({ cwd: repo, agent: 'codex' }, 'owner', { untrustedCode: true }),
-    ).rejects.toThrow(/untrusted/);
+    await expect(daemon.sessions.create({ cwd: repo, prompt: 'Fix this.' })).rejects.toThrow(/NUL/);
+    expect(daemon.store.listSessions()).toHaveLength(0);
   });
 
   it('lets the agent report through MCP and shows it in the overview', async () => {

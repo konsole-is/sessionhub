@@ -196,7 +196,6 @@ export async function agentScript(daemon: TestDaemon, sessionId: string): Promis
       return text;
     },
     toolUsed(tool) {
-      // The daemon reads hook events in the form of Claude Code, its one hook adapter.
       const payload = JSON.stringify({
         hook_event_name: 'PostToolUse',
         tool_name: tool,

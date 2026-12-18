@@ -56,6 +56,7 @@ export interface ClaudeAdapterOptions {
   store: Store;
   notifier: Notifier;
   savedCopiesDir: string;
+  isCodex?: (agent: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -224,6 +225,7 @@ export class ClaudeAdapter {
   private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
+  private readonly isCodex: (agent: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, string>();
   /** The Claude of the agent terminal of each session. */
@@ -237,6 +239,7 @@ export class ClaudeAdapter {
   private readonly turnComments = new Map<string, number | null>();
 
   constructor(options: ClaudeAdapterOptions) {
+    this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
@@ -403,7 +406,7 @@ export class ClaudeAdapter {
         // tells which comment the turn answered.
         if (
           (commentId !== null || !seen) &&
-          collectTranscriptReplies(this.store, current, commentId) > 0
+          collectTranscriptReplies(this.store, current, commentId, event.agent) > 0
         )
           changesChanged(this.notifier, this.store, session.id);
         break;
@@ -509,8 +512,8 @@ export class ClaudeAdapter {
       const hosted = this.store.getSession(event.sessionEnv);
       if (hosted) {
         if (event.agent === 'codex')
-          return hosted.agent === 'codex' && !hosted.outside ? hosted : null;
-        return hosted.agent === 'codex' ? null : hosted;
+          return this.isCodex(hosted.agent) && !hosted.outside ? hosted : null;
+        return this.isCodex(hosted.agent) ? null : hosted;
       }
       if (event.agent === 'codex') return null;
     }
@@ -681,11 +684,12 @@ export function collectTranscriptReplies(
   store: Store,
   session: SessionRecord,
   commentId: number | null = null,
+  agent = session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
-  const entries = transcriptEntries(session.transcriptPath, undefined, session.agent);
+  const entries = transcriptEntries(session.transcriptPath, undefined, agent);
   const prompt = entries.findLastIndex((entry) => entry.role === 'user');
   const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
   const thread = waiting.find((candidate) => candidate.id === id);
@@ -699,7 +703,7 @@ export function collectTranscriptReplies(
   store.addMessage({
     threadId: thread.id,
     author: 'agent',
-    authorName: session.agent === 'codex' ? 'Codex' : 'Claude',
+    authorName: agent === 'codex' ? 'Codex' : 'Claude',
     body: answer.text,
     at: answer.at,
     fromTranscript: true,

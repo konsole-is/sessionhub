@@ -58,7 +58,7 @@ describe('The search of Settings', () => {
 
   it('finds a group with an editor of its own by its words', async () => {
     const { user } = await openSettings('general');
-    await user.type(searchBox(), 'codex');
+    await user.type(searchBox(), 'gemini');
     expect(screen.getByRole('region', { name: 'Providers' })).toBeVisible();
     expect(tabButton('Agents')).toHaveAccessibleDescription('1 match');
   });

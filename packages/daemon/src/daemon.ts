@@ -270,6 +270,7 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
+      isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       startedAt: () => this.startedAt,
     });
@@ -309,8 +310,8 @@ export class Daemon {
     this.drainSpool();
     this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
-      if (session.agent === 'codex' && session.needsReopen)
-        collectTranscriptReplies(this.store, session);
+      if (this.sessions.isCodex(session.agent) && session.needsReopen)
+        collectTranscriptReplies(this.store, session, null, 'codex');
     }
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
@@ -382,7 +383,10 @@ export class Daemon {
       status,
       lastMessage:
         !status && session.transcriptPath
-          ? (lastAssistantMessage(session.transcriptPath, session.agent)?.text ?? null)
+          ? (lastAssistantMessage(
+              session.transcriptPath,
+              this.sessions.isCodex(session.agent) ? 'codex' : 'claude',
+            )?.text ?? null)
           : null,
       children: children.map(publicSession),
       artifacts: this.store.artifactsOf(ids),
@@ -405,8 +409,10 @@ export class Daemon {
    * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
-    const session = this.handleHook(params);
     const event = params as HookEventParams;
+    if (event?.agent === 'codex' && event.event === 'SessionStart')
+      await this.sessions.refreshAgents();
+    const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
     if (session && event.event === 'UserPromptSubmit') this.mcp.newTurn(session.id);
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
@@ -436,7 +442,10 @@ export class Daemon {
         new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
-        const additionalContext = this.sessions.launchInstructions(session.id, true);
+        const additionalContext = this.sessions.launchInstructions(
+          !!this.projects.projectOf(session.id),
+          true,
+        );
         return additionalContext
           ? {
               stdout: JSON.stringify({
