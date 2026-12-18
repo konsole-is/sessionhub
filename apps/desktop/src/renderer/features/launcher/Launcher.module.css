@@ -117,16 +117,35 @@
 }
 
 .setup h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0 28px 0 0;
   font-size: var(--text-lg);
+  font-weight: 600;
 }
 
 .setup p {
   margin: 0;
-  color: var(--text-soft);
+  color: var(--text-muted);
+  font-size: var(--text-md);
 }
 
-.setup [role='alert'] {
+.setupDetail {
+  display: grid;
+  gap: var(--space-1);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.setupDetail code {
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.setup p[role='alert'] {
   color: var(--danger);
 }
 

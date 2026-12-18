@@ -3,8 +3,10 @@ import { useRef, useState } from 'react';
 import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
+import { agentLabel, integrationState, missingParts } from '../install/integrations.ts';
 import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
 
@@ -21,15 +23,13 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
   const controls = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(error ?? status?.problem);
-  const codex = status?.agent === 'codex';
-  const label = codex ? 'Codex' : 'Claude';
-  const repair = status && (status.managed || status.hooks || status.mcp || status.skills);
-  const title =
-    !status || !status.configDir
-      ? 'Could not check integration setup'
-      : repair
-        ? `${label} setup is incomplete`
-        : `${label} is not configured for SessionHub`;
+  const state = status && integrationState(status);
+  const label = status ? agentLabel(status) : '';
+  const title = !status?.configDir
+    ? 'The agent setup could not be checked'
+    : state === 'incomplete'
+      ? `${label} needs a repair`
+      : `Connect ${label}?`;
   const launch = async (install: boolean) => {
     if (busy) return;
     setBusy(true);
@@ -58,27 +58,36 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
   };
 
   return (
-    <Dialog label={title} onClose={onCancel} busy={busy} top width={620}>
+    <Dialog label={title} onClose={onCancel} busy={busy} top width={480}>
       <section className={styles.setup}>
-        <h2>{title}</h2>
-        {status?.configDir && (
-          <>
-            <p>
-              {repair ? 'Repair' : 'Install'} the SessionHub integration in{' '}
-              <code>{status.configDir}</code> before starting {start.name}?
-            </p>
-            <p>
-              Hooks {status.hooks ? 'configured' : 'missing'} · MCP{' '}
-              {status.mcp ? 'configured' : 'missing'}
-              {(codex || status.skills !== undefined) &&
-                ` · Skills ${status.skills ? 'installed' : 'missing'}`}
-            </p>
-            {codex && <p>After setup, review SessionHub in /hooks and restart Codex.</p>}
-          </>
+        <h2>
+          {status?.agent && <AgentIcon agent={status.agent} size={16} />}
+          {title}
+        </h2>
+        <p>
+          {!status?.configDir
+            ? 'You can still start the session, but sessionhub may not follow it.'
+            : state === 'absent'
+              ? 'sessionhub can then follow the session and show its reports.'
+              : 'Without it, sessionhub may not follow the session or show its reports.'}
+        </p>
+        {(status?.configDir || problem) && (
+          <div className={styles.setupDetail}>
+            {status?.configDir && !problem?.includes(status.configDir) && (
+              <code>{status.configDir}</code>
+            )}
+            {problem ? (
+              <p role="alert">{problem}</p>
+            ) : (
+              status && state === 'incomplete' && <p>{missingParts(status)}</p>
+            )}
+          </div>
         )}
-        {problem && <p role="alert">{problem}</p>}
+        {status?.configDir && status.agent === 'codex' && !status.hooks && (
+          <p>Codex then asks you to review the SessionHub hooks. Approve them in /hooks.</p>
+        )}
         <div ref={controls} className={styles.actions}>
-          <Button disabled={busy} onClick={onCancel}>
+          <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
           <Button disabled={busy} onClick={() => void launch(false)}>
@@ -86,7 +95,11 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
           </Button>
           {status?.configDir && (
             <Button variant="primary" disabled={busy} onClick={() => void launch(true)}>
-              {busy ? 'Setting up…' : repair ? 'Repair and start' : 'Install and start'}
+              {busy
+                ? 'Setting up…'
+                : state === 'incomplete'
+                  ? 'Repair and start'
+                  : 'Connect and start'}
             </Button>
           )}
         </div>

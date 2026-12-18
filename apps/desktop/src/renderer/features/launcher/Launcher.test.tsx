@@ -221,11 +221,11 @@ describe('Integration setup before launch', () => {
     await user.click(screen.getByLabelText('Repo name or path'));
     await user.keyboard('{Tab}{ArrowDown}{Shift>}{Enter}{/Shift}');
     expect(request).toHaveBeenCalledWith('install.status', { profile: 'codex' });
-    expect(screen.getByText(/Codex is not configured/)).toBeVisible();
+    expect(screen.getByText('Connect Codex?')).toBeVisible();
     expect(screen.getByText(/\/hooks/)).toBeVisible();
     expect(onStart).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalledWith('install.run', expect.anything());
-    await user.click(screen.getByRole('button', { name: 'Install and start' }));
+    await user.click(screen.getByRole('button', { name: 'Connect and start' }));
     expect(request).toHaveBeenCalledWith('install.run', target);
     expect(onStart).toHaveBeenCalledExactlyOnceWith({
       agent: 'codex',
@@ -270,7 +270,7 @@ describe('Integration setup before launch', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('widgets-api'));
     expect(screen.getByRole('alert')).toHaveTextContent('Dynamic folder');
-    expect(screen.queryByRole('button', { name: /install/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /and start/i })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('combobox')).toHaveFocus();
     expect(onStart).not.toHaveBeenCalled();
