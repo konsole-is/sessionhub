@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   statSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_SKILL_MARKDOWN } from '../agents/project-skill.ts';
 import {
@@ -81,6 +82,7 @@ describe('installStatus', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks({}, bare)));
     expect(installStatus(dir, bare)).toEqual({
       configDir: dir,
+      managed: true,
       hooks: true,
       mcp: false,
       skills: false,
@@ -88,6 +90,17 @@ describe('installStatus', () => {
 
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: {} }));
     expect(installStatus(dir, bare).hooks).toBe(false);
+  });
+
+  it('keeps a single hook or skill directory removable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const settings = join(dir, 'settings.json');
+    const partial = { managed: true, hooks: false, skills: false, mcp: false };
+    writeFileSync(settings, JSON.stringify({ hooks: { Stop: withHooks({}, bare).hooks?.Stop } }));
+    expect(installStatus(dir, bare)).toMatchObject(partial);
+    writeFileSync(settings, '{}');
+    mkdirSync(dirname(skillFile(dir)), { recursive: true });
+    expect(installStatus(dir, bare)).toMatchObject(partial);
   });
 
   it('reports hooks as missing, without an error, when a matcher has no hooks array', () => {
