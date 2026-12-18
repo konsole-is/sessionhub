@@ -593,6 +593,25 @@ describe('daemon over its socket', () => {
     expect(newTurn).toHaveBeenCalledWith(session.id);
   });
 
+  it('discards a Stop reminder when Codex interrupts the turn during the check', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, { agent: 'codex', agentSessionId: 'native' });
+    const send = (name: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(name, { session_id: 'native' }, { agent: 'codex', sessionEnv: session.id }),
+      );
+    const inner = daemon as unknown as { turns: { end: () => Promise<string | null> } };
+    const pending = Promise.withResolvers<string>();
+    const check = vi.spyOn(inner.turns, 'end').mockReturnValue(pending.promise);
+    const stop = send('Stop');
+    await waitFor(() => check.mock.calls.length > 0);
+    await send('Interrupt');
+    pending.resolve('Report your work.');
+    expect(await stop).toBeNull();
+    expect(daemon.sessions.get(session.id).state).toBe('idle');
+  });
+
   it('uses the default home when env unsets CODEX_HOME', async () => {
     await restartDaemon(undefined, { env: { ...daemonEnv(), CODEX_HOME: join(home, 'other') } });
     await setConfig({
@@ -602,26 +621,30 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.codexHome('work')).toBe(join(home, '.codex'));
   });
 
-  it('uses the profile home for Codex fallback instructions', async () => {
-    await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
-    const command = join(home, 'codex');
-    symlinkSync(process.execPath, command);
-    const profile = join(home, 'work profile');
-    await setConfig({
-      agents: {
-        work: { command: `env CODEX_HOME="${profile}" ${command} ${fakeAgent}`, resume: null },
-      },
-      defaultAgent: 'work',
-      agentInstructions: '- Always test.',
-    });
-    const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix this.' });
-    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('Fix this.'));
-    expect(daemon.host.buffer(terminal!.id)).toContain('- Always test.');
-    expect(daemon.sessions.get(session.id).configDir).toBe(profile);
-    const homes = await client.request('install.status', { agent: 'codex' });
-    expect(homes.map((item) => item.configDir)).toEqual([join(home, '.codex'), profile]);
-  });
+  it.each([false, true])(
+    'preserves Codex launch context with hooks installed: %s',
+    async (installed) => {
+      await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
+      const command = join(home, 'codex');
+      symlinkSync(process.execPath, command);
+      const profile = join(home, 'work profile');
+      if (installed) await client.request('install.run', { agent: 'codex', configDir: profile });
+      await setConfig({
+        agents: {
+          work: { command: `env CODEX_HOME="${profile}" ${command} ${fakeAgent}`, resume: null },
+        },
+        defaultAgent: 'work',
+        agentInstructions: '- Always test.',
+      });
+      const session = await client.request('sessions.create', { cwd: repo, prompt: 'Fix this.' });
+      const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+      await waitFor(() => daemon.host.buffer(terminal!.id).includes('Fix this.'));
+      expect(daemon.host.buffer(terminal!.id)).toContain('- Always test.');
+      expect(daemon.sessions.get(session.id).configDir).toBe(profile);
+      const homes = await client.request('install.status', { agent: 'codex' });
+      expect(homes.map((item) => item.configDir)).toEqual([join(home, '.codex'), profile]);
+    },
+  );
 
   it('checks the complete Codex fallback prompt before starting a session', async () => {
     await setConfig({

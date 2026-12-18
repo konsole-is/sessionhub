@@ -45,6 +45,7 @@ export function codexCommand(command: string) {
   const words = splitWords(command, true);
   let home: string | undefined;
   let env = false;
+  let exec = false;
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (env && (word === '-u' || word === '--unset')) {
@@ -64,11 +65,18 @@ export function codexCommand(command: string) {
       env = true;
       continue;
     }
-    if (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word)) {
+    if (program === 'exec') {
+      exec = true;
+      continue;
+    }
+    if (
+      (exec && /^-[cl]*a$/.test(word)) ||
+      (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))
+    ) {
       index++;
       continue;
     }
-    if (program !== 'command' && program !== 'exec' && !word.startsWith('-')) break;
+    if (program !== 'command' && !word.startsWith('-')) break;
   }
   return { matches: false, home };
 }

@@ -114,6 +114,7 @@ export class Daemon {
   private spoolTimer: NodeJS.Timeout | null = null;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
+  private readonly pendingStops = new Map<string, HookEventParams>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -414,8 +415,10 @@ export class Daemon {
       await this.sessions.refreshAgents();
     const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
-    if (session && (event.event === 'UserPromptSubmit' || event.event === 'Interrupt'))
+    if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
+      this.pendingStops.delete(session.id);
       this.mcp.newTurn(session.id);
+    }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     // Taken before the first wait: the end of the turn also wakes the sender, which would
@@ -470,6 +473,7 @@ export class Daemon {
     const agentRun = () =>
       this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
     const run = agentRun();
+    this.pendingStops.set(session.id, event);
     try {
       const again = event.payload.stop_hook_active === true;
       const [warning, reminder] = await Promise.all([
@@ -479,9 +483,8 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, REMINDER_TIMEOUT_MS, null).unref()),
         ]).catch(() => null),
       ]);
-      // A stop and a reopen of the session while the checks ran started a new run of the
-      // agent: this Stop is about the old one.
-      if (agentRun() !== run) return null;
+      // An interrupt, another turn or a replacement terminal makes this answer stale.
+      if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
       if (!reminder && !warning && !ci) {
         this.checkoutWatch.turnEnded(session.id);
         return null;
@@ -503,6 +506,7 @@ export class Daemon {
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
+      if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
       this.ciSender.release(session.id);
       this.changeNotes.release(session.id);
     }

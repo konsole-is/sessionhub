@@ -12,3 +12,8 @@ it('stops at the program that env runs', () => {
   expect(codexCommand('env FLAG=1 claude --add-dir /work/codex').matches).toBe(false);
   expect(codexCommand('env -C /work -u KEY /bin/codex --profile work').matches).toBe(true);
 });
+
+it('skips the shell name supplied to exec', () => {
+  expect(codexCommand('exec -a work /usr/local/bin/codex').matches).toBe(true);
+  expect(codexCommand('exec -a codex claude').matches).toBe(false);
+});
