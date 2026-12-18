@@ -23,7 +23,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksRun, ciResultOf, type CiResult } from './ci-results.ts';
+import { checksReran, checksRun, ciResultOf, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
@@ -59,6 +59,21 @@ export interface ReviewServiceOptions {
    * then does not show the owning session as wanting the owner. Without it, none gets them.
    */
   getsCiResults?: (sessionId: string) => boolean;
+  /**
+   * True when auto-fix can reach the agent of the session. While auto-fix is on, an entry that
+   * it will send there does not wait for the owner. Without it, each entry waits until it is sent.
+   */
+  getsAutoFix?: (sessionId: string) => boolean;
+}
+
+/** A pull request that a read found merged or closed. */
+export interface EndedPullRequest {
+  /** The session that owned it then. */
+  sessionId: string;
+  ref: PullRequestRef;
+  state: 'merged' | 'closed';
+  /** False when the first read already found it so, which is no news. */
+  seenOpen: boolean;
 }
 
 /** A CI result that waits to be sent to the session that owns its pull request. */
@@ -82,10 +97,11 @@ export class ReviewService {
   private readonly hosts: HostRegistry;
   private readonly fetchBase: (root: string, branch: string, slug: string) => Promise<FetchResult>;
   private readonly getsCiResults: (sessionId: string) => boolean;
+  private readonly getsAutoFix: (sessionId: string) => boolean;
   /** The items that a read of this daemon run found, so that a stored result is not stale. */
   private readonly readThisRun = new Set<string>();
   /** The pull requests that merged or closed since the last takeEndedCi. */
-  private endedCi: Array<{ sessionId: string; ref: PullRequestRef }> = [];
+  private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   /** The base fetches that wait for a free slot. */
@@ -118,6 +134,7 @@ export class ReviewService {
     if (this.store.value('botReviewsFrom') === null)
       this.store.setValue('botReviewsFrom', String(Date.now()));
     this.getsCiResults = options.getsCiResults ?? (() => false);
+    this.getsAutoFix = options.getsAutoFix ?? (() => false);
   }
 
   start(): void {
@@ -293,12 +310,14 @@ export class ReviewService {
         const fresh = waitingEntries(read.detail, viewer, marks, options).filter(
           (entry) => !seen.has(`${entry.kind}:${entry.id}`),
         );
-        if (fresh.length > 0)
+        if (fresh.length > 0) {
+          const forAgent = this.autoFixReaches(member.ownerSessionId);
           this.store.addActivity(
             member.ownerSessionId,
-            describeWaiting(fresh, `${member.ref.repo} #${member.ref.number}`),
-            'attention',
+            describeWaiting(fresh, `${member.ref.repo} #${member.ref.number}`, forAgent),
+            forAgent ? 'info' : 'attention',
           );
+        }
       }
     }
     this.readThisRun.add(member.key);
@@ -394,9 +413,14 @@ export class ReviewService {
       this.config().reviews.ciResults &&
       !snapshot.detail.checksTruncated &&
       this.getsCiResults(tracked.sessionId);
+    // Auto-fix sends the review that requests the changes, unless the owner turned comments off.
+    const toldByAutoFix =
+      tracked.sessionId === member.ownerSessionId &&
+      this.config().reviews.waits.comments &&
+      this.autoFixReaches(tracked.sessionId);
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
-      if (event.attention && !(event.checks && toldByCi))
+      if (event.attention && !(event.checks ? toldByCi : toldByAutoFix))
         this.askOwner(tracked.sessionId, event.text);
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
@@ -422,13 +446,26 @@ export class ReviewService {
       if (known?.status === 'due') this.store.setCiResultStatus(member.key, 'dropped');
       // Logs saved before the setting was turned off are deleted too.
       if (!isFinal(before))
-        this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
+        this.endedCi.push({
+          sessionId: member.ownerSessionId,
+          ref: member.ref,
+          state: detail.state === 'merged' ? 'merged' : 'closed',
+          seenOpen: before !== null,
+        });
       return;
     }
     if (!this.config().reviews.ciResults) return;
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
-    const result = ciResultOf(before, detail);
+    // A rerun on the same commit is news also when it ends the same way.
+    const reran =
+      !!known &&
+      known.status !== 'due' &&
+      known.commit === detail.headRefOid &&
+      checksReran(before, detail);
+    if (reran) this.store.removeCiResult(member.key);
+    // The next read confirms the result of the rerun.
+    const result = reran ? null : ciResultOf(before, detail);
     if (result)
       this.store.recordCiResult(member.key, result.commit, result.outcome, 'due', Date.now());
     const now = this.store.ciResult(member.key);
@@ -525,7 +562,7 @@ export class ReviewService {
    * The pull requests that reads found merged or closed since the last call, each once, with
    * the session that owned it then. Forgotten when the daemon stops.
    */
-  takeEndedCi(): Array<{ sessionId: string; ref: PullRequestRef }> {
+  takeEndedCi(): EndedPullRequest[] {
     const ended = this.endedCi;
     this.endedCi = [];
     return ended;
@@ -559,11 +596,30 @@ export class ReviewService {
   ): WaitingEntry[] {
     const viewer = this.viewers.get(member.ref.host);
     if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
-    return waitingEntries(
+    const entries = waitingEntries(
       row.detail,
       viewer,
       marks.get(member.key) ?? new Map(),
       this.waitingOptions(member.key),
+    );
+    const owner = member.ownerSessionId;
+    if (entries.length === 0 || !this.autoFixReaches(owner)) return entries;
+    const handled = this.store.hostSends(true).get(member.key);
+    return entries.filter(
+      (entry) =>
+        entry.question !== undefined ||
+        handled?.has(entry.id) ||
+        // Auto-fix sends a thread only to a session that has a copy of it.
+        (entry.threadId !== null && this.store.findHostThread(owner, entry.threadId) === null),
+    );
+  }
+
+  /** True when auto-fix is on and sends new entries to the session `sessionId`. */
+  private autoFixReaches(sessionId: string): boolean {
+    return (
+      this.config().reviews.autoFix &&
+      this.store.value('autoFix') === 'on' &&
+      this.getsAutoFix(sessionId)
     );
   }
 
@@ -1089,9 +1145,12 @@ export class ReviewService {
   }
 }
 
-/** The activity line for entries that start to wait for the owner on the item `name`. */
-function describeWaiting(entries: WaitingEntry[], name: string): string {
-  if (entries.length > 1) return `${entries.length} new things wait for you on ${name}`;
+/** The activity line for new entries on the item `name`, which auto-fix sends when `forAgent` is true. */
+function describeWaiting(entries: WaitingEntry[], name: string, forAgent: boolean): string {
+  if (entries.length > 1)
+    return forAgent
+      ? `${entries.length} new entries of review feedback for the agent on ${name}`
+      : `${entries.length} new things wait for you on ${name}`;
   const [entry] = entries;
   const who = entry!.author?.login ?? 'someone';
   if (entry!.kind === 'conflict') return `${name} has merge conflicts`;

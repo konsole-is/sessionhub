@@ -8,6 +8,30 @@ export interface ArrowListOptions {
   orientation?: 'vertical' | 'horizontal';
   /** Called with the item that a key moved the focus to. */
   onStep?: (item: HTMLElement) => void;
+  /**
+   * Items are rows that hold controls. The controls of every row but the Tab stop leave the Tab
+   * order, so Tab goes from the stop into its own controls and then out of the list. A focus on
+   * a control makes its row the stop. This holds also for controls that a row adds later.
+   */
+  rows?: boolean;
+}
+
+const controls = 'a[href], button, input, select, textarea, [tabindex]';
+// Where a control that left the Tab order keeps the tabindex it had, empty for none.
+const saved = 'data-arrow-tabindex';
+
+function setInTabOrder(row: HTMLElement, inOrder: boolean) {
+  for (const control of row.querySelectorAll<HTMLElement>(controls)) {
+    if (inOrder && control.hasAttribute(saved)) {
+      const before = control.getAttribute(saved)!;
+      if (before === '') control.removeAttribute('tabindex');
+      else control.setAttribute('tabindex', before);
+      control.removeAttribute(saved);
+    } else if (!inOrder && !control.hasAttribute(saved)) {
+      control.setAttribute(saved, control.getAttribute('tabindex') ?? '');
+      control.tabIndex = -1;
+    }
+  }
 }
 
 const current = '[aria-current="true"], [aria-current="page"], [aria-selected="true"]';
@@ -41,17 +65,34 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
       (last.current && items.includes(last.current) ? last.current : null) ??
       items.find((item) => item.matches(current)) ??
       items[0];
-    for (const item of items) item.tabIndex = item === stop ? 0 : -1;
+    for (const item of items) {
+      item.tabIndex = item === stop ? 0 : -1;
+      if (optionsRef.current.rows) setInTabOrder(item, item === stop);
+    }
   };
 
   // After every render, because a render can add, remove or reset items.
   useLayoutEffect(markStop);
 
   const element = useRefElement(ref);
+  const rows = !!options.rows;
+  // A row can render controls of its own, such as links it loads, with no render of the list.
+  useEffect(() => {
+    if (!element || !rows) return;
+    const observer = new MutationObserver(markStop);
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [element, rows]);
+
   useEffect(() => {
     if (!element) return;
     const onFocusIn = (event: FocusEvent) => {
-      const item = itemsOf(element).find((candidate) => candidate === event.target);
+      const target = event.target as Node;
+      const item = itemsOf(element).find(
+        (candidate) =>
+          candidate === target || (!!optionsRef.current.rows && candidate.contains(target)),
+      );
       if (!item) return;
       last.current = item;
       markStop();

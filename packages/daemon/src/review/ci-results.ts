@@ -27,6 +27,23 @@ export function checksRun(detail: PullRequestDetail): boolean {
   return onHead(detail) && detail.checks.some((check) => check.state === 'running');
 }
 
+/** A check of `current` runs now, or ran since the read `previous` of the same commit. */
+export function checksReran(
+  previous: PullRequestDetail | null,
+  current: PullRequestDetail,
+): boolean {
+  if (checksRun(current)) return true;
+  if (!previous || !settled(previous) || !settled(current)) return false;
+  if (previous.checksCommit !== current.checksCommit) return false;
+  // A rerun gets a page of its own, so it shows also when it ended between two reads.
+  const pages = (detail: PullRequestDetail) =>
+    detail.checks
+      .map((check) => `${check.name} ${check.url ?? ''}`)
+      .sort()
+      .join('\0');
+  return pages(previous) !== pages(current);
+}
+
 /** All checks of `detail` were read and are done on its head commit, and it has at least one. */
 function settled(detail: PullRequestDetail): boolean {
   return (

@@ -3,6 +3,7 @@ import type { Artifact } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Chip } from '../../components/Chip.tsx';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import {
   availableFilters,
   filterArtifacts,
@@ -68,6 +69,8 @@ export function Artifacts({
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
   const list = useRef<HTMLUListElement>(null);
+  // Down and Up move between the links of the artifacts and their thread buttons.
+  useArrowList(list, { items: '[data-artifact-link]' });
   useEffect(() => {
     if (!focus) return;
     const link = list.current?.querySelector<HTMLElement>(`[data-artifact="${focus.id}"] a`);
@@ -99,6 +102,7 @@ export function Artifacts({
                 <div className={styles.artifactMain}>
                   <a
                     href={artifact.url ?? '#'}
+                    data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
                       open(artifact);
@@ -115,6 +119,7 @@ export function Artifacts({
                             key={badge.text}
                             type="button"
                             className={styles.badgeButton}
+                            data-artifact-link
                             onClick={() => onOpenThreads(artifact.url!)}
                           >
                             <Badge tone={badge.tone}>{badge.text}</Badge>

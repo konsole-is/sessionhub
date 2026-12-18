@@ -1,0 +1,48 @@
+import type { SessionRecord } from '../store/store.ts';
+
+/**
+ * Whether typed text reaches the agent of `session` as a message now. It does when the turn
+ * of the agent ended, whatever the session then shows to the owner, also a question that
+ * the agent asked with end_turn. It does while the agent works only when `sendWhen` is
+ * 'now'. A prompt for a permission, or a dialog of the agent, takes the text as its answer,
+ * so it never does then.
+ */
+export function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): boolean {
+  switch (session.state) {
+    case 'idle':
+    case 'waiting':
+      return true;
+    case 'working':
+      return sendWhen === 'now';
+    case 'needs_you':
+      return (
+        session.attentionKind === 'question' ||
+        session.attentionKind === 'review' ||
+        session.attentionKind === 'overdue' ||
+        session.attentionKind === 'checkout'
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * The text `instructions` for a message to `session`, with a reminder of the question that
+ * the agent asked the owner, if one waits. The message starts a new turn, which takes the
+ * question off the screen of the owner, so the agent must ask it again.
+ */
+export function withOpenQuestion(instructions: string, session: SessionRecord): string {
+  if (session.state !== 'needs_you' || session.attentionKind !== 'question') return instructions;
+  return [
+    instructions.trim(),
+    `Note from sessionhub: your question to the owner still waits for an answer: "${session.attention ?? ''}" This message is not the answer. If you still need one after this work, ask again with end_turn, waiting_for "answer", and the same options.`,
+  ].join('\n\n');
+}
+
+/** True when `session` waits on outside work or for an answer that its agent asked for with end_turn. */
+export function endedWithWait(session: SessionRecord | null): boolean {
+  return (
+    session?.state === 'waiting' ||
+    (session?.state === 'needs_you' && session.attentionKind === 'question')
+  );
+}

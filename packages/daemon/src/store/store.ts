@@ -991,6 +991,11 @@ export class Store {
     return row ? toCiResult(row) : null;
   }
 
+  /** Forgets the CI result of the pull request `key`, so that the next one counts as new. */
+  removeCiResult(key: string): void {
+    this.db.prepare('DELETE FROM ci_results WHERE key = ?').run(key);
+  }
+
   dueCiResults(): CiResultRecord[] {
     const rows = this.db.prepare(`SELECT * FROM ci_results WHERE status = 'due'`).all() as Row[];
     return rows.map(toCiResult);

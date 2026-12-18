@@ -10,6 +10,9 @@ const agent: Zone = { kind: 'agent' };
 const shell = (row: number): Zone => ({ kind: 'shell', row });
 const phases: Zone = { kind: 'phases' };
 const page: Zone = { kind: 'page' };
+const agentBar: Zone = { kind: 'agentBar' };
+const shellBar = (row: number): Zone => ({ kind: 'shellBar', row });
+const sideTabs: Zone = { kind: 'sideTabs' };
 
 const twoShells: Layout = {
   shellRows: 2,
@@ -17,6 +20,7 @@ const twoShells: Layout = {
   lastShellRow: null,
   phases: false,
   page: false,
+  sideTabs: false,
 };
 
 describe('nextZone', () => {
@@ -35,10 +39,9 @@ describe('nextZone', () => {
     ['agent terminal, Shift Left: sessions list', agent, 'left', twoShells, sessions],
     ['agent terminal, Shift Right: top shell row', agent, 'right', twoShells, shell(0)],
     ['shell row, Shift Down: the row below', shell(0), 'down', twoShells, shell(1)],
-    ['shell row, Shift Up: the row above', shell(1), 'up', twoShells, shell(0)],
-    ['top shell row, Shift Up: tab row', shell(0), 'up', twoShells, tabs],
+    ['shell row, Shift Up: its header', shell(1), 'up', twoShells, shellBar(1)],
     ['any shell row, Shift Left: agent terminal', shell(1), 'left', twoShells, agent],
-    ['agent terminal, Shift Up: tab row', agent, 'up', twoShells, tabs],
+    ['agent terminal, Shift Up: its header', agent, 'up', twoShells, agentBar],
     ['tab row, Shift Up: session name', tabs, 'up', twoShells, name],
     ['tab row, Shift Down: the terminal', tabs, 'down', twoShells, agent],
     ['session name, Shift Right: header buttons', name, 'right', twoShells, buttons],
@@ -61,6 +64,7 @@ describe('nextZone', () => {
         lastShellRow: null,
         phases: false,
         page: false,
+        sideTabs: false,
       }),
     ).toEqual(panel);
     expect(
@@ -70,6 +74,7 @@ describe('nextZone', () => {
         lastShellRow: null,
         phases: false,
         page: false,
+        sideTabs: false,
       }),
     ).toEqual(panel);
     expect(
@@ -79,6 +84,7 @@ describe('nextZone', () => {
         lastShellRow: null,
         phases: false,
         page: false,
+        sideTabs: false,
       }),
     ).toEqual(tabs);
   });
@@ -102,6 +108,7 @@ describe('nextZone', () => {
         lastShellRow: null,
         phases: false,
         page: false,
+        sideTabs: false,
       }),
     ).toBeNull();
   });
@@ -121,12 +128,45 @@ describe('nextZone', () => {
       lastShellRow: 1,
       phases: true,
       page: false,
+      sideTabs: false,
     };
     expect(nextZone(agent, 'right', phasesShown)).toEqual(phases);
     expect(nextZone(phases, 'left', phasesShown)).toEqual(agent);
     expect(nextZone(phases, 'up', phasesShown)).toEqual(tabs);
     expect(nextZone(phases, 'right', phasesShown)).toBeNull();
     expect(nextZone(phases, 'down', phasesShown)).toBeNull();
+  });
+});
+
+describe('nextZone in the terminal headers', () => {
+  const sideShown: Layout = { ...twoShells, sideTabs: true };
+  const phasesShown: Layout = { ...twoShells, shellRows: 0, phases: true, sideTabs: true };
+
+  it.each<[string, Zone, Move, Layout, Zone]>([
+    ['agent header, Shift Up: tab row', agentBar, 'up', twoShells, tabs],
+    ['agent header, Shift Down: agent terminal', agentBar, 'down', twoShells, agent],
+    ['agent header, Shift Left: sessions list', agentBar, 'left', twoShells, sessions],
+    ['agent header, Shift Right: side tabs', agentBar, 'right', sideShown, sideTabs],
+    ['agent header, Shift Right: top shell header', agentBar, 'right', twoShells, shellBar(0)],
+    ['shell header, Shift Down: its shell', shellBar(1), 'down', twoShells, shell(1)],
+    ['top shell header, Shift Up: tab row', shellBar(0), 'up', twoShells, tabs],
+    ['top shell header, Shift Up: side tabs', shellBar(0), 'up', sideShown, sideTabs],
+    ['lower shell header, Shift Up: the shell above', shellBar(1), 'up', twoShells, shell(0)],
+    ['shell header, Shift Left: agent terminal', shellBar(1), 'left', twoShells, agent],
+    ['phases, Shift Up: side tabs', phases, 'up', phasesShown, sideTabs],
+    ['side tabs, Shift Up: tab row', sideTabs, 'up', sideShown, tabs],
+    ['side tabs, Shift Left: agent header', sideTabs, 'left', sideShown, agentBar],
+    ['side tabs, Shift Down: phases', sideTabs, 'down', phasesShown, phases],
+    ['side tabs, Shift Down: top shell header', sideTabs, 'down', sideShown, shellBar(0)],
+  ])('%s', (_, from, move, layout, to) => {
+    expect(nextZone(from, move, layout)).toEqual(to);
+  });
+
+  it.each<[string, Zone, Move]>([
+    ['shell header, Shift Right', shellBar(0), 'right'],
+    ['side tabs, Shift Right', sideTabs, 'right'],
+  ])('goes nowhere on %s', (_, from, move) => {
+    expect(nextZone(from, move, sideShown)).toBeNull();
   });
 });
 
@@ -138,7 +178,7 @@ describe('itemStep', () => {
   });
 
   it('steps through the header buttons and the tabs with Left and Right', () => {
-    for (const zone of [buttons, tabs]) {
+    for (const zone of [buttons, tabs, agentBar, shellBar(0), sideTabs]) {
       expect(itemStep(zone, 'right')).toBe(1);
       expect(itemStep(zone, 'left')).toBe(-1);
       expect(itemStep(zone, 'up')).toBeNull();

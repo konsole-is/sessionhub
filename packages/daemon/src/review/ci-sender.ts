@@ -6,14 +6,14 @@ import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
-import type { DueCiResult, ReviewService } from './review-service.ts';
+import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
+import { takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
- * A failure goes to each session that takes typed input; a pass only to a session that waits
- * on outside work, and it stays due while a turn runs, which can end with such a wait.
- * Nothing is typed while a prompt for a permission or a question waits, because the typed
- * text would answer it.
+ * A failure goes to each session that takes typed input. A pass goes only to a session that
+ * waits on outside work or for the owner's answer, and it stays due while a turn runs, which
+ * can end with such a wait.
  */
 export function ciDelivery(
   session: SessionRecord,
@@ -22,16 +22,13 @@ export function ciDelivery(
 ): 'send' | 'keep' | 'drop' {
   const { state, attentionKind } = session;
   if (state === 'ended' || state === 'archived') return 'drop';
-  const turnRuns = state === 'working' || state === 'starting' || attentionKind === 'permission';
-  if (outcome === 'passed') {
-    if (state === 'waiting' || (state === 'needs_you' && attentionKind === 'overdue'))
-      return 'send';
-    return turnRuns ? 'keep' : 'drop';
-  }
-  if (state === 'idle' || state === 'waiting') return 'send';
-  if (state === 'needs_you')
-    return attentionKind === 'review' || attentionKind === 'overdue' ? 'send' : 'keep';
-  return state === 'working' && sendWhen === 'now' ? 'send' : 'keep';
+  if (outcome === 'failed') return takesInput(session, sendWhen) ? 'send' : 'keep';
+  if (state === 'waiting') return 'send';
+  if (state === 'idle') return 'drop';
+  if (state !== 'needs_you') return 'keep';
+  if (attentionKind === 'overdue' || attentionKind === 'question') return 'send';
+  // A permission prompt, a dialog or a checkout warning can show in the middle of a turn.
+  return attentionKind === 'review' ? 'drop' : 'keep';
 }
 
 const labelOf = (ref: PullRequestRef) => `${ref.owner}/${ref.repo} #${ref.number}`;
@@ -75,6 +72,8 @@ export class CiSender {
   private again = false;
   private readonly ready = new Map<string, ReadyResult>();
   private readonly held = new Set<string>();
+  /** The merged and closed pull requests that their sessions were not told about yet. */
+  private ended: EndedPullRequest[] = [];
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -136,11 +135,16 @@ export class CiSender {
       store.setValue('ciResults', settings.ciResults ? 'on' : null);
       if (settings.ciResults) reviews.baselineCi();
     }
-    for (const { sessionId, ref } of reviews.takeEndedCi()) this.removeLogs(sessionId, ref, null);
+    for (const ended of reviews.takeEndedCi()) {
+      this.removeLogs(ended.sessionId, ended.ref, null);
+      if (ended.seenOpen) this.ended.push(ended);
+    }
     if (!settings.ciResults) {
+      this.ended = [];
       for (const record of store.dueCiResults()) store.setCiResultStatus(record.key, 'dropped');
       return;
     }
+    if (this.ended.length > 0) await this.sendEnded();
     const due = reviews.ciDue();
     for (const [key, ready] of this.ready)
       if (!due.some((entry) => entry.key === key && this.matches(ready, entry)))
@@ -180,10 +184,48 @@ export class CiSender {
   }
 
   /**
+   * Tells each session that waits that its pull request merged or closed, which can be what
+   * it waits for. It follows the rules of a pass: a working session is told when its turn
+   * ends with a wait, and an idle one is not told.
+   */
+  private async sendEnded(): Promise<void> {
+    const { store, sessions, notifier, config } = this.options;
+    await sessions.refreshAgents();
+    const deliveryOf = (sessionId: string) => {
+      const session = store.getSession(sessionId);
+      if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
+      if (!sessions.tracksTurns(sessionId)) return 'drop';
+      // The state of a held session is not final yet.
+      if (this.held.has(sessionId)) return 'keep';
+      return ciDelivery(session, 'passed', config().reviews.sendWhen);
+    };
+    for (const [sessionId, all] of Map.groupBy(this.ended, (entry) => entry.sessionId)) {
+      const delivery = deliveryOf(sessionId);
+      if (delivery === 'drop') this.ended = this.ended.filter((entry) => !all.includes(entry));
+      if (delivery !== 'send') continue;
+      const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
+      const next = 'If you waited for this, go on with the work. It needs no answer.';
+      const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      // The message can wait behind other typed text, during which a turn can start or a prompt
+      // can open. So it is taken only at the write, and one that is not typed stays due.
+      const ready = () => {
+        const due = all.every((entry) => this.ended.includes(entry));
+        if (!due || deliveryOf(sessionId) !== 'send') return false;
+        this.ended = this.ended.filter((entry) => !all.includes(entry));
+        for (const { ref, state } of all)
+          store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
+        overviewChanged(notifier, store, sessionId);
+        return true;
+      };
+      sessions.sendToAgent(sessionId, text, { ready });
+    }
+  }
+
+  /**
    * Takes the results that are ready for a hook of the working agent of `sessionId`, marks
    * them sent, and gives their message, or null when none is ready. A failure goes at any hook.
-   * A pass goes only at the end of a turn that waits on outside work (`endedWithWait`),
-   * because the agent can still push again in the same turn.
+   * A pass goes only at the end of a turn that waits on outside work or for an answer
+   * (`endedWithWait`), because the agent can still push again in the same turn.
    */
   take(sessionId: string, at: 'tool' | 'stop', endedWithWait: boolean): string | null {
     const { store, reviews, notifier, config } = this.options;
@@ -210,7 +252,8 @@ export class CiSender {
     }
     this.noteSent(sessionId, taken);
     overviewChanged(notifier, store, sessionId);
-    return ciMessages(items, settings.ciInstructions).join('\n\n');
+    const session = store.getSession(sessionId)!;
+    return ciMessages(items, withOpenQuestion(settings.ciInstructions, session)).join('\n\n');
   }
 
   private matches(ready: ReadyResult, entry: DueCiResult): boolean {
@@ -297,7 +340,7 @@ export class CiSender {
     // Recorded before the typing, so that a crash in between sends nothing twice.
     for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
     for (const { key } of sent) this.ready.delete(key);
-    for (const text of ciMessages(items, settings.ciInstructions))
+    for (const text of ciMessages(items, withOpenQuestion(settings.ciInstructions, now)))
       sessions.sendToAgent(session.id, text);
     this.noteSent(session.id, sent);
     overviewChanged(notifier, store, session.id);

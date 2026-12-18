@@ -14,7 +14,7 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
-import { AutoFix } from './auto-fix.ts';
+import { AutoFix, takesAutoFix } from './auto-fix.ts';
 import { ReviewService } from './review-service.ts';
 
 const PR = 'https://github.com/acme/widgets/pull/5';
@@ -92,7 +92,13 @@ async function setup({ read = true } = {}) {
     notifier,
     config,
   });
-  const reviews = new ReviewService({ store, notifier, config, hosts: new HostRegistry([code]) });
+  const reviews = new ReviewService({
+    store,
+    notifier,
+    config,
+    hosts: new HostRegistry([code]),
+    getsAutoFix: (id) => takesAutoFix(store, sessions, id),
+  });
   const threads = new ThreadService({ store, sessions, reviews, notifier });
   const autoFix = new AutoFix({ store, reviews, threads, sessions, notifier, config });
   if (read) await reviews.poll(false);
@@ -259,10 +265,9 @@ describe('AutoFix', () => {
     expect(typed()).toContain('Rename it.');
   });
 
-  it('keeps an entry while a question to the owner waits, also when it sends at once', async () => {
+  it('sends to a session that asked the owner a question, and reminds it of the question', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;
-    settings.reviews.sendWhen = 'now';
     await autoFix.run();
     store.updateSession('A', {
       state: 'needs_you',
@@ -271,10 +276,94 @@ describe('AutoFix', () => {
     });
     await add(comment('IC_new', 'erin', 'Rename it.'));
     await autoFix.run();
-    expect(typed()).toBe('');
-    store.updateSession('A', { state: 'idle', attention: null });
+    expect(typed()).toContain('Rename it.');
+    expect(typed()).toContain('still waits for an answer: "Merge it?"');
+  });
+
+  it('sends to a session that shows a warning about the main checkout', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Changed files in the main checkout',
+      attentionKind: 'checkout',
+    });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
     await autoFix.run();
     expect(typed()).toContain('Rename it.');
+    expect(typed()).not.toContain('still waits for an answer');
+  });
+
+  it('keeps an entry while a dialog of the agent takes the keys, also when it sends at once', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Which color?',
+      attentionKind: null,
+    });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+  });
+
+  it('does not show an entry as waiting for the owner while the agent still works', async () => {
+    const { autoFix, settings, add, typed, store, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { state: 'working' });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
+  });
+
+  it('does not ask the owner to look at an entry that it is about to send', async () => {
+    const { autoFix, settings, addReviews, store, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    reviews.markRead(KEY, []);
+    store.updateSession('A', { state: 'idle', attention: null });
+    // The conflict waited at the turn-on, so only a kind that waits for the owner can ask.
+    settings.reviews.waits.conflicts = false;
+    await addReviews({ reviews: [review('R_bot', 'copilot', 'No open issues.')] });
+    expect(store.getSession('A')).toMatchObject({ state: 'idle', attention: null });
+    expect(store.activityOf(['A']).filter((entry) => entry.tone === 'attention')).toEqual([]);
+  });
+
+  it('asks the owner about requested changes only when auto-fix does not send the review', async () => {
+    for (const comments of [true, false]) {
+      const { autoFix, settings, code, store, reviews } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      settings.reviews.waits = { threads: false, comments, conflicts: false };
+      store.updateSession('A', { state: 'idle', attention: null });
+      code.answer = () => prRead({ reviewDecision: 'APPROVED' } as never);
+      await reviews.poll(true);
+      code.answer = () => prRead({ reviewDecision: 'CHANGES_REQUESTED' } as never);
+      await reviews.poll(true);
+      expect(store.getSession('A')?.state).toBe(comments ? 'idle' : 'needs_you');
+    }
+  });
+
+  it('leaves a thread that the session has no copy of waiting for the owner', async () => {
+    const { autoFix, settings, code, reviews, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const read = prRead();
+    code.answer = () => ({
+      ...read,
+      detail: {
+        ...read.detail,
+        threads: [...read.detail.threads, reviewThread('T_far', null, 'copilot', 'Check it.')],
+      },
+    });
+    await reviews.poll(true);
+    await autoFix.run();
+    expect(waiting().map((entry) => entry.threadId)).toContain('T_far');
   });
 
   it('turns on only after a first read, so that it never sends what waited before', async () => {
@@ -361,7 +450,13 @@ describe('AutoFix', () => {
     await threads.agentReply('A', store.findHostThread('A', 'IC_ask')!, 'Renamed.', true);
     const item = reviews.gitView('A').items[0]!;
     expect(item.autoFixed.map((fix) => fix.id)).not.toContain('IC_ask');
-    expect(item.waiting.map((entry) => entry.id)).toContain('IC_ask');
+    // The edit is new to the agent, so auto-fix still has it to send.
+    expect(
+      reviews
+        .autoFixDue()
+        .get('A')!
+        .flatMap((item) => item.entries.map((entry) => entry.id)),
+    ).toContain('IC_ask');
   });
 
   describe('a fix request about an entry that the session asked the owner about', () => {
@@ -507,7 +602,7 @@ describe('AutoFix', () => {
   });
 
   it('keeps an edit waiting that came before the agent answered the earlier text', async () => {
-    const { autoFix, settings, add, store, threads, waiting } = await setup();
+    const { autoFix, settings, add, store, threads, reviews } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
     const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
@@ -516,7 +611,12 @@ describe('AutoFix', () => {
     await add({ ...ask, body: 'Rename it to fetchWidgets.', editedAt: Date.now() - 5_000 });
     const threadId = store.findHostThread('A', 'IC_ask')!;
     await threads.agentReply('A', threadId, 'Renamed.', true);
-    expect(waiting().map((entry) => entry.id)).toContain('IC_ask');
+    expect(
+      reviews
+        .autoFixDue()
+        .get('A')!
+        .flatMap((item) => item.entries.map((entry) => entry.id)),
+    ).toContain('IC_ask');
   });
 
   it('quotes the text that an answer replied to when the owner posts it again later', async () => {
