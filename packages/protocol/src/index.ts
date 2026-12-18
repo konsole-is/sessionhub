@@ -2,6 +2,7 @@ export * from './agent-instructions.ts';
 export * from './auto-fix-messages.ts';
 export * from './ci-messages.ts';
 export * from './config.ts';
+export * from './fuzzy-score.ts';
 export * from './methods.ts';
 export * from './model.ts';
 export * from './phase-links.ts';

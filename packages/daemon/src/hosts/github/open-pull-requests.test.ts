@@ -22,7 +22,7 @@ const row = (number: number, patch: Record<string, unknown> = {}) => ({
   author: 'ada',
   headRefName: `feat/${number}`,
   baseRefName: 'main',
-  draft: false,
+  state: 'open',
   reviewRequested: false,
   ...patch,
 });
@@ -71,7 +71,10 @@ describe('GithubHost.openPullRequests', () => {
     expect(queries[0]).toContain('pullRequests(states: OPEN, first: 100,');
     expect(read.get('acme/widgets')).toEqual({
       slug: 'acme/widgets',
-      pullRequests: [row(7, { draft: true, reviewRequested: true }), row(8, { author: 'ghost' })],
+      pullRequests: [
+        row(7, { state: 'draft', reviewRequested: true }),
+        row(8, { author: 'ghost' }),
+      ],
     });
     expect(read.has('acme/gone')).toBe(false);
     expect(host.viewer()).toBe('Owner');
@@ -139,6 +142,29 @@ describe('GithubHost.openPullRequests', () => {
 });
 
 describe('GithubHost.reviewRequested', () => {
+  it('keeps the rows that GitHub gives when it withholds others, with its message', async () => {
+    const host = new GithubHost(async () => {
+      throw new GraphqlError(
+        'Resource protected by organization SAML enforcement.',
+        {
+          search: { nodes: [{ ...node(4), repository: { nameWithOwner: 'acme/widgets' } }, null] },
+        },
+        ['FORBIDDEN'],
+      );
+    });
+    expect(await host.reviewRequested()).toEqual({
+      rows: [row(4, { reviewRequested: true })],
+      incomplete: 'Resource protected by organization SAML enforcement.',
+    });
+  });
+
+  it('rejects when GitHub gives no data', async () => {
+    const host = new GithubHost(async () => {
+      throw new GraphqlError('Something went wrong', null, []);
+    });
+    await expect(host.reviewRequested()).rejects.toThrow('Something went wrong');
+  });
+
   it('searches the open pull requests that ask the owner for a review', async () => {
     const queries: string[] = [];
     const host = new GithubHost(async (query) => {
@@ -149,7 +175,10 @@ describe('GithubHost.reviewRequested', () => {
         },
       };
     });
-    expect(await host.reviewRequested()).toEqual([row(4, { reviewRequested: true })]);
+    expect(await host.reviewRequested()).toEqual({
+      rows: [row(4, { reviewRequested: true })],
+      incomplete: null,
+    });
     expect(queries[0]).toContain('is:open is:pr review-requested:@me');
     expect(queries[0]).toContain('first: 50');
   });
@@ -173,7 +202,7 @@ describe('GithubHost.reviewRequested', () => {
             },
           };
     });
-    expect(await host.reviewRequested()).toEqual([
+    expect((await host.reviewRequested()).rows).toEqual([
       row(4, { reviewRequested: true }),
       row(5, { reviewRequested: true }),
     ]);
@@ -193,7 +222,37 @@ describe('GithubHost.reviewRequested', () => {
         },
       };
     });
-    expect(await host.reviewRequested()).toHaveLength(10);
+    expect((await host.reviewRequested()).rows).toHaveLength(10);
     expect(calls).toBe(10);
+  });
+});
+
+describe('GithubHost.currentSlugs', () => {
+  it('gives the current name of each repository, in lower case, and leaves out a missing one', async () => {
+    const queries: string[] = [];
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      throw new GraphqlError(
+        'Could not resolve to a Repository.',
+        { r0: { nameWithOwner: 'Acme/Widgets' }, r1: null },
+        ['NOT_FOUND'],
+      );
+    });
+    expect(await host.currentSlugs(['acme/old-widgets', 'acme/gone'])).toEqual(
+      new Map([['acme/old-widgets', 'acme/widgets']]),
+    );
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toContain('pullRequests');
+  });
+
+  it('asks for at most 100 repositories per query, and rejects when a query fails', async () => {
+    let calls = 0;
+    const host = new GithubHost(async () => {
+      if (calls++ === 1) throw new Error('gh failed');
+      return {};
+    });
+    const slugs = Array.from({ length: 101 }, (_, index) => `acme/repo${index}`);
+    await expect(host.currentSlugs(slugs)).rejects.toThrow('gh failed');
+    expect(calls).toBe(2);
   });
 });

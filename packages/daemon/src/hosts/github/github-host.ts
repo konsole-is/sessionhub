@@ -18,7 +18,14 @@ import {
 } from '../code-host.ts';
 import { findPullRequests } from './find-pull-requests.ts';
 import { toIssueSnapshot, type IssueNode } from './issues.ts';
-import { openPullRequests, reviewRequested } from './open-pull-requests.ts';
+import {
+  asksFor,
+  currentSlugs,
+  openPullRequests,
+  REVIEW_REQUESTS,
+  reviewRequested,
+  type ReviewRequests,
+} from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
 import { submitReview } from './submit-review.ts';
 import {
@@ -295,7 +302,7 @@ export class GithubHost implements CodeHost {
     const [owner, name] = slug.split('/');
     if (!Number.isSafeInteger(number) || number <= 0) return null;
     const answer = await this.graphql(
-      `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } } } }`,
+      `query { viewer { login } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { url title state isDraft baseRefName headRefName viewerDidAuthor author { login } ${REVIEW_REQUESTS} } } }`,
     ).catch((error: unknown) => {
       // GitHub answers a missing repository or pull request with a NOT_FOUND error.
       if (
@@ -307,17 +314,20 @@ export class GithubHost implements CodeHost {
       throw error;
     });
     const data = answer as {
+      viewer: { login: string };
       repository: {
-        pullRequest: {
-          url: string;
-          title: string;
-          state: 'OPEN' | 'CLOSED' | 'MERGED';
-          isDraft: boolean;
-          baseRefName: string;
-          headRefName: string;
-          viewerDidAuthor: boolean;
-          author: { login: string } | null;
-        } | null;
+        pullRequest:
+          | (ReviewRequests & {
+              url: string;
+              title: string;
+              state: 'OPEN' | 'CLOSED' | 'MERGED';
+              isDraft: boolean;
+              baseRefName: string;
+              headRefName: string;
+              viewerDidAuthor: boolean;
+              author: { login: string } | null;
+            })
+          | null;
       } | null;
     } | null;
     const pr = data?.repository?.pullRequest;
@@ -338,6 +348,7 @@ export class GithubHost implements CodeHost {
               ? 'draft'
               : 'open',
       viewerIsAuthor: pr.viewerDidAuthor,
+      reviewRequested: asksFor(data.viewer.login, pr),
     };
   }
 
@@ -355,7 +366,11 @@ export class GithubHost implements CodeHost {
     return read;
   }
 
-  reviewRequested(): Promise<HostPullRequestRow[]> {
+  currentSlugs(slugs: string[]): Promise<Map<string, string>> {
+    return currentSlugs(this.graphql, slugs);
+  }
+
+  reviewRequested(): Promise<{ rows: HostPullRequestRow[]; incomplete: string | null }> {
     return reviewRequested(this.graphql);
   }
 

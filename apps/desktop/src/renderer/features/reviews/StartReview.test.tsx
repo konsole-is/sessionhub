@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReviewCandidate, ReviewCandidates, Session } from '@sessionhub/protocol';
+import type { ReviewCandidate, Session } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
@@ -16,31 +16,20 @@ const candidate = (patch: Partial<ReviewCandidate> & Pick<ReviewCandidate, 'numb
     author: 'sam',
     headRefName: 'feat/change',
     baseRefName: 'main',
-    draft: false,
+    state: 'open',
     reviewRequested: false,
     repoPath: '/work/api',
     ...patch,
   }) satisfies ReviewCandidate;
 
-const candidates = (patch: Partial<ReviewCandidates> = {}): ReviewCandidates => ({
-  repositories: [
-    { slug: 'acme/api', name: 'api', path: '/work/api' },
-    { slug: 'acme/web', name: 'web', path: '/work/web' },
-  ],
-  pullRequests: [
-    candidate({ number: 12, title: 'Renew the lease' }),
-    candidate({ number: 14, title: 'Fix the cache', reviewRequested: true }),
-    candidate({
-      number: 3,
-      slug: 'other/lib',
-      title: 'Bump the parser',
-      reviewRequested: true,
-      repoPath: null,
-    }),
-    candidate({ number: 20, slug: 'acme/web', title: 'New header', repoPath: '/work/web' }),
-  ],
-  error: null,
-  ...patch,
+const lease = candidate({ number: 12, title: 'Renew the lease' });
+const cache = candidate({ number: 14, title: 'Fix the cache', reviewRequested: true });
+const parser = candidate({
+  number: 3,
+  slug: 'other/lib',
+  title: 'Bump the parser',
+  reviewRequested: true,
+  repoPath: null,
 });
 
 const started: Session = session({
@@ -49,155 +38,260 @@ const started: Session = session({
   review: { slug: 'acme/api', number: 14, title: 'Fix the cache', author: 'sam' },
 });
 
-const show = (onStarted = vi.fn(), onClose = vi.fn()) => ({
-  ...renderWithQueries(<StartReview onClose={onClose} onStarted={onStarted} />),
-  onStarted,
-  onClose,
-});
+type Handlers = Parameters<typeof installBridge>[0];
 
-const pullRequestList = () => screen.getByRole('list', { name: 'Pull requests' });
-const rowTitles = () =>
-  within(pullRequestList())
-    .getAllByRole('button')
-    .map((row) => row.querySelector('[data-title]')?.textContent);
+const show = (handlers: Handlers = {}) => {
+  const { request } = installBridge({
+    'reviews.repositories': () => [
+      { slug: 'acme/api', name: 'api', path: '/work/api' },
+      { slug: 'acme/web', name: 'web', path: '/work/web' },
+    ],
+    'reviews.openPullRequests': () => [lease, cache],
+    'reviews.requested': () => ({ pullRequests: [cache, parser], incomplete: null }),
+    'reviews.start': () => started,
+    ...handlers,
+  });
+  const onStarted = vi.fn();
+  const onClose = vi.fn();
+  return {
+    ...renderWithQueries(<StartReview onClose={onClose} onStarted={onStarted} />),
+    request,
+    onStarted,
+    onClose,
+    user: userEvent.setup(),
+    calls: (name: string) => request.mock.calls.filter(([method]) => method === name),
+  };
+};
+
+const field = () => screen.getByRole('combobox');
+const options = () => screen.getAllByRole('option').map((row) => row.textContent);
+const marked = () => screen.getByRole('option', { selected: true });
+
+/** Goes to the pull requests of the repository api, with the keyboard. */
+const openApi = async (user: ReturnType<typeof userEvent.setup>) => {
+  await screen.findByRole('option', { name: /^api/ });
+  await user.keyboard('api{Enter}');
+  await screen.findByRole('option', { name: /#12/ });
+};
 
 describe('StartReview', () => {
-  it('opens on the pull requests that ask for a review from the owner', async () => {
-    installBridge({ 'reviews.candidates': () => candidates() });
-    show();
-    await screen.findByText('#14 Fix the cache');
-    const sources = within(screen.getByRole('list', { name: 'Repositories' })).getAllByRole(
-      'button',
-    );
-    expect(sources[0]).toHaveTextContent('Requested from you');
-    expect(sources[0]).toHaveAttribute('aria-pressed', 'true');
-    expect(rowTitles()).toEqual(['#14 Fix the cache', '#3 Bump the parser']);
-    expect(within(pullRequestList()).getAllByText('Asked of you')).toHaveLength(2);
+  it('lists the requested reviews and the repositories, without a read of pull requests', async () => {
+    const { calls } = show();
+    await screen.findByRole('option', { name: /^api/ });
+    expect(options()).toEqual([
+      'Requested from youin any repository',
+      'apiacme/api',
+      'webacme/web',
+    ]);
+    expect(field()).toHaveFocus();
+    expect(calls('reviews.openPullRequests')).toEqual([]);
+    expect(calls('reviews.requested')).toEqual([]);
   });
 
-  it('lists the pull requests of the repository that the owner picks', async () => {
-    installBridge({ 'reviews.candidates': () => candidates() });
-    show();
-    await userEvent.setup().click(await screen.findByRole('button', { name: /^api/ }));
-    expect(rowTitles()).toEqual(['#12 Renew the lease', '#14 Fix the cache']);
-  });
-
-  it('opens on the first repository when no pull request asks for a review', async () => {
-    installBridge({
-      'reviews.candidates': () =>
-        candidates({ pullRequests: [candidate({ number: 12, title: 'Renew the lease' })] }),
-    });
-    show();
-    await screen.findByText('#12 Renew the lease');
-    expect(screen.getByRole('button', { name: /^api/ })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('turns off a pull request whose repository has no clone, and says why', async () => {
-    installBridge({ 'reviews.candidates': () => candidates() });
-    show();
-    const row = (await screen.findByText('#3 Bump the parser')).closest('button')!;
-    expect(row).toBeDisabled();
-    expect(row).toHaveTextContent('Clone other/lib on this machine to review it');
-  });
-
-  it('starts the review of the picked pull request and reports its session', async () => {
-    const { request } = installBridge({
-      'reviews.candidates': () => candidates(),
-      'reviews.start': () => started,
-    });
-    const { onStarted, client } = show();
+  it('starts a review with the keyboard: a repository, a filter, a pull request', async () => {
+    const { user, request, client, onStarted, onClose } = show();
     const other = session({ id: 's1' });
     client.setQueryData(keys.sessions, [other]);
-    const user = userEvent.setup();
-    await user.click(await screen.findByText('#14 Fix the cache'));
-    await user.click(screen.getByRole('button', { name: 'Start review' }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(started));
+    await openApi(user);
+    expect(request).toHaveBeenCalledWith('reviews.openPullRequests', { repo: '/work/api' });
+    expect(field()).toHaveValue('');
+    await user.keyboard('cache{Enter}');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 14 });
+    expect(onStarted).toHaveBeenCalledWith(started);
     // The sidebar lists the session before the daemon's change notice comes.
     expect(client.getQueryData<Session[]>(keys.sessions)).toEqual([other, started]);
   });
 
+  it('starts a review with clicks', async () => {
+    const { user, request, onStarted } = show();
+    await user.click(await screen.findByRole('option', { name: /^api/ }));
+    expect(field()).toHaveFocus();
+    await user.click(await screen.findByRole('option', { name: /#12/ }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 12 });
+  });
+
   it('reads the sessions again after a start when it holds no list of them', async () => {
-    installBridge({
-      'reviews.candidates': () => candidates(),
-      'reviews.start': () => started,
-    });
-    const { onStarted, client } = show();
+    const { user, client, onStarted } = show();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const user = userEvent.setup();
-    await user.click(await screen.findByText('#14 Fix the cache'));
-    await user.click(screen.getByRole('button', { name: 'Start review' }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(started));
+    await openApi(user);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.sessions });
     // A list of the new session alone would hide every other session until the next read.
     expect(client.getQueryData(keys.sessions)).toBeUndefined();
   });
 
-  it('starts one review when Start review is clicked twice', async () => {
+  it('moves the mark with the arrows and stops at the ends', async () => {
+    const { user } = show();
+    await openApi(user);
+    expect(marked()).toHaveTextContent('#12');
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(marked()).toHaveTextContent('#14');
+    expect(field()).toHaveAttribute('aria-activedescendant', marked().id);
+    await user.keyboard('{ArrowUp}{ArrowUp}');
+    expect(marked()).toHaveTextContent('#12');
+  });
+
+  it('marks the row that the pointer moves over, but not one that shows under a resting pointer', async () => {
+    const { user } = show();
+    await openApi(user);
+    const second = screen.getByRole('option', { name: /#14/ });
+    fireEvent.mouseMove(second, { screenX: 5, screenY: 5 });
+    fireEvent.mouseMove(second, { screenX: 5, screenY: 5 });
+    expect(marked()).toHaveTextContent('#12');
+    fireEvent.mouseMove(second, { screenX: 5, screenY: 6 });
+    expect(marked()).toHaveTextContent('#14');
+  });
+
+  it('goes back to the repositories with Backspace only when the field is empty', async () => {
+    const { user } = show();
+    await openApi(user);
+    await user.keyboard('x{Backspace}');
+    expect(screen.getByRole('listbox')).toHaveAccessibleName('Pull requests');
+    await user.keyboard('{Backspace}');
+    expect(screen.getByRole('listbox')).toHaveAccessibleName('Repositories');
+  });
+
+  it('stays in the step while Backspace is held to empty the field', async () => {
+    const { user } = show();
+    await openApi(user);
+    await user.keyboard('ab{Backspace>5/}');
+    expect(field()).toHaveValue('');
+    expect(screen.getByRole('listbox')).toHaveAccessibleName('Pull requests');
+  });
+
+  it('goes back with a click on the name of the choice, and keeps the focus in the field', async () => {
+    const { user } = show();
+    await openApi(user);
+    await user.click(screen.getByRole('button', { name: 'api, back to the repositories' }));
+    expect(screen.getByRole('listbox')).toHaveAccessibleName('Repositories');
+    expect(field()).toHaveFocus();
+  });
+
+  it('does not start a pull request whose repository has no clone, and says why', async () => {
+    const { user, calls } = show();
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('{Enter}');
+    const row = await screen.findByRole('option', { name: /#3/ });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+    expect(row).toHaveTextContent('Clone other/lib on this machine to review it');
+    await user.click(row);
+    await user.keyboard('parser{Enter}');
+    expect(calls('reviews.start')).toEqual([]);
+  });
+
+  it.each([
+    ['at the first step', false],
+    ['after a repository', true],
+  ])('shows the pull request of a pasted link %s, and starts it', async (_step, inRepository) => {
+    const url = 'https://github.com/acme/api/pull/9/files';
+    const { user, request } = show({
+      'reviews.resolveLink': () => candidate({ number: 9, title: 'Old export', state: 'merged' }),
+    });
+    await screen.findByRole('option', { name: /^api/ });
+    if (inRepository) await openApi(user);
+    await user.paste(` ${url}\n`);
+    const row = await screen.findByRole('option', { name: /#9 Old export/ });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(within(row).getByText('Merged')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('reviews.resolveLink', { url });
+    await user.keyboard('{Enter}');
+    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
+  });
+
+  it('says so when a link finds no pull request, and shows the error of a link it cannot read', async () => {
+    const { user } = show({
+      'reviews.resolveLink': ({ url }) => {
+        if (url.includes('issues')) throw new Error('This is not a link to a pull request.');
+        return null;
+      },
+    });
+    await user.click(field());
+    await user.paste('https://github.com/acme/api/pull/999');
+    expect(await screen.findByText(/does not exist, or you cannot see it/)).toBeInTheDocument();
+    await user.clear(field());
+    await user.paste('https://github.com/acme/api/issues/9');
+    expect(await screen.findByRole('alert')).toHaveTextContent('not a link to a pull request');
+  });
+
+  it('says that the pull requests load', async () => {
+    const { user } = show({ 'reviews.openPullRequests': () => new Promise(() => {}) });
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('api{Enter}');
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading the open pull requests');
+    expect(screen.queryByText(/No open pull requests/)).not.toBeInTheDocument();
+  });
+
+  it('says what is empty', async () => {
+    const { user } = show({ 'reviews.openPullRequests': () => [] });
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('zzz');
+    expect(screen.getByText('No repository matches.')).toBeInTheDocument();
+    await user.clear(field());
+    await user.keyboard('api{Enter}');
+    expect(await screen.findByText('No open pull requests in api.')).toBeInTheDocument();
+    await user.keyboard('zzz');
+    expect(screen.getByText('No open pull request matches.')).toBeInTheDocument();
+  });
+
+  it('shows why some requested reviews are missing, beside the ones that it has', async () => {
+    const { user } = show({
+      'reviews.requested': () => ({ pullRequests: [cache], incomplete: 'Sign in to acme.' }),
+    });
+    await user.click(screen.getByText('Requested from you'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Some pull requests are missing. Sign in to acme.',
+    );
+    expect(screen.getByRole('option', { name: /#14/ })).toBeInTheDocument();
+  });
+
+  it('shows a read of the pull requests that failed', async () => {
+    const { user } = show({
+      'reviews.openPullRequests': () => {
+        throw new Error('gh is not logged in');
+      },
+    });
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('api{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('gh is not logged in');
+  });
+
+  it('starts one review and stays open while it starts', async () => {
     let finish: (session: Session) => void = () => {};
-    const { request } = installBridge({
-      'reviews.candidates': () => candidates(),
+    const { user, calls, onClose } = show({
       'reviews.start': () => new Promise<Session>((resolve) => (finish = resolve)),
     });
-    show();
-    const user = userEvent.setup();
-    await user.click(await screen.findByText('#14 Fix the cache'));
-    const start = screen.getByRole('button', { name: 'Start review' });
-    await user.click(start);
-    await user.click(start);
+    await openApi(user);
+    await user.keyboard('{Enter}{Enter}{Escape}');
+    await user.click(screen.getByRole('option', { name: /#14/ }));
+    expect(calls('reviews.start')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Starting the review of #12');
+    expect(onClose).not.toHaveBeenCalled();
     finish(started);
-    expect(request.mock.calls.filter(([method]) => method === 'reviews.start')).toHaveLength(1);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it('keeps Start review off until a pull request is picked', async () => {
-    installBridge({ 'reviews.candidates': () => candidates() });
-    show();
-    await screen.findByText('#14 Fix the cache');
-    expect(screen.getByRole('button', { name: 'Start review' })).toBeDisabled();
-  });
-
-  it('shows a failed start in the footer and stays open', async () => {
-    installBridge({
-      'reviews.candidates': () => candidates(),
+  it('shows a failed start until the owner types, and stays open', async () => {
+    const { user, onStarted, onClose } = show({
       'reviews.start': () => {
-        throw new Error('You have a pending review on this pull request on GitHub.');
+        throw new Error('could not fetch pull request #12');
       },
     });
-    const { onStarted, onClose } = show();
-    const user = userEvent.setup();
-    await user.click(await screen.findByText('#14 Fix the cache'));
-    await user.click(screen.getByRole('button', { name: 'Start review' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'You have a pending review on this pull request on GitHub.',
-    );
+    await openApi(user);
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not fetch');
     expect(onStarted).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('shows a GitHub read that failed, with the pull requests it still has', async () => {
-    installBridge({
-      'reviews.candidates': () => candidates({ error: 'gh is not signed in' }),
-    });
-    show();
-    expect(await screen.findByRole('alert')).toHaveTextContent('gh is not signed in');
-    expect(screen.getByText('#14 Fix the cache')).toBeInTheDocument();
-  });
-
-  it('shows a request for the candidates that failed', async () => {
-    installBridge({
-      'reviews.candidates': () => {
-        throw new Error('reviews are not built yet');
-      },
-    });
-    show();
-    expect(await screen.findByRole('alert')).toHaveTextContent('reviews are not built yet');
+    await user.keyboard('c');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('closes on Escape', async () => {
-    installBridge({ 'reviews.candidates': () => candidates() });
-    const { onClose } = show();
-    await screen.findByText('#14 Fix the cache');
-    await userEvent.setup().keyboard('{Escape}');
+    const { user, onClose } = show();
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalled();
   });
 });

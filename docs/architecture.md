@@ -178,6 +178,12 @@ It folds (collapses) a file only when it can check a fact about the file: a lock
 
 A review session is a session for one GitHub pull request of another person. The owner reviews the pull request in it, and its agent groups the files, answers questions and proposes comments. The daemon code is in `packages/daemon/src/review-sessions/`. The `packages/daemon/src/review/` folder is a different feature: the review feedback on the owner's own pull requests.
 
+### The picker
+
+The app starts a review from a picker (`StartReview.tsx`) that works like the launcher. `reviews.repositories` lists the main checkouts of `repositories.list` whose `origin` is on a code host, and reads only git. The app asks for pull requests after the owner picks: `reviews.openPullRequests` reads one repository, and `reviews.requested` runs one search for the pull requests that ask the owner for a review. A text in the field that starts with `http://` or `https://` goes to `reviews.resolveLink`, where the code host reads the link, so the app holds no link format of a code host.
+
+Each pull request carries `repoPath`, the main checkout of its repository, or null without one. The name in `origin` can be older than a rename on the code host. When no checkout has the name that the host gives, the daemon reads the current names of the local repositories with `CodeHost.currentSlugs` and compares again (`candidates.ts`).
+
 ### Fetch and pins
 
 `reviews.start` takes the real path of a main checkout and the number of a pull request. If a live review session for the same pull request exists, the request returns it. Otherwise the daemon fetches `refs/pull/<number>/head` and the base branch from `origin`. It uses the scratch bare repository of `fetchFromOrigin`, with the same safety rules, so no program of the repository's configuration runs. This fetch brings the file contents, because the review view reads them. Then `createSessionWorktree` makes the worktree of the session at the pull request head, on the branch `session/<id>`.

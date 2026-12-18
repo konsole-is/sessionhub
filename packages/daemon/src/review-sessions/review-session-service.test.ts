@@ -84,6 +84,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       headRefName: 'faster-export',
       state: 'open',
       viewerIsAuthor: false,
+      reviewRequested: false,
     });
     await startDaemon();
   });
@@ -535,43 +536,153 @@ describe('reviews.candidates', () => {
     if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
-  it('lists the pull requests of a clone and the ones that ask the owner for a review', async () => {
-    const repo = join(home, 'code', 'widgets');
+  const row = (slug: string, number: number, reviewRequested: boolean) => ({
+    slug,
+    number,
+    url: `https://github.com/${slug}/pull/${number}`,
+    title: 'Export widgets',
+    author: 'ada',
+    headRefName: 'feat/export',
+    baseRefName: 'main',
+    state: 'open' as const,
+    reviewRequested,
+  });
+
+  /** A repository in the folder that the daemon scans, and its real path. */
+  const clone = (name: string, origin: string) => {
+    const repo = join(home, 'code', name);
     mkdirSync(repo, { recursive: true });
     execFileSync('git', ['init', '-q', repo]);
-    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git']);
-    const row = (slug: string, number: number, reviewRequested: boolean) => ({
-      slug,
-      number,
-      url: `https://github.com/${slug}/pull/${number}`,
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', origin]);
+    return realpathSync(repo);
+  };
+
+  it('lists the local repositories and reads nothing from the host', async () => {
+    const path = clone('widgets', 'git@github.com:acme/widgets.git');
+    clone('internal', 'git@gitlab.example.com:acme/internal.git');
+    const host = new FakeCodeHost();
+    const rpc = await start(new HostRegistry([host]));
+    await expect(rpc.request('reviews.repositories', {})).resolves.toEqual([
+      { slug: 'acme/widgets', name: 'widgets', path },
+    ]);
+    expect([host.openReads, host.nameReads, host.reads]).toEqual([[], [], []]);
+  });
+
+  it('lists the open pull requests of one repository, and reads only that one', async () => {
+    const path = clone('widgets', 'git@github.com:acme/widgets.git');
+    clone('gadgets', 'git@github.com:acme/gadgets.git');
+    const host = new FakeCodeHost();
+    host.open.set('acme/widgets', [row('acme/widgets', 3, false)]);
+    const rpc = await start(new HostRegistry([host]));
+    await expect(rpc.request('reviews.openPullRequests', { repo: path })).resolves.toEqual([
+      { ...row('acme/widgets', 3, false), repoPath: path },
+    ]);
+    expect(host.openReads).toEqual([['acme/widgets']]);
+  });
+
+  it('fails the list of open pull requests when the read fails, or when the host gives no data', async () => {
+    const path = clone('widgets', 'git@github.com:acme/widgets.git');
+    const host = new FakeCodeHost();
+    const rpc = await start(new HostRegistry([host]));
+    host.openFail = new Error('gh is not logged in');
+    await expect(rpc.request('reviews.openPullRequests', { repo: path })).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'could not read GitHub: gh is not logged in',
+    });
+    host.openPullRequests = async () => new Map();
+    await expect(rpc.request('reviews.openPullRequests', { repo: path })).rejects.toMatchObject({
+      code: 'unavailable',
+      message: expect.stringContaining('GitHub gives no data for acme/widgets'),
+    });
+    await expect(
+      rpc.request('reviews.openPullRequests', { repo: join(home, 'nowhere') }),
+    ).rejects.toMatchObject({ code: 'not_cloned' });
+  });
+
+  it('lists the pull requests that ask the owner for a review, with their clones', async () => {
+    const path = clone('widgets', 'git@github.com:acme/widgets.git');
+    const host = new FakeCodeHost();
+    host.requested = [row('acme/widgets', 3, true), row('other/thing', 5, true)];
+    const rpc = await start(new HostRegistry([host]));
+    const pullRequests = [
+      { ...row('acme/widgets', 3, true), repoPath: path },
+      { ...row('other/thing', 5, true), repoPath: null },
+    ];
+    await expect(rpc.request('reviews.requested', {})).resolves.toEqual({
+      pullRequests,
+      incomplete: null,
+    });
+    host.requestedIncomplete = 'one organization needs a sign-in';
+    await expect(rpc.request('reviews.requested', {})).resolves.toEqual({
+      pullRequests,
+      incomplete: 'one organization needs a sign-in',
+    });
+    host.requestedFail = new Error('search failed');
+    await expect(rpc.request('reviews.requested', {})).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'could not read GitHub: search failed',
+    });
+  });
+
+  describe('a link', () => {
+    const found = {
+      url: 'https://github.com/acme/widgets/pull/7',
       title: 'Export widgets',
       author: 'ada',
       headRefName: 'feat/export',
       baseRefName: 'main',
-      draft: false,
-      reviewRequested,
-    });
-    const host = new FakeCodeHost();
-    host.open.set('acme/widgets', [row('acme/widgets', 3, false)]);
-    host.requested = [row('other/thing', 5, true)];
-    const rpc = await start(new HostRegistry([host]));
-    const path = realpathSync(repo);
-    await expect(rpc.request('reviews.candidates', {})).resolves.toEqual({
-      repositories: [{ slug: 'acme/widgets', name: 'widgets', path }],
-      pullRequests: [
-        { ...row('acme/widgets', 3, false), repoPath: path },
-        { ...row('other/thing', 5, true), repoPath: null },
-      ],
-      error: null,
-    });
-  });
+      state: 'merged' as const,
+      viewerIsAuthor: false,
+      reviewRequested: true,
+    };
 
-  it('says so when the daemon cannot reach GitHub', async () => {
-    const rpc = await start(new HostRegistry([]));
-    await expect(rpc.request('reviews.candidates', {})).resolves.toEqual({
-      repositories: [],
-      pullRequests: [],
-      error: 'sessionhub cannot reach GitHub.',
+    it('gives the pull request with the path of its clone', async () => {
+      const path = clone('widgets', 'git@github.com:acme/widgets.git');
+      const host = new FakeCodeHost();
+      host.reviewable.set('acme/widgets#7', found);
+      const rpc = await start(new HostRegistry([host]));
+      await expect(
+        rpc.request('reviews.resolveLink', {
+          url: ' https://github.com/Acme/Widgets/pull/7/files#diff-1 \n',
+        }),
+      ).resolves.toEqual({
+        ...row('acme/widgets', 7, true),
+        state: 'merged',
+        repoPath: path,
+      });
+    });
+
+    it('finds the clone when the link or the origin has the old name of a repository', async () => {
+      const path = clone('widgets', 'git@github.com:acme/old-widgets.git');
+      const host = new FakeCodeHost();
+      host.renamed.set('acme/old-widgets', 'acme/widgets');
+      host.reviewable.set('acme/widgets#7', found);
+      host.reviewable.set('acme/older-widgets#7', found);
+      const rpc = await start(new HostRegistry([host]));
+      for (const name of ['widgets', 'older-widgets'])
+        await expect(
+          rpc.request('reviews.resolveLink', { url: `https://github.com/acme/${name}/pull/7` }),
+        ).resolves.toMatchObject({ slug: 'acme/widgets', repoPath: path });
+    });
+
+    it('gives null for a pull request that the host does not have', async () => {
+      const rpc = await start(new HostRegistry([new FakeCodeHost()]));
+      await expect(
+        rpc.request('reviews.resolveLink', { url: 'https://github.com/acme/widgets/pull/8' }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses a text that is no link to a pull request, and fails when the read fails', async () => {
+      const host = new FakeCodeHost();
+      const rpc = await start(new HostRegistry([host]));
+      for (const url of ['https://github.com/acme/widgets/issues/7', 'https://example.com', ''])
+        await expect(rpc.request('reviews.resolveLink', { url })).rejects.toMatchObject({
+          code: 'invalid',
+        });
+      host.reviewFail = new Error('offline');
+      await expect(rpc.request('reviews.resolveLink', { url: found.url })).rejects.toMatchObject({
+        code: 'unavailable',
+      });
     });
   });
 });

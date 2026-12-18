@@ -53,6 +53,7 @@ export async function reviewDaemon() {
     headRefName: 'faster-export',
     state: 'open',
     viewerIsAuthor: false,
+    reviewRequested: false,
   });
   const daemon = new Daemon({
     paths,

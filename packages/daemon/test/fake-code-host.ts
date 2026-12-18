@@ -118,12 +118,19 @@ export class FakeCodeHost implements CodeHost {
       }),
     );
   }
+  /** The slugs that each `currentSlugs` call asked for. */
+  readonly nameReads: string[][] = [];
+  async currentSlugs(slugs: string[]): Promise<Map<string, string>> {
+    this.nameReads.push(slugs);
+    return new Map(slugs.map((asked) => [asked, this.renamed.get(asked) ?? asked]));
+  }
   /** The open pull requests that ask the owner for a review. */
   requested: HostPullRequestRow[] = [];
   requestedFail: Error | null = null;
-  async reviewRequested(): Promise<HostPullRequestRow[]> {
+  requestedIncomplete: string | null = null;
+  async reviewRequested() {
     if (this.requestedFail) throw this.requestedFail;
-    return this.requested;
+    return { rows: this.requested, incomplete: this.requestedIncomplete };
   }
   /** The reviews that `submitReview` sent, in order. */
   readonly submitted: SubmitReviewInput[] = [];

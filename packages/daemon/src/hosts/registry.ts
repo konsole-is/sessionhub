@@ -31,6 +31,15 @@ export class HostRegistry {
     return null;
   }
 
+  /** The repository of a URL that git can fetch from safely, on a reachable host, or null. */
+  matchFetchUrl(remoteUrl: string): RepoRef | null {
+    for (const host of this.hosts.values()) {
+      const repo = host.matchFetchUrl(remoteUrl);
+      if (repo) return repo;
+    }
+    return null;
+  }
+
   /** Every reachable host. */
   all(): CodeHost[] {
     return [...this.hosts.values()];

@@ -1,6 +1,13 @@
 import { createContext, use } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { RpcError, type LauncherEntry, type Project, type Topic } from '@sessionhub/protocol';
+import {
+  RpcError,
+  type LauncherEntry,
+  type Project,
+  type RequestedReviews,
+  type ReviewCandidate,
+  type Topic,
+} from '@sessionhub/protocol';
 import { bridge, request } from './bridge.ts';
 import {
   changesFromOlderDaemon,
@@ -253,11 +260,37 @@ export function connectQueries(client: QueryClient): () => void {
   };
 }
 
-/** The pull requests that the owner can review, for the StartReview picker. */
-export const useReviewCandidates = () =>
+/** Where the StartReview picker gets its pull requests from. */
+export type ReviewSource =
+  { kind: 'repository'; path: string } | { kind: 'requested' } | { kind: 'link'; url: string };
+
+/** The repositories of the StartReview picker. A new clone sends no event, so each open reads again. */
+export const useReviewRepositories = () =>
   useQuery({
-    queryKey: ['reviewCandidates'],
-    queryFn: () => request('reviews.candidates', {}),
-    // A new pull request on GitHub sends no event, so each open of the picker reads again.
+    queryKey: ['reviewRepositories'],
+    queryFn: () => request('reviews.repositories', {}),
+    staleTime: 0,
+  });
+
+const complete = (pullRequests: ReviewCandidate[]): RequestedReviews => ({
+  pullRequests,
+  incomplete: null,
+});
+
+/**
+ * The pull requests of `source`, or no read for null. A link gives one, or none when the code
+ * host does not have it. A change on the code host sends no event, so each new use reads again.
+ */
+export const useReviewPullRequests = (source: ReviewSource | null) =>
+  useQuery({
+    queryKey: ['reviewPullRequests', source],
+    queryFn: async () => {
+      if (source!.kind === 'repository')
+        return complete(await request('reviews.openPullRequests', { repo: source!.path }));
+      if (source!.kind === 'requested') return request('reviews.requested', {});
+      const found = await request('reviews.resolveLink', { url: source!.url });
+      return complete(found ? [found] : []);
+    },
+    enabled: source !== null,
     staleTime: 0,
   });
