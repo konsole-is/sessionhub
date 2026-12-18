@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Project, ReviewCandidates, Session } from '@sessionhub/protocol';
+import type { Project, ReviewCandidate, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -15,23 +15,17 @@ const review = session({
   review: { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' },
 });
 
-const candidates: ReviewCandidates = {
-  repositories: [{ slug: 'acme/api', name: 'api', path: '/work/api' }],
-  pullRequests: [
-    {
-      slug: 'acme/api',
-      number: 9,
-      url: 'https://github.com/acme/api/pull/9',
-      title: 'Fix the cache',
-      author: 'sam',
-      headRefName: 'fix/cache',
-      baseRefName: 'main',
-      draft: false,
-      reviewRequested: true,
-      repoPath: '/work/api',
-    },
-  ],
-  error: null,
+const candidate: ReviewCandidate = {
+  slug: 'acme/api',
+  number: 9,
+  url: 'https://github.com/acme/api/pull/9',
+  title: 'Fix the cache',
+  author: 'sam',
+  headRefName: 'fix/cache',
+  baseRefName: 'main',
+  state: 'open',
+  reviewRequested: true,
+  repoPath: '/work/api',
 };
 
 const show = (
@@ -75,15 +69,16 @@ describe('Sidebar reviews', () => {
       review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
     });
     const { request } = installBridge({
-      'reviews.candidates': () => candidates,
+      'reviews.repositories': () => [],
+      'reviews.requested': () => ({ pullRequests: [candidate], incomplete: null }),
       'reviews.start': () => started,
     });
     const { onSelect } = show([]);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Start a review' }));
     const dialog = screen.getByRole('dialog', { name: 'Start a review' });
+    await user.click(within(dialog).getByText('Requested from you'));
     await user.click(await within(dialog).findByText('#9 Fix the cache'));
-    await user.click(within(dialog).getByRole('button', { name: 'Start review' }));
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith('r2'));
     expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

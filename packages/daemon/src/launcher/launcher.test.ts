@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import type * as gitModule from '../git/git.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
-import { findRepositories, fuzzyScore, Launcher } from './launcher.ts';
+import { findRepositories, Launcher } from './launcher.ts';
 
 /** Counts the git probes of folders with a .git file that run at the same time. */
 const probes = vi.hoisted(() => ({ active: 0, most: 0 }));
@@ -51,20 +51,6 @@ describe('findRepositories', () => {
 
   it('stops at the depth limit', async () => {
     expect(await findRepositories(tree(), 1)).toEqual([]);
-  });
-});
-
-describe('fuzzyScore', () => {
-  it('ranks a prefix above a substring above scattered letters', () => {
-    const prefix = fuzzyScore('wid', 'widgets')!;
-    const inside = fuzzyScore('wid', 'my-widgets')!;
-    const scattered = fuzzyScore('wgt', 'widgets')!;
-    expect(prefix).toBeGreaterThan(inside);
-    expect(inside).toBeGreaterThan(scattered);
-  });
-
-  it('returns null when the letters are not in order', () => {
-    expect(fuzzyScore('xyz', 'widgets')).toBeNull();
   });
 });
 

@@ -983,19 +983,31 @@ export interface ReviewCandidate {
   author: string;
   headRefName: string;
   baseRefName: string;
-  draft: boolean;
+  /** Always open or a draft, but for one that a link names. */
+  state: PullRequestStatus['state'];
   /** True when someone asked the owner to review it. */
   reviewRequested: boolean;
   /** The real path of the main checkout of its repository, or null when it is not on this machine. */
   repoPath: string | null;
 }
 
-/** What the picker of a new review shows. */
-export interface ReviewCandidates {
-  repositories: Array<{ slug: string; name: string; path: string }>;
+/** The pull requests that ask the owner for a review. */
+export interface RequestedReviews {
   pullRequests: ReviewCandidate[];
-  /** The message of a GitHub read that failed, or null. The lists then hold what was read. */
-  error: string | null;
+  /**
+   * Why the code host left some out, such as an organization that the login has no access to.
+   * Null when it gave all of them.
+   */
+  incomplete: string | null;
+}
+
+/** A repository on this machine whose pull requests the owner can review. */
+export interface ReviewRepository {
+  /** "owner/repo", as its `origin` names it. The code host can have a newer name for it. */
+  slug: string;
+  name: string;
+  /** The real path of its main checkout. */
+  path: string;
 }
 
 /** The verdict of a GitHub review: Approve, Request changes or Comment. */

@@ -1407,6 +1407,15 @@ export async function generatedByAttributes(root: string, paths: string[]): Prom
   return generated;
 }
 
+/**
+ * The URL that git fetches `origin` from, as the configuration holds it, before an `insteadOf`
+ * rewrite. Null without an `origin`.
+ */
+export async function configuredOrigin(root: string): Promise<string | null> {
+  const urls = await tryGit(root, ['config', '--get-all', 'remote.origin.url']);
+  return urls?.split('\n')[0] || null;
+}
+
 export function remoteUrl(root: string): Promise<string | null> {
   return tryGit(root, ['remote', 'get-url', 'origin']);
 }

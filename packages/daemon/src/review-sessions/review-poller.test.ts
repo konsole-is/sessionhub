@@ -324,6 +324,35 @@ describe('the review poller', { timeout: 30_000 }, () => {
     expect(sends().filter((text) => text.includes(NEW_HEAD_TEXT))).toEqual([]);
   });
 
+  it('reads a pull request that was merged before its review started once, with its feedback', async () => {
+    env.daemon.store.updateReview(session.id, { state: 'merged' });
+    const thread = {
+      id: 'PRRT_1',
+      isResolved: true,
+      isOutdated: false,
+      path: 'changed.txt',
+      line: 2,
+      startLine: null,
+      comments: { nodes: [] },
+    };
+    answer(env.repo.head, {
+      state: 'MERGED',
+      reviewThreads: { nodes: [thread] },
+      ...ownReview(env.repo.head),
+    });
+    env.host.fail = new Error('offline');
+    await env.daemon.reviewPoller.poll();
+    env.host.fail = null;
+    const reads = env.host.reads.length;
+    await env.daemon.reviewPoller.poll();
+    const view = await get();
+    expect(view.hostThreads.map((each) => each.id)).toEqual(['PRRT_1']);
+    expect(view.reviewedHead).toBe(env.repo.head);
+    expect(view.head).toBe(env.repo.head);
+    await env.daemon.reviewPoller.poll();
+    expect(env.host.reads).toHaveLength(reads + 1);
+  });
+
   it('follows the title, the host threads and the pending review of the owner', async () => {
     const thread = {
       id: 'PRRT_1',

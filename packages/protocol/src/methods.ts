@@ -12,10 +12,12 @@ import type {
   Project,
   ProjectView,
   RepositoryRow,
+  RequestedReviews,
   RestartStatus,
-  ReviewCandidates,
+  ReviewCandidate,
   ReviewComment,
   ReviewEvent,
+  ReviewRepository,
   ReviewView,
   Session,
   Terminal,
@@ -269,8 +271,27 @@ export interface Methods {
   'threads.postToHost': { params: { messageId: number }; result: Thread };
   /** The name of `threads.postToHost` before the rename, for an app of the older release. */
   'threads.postToGithub': { params: { messageId: number }; result: Thread };
-  /** The repositories and the open pull requests that the owner can start a review of. */
-  'reviews.candidates': { params: Record<string, never>; result: ReviewCandidates };
+  /**
+   * The repositories on this machine that are on a code host, each once, at its first path. It
+   * does not read the code host.
+   */
+  'reviews.repositories': { params: Record<string, never>; result: ReviewRepository[] };
+  /**
+   * The open pull requests of the main checkout `repo`, newest change first. Fails with the code
+   * `not_cloned` when `repo` is not a main checkout, and `unavailable` when the read fails.
+   */
+  'reviews.openPullRequests': { params: { repo: string }; result: ReviewCandidate[] };
+  /**
+   * The open pull requests, in any repository, that ask the owner for a review. Fails with the
+   * code `unavailable` when the read fails.
+   */
+  'reviews.requested': { params: Record<string, never>; result: RequestedReviews };
+  /**
+   * The pull request that the link `url` names, or null when the code host does not have it or
+   * does not show it to the owner. Fails with the code `invalid` when `url` is not a link to a
+   * pull request, and `unavailable` when the read fails.
+   */
+  'reviews.resolveLink': { params: { url: string }; result: ReviewCandidate | null };
   /**
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
