@@ -47,9 +47,18 @@ describe('Activity', () => {
     expect(screen.getByText(/messages that you send/)).toBeInTheDocument();
   });
 
-  it('shows the entries of an older daemon, which have no kind', () => {
-    const { kind: _, ...old } = entry({ id: 1, text: 'You asked: Fix it' });
-    render(<Activity sessionId="s1" activity={[old]} />);
-    expect(texts()).toEqual(['You asked: Fix it']);
+  it('finds the messages of the owner in the entries of an older daemon', async () => {
+    const entry = (id: number, text: string) =>
+      ({ id, sessionId: 's1', at: 1000, text, tone: 'info' }) as const;
+    const activity = [
+      entry(3, 'You asked: Fix the restore'),
+      entry(2, 'You asked: CI results: 1 result on app #4.'),
+      entry(1, 'Reopened'),
+    ];
+    render(<Activity sessionId="s1" activity={activity} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    await userEvent.click(screen.getByRole('button', { name: 'My messages' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('Fix the restore')).toBeInTheDocument();
   });
 });

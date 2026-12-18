@@ -334,13 +334,17 @@ const migrations: string[] = [
     at INTEGER NOT NULL
   );
   CREATE INDEX project_pending_changes_project ON project_pending_changes (project_id, at);`,
-  // The messages of the owner were entries that start with "You asked: ". So were the notices
-  // of the agent about its own tasks and the messages that sessionhub types, which stay events.
+  // The messages of the owner were entries that start with "You asked: ". So were the messages
+  // that sessionhub types and the notices that an agent sends itself, which stay events.
   `ALTER TABLE activity ADD COLUMN kind TEXT NOT NULL DEFAULT 'event';
   UPDATE activity SET kind = 'message', text = substr(text, length('You asked: ') + 1)
     WHERE substr(text, 1, length('You asked: ')) = 'You asked: '
-    AND text NOT LIKE 'You asked: <task-notification>%'
-    AND text NOT LIKE 'You asked: [sessionhub %';`,
+    AND text NOT LIKE 'You asked: <task-notification%'
+    AND text NOT LIKE 'You asked: <agent-message%'
+    AND text NOT LIKE 'You asked: [sessionhub %'
+    AND text NOT LIKE 'You asked: [sessionhub]%'
+    AND text NOT GLOB 'You asked: Auto-fix: [0-9]* new *'
+    AND text NOT GLOB 'You asked: CI results: [0-9]* result*';`,
 ];
 
 export type Database = DatabaseSync;
