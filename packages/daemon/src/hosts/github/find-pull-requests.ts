@@ -1,12 +1,10 @@
 import type { BranchQuery, PullRequestCandidate } from '../code-host.ts';
 import { queryKey } from '../code-host.ts';
-import type { GraphqlRunner } from './pull-requests.ts';
+import { stateOf, type GraphqlRunner, type StateNode } from './pull-requests.ts';
 
-interface Node {
+interface Node extends StateNode {
   url: string;
   number: number;
-  state: 'OPEN' | 'CLOSED' | 'MERGED';
-  isDraft: boolean;
   headRefOid: string;
   headRepositoryOwner: { login: string } | null;
 }
@@ -47,14 +45,7 @@ export async function findPullRequests(
         nodes.map((node) => ({
           url: node.url,
           number: node.number,
-          state:
-            node.state === 'MERGED'
-              ? 'merged'
-              : node.state === 'CLOSED'
-                ? 'closed'
-                : node.isDraft
-                  ? 'draft'
-                  : 'open',
+          state: stateOf(node),
           headRefOid: node.headRefOid,
           headOwner: node.headRepositoryOwner?.login.toLowerCase() ?? null,
         })),

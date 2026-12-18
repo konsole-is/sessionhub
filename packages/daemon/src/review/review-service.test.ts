@@ -8,6 +8,7 @@ import { addMessageId, memoryStore, quietNotifier, sessionRecord } from '../../t
 import { ChangesService } from '../changes/changes-service.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { GithubHost, ghGraphql } from '../hosts/github/github-host.ts';
+import { RateLimitError } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from './review-service.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
@@ -958,41 +959,8 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart, host };
+    return { store, reviews, agents, poll, restart };
   }
-
-  /** A poll that runs until `gate` resolves, and then keeps what it read at its start. */
-  function slowPoll({ reviews, host }: Pick<ReturnType<typeof ciSetup>, 'reviews' | 'host'>) {
-    const gate = Promise.withResolvers<void>();
-    const fetchItems = host.fetchItems.bind(host);
-    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
-      const reads = await fetchItems(refs);
-      await gate.promise;
-      return reads;
-    });
-    return { gate, polling: reviews.poll(false) };
-  }
-
-  it('skips a refresh whose caller gave up while another poll ran', async () => {
-    const { reviews, host } = ciSetup();
-    const { gate, polling } = slowPoll({ reviews, host });
-    const caller = new AbortController();
-    const refreshed = reviews.refresh('own', caller.signal);
-    caller.abort();
-    gate.resolve();
-    await Promise.all([polling, refreshed]);
-    expect(host.reads).toHaveLength(1);
-  });
-
-  it('refreshes after a poll that already runs, so that the read is not an older one', async () => {
-    const { store, reviews, host } = ciSetup();
-    const { gate, polling } = slowPoll({ reviews, host });
-    host.answer = () => prRead({ state: 'MERGED' });
-    const refreshed = reviews.refresh('own');
-    gate.resolve();
-    await Promise.all([polling, refreshed]);
-    expect(store.artifactsOf(['own'])[0]!.pr!.state).toBe('merged');
-  });
 
   it('records a failure as due for the owning session once two reads agree', async () => {
     const { store, reviews, poll } = ciSetup();
@@ -1202,5 +1170,121 @@ describe('ReviewService CI results', () => {
     const before = Date.now();
     await poll(ciRead(passing));
     expect(store.getSession('own')!.waitingSince).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('ReviewService.pullRequestStates', () => {
+  const url = (number: number) => `https://github.com/acme/widgets/pull/${number}`;
+
+  /** Session `s` with the pull requests `numbers`, which a poll read as open. */
+  async function statesSetup(numbers: number[], enabled = true) {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 's', cwd: '/nowhere' }));
+    const host = new FakeCodeHost();
+    const github = { ...defaultConfig().hosts.github, enabled: true };
+    const notifier = quietNotifier();
+    const reviews = new ReviewService({
+      store,
+      notifier,
+      config: () => ({ ...defaultConfig(), hosts: { github } }),
+      hosts: new HostRegistry([host]),
+    });
+    for (const number of numbers)
+      store.addArtifact('s', { kind: 'pr', title: 'PR', url: url(number) });
+    await reviews.poll(true);
+    github.enabled = enabled;
+    const stored = () => store.artifactsOf(['s']).map((artifact) => artifact.pr?.state);
+    return { store, host, reviews, stored, notifier };
+  }
+
+  it('gives the state that the host has now, without a wait for a poll that runs', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      await gate.promise;
+      return fetchItems(refs);
+    });
+    const polling = reviews.poll(true);
+    host.answer = () => prRead({ state: 'MERGED' });
+    expect(await reviews.pullRequestStates('s')).toEqual(new Map([[url(5), 'merged']]));
+    gate.resolve();
+    await polling;
+  });
+
+  it('brings a new state to the overview and the activity without a scheduled poll', async () => {
+    const { store, host, reviews, stored } = await statesSetup([5]);
+    host.answer = () => prRead({ state: 'MERGED' });
+    await reviews.pullRequestStates('s');
+    await vi.waitFor(() => expect(stored()).toEqual(['merged']));
+    expect(store.activityOf(['s']).map((entry) => entry.text)).toContainEqual(
+      expect.stringContaining('merged'),
+    );
+  });
+
+  it('starts no poll when no state changed', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const polls = host.reads.length;
+    expect(await reviews.pullRequestStates('s')).toEqual(new Map([[url(5), 'open']]));
+    expect(host.reads).toHaveLength(polls);
+  });
+
+  it('asks the host nothing about a pull request that already merged', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    host.answer = () => prRead({ state: 'MERGED' });
+    await reviews.poll(true);
+    expect(await reviews.pullRequestStates('s')).toEqual(new Map());
+    expect(host.stateReads).toEqual([]);
+  });
+
+  it('gives no states when the host cannot be read, or when the owner turned it off', async () => {
+    const broken = await statesSetup([5]);
+    broken.host.fail = new Error('no network');
+    expect(await broken.reviews.pullRequestStates('s')).toEqual(new Map());
+    const off = await statesSetup([5], false);
+    expect(await off.reviews.pullRequestStates('s')).toEqual(new Map());
+    expect(off.host.stateReads).toEqual([]);
+  });
+
+  it('asks the host nothing more, also in a poll, until the rate limit ends', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const polls = host.reads.length;
+    const until = Date.now() + 60_000;
+    host.fail = new RateLimitError('slow down', until);
+    expect(await reviews.pullRequestStates('s')).toEqual(new Map());
+    await reviews.pullRequestStates('s');
+    await reviews.poll(true);
+    expect(host.stateReads).toHaveLength(1);
+    expect(host.reads).toHaveLength(polls);
+    expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
+  });
+
+  it('keeps a rate limit that it finds while a poll runs, when that poll succeeds', async () => {
+    const { host, reviews } = await statesSetup([5]);
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      await gate.promise;
+      return reads;
+    });
+    const polling = reviews.poll(true);
+    const until = Date.now() + 60_000;
+    host.fail = new RateLimitError('slow down', until);
+    await reviews.pullRequestStates('s');
+    gate.resolve();
+    await polling;
+    expect(reviews.gitView('s').hosts[0]!.rateLimitedUntil).toBe(until);
+  });
+
+  it('shows a rate limit in the Git tab of each session on the host', async () => {
+    const { store, host, reviews, notifier } = await statesSetup([5]);
+    store.insertSession(sessionRecord({ id: 'other', cwd: '/nowhere' }));
+    store.addArtifact('other', { kind: 'pr', title: 'PR', url: url(6) });
+    const changed = vi.spyOn(notifier, 'changed');
+    host.fail = new RateLimitError('slow down', Date.now() + 60_000);
+    await reviews.pullRequestStates('s');
+    expect(changed).toHaveBeenCalledWith('git', 's');
+    expect(changed).toHaveBeenCalledWith('git', 'other');
   });
 });

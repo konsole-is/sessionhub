@@ -5,7 +5,12 @@ import type {
   HostReviewThread,
   ReviewDecision,
 } from '@sessionhub/protocol';
-import type { ItemRef, PullRequestRef, PullRequestSnapshot } from '../code-host.ts';
+import type {
+  ItemRef,
+  PullRequestRef,
+  PullRequestSnapshot,
+  PullRequestState,
+} from '../code-host.ts';
 import {
   commentFields,
   conversationFields,
@@ -56,6 +61,18 @@ export class GraphqlError extends Error {
     this.data = data;
     this.types = types;
   }
+}
+
+/** The fields of a pull request that give its state. */
+export interface StateNode {
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft: boolean;
+}
+
+export function stateOf(node: StateNode): PullRequestState {
+  if (node.state === 'MERGED') return 'merged';
+  if (node.state === 'CLOSED') return 'closed';
+  return node.isDraft ? 'draft' : 'open';
 }
 
 const page = 'pageInfo { hasNextPage endCursor }';
@@ -359,14 +376,7 @@ export function toSnapshot(
   fetchedAt: number,
   repo: { owner: string; repo: string } = { owner: '', repo: '' },
 ): PullRequestSnapshot {
-  const state =
-    node.state === 'MERGED'
-      ? 'merged'
-      : node.state === 'CLOSED'
-        ? 'closed'
-        : node.isDraft
-          ? 'draft'
-          : 'open';
+  const state = stateOf(node);
   const checksCommit = node.commits.nodes[0]?.commit;
   const contexts = checksCommit?.statusCheckRollup?.contexts.nodes ?? [];
   const checks = summarizeChecks(contexts);
