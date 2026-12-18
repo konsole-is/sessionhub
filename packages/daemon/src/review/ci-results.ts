@@ -27,6 +27,12 @@ export function checksRun(detail: PullRequestDetail): boolean {
   return onHead(detail) && detail.checks.some((check) => check.state === 'running');
 }
 
+/** The failed checks on the head commit of `detail`, or none while a check still runs there. */
+export function failedChecks(detail: PullRequestDetail): HostCheck[] {
+  if (!onHead(detail) || checksRun(detail)) return [];
+  return detail.checks.filter((check) => check.state === 'failed');
+}
+
 /** A check of `current` runs now, or ran since the read `previous` of the same commit. */
 export function checksReran(
   previous: PullRequestDetail | null,
