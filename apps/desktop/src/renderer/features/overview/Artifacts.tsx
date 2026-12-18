@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Artifact } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { Chip } from '../../components/Chip.tsx';
+import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import {
   availableFilters,
@@ -87,13 +87,13 @@ export function Artifacts({
       ) : (
         <>
           {filters.length > 2 && (
-            <div className={styles.chips}>
+            <ChipRow>
               {filters.map((item) => (
                 <Chip key={item} pressed={item === active} onClick={() => choose(item)}>
                   {filterLabels[item]}
                 </Chip>
               ))}
-            </div>
+            </ChipRow>
           )}
           <ul ref={list} className={styles.artifacts}>
             {shown.map((artifact) => (
