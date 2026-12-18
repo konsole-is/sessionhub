@@ -32,6 +32,7 @@ import { FolderList } from './FolderList.tsx';
 import { PromptsSection } from './PromptsSection.tsx';
 import { Providers } from './Providers.tsx';
 import { RepositoriesSection } from './RepositoriesSection.tsx';
+import { ReviewsSection } from './ReviewsSection.tsx';
 import { ShortcutsSection } from './ShortcutsSection.tsx';
 import { AutoFixSection } from './AutoFixSection.tsx';
 import { GitSection, OnMark } from './GitSection.tsx';
@@ -389,6 +390,8 @@ function Section({
       return <GitSection {...props} onOpenAutoFix={() => onOpen('autofix')} />;
     case 'autofix':
       return <AutoFixSection {...props} />;
+    case 'reviews':
+      return <ReviewsSection {...props} />;
     case 'repositories':
       return <RepositoriesSection {...props} />;
     case 'prompts':

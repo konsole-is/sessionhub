@@ -56,7 +56,13 @@ type Reviews = Config['reviews'];
  * at all.
  */
 type OlderKeys =
-  'notifications' | 'autoFixRule' | 'ciResults' | 'ciRule' | 'ciInstructions' | 'waitingBots';
+  | 'notifications'
+  | 'autoFixRule'
+  | 'ciResults'
+  | 'ciRule'
+  | 'ciInstructions'
+  | 'startInstructions'
+  | 'waitingBots';
 type OlderReviews = Omit<Reviews, OlderKeys> & Partial<Pick<Reviews, OlderKeys>>;
 
 /**
@@ -86,6 +92,7 @@ export function configFromOlderDaemon(
       ciResults: reviews.ciResults ?? true,
       ciRule: reviews.ciRule ?? DEFAULT_CI_RULE,
       ciInstructions: reviews.ciInstructions ?? DEFAULT_CI_INSTRUCTIONS,
+      startInstructions: reviews.startInstructions ?? '',
       notifications: reviews.notifications ?? {
         enabled: true,
         sound: true,
