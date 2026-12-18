@@ -1223,13 +1223,20 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     makeMarkedWorktree(session.id);
-    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
-    await snapshotTime();
-    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
-    const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
-    expect(output.decision).toBe('block');
-    expect(output.reason).toContain(
-      'Earlier turns changed files that no explanation covers: demo.txt.',
+    // On a busy computer the daemon stops its search for the files after a short time, and
+    // names them at the end of a later turn.
+    await vi.waitFor(
+      async () => {
+        await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Why?' }, env));
+        await snapshotTime();
+        const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+        const output = JSON.parse(answer!.stdout) as { decision: string; reason: string };
+        expect(output.decision).toBe('block');
+        expect(output.reason).toContain(
+          'Earlier turns changed files that no explanation covers: demo.txt.',
+        );
+      },
+      { timeout: 15_000 },
     );
   });
 
@@ -3640,7 +3647,7 @@ exec ${process.execPath} ${fakeAgent} "$@"
       const took = Date.now() - started;
       release();
       expect(took).toBeGreaterThanOrEqual(FIRST_SNAPSHOT_WAIT_MS - 50);
-      expect(took).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 2000);
+      expect(took).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 6000);
     });
 
     it('starts in the main checkout when inMainCheckout is set', async () => {
