@@ -130,6 +130,10 @@ test('confirm a stopped change and see the step leave the plan', async () => {
 });
 
 test('offers Codex setup before opening the first session', async () => {
+  test.skip(
+    process.platform === 'win32',
+    'sessionhub does not connect Codex on Windows yet (#289)',
+  );
   const { client, home } = daemon;
   const repo = gitRepo(daemon, 'widgets');
   const command = join(home, 'codex');
