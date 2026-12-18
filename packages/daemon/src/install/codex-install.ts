@@ -98,6 +98,52 @@ function serverBlock(cli: CliCommand) {
   return '\n# SessionHub\n[mcp_servers.sessionhub]\n' + options + '\n# End SessionHub\n';
 }
 
+const SERVER_TABLE = '[mcp_servers.sessionhub]';
+
+/** The server without its tool approvals, which Codex saves there for the user. */
+function withoutTools(server: unknown): unknown {
+  if (typeof server !== 'object' || server === null) return server;
+  const { tools: _tools, ...rest } = server as Record<string, unknown>;
+  return rest;
+}
+
+/** The settings without the sessionhub server. */
+function otherSettings({ mcp_servers, ...others }: z.infer<typeof settings>): unknown {
+  const { sessionhub: _server, ...servers } = mcp_servers ?? {};
+  return { ...others, servers };
+}
+
+/**
+ * The text of a config.toml before and after the sessionhub server, for a file that Codex
+ * reformatted: Codex can put its own tables between the entry and the closing comment. The caller
+ * must check that the result still holds the other settings.
+ */
+function aroundServer(text: string, removeTools: boolean): { before: string; after: string } {
+  const before: string[] = [];
+  const after: string[] = [];
+  let kept = before;
+  let owned = false;
+  for (const line of text.split('\n')) {
+    const content = line.trim();
+    if (content === '# End SessionHub') continue;
+    if (content.startsWith('[')) {
+      owned =
+        content === SERVER_TABLE ||
+        (removeTools && content.startsWith(SERVER_TABLE.replace(']', '.')));
+      if (content === SERVER_TABLE) {
+        if (before.at(-1)?.trim() === '# SessionHub') before.pop();
+        if (before.at(-1)?.trim() === '') before.pop();
+        kept = after;
+      }
+    }
+    if (!owned || content === '' || content.startsWith('#')) kept.push(line);
+  }
+  return {
+    before: before.length ? before.join('\n') + '\n' : '',
+    after: after.join('\n'),
+  };
+}
+
 function mergeHooks(
   raw: string | undefined,
   cli: CliCommand,
@@ -233,33 +279,42 @@ function reconcile(
     const server = options.mcp_servers?.sessionhub;
     const block = serverBlock(cli);
     const previous = owner.mcp && serverBlock(owner.mcp);
+    const serverOf = (toml: string) => settings.parse(parse(toml)).mcp_servers?.sessionhub;
     if (
       server !== undefined &&
-      (!previous ||
-        !text.includes(previous) ||
-        !isDeepStrictEqual(server, settings.parse(parse(previous)).mcp_servers?.sessionhub))
+      (!previous || !isDeepStrictEqual(withoutTools(server), serverOf(previous)))
     )
-      throw new Error('SessionHub server conflicts or was edited.');
-    if (action === 'status') return server !== undefined && previous === block;
+      throw new Error(
+        'The sessionhub MCP server in this file is not the one that sessionhub installed. ' +
+          `To replace it, remove ${SERVER_TABLE} from the file, then repair.`,
+      );
+    const current = server !== undefined && previous === block;
+    if (action === 'status') return current;
+    if (action === 'install' && current) return true;
     if (action === 'remove' && !server) {
       delete owner.mcp;
       return false;
     }
     let next = text + block;
-    if (server && previous) {
+    const hasTools = !isDeepStrictEqual(server, withoutTools(server));
+    if (server && previous && text.includes(previous) && !hasTools) {
       const start = text.indexOf(previous);
       const before = text.slice(0, start);
       const rest = text.slice(start + previous.length);
       const separator =
         before && rest && !before.endsWith('\n') && !rest.startsWith('\n') ? '\n' : '';
       next = before + (action === 'install' ? block : separator) + rest;
+    } else if (server) {
+      const { before, after } = aroundServer(text, action === 'remove');
+      next = before + (action === 'install' ? block : '') + after;
     }
-    const after = settings.parse(parse(next));
+    const result = settings.parse(parse(next));
     if (
       !isDeepStrictEqual(
-        after.mcp_servers?.sessionhub,
-        action === 'install' ? settings.parse(parse(block)).mcp_servers?.sessionhub : undefined,
-      )
+        withoutTools(result.mcp_servers?.sessionhub),
+        action === 'install' ? serverOf(block) : undefined,
+      ) ||
+      !isDeepStrictEqual(otherSettings(result), otherSettings(options))
     )
       throw new Error('Cannot safely merge the SessionHub server.');
     writeComponent(config, raw, next);

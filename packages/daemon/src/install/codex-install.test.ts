@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexStatus, installCodex, uninstallCodex } from './codex-install.ts';
 
 const cli = { command: '/dev path/node', args: ['cli.ts'] };
@@ -199,4 +199,76 @@ it('recognizes one Codex installation through a directory alias', () => {
   expect(installCodex(alias, cli).problem).toBeUndefined();
   expect(uninstallCodex(dir, cli).problem).toBeUndefined();
   expect(existsSync(skill)).toBe(false);
+});
+
+describe('a config.toml that Codex rewrote', () => {
+  const approvals =
+    '[hooks.state]\n\n[hooks.state."hooks.json:stop:0:0"]\ntrusted_hash = "sha256:1"\n';
+  const trust = '[projects."/work"]\ntrust_level = "trusted"\n';
+  const tools = '[mcp_servers.sessionhub.tools.report_status]\napproval_mode = "approve"\n';
+  const initial = '[tui]\ntheme = "dark"\n';
+  const others = {
+    tui: { theme: 'dark' },
+    hooks: { state: { 'hooks.json:stop:0:0': { trusted_hash: 'sha256:1' } } },
+    projects: { '/work': { trust_level: 'trusted' } },
+  };
+
+  /** Installs, then adds tables as Codex does: in front of the closing comment, and after it. */
+  const rewritten = (version: typeof cli, inside: string) => {
+    writeFileSync(config, initial);
+    installCodex(home, version);
+    const end = '# End SessionHub\n';
+    const text = readFileSync(config, 'utf8').replace(end, `\n${inside}${end}\n${trust}`);
+    writeFileSync(config, text);
+    return text;
+  };
+  const read = () => parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
+
+  it.each([
+    ['hook approvals', approvals],
+    ['hook and tool approvals', tools + '\n' + approvals],
+  ])('still counts as connected after Codex saves %s, and a repair keeps it', (_, inside) => {
+    const text = rewritten(cli, inside);
+    expect(codexStatus(home, cli)).toMatchObject({ hooks: true, mcp: true, skills: true });
+    expect(codexStatus(home, cli).problem).toBeUndefined();
+    expect(installCodex(home, cli).mcp).toBe(true);
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
+
+  it('moves the server to another CLI and keeps the approvals', () => {
+    rewritten({ command: 'old', args: [] }, tools + '\n' + approvals);
+    expect(codexStatus(home, cli).mcp).toBe(false);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli)).toMatchObject({ mcp: true });
+    expect(read()).toMatchObject({
+      ...others,
+      mcp_servers: {
+        sessionhub: {
+          command: cli.command,
+          args: ['cli.ts', 'mcp'],
+          tools: { report_status: { approval_mode: 'approve' } },
+        },
+      },
+    });
+  });
+
+  it('removes the server with its tool approvals, and keeps the other settings', () => {
+    rewritten(cli, tools + '\n' + approvals);
+    expect(uninstallCodex(home, cli).problem).toBeUndefined();
+    expect(read()).toEqual(others);
+    expect(readFileSync(config, 'utf8')).not.toMatch(/sessionhub/i);
+  });
+
+  it('still refuses a server that the user changed', () => {
+    const text = rewritten(cli, approvals).replace(
+      'tool_timeout_sec = 120',
+      'tool_timeout_sec = 5',
+    );
+    writeFileSync(config, text);
+    expect(installCodex(home, cli)).toMatchObject({
+      mcp: false,
+      problem: expect.stringContaining('remove [mcp_servers.sessionhub]'),
+    });
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
 });
