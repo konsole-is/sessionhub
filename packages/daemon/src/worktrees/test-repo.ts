@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { slashed } from '../../../../test/platform.ts';
+import { writeProgram } from '../../test/fake-program.ts';
 
 /**
  * The environment of git in the worktree tests: no global or system configuration, and none
@@ -132,17 +133,15 @@ export function gitThatCannotListConfig(home: string, inFolder: string): string 
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const bin = join(home, 'failing-git');
   mkdirSync(bin);
-  writeFileSync(
-    join(bin, 'git'),
+  writeProgram(
+    bin,
+    'git',
     [
-      '#!/bin/sh',
       `case "$PWD" in *'${inFolder}'*)`,
       '  for arg; do [ "$arg" = --get-regexp ] && exit 128; done ;;',
       'esac',
       `exec '${real}' "$@"`,
-      '',
     ].join('\n'),
-    { mode: 0o755 },
   );
   return bin;
 }
@@ -164,22 +163,20 @@ export function gitThatHoldsFirstFetch(home: string): {
   const held = join(bin, 'held');
   const released = join(bin, 'released');
   writeFileSync(hold, '');
-  writeFileSync(
-    join(bin, 'git'),
+  writeProgram(
+    bin,
+    'git',
     [
-      '#!/bin/sh',
       'fetch=0',
       'for arg; do [ "$arg" = fetch ] && fetch=1; done',
-      `if [ $fetch = 1 ] && rm '${hold}' 2>/dev/null; then`,
+      `if [ $fetch = 1 ] && rm '${slashed(hold)}' 2>/dev/null; then`,
       `  '${real}' "$@"; code=$?`,
-      `  touch '${held}'`,
-      `  while [ ! -e '${released}' ]; do sleep 0.02; done`,
+      `  touch '${slashed(held)}'`,
+      `  while [ ! -e '${slashed(released)}' ]; do sleep 0.02; done`,
       '  exit $code',
       'fi',
       `exec '${real}' "$@"`,
-      '',
     ].join('\n'),
-    { mode: 0o755 },
   );
   return {
     bin,

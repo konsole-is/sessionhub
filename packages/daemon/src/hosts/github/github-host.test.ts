@@ -1,7 +1,8 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { withFirstOnPath, writeProgram } from '../../../test/fake-program.ts';
 import { issueNode, prNode } from '../../../test/github-answers.ts';
 import {
   HostUnavailableError,
@@ -30,18 +31,12 @@ async function withFakeGh<T>(
   const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
   writeFileSync(join(bin, 'out'), output.stdout ?? '');
   writeFileSync(join(bin, 'err'), output.stderr ?? '');
-  writeFileSync(
-    join(bin, 'gh'),
-    `#!/bin/sh\nif [ "$2" = rate_limit ]; then echo '{"resources":{"graphql":{"remaining":0,"reset":1900000000}}}'; exit 0; fi\ncat '${join(bin, 'out')}'\ncat '${join(bin, 'err')}' >&2\nexit ${output.status}\n`,
+  writeProgram(
+    bin,
+    'gh',
+    `if [ "$2" = rate_limit ]; then echo '{"resources":{"graphql":{"remaining":0,"reset":1900000000}}}'; exit 0; fi\ncat '${join(bin, 'out')}'\ncat '${join(bin, 'err')}' >&2\nexit ${output.status}`,
   );
-  chmodSync(join(bin, 'gh'), 0o755);
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  try {
-    return await body();
-  } finally {
-    process.env.PATH = path;
-  }
+  return withFirstOnPath(bin, body);
 }
 
 describe('GithubHost.fetchItems', () => {
@@ -273,15 +268,8 @@ describe('GithubHost.checkLog', () => {
   /** Puts a gh first on PATH that prints its arguments, or fails with `status`. */
   async function withEchoGh<T>(status: number, body: () => Promise<T>): Promise<T> {
     const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "gh $*"\necho "end of log"\nexit ${status}\n`);
-    chmodSync(join(bin, 'gh'), 0o755);
-    const path = process.env.PATH;
-    process.env.PATH = `${bin}:${path}`;
-    try {
-      return await body();
-    } finally {
-      process.env.PATH = path;
-    }
+    writeProgram(bin, 'gh', `echo "gh $*"\necho "end of log"\nexit ${status}`);
+    return withFirstOnPath(bin, body);
   }
 
   it('gives the log of the Actions job that the log id names', async () => {

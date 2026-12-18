@@ -13,6 +13,7 @@
     "e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
+    "koffi": "3.4.1",
     "node-pty": "1.1.0",
     "sherpa-onnx-node": "2.0.4"
   },

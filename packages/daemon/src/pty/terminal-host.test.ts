@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface FakePty {
   pid: number;
@@ -35,6 +35,8 @@ vi.mock('./spawn-helper.ts', () => ({ makeSpawnHelperExecutable: () => {} }));
 const { TerminalHost } = await import('./terminal-host.ts');
 
 describe('TerminalHost', () => {
+  afterEach(() => void vi.restoreAllMocks());
+
   it('kills the old process of a reused id and ignores its late output and exit', () => {
     const host = new TerminalHost();
     const events: string[] = [];
@@ -44,7 +46,7 @@ describe('TerminalHost', () => {
     host.spawn(options);
     host.spawn(options);
     const [old, current] = ptys.slice(-2);
-    expect(old!.killed).toEqual(['SIGKILL']);
+    expect(old!.killed).toEqual([process.platform === 'win32' ? undefined : 'SIGKILL']);
 
     old!.output('old output');
     old!.exit(0);
@@ -57,6 +59,21 @@ describe('TerminalHost', () => {
     expect(events).toEqual(['data shell-1 new output', 'exit shell-1']);
     expect(host.isAlive('shell-1')).toBe(false);
   });
+
+  it.runIf(process.platform === 'win32')(
+    'closes a terminal once on Windows, and ends no process by its id',
+    async () => {
+      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const host = new TerminalHost();
+      host.spawn({ id: 'shell-1', shell: 'bash.exe', args: [], cwd: '/', env: {} });
+      const shell = ptys.at(-1)!;
+      host.kill('shell-1');
+      host.kill('shell-1');
+      await host.waitForExit('shell-1', 10);
+      expect(shell.killed).toEqual([undefined]);
+      expect(kill).not.toHaveBeenCalled();
+    },
+  );
 
   it('gives each output its start position, and the buffer its end position', () => {
     const host = new TerminalHost();

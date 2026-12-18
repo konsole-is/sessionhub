@@ -9,14 +9,15 @@ import {
 } from 'node:fs';
 import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { RequestFrame } from '@sessionhub/protocol';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { resolvePaths } from '@sessionhub/protocol/node';
+import { resolvePaths, shellQuote } from '@sessionhub/protocol/node';
 import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
+import { writeProgram } from '../../../daemon/test/fake-program.ts';
 
 const bin = fileURLToPath(new URL('../../bin/sessionhub.js', import.meta.url));
 
@@ -25,6 +26,7 @@ function isolatedEnv(): Record<string, string> {
   return {
     PATH: process.env.PATH ?? '',
     HOME: home,
+    USERPROFILE: home,
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
     SESSIONHUB_RUNTIME_DIR: join(home, 'run'),
   };
@@ -431,8 +433,8 @@ describe('sessionhub daemon', () => {
     const env = isolatedEnv();
     const fakeBin = join(env.HOME!, 'bin');
     mkdirSync(fakeBin);
-    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    env.PATH = `${fakeBin}:${env.PATH}`;
+    writeProgram(fakeBin, 'claude', 'exit 0');
+    env.PATH = `${fakeBin}${delimiter}${env.PATH}`;
     const work = join(env.HOME!, 'work');
     mkdirSync(work);
     const cli = (...args: string[]) =>
@@ -642,7 +644,7 @@ describe('sessionhub uninstall, with nothing or with no claude', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`Nothing else to remove in ${dir}.\n`);
     expect(result.stderr).toBe(
-      `sessionhub: claude was not found, so the MCP server is still registered in ${join(dir, '.claude.json')}. To remove it, run:\n  CLAUDE_CONFIG_DIR=${dir} claude mcp remove --scope user sessionhub\n`,
+      `sessionhub: claude was not found, so the MCP server is still registered in ${join(dir, '.claude.json')}. To remove it, run:\n  CLAUDE_CONFIG_DIR=${shellQuote(dir)} claude mcp remove --scope user sessionhub\n`,
     );
   });
 });
@@ -652,10 +654,8 @@ describe('sessionhub uninstall, when claude mcp remove fails', () => {
     const env = isolatedEnv();
     const fakeBin = join(env.HOME!, 'bin');
     mkdirSync(fakeBin);
-    writeFileSync(join(fakeBin, 'claude'), '#!/bin/sh\necho refused >&2\nexit 1\n', {
-      mode: 0o755,
-    });
-    env.PATH = `${fakeBin}:${env.PATH}`;
+    writeProgram(fakeBin, 'claude', 'echo refused >&2\nexit 1');
+    env.PATH = `${fakeBin}${delimiter}${env.PATH}`;
     const dir = join(env.HOME!, 'claude-config');
     mkdirSync(join(dir, 'skills', 'sessionhub'), { recursive: true });
     writeFileSync(

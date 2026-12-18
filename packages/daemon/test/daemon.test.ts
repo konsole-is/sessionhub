@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -33,6 +33,7 @@ import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
+import { writeProgram } from './fake-program.ts';
 import { sessionRecord } from './helpers.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
@@ -3966,15 +3967,15 @@ exec ${process.execPath} ${fakeAgent} "$@"
       mkdirSync(bin);
       const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
       // Holds each `git reset`, the checkout of a new worktree, for 20 seconds.
-      writeFileSync(
-        join(bin, 'git'),
-        `#!/bin/sh\nfor arg; do [ "$arg" = reset ] && sleep 20; done\nexec '${real}' "$@"\n`,
-        { mode: 0o755 },
+      writeProgram(
+        bin,
+        'git',
+        `for arg; do [ "$arg" = reset ] && sleep 20; done\nexec '${real}' "$@"`,
       );
       const git = (...args: string[]) =>
         execFileSync(real, args, { cwd: repo, encoding: 'utf8' }).trim();
       const saved = process.env.PATH;
-      process.env.PATH = `${bin}:${saved}`;
+      process.env.PATH = `${bin}${delimiter}${saved}`;
       try {
         const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
         await waitFor(() => git('branch', '--list', 'session/*') !== '');

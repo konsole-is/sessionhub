@@ -70,7 +70,8 @@ function cli(): CliCommand {
  * runs `claude`, `git` and `gh`. It settles when PATH is ready.
  */
 async function takeLoginShellPath(): Promise<void> {
-  if (!app.isPackaged) return;
+  // Windows gives every app the full PATH of the owner.
+  if (!app.isPackaged || process.platform === 'win32') return;
   const path = await loginShellPath();
   if (path) process.env.PATH = path;
 }

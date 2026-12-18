@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { delimiter, basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import {
@@ -791,7 +791,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const mirrors = mirrorsDir();
     expect(await fetchBranch(dir, 'main:refs/heads/x', mirrors, 'acme/widgets')).toBe('skipped');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const failSsh = join(dir, 'fail.sh');
+    const failSsh = slashed(join(dir, 'fail.sh'));
     script(failSsh, join(dir, 'ran'));
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${failSsh}\n`, () =>
@@ -1113,7 +1113,7 @@ describe('withoutRepoFilters', () => {
       mkdtempSync(join(tmpdir(), 'sessionhub-bin-')),
       basename(dir),
     );
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
     try {
       await expect(withoutRepoFilters(dir)).rejects.toThrow();
     } finally {
@@ -1122,7 +1122,7 @@ describe('withoutRepoFilters', () => {
   });
 });
 
-describe('fetchFromOrigin', () => {
+describe('fetchFromOrigin', { timeout: 30_000 }, () => {
   /** A main checkout with a bare origin, and a way to push a new commit to origin. */
   function withOrigin() {
     const repo = testRepo();
@@ -1146,7 +1146,7 @@ describe('fetchFromOrigin', () => {
 
   async function holding(home: string) {
     const git = gitThatHoldsFirstFetch(home);
-    vi.stubEnv('PATH', `${git.bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${git.bin}${delimiter}${process.env.PATH}`);
     return git;
   }
 

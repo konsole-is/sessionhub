@@ -33,7 +33,11 @@ try {
   process.exit(1);
 }
 
-void daemon.stopped.then(() => process.exit(0));
+void daemon.stopped.then(() => {
+  // On Windows, process.exit can wait forever for a thread that node-pty reads a terminal with.
+  if (process.platform === 'win32') process.kill(process.pid, 'SIGKILL');
+  else process.exit(0);
+});
 const shutdown = () => void daemon.stop();
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

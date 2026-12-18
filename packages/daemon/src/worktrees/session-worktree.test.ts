@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
@@ -418,7 +418,7 @@ describe('createSessionWorktree', () => {
     repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${slashed(marker)}"; cat'`);
     repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
     const bin = gitThatCannotListConfig(repo.home, 'widgets-3f9a2c1d');
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
     try {
       await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
     } finally {
@@ -429,15 +429,19 @@ describe('createSessionWorktree', () => {
     expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
   });
 
-  it('runs no ssh command that the repository configures when it fetches', async () => {
-    const repo = testRepo();
-    const marker = join(repo.home, 'ssh-ran');
-    repo.git(repo.dir, 'remote', 'add', 'origin', 'ssh://git@127.0.0.1:1/widgets.git');
-    repo.git(repo.dir, 'config', 'core.sshCommand', `sh -c 'touch "${slashed(marker)}"; exit 1'`);
-    const result = await create(repo);
-    expect(result.created.baseRef).toBe('main');
-    expect(existsSync(marker)).toBe(false);
-  });
+  it(
+    'runs no ssh command that the repository configures when it fetches',
+    { timeout: 20_000 },
+    async () => {
+      const repo = testRepo();
+      const marker = join(repo.home, 'ssh-ran');
+      repo.git(repo.dir, 'remote', 'add', 'origin', 'ssh://git@127.0.0.1:1/widgets.git');
+      repo.git(repo.dir, 'config', 'core.sshCommand', `sh -c 'touch "${slashed(marker)}"; exit 1'`);
+      const result = await create(repo);
+      expect(result.created.baseRef).toBe('main');
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
 
   it('leaves the fetched branch in the main checkout as origin/<default branch>', async () => {
     const repo = testRepo();

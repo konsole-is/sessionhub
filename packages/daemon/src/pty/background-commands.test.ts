@@ -11,38 +11,74 @@ const row = (pid: number, ppid: number, pgid: number, tpgid = 0, zombie = false)
 });
 
 describe('runsBackgroundCommands', () => {
+  const runs = (rows: ProcessRow[], shell: number) => runsBackgroundCommands(rows, shell, 'linux');
+
   // A terminal shell 10 runs the agent 20 as its foreground job. The agent's MCP server 21
   // stays in the agent's group.
   const agent = [row(10, 1, 10, 20), row(20, 10, 20, 20), row(21, 20, 20, 20)];
 
   it('is false for an agent with only its own helpers', () => {
-    expect(runsBackgroundCommands(agent, 10)).toBe(false);
+    expect(runs(agent, 10)).toBe(false);
   });
 
   it('is true when the agent runs a command in a group of its own', () => {
-    expect(runsBackgroundCommands([...agent, row(30, 20, 30), row(31, 30, 30)], 10)).toBe(true);
+    expect(runs([...agent, row(30, 20, 30), row(31, 30, 30)], 10)).toBe(true);
   });
 
   it('finds a command that a helper of the agent started', () => {
-    expect(runsBackgroundCommands([...agent, row(40, 21, 40)], 10)).toBe(true);
+    expect(runs([...agent, row(40, 21, 40)], 10)).toBe(true);
   });
 
   it('does not count a process of the shell outside the agent, such as a prompt worker', () => {
-    expect(runsBackgroundCommands([...agent, row(50, 10, 50), row(51, 50, 50)], 10)).toBe(false);
+    expect(runs([...agent, row(50, 10, 50), row(51, 50, 50)], 10)).toBe(false);
   });
 
   it('does not count a command that ended and waits for its parent', () => {
-    expect(runsBackgroundCommands([...agent, row(60, 20, 60, 0, true)], 10)).toBe(false);
+    expect(runs([...agent, row(60, 20, 60, 0, true)], 10)).toBe(false);
   });
 
   it('is false when the shell runs no job in the foreground, or is not in the list', () => {
     const idleShell = [row(10, 1, 10, 10), row(70, 10, 70)];
-    expect(runsBackgroundCommands(idleShell, 10)).toBe(false);
-    expect(runsBackgroundCommands(agent, 99)).toBe(false);
+    expect(runs(idleShell, 10)).toBe(false);
+    expect(runs(agent, 99)).toBe(false);
+  });
+});
+
+describe('runsBackgroundCommands on Windows', () => {
+  const named = (pid: number, ppid: number, name: string): ProcessRow => ({
+    ...row(pid, ppid, 0),
+    name,
+  });
+  // Git Bash 10 runs its real shell 11, which runs the agent 20 through 12. The agent has
+  // an MCP server 22 that cmd 21 started.
+  const agent = [
+    named(10, 1, 'bash'),
+    named(11, 10, 'bash'),
+    named(12, 11, 'bash'),
+    named(20, 12, 'claude'),
+    named(21, 20, 'cmd'),
+    named(22, 21, 'node'),
+  ];
+
+  it('counts a shell below the agent, and not its helpers or the shell of the terminal', () => {
+    expect(runsBackgroundCommands(agent, 10, 'win32')).toBe(false);
+    expect(runsBackgroundCommands([...agent, named(30, 20, 'bash')], 10, 'win32')).toBe(true);
+    expect(runsBackgroundCommands([...agent, named(31, 22, 'pwsh')], 10, 'win32')).toBe(true);
+    expect(runsBackgroundCommands(agent.slice(0, 2), 10, 'win32')).toBe(false);
+  });
+
+  it('ends when the id of a process that ended makes a ring of parents', () => {
+    const ring = [named(10, 20, 'bash'), named(20, 10, 'claude')];
+    expect(runsBackgroundCommands(ring, 10, 'win32')).toBe(false);
   });
 });
 
 describe('readProcesses', () => {
+  it('lists this process with its parent', async () => {
+    const own = (await readProcesses()).find((entry) => entry.pid === process.pid);
+    expect(own?.ppid).toBe(process.ppid);
+  });
+
   /** Ends a process group, also one that ended already. */
   const end = (group: number) => {
     try {
@@ -52,29 +88,33 @@ describe('readProcesses', () => {
     }
   };
 
-  it('lists the parent and the process group of each process', async () => {
-    // A parent that starts a sleep in a process group of its own, and waits.
-    const starter =
-      "require('node:child_process').spawn('sleep', ['30'], { detached: true, stdio: 'ignore' }); setInterval(() => {}, 1000);";
-    const shell = spawn(process.execPath, ['-e', starter], { detached: true, stdio: 'ignore' });
-    let sleep: ProcessRow | undefined;
-    try {
-      await vi.waitFor(
-        async () => {
-          // Right after the fork, the child is still in the group of its parent, until it
-          // starts a group of its own. Wait for that, as ps can see it in between.
-          sleep = (await readProcesses()).find((row) => row.ppid === shell.pid);
-          expect(sleep).toBeDefined();
-          expect(sleep!.pgid).toBe(sleep!.pid);
-        },
-        { timeout: 10_000 },
-      );
-      expect(sleep!.pgid).toBe(sleep!.pid);
-      expect(sleep!.pgid).not.toBe(shell.pid);
-      expect(sleep!.zombie).toBe(false);
-    } finally {
-      if (sleep) end(sleep.pgid);
-      end(shell.pid!);
-    }
-  });
+  // Windows has no process groups.
+  it.skipIf(process.platform === 'win32')(
+    'lists the parent and the process group of each process',
+    async () => {
+      // A parent that starts a sleep in a process group of its own, and waits.
+      const starter =
+        "require('node:child_process').spawn('sleep', ['30'], { detached: true, stdio: 'ignore' }); setInterval(() => {}, 1000);";
+      const shell = spawn(process.execPath, ['-e', starter], { detached: true, stdio: 'ignore' });
+      let sleep: ProcessRow | undefined;
+      try {
+        await vi.waitFor(
+          async () => {
+            // Right after the fork, the child is still in the group of its parent, until it
+            // starts a group of its own. Wait for that, as ps can see it in between.
+            sleep = (await readProcesses()).find((row) => row.ppid === shell.pid);
+            expect(sleep).toBeDefined();
+            expect(sleep!.pgid).toBe(sleep!.pid);
+          },
+          { timeout: 10_000 },
+        );
+        expect(sleep!.pgid).toBe(sleep!.pid);
+        expect(sleep!.pgid).not.toBe(shell.pid);
+        expect(sleep!.zombie).toBe(false);
+      } finally {
+        if (sleep) end(sleep.pgid);
+        end(shell.pid!);
+      }
+    },
+  );
 });

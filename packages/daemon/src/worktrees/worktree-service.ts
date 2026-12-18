@@ -16,7 +16,7 @@ import { spawnDetached } from '../sessions/child-process.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
 import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
-import { processFolders } from './folders-in-use.ts';
+import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
@@ -113,6 +113,8 @@ export class WorktreeService {
       throw new RpcError(`${described.name} is not safe to remove: ${described.reason}`, 'invalid');
     const { worktree, main } = entry;
     const pr = await this.matchedPullRequest(entry);
+    if (isHeldOpen(worktree.path))
+      throw new RpcError(`${described.name} is not safe to remove: a program uses it`, 'invalid');
     await git(main, ['worktree', 'remove', worktree.path]);
     if (worktree.branch) await git(main, ['branch', '-D', '--', worktree.branch]);
     const movedSessions = this.moveSessionsOut(worktree.path, basename(worktree.path), main);
