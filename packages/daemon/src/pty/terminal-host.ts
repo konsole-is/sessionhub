@@ -65,11 +65,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const previous = this.running.get(options.id);
     if (previous) {
       this.running.delete(options.id);
-      try {
-        previous.process.kill('SIGKILL');
-      } catch {
-        // The process already ended.
-      }
+      signal(previous.process, 'SIGKILL');
     }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
@@ -194,12 +190,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   kill(id: string): void {
     const entry = this.running.get(id);
-    if (!entry) return;
-    try {
-      entry.process.kill('SIGHUP');
-    } catch {
-      // The process already ended.
-    }
+    if (entry) signal(entry.process, 'SIGHUP');
   }
 
   /**
@@ -214,11 +205,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       delay(timeoutMs).then(() => true),
     ]);
     if (!timedOut) return;
-    try {
-      entry.process.kill('SIGKILL');
-    } catch {
-      // The process already ended.
-    }
+    signal(entry.process, 'SIGKILL');
     await Promise.race([entry.exited, delay(timeoutMs)]);
   }
 
@@ -241,6 +228,18 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       const timer = setTimeout(done, timeoutMs);
       this.on('data', onData);
     });
+  }
+}
+
+/**
+ * Signals the shell of a terminal. Windows has no signals: there it ends the terminal and
+ * every program in it.
+ */
+function signal(terminal: pty.IPty, name: 'SIGHUP' | 'SIGKILL'): void {
+  try {
+    terminal.kill(process.platform === 'win32' ? undefined : name);
+  } catch {
+    // The process already ended.
   }
 }
 

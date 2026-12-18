@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
@@ -418,7 +418,7 @@ describe('createSessionWorktree', () => {
     repo.git(repo.dir, 'config', 'filter.evil.smudge', `sh -c 'touch "${slashed(marker)}"; cat'`);
     repo.git(repo.dir, 'config', 'filter.evil.clean', 'cat');
     const bin = gitThatCannotListConfig(repo.home, 'widgets-3f9a2c1d');
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
     try {
       await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
     } finally {

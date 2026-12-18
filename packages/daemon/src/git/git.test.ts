@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { delimiter, basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import {
@@ -1113,7 +1113,7 @@ describe('withoutRepoFilters', () => {
       mkdtempSync(join(tmpdir(), 'sessionhub-bin-')),
       basename(dir),
     );
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
     try {
       await expect(withoutRepoFilters(dir)).rejects.toThrow();
     } finally {
@@ -1146,7 +1146,7 @@ describe('fetchFromOrigin', () => {
 
   async function holding(home: string) {
     const git = gitThatHoldsFirstFetch(home);
-    vi.stubEnv('PATH', `${git.bin}:${process.env.PATH}`);
+    vi.stubEnv('PATH', `${git.bin}${delimiter}${process.env.PATH}`);
     return git;
   }
 

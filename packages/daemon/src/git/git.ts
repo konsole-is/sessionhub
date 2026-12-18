@@ -17,6 +17,8 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
 import { pathFromGit, realPath } from '../fs/folders.ts';
+import { commandFor } from '../processes/command.ts';
+import { stopTree, TREE_OPTIONS } from '../processes/stop-tree.ts';
 
 /**
  * Settings that keep the repository's own configuration from running commands: an agent
@@ -49,18 +51,9 @@ export class GitTimeout extends Error {}
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
 
-/** Kills the process group of `child`, when it still exists. */
-function killGroup(child: ChildProcess): void {
-  try {
-    if (child.pid) process.kill(-child.pid, 'SIGKILL');
-  } catch {
-    // The group is already gone.
-  }
-}
-
 /**
- * Starts git in a process group of its own. The whole group is killed when git exits
- * or after `timeout` ms, so no helper that git started, such as git-remote-https, stays.
+ * Starts git. After `timeout` ms, git is killed with every helper that it started, such as
+ * git-remote-https. A helper that outlives git is killed too, but not on Windows.
  */
 function spawnGit(
   args: string[],
@@ -69,20 +62,22 @@ function spawnGit(
   timeout = GIT_TIMEOUT,
   withInput = false,
 ): ChildProcess {
-  const child = spawn('git', args, {
+  const start = commandFor('git', args, env);
+  const child = spawn(start.command, start.args, {
     cwd,
     env,
-    detached: true,
+    ...TREE_OPTIONS,
+    ...start.options,
     stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   const timer = setTimeout(() => {
     timedOut.add(child);
-    killGroup(child);
+    stopTree(child);
   }, timeout);
   child.on('error', () => clearTimeout(timer));
   child.on('close', () => {
     clearTimeout(timer);
-    killGroup(child);
+    stopTree(child);
   });
   return child;
 }
@@ -121,7 +116,7 @@ function runGit(
     let failure: Error | undefined;
     const stop = () => {
       failure ??= new Error(`git ${args.join(' ')} was stopped`);
-      killGroup(child);
+      stopTree(child);
     };
     signal?.addEventListener('abort', stop, { once: true });
     child.on('close', () => signal?.removeEventListener('abort', stop));
@@ -134,7 +129,7 @@ function runGit(
       } else stdout += chunk;
       if (stdout.length > maxBuffer && !failure) {
         failure = new Error('git wrote more output than the limit');
-        killGroup(child);
+        stopTree(child);
       }
     });
     child.stderr!.on('data', (chunk: Buffer) => {
@@ -972,7 +967,7 @@ function gitBytes(
     let length = 0;
     child.stdout!.on('data', (chunk: Buffer) => {
       length += chunk.length;
-      if (length > MAX_FILE_DIFF) killGroup(child);
+      if (length > MAX_FILE_DIFF) stopTree(child);
       else chunks.push(chunk);
     });
     child.stderr!.resume();
@@ -1463,7 +1458,7 @@ export function showFilePrefix(
       length += chunk.length;
       if (length >= maxBytes) {
         enough = true;
-        killGroup(child);
+        stopTree(child);
       }
     });
     child.on('error', () => resolve(null));

@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { RpcError, type InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
@@ -10,12 +8,11 @@ import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
 import { realPath } from '../fs/folders.ts';
-
-const execFileAsync = promisify(execFile);
+import { run } from '../processes/command.ts';
 
 /** Runs `claude`. It fails after 30 seconds, so that a stuck `claude` cannot hold the install. */
 function runClaude(args: string[], env: NodeJS.ProcessEnv): Promise<unknown> {
-  return execFileAsync('claude', args, { env, timeout: 30_000, killSignal: 'SIGKILL' });
+  return run('claude', args, { env, timeout: 30_000, killSignal: 'SIGKILL' });
 }
 
 /** Hook events that sessionhub listens to. */

@@ -38,6 +38,7 @@ export function spawnDaemon(paths: Paths = resolvePaths()): DaemonStart {
       cwd: homedir(),
       env: daemonEnv(),
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', log, log],
     });
     child.on('error', (error) => {

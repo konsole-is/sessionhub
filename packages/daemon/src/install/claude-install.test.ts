@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
 import { PROJECT_SKILL_MARKDOWN } from '../agents/project-skill.ts';
 import {
   HOOK_EVENTS,
@@ -29,14 +30,8 @@ const bare = cli('sessionhub');
 /** Puts a fake `claude` first on PATH for the duration of `work`. */
 async function withFakeClaude<T>(script: string, work: () => Promise<T>): Promise<T> {
   const bin = mkdtempSync(join(tmpdir(), 'sessionhub-bin-'));
-  writeFileSync(join(bin, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  try {
-    return await work();
-  } finally {
-    process.env.PATH = path;
-  }
+  writeProgram(bin, 'claude', script);
+  return withFirstOnPath(bin, work);
 }
 
 describe('withHooks', () => {

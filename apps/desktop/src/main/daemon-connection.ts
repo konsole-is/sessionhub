@@ -45,6 +45,7 @@ function startDaemon(cli: CliCommand): void {
     cwd: homedir(),
     env: daemonEnv(),
     detached: true,
+    windowsHide: true,
     stdio: 'ignore',
   });
   child.on('error', (error) => console.error(`sessionhub: could not start the daemon: ${error}`));

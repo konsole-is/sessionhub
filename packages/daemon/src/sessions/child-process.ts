@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { RpcError } from '@sessionhub/protocol';
 import { inheritedOnly } from '@sessionhub/protocol/node';
+import { commandFor } from '../processes/command.ts';
 
 /**
  * Copies an environment for a program that the daemon starts, without the variables
@@ -31,11 +32,13 @@ export function spawnDetached(
   if (!existsSync(cwd))
     return Promise.reject(new RpcError(`the folder ${cwd} does not exist`, 'invalid'));
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const start = commandFor(command, args, env);
+    const child = spawn(start.command, start.args, {
       cwd,
       env: childEnv(env),
       detached: true,
       stdio: 'ignore',
+      ...start.options,
     });
     child.once('spawn', () => {
       child.unref();

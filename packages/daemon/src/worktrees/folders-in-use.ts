@@ -1,14 +1,24 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readlinkSync } from 'node:fs';
+import { windowsProcesses, windowsProcessFolder } from '@sessionhub/protocol/windows';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
  * The current folder of each process of the machine that the daemon may read, but its
- * own: from /proc on Linux and from `lsof` elsewhere. Rejects when it cannot list the
- * processes.
+ * own: from /proc on Linux, from the memory of each process on Windows, and from `lsof`
+ * elsewhere. Rejects when it cannot list the processes.
  */
 export async function processFolders(): Promise<string[]> {
+  if (process.platform === 'win32') return foldersFromWindows();
   return process.platform === 'linux' ? foldersFromProc() : foldersFromLsof();
+}
+
+function foldersFromWindows(): string[] {
+  return windowsProcesses().flatMap(({ pid }) => {
+    const folder = pid === process.pid ? null : windowsProcessFolder(pid);
+    // The folder has the form that the program used, which can be a short name.
+    return folder === null ? [] : [realPathOrSame(folder)];
+  });
 }
 
 function foldersFromProc(): string[] {

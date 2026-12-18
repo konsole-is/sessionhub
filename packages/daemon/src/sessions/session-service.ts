@@ -1338,7 +1338,7 @@ export class SessionService {
   }
   private isClaudeCode(agent: string): boolean {
     const command = this.agentConfig(agent)?.command;
-    return command !== undefined && basename(command) === 'claude';
+    return command !== undefined && basename(command).replace(/\.(exe|cmd)$/i, '') === 'claude';
   }
 
   /** The processes of the machine, read at most once every PROCESSES_FRESH_MS for all callers. */
