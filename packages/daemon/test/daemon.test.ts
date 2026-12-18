@@ -3517,8 +3517,8 @@ describe('daemon over its socket', () => {
         cwd: repo,
       });
       const saved = process.env.GIT_SSH_COMMAND;
-      // Holds the fetch, and so the start, for 2 seconds.
-      process.env.GIT_SSH_COMMAND = 'sleep 2; false';
+      // Holds each fetch, and so the start, for a second.
+      process.env.GIT_SSH_COMMAND = 'sleep 1; false';
       try {
         const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
         await new Promise((resolve) => setTimeout(resolve, 300));
