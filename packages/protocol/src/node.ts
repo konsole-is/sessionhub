@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -70,38 +70,29 @@ export function isPipe(socketPath: string): boolean {
  * The random part of the name is made once, and only the owner can read its file.
  */
 function pipeName(stateDir: string): string {
-  const file = join(stateDir, 'pipe-id');
-  const id = readPipeId(file) ?? makePipeId(file, stateDir);
-  return `${PIPE_PREFIX}sessionhub-${id}`;
-}
-
-function readPipeId(file: string): string | null {
-  try {
+  // No file changes after it is made, so all processes read one name, also when they start
+  // together. A file that a full disk or a crash damaged stays, and the next one counts.
+  for (let number = 1; number <= 10; number++) {
+    const file = join(stateDir, number === 1 ? 'pipe-id' : `pipe-id-${number}`);
+    if (!existsSync(file)) makePipeId(file, stateDir);
     const id = readFileSync(file, 'utf8');
-    return /^[0-9a-f]{32}$/.test(id) ? id : null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
+    if (/^[0-9a-f]{32}$/.test(id)) return `${PIPE_PREFIX}sessionhub-${id}`;
   }
+  throw new Error(`the pipe-id files in ${stateDir} are damaged: delete them`);
 }
 
-function makePipeId(file: string, stateDir: string): string {
+function makePipeId(file: string, stateDir: string): void {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const draft = `${file}.${process.pid}.${randomBytes(4).toString('hex')}`;
-  writeFileSync(draft, randomBytes(16).toString('hex'), { mode: 0o600, flag: 'wx' });
+  writeFileSync(draft, randomBytes(16).toString('hex'), { mode: 0o600, flag: 'wx', flush: true });
   try {
-    // The link fails when another process made the file first, and that name then counts.
     linkSync(draft, file);
   } catch (error) {
+    // Another process made the file first, and its name counts.
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    // A file with other content, such as after a disk error, names no pipe.
-    if (readPipeId(file) === null) renameSync(draft, file);
   } finally {
     rmSync(draft, { force: true });
   }
-  const id = readPipeId(file);
-  if (id === null) throw new Error(`${file} does not hold the name of a pipe`);
-  return id;
 }
 
 /** A command line that runs the sessionhub CLI, without the CLI's own arguments. */

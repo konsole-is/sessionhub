@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,8 +61,15 @@ describe('resolvePaths on Windows', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it('gives processes that start together one name', async () => {
+  it.each([
+    ['in a new state folder', false],
+    ['when the file is damaged', true],
+  ])('gives processes that start together one name %s', async (_case, damaged) => {
     const dir = join(newFolder(), 'state');
+    if (damaged) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'pipe-id'), '');
+    }
     const module = new URL('./node.ts', import.meta.url).href;
     const script = `const { resolvePaths } = await import('${module}');
       console.log(resolvePaths({ SESSIONHUB_STATE_DIR: process.argv[1] }, 'win32').socket);`;
@@ -78,11 +85,13 @@ describe('resolvePaths on Windows', () => {
     expect([...names][0]).toMatch(PIPE);
   });
 
-  it('makes a new name when the file holds something else', () => {
+  it('leaves a damaged file as it is, and keeps the name in the next one', () => {
     const dir = newFolder();
-    writeFileSync(join(dir, 'pipe-id'), '');
+    writeFileSync(join(dir, 'pipe-id'), 'broken');
     expect(socketOf(dir)).toMatch(PIPE);
     expect(socketOf(dir)).toBe(socketOf(dir));
+    expect(readFileSync(join(dir, 'pipe-id'), 'utf8')).toBe('broken');
+    expect(readdirSync(dir)).toEqual(['pipe-id', 'pipe-id-2']);
   });
 
   it('takes the home folder from USERPROFILE, because Git Bash changes HOME', () => {
