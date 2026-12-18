@@ -12,7 +12,14 @@ trap 'rm -rf "$base"' EXIT
 work="$base/smoke test"
 export SESSIONHUB_RUNTIME_DIR="$work/run" SESSIONHUB_STATE_DIR="$work/state" SESSIONHUB_CONFIG_DIR="$work/config"
 mkdir -p "$work/config" "$work/repo" "$work/bin"
-ln -s "$launcher" "$work/bin/sessionhub"
+# Git Bash copies the file instead of making a symlink, and no installation makes one there.
+case "$(uname -s)" in
+  MINGW* | MSYS*) linked="$launcher" ;;
+  *)
+    linked="$work/bin/sessionhub"
+    ln -s "$launcher" "$linked"
+    ;;
+esac
 cat > "$work/config/config.json" <<JSON
 {
   "agents": { "smoke": { "command": "touch '$work/agent-ran'", "resume": null } },
@@ -34,7 +41,7 @@ milliseconds() {
 
 cd "$work"
 "$launcher" daemon start || fail "the daemon did not start"
-"$work/bin/sessionhub" daemon status || fail "the launcher does not run through a symlink"
+"$linked" daemon status || fail "the launcher does not run through a symlink"
 (cd "$(dirname "$(dirname "$launcher")")" && CDPATH=/ bin/sessionhub daemon status) ||
   fail "the launcher does not run by a relative path with CDPATH set"
 "$launcher" open "$work/repo" || fail "no session opened"

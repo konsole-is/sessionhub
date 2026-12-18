@@ -13,6 +13,8 @@ files:
   # pnpm installs the packages of more CPUs (see pnpm-workspace.yaml), so each app keeps its own.
   - '!node_modules/sherpa-onnx-{darwin,linux,win}-*/**'
   - 'node_modules/sherpa-onnx-${platform}-${arch}/**'
+  # electron-builder calls Windows win32. It reads no inclusion of a module from win.files.
+  - 'node_modules/sherpa-onnx-win-${arch}/**'
   # koffi too. The app uses it only on Windows.
   - '!node_modules/@koromix/**'
   - 'node_modules/@koromix/koffi-${platform}-${arch}/**'
@@ -43,6 +45,14 @@ mac:
   # macOS shows this text when the app first asks for the microphone.
   extendInfo:
     NSMicrophoneUsageDescription: 'sessionhub turns your speech into text for a prompt, on this computer.'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  include: build/installer.nsh
 linux:
   category: Development
   executableName: sessionhub-app

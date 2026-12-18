@@ -56,14 +56,12 @@ export interface TestDaemon {
  */
 function isolatedEnv(home: string): Record<string, string> {
   return {
+    ...(process.platform === 'win32' ? windowsEnv(home) : {}),
     HOME: home,
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     SHELL: '/bin/sh',
     TMPDIR: home,
     LANG: 'C.UTF-8',
-    ...(process.platform === 'win32'
-      ? { SystemRoot: process.env.SystemRoot!, USERPROFILE: home, TEMP: home, TMP: home }
-      : {}),
     SESSIONHUB_RUNTIME_DIR: join(home, 'run'),
     SESSIONHUB_STATE_DIR: join(home, 'state'),
     SESSIONHUB_CONFIG_DIR: join(home, 'config'),
@@ -71,6 +69,23 @@ function isolatedEnv(home: string): Record<string, string> {
     // installed one.
     SESSIONHUB_CLI_COMMAND: JSON.stringify({ command: process.execPath, args: [cliBin] }),
   };
+}
+
+/** What programs need on Windows to start and to find Git, with the folders of the user below `home`. */
+function windowsEnv(home: string): Record<string, string> {
+  const env: Record<string, string> = {
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    TEMP: home,
+    TMP: home,
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+  for (const name of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'ProgramFiles']) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 /** A real daemon process on a temporary state folder, and a client on its socket. */

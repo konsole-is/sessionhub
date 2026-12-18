@@ -28,6 +28,12 @@ test.beforeEach(async () => {
 test.afterEach(async ({}, testInfo) => {
   const failed = testInfo.status !== testInfo.expectedStatus;
   try {
+    // CI keeps the picture: it is how a person sees the app on a system that they do not have.
+    if (process.env.CI) await app?.window.screenshot({ path: testInfo.outputPath('window.png') });
+  } catch {
+    // The window of a failed test can be gone, and the trace below still says why.
+  }
+  try {
     await app?.close(failed ? testInfo.outputPath('trace.zip') : undefined);
   } finally {
     app = undefined;
