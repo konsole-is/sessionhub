@@ -191,35 +191,33 @@ export class CiSender {
   private async sendEnded(): Promise<void> {
     const { store, sessions, notifier, config } = this.options;
     await sessions.refreshAgents();
-    const waiting = this.ended;
-    this.ended = [];
-    for (const [sessionId, all] of Map.groupBy(waiting, (entry) => entry.sessionId)) {
+    const deliveryOf = (sessionId: string) => {
       const session = store.getSession(sessionId);
-      if (
-        !session ||
-        session.outside ||
-        isReviewSession(store, sessionId) ||
-        !sessions.tracksTurns(sessionId)
-      )
-        continue;
-      const action = ciDelivery(session, 'passed', config().reviews.sendWhen);
-      // The state of a held session is not final yet. A live agent whose process groups cannot
-      // be read counts as not running for a moment.
-      if (
-        this.held.has(sessionId) ||
-        action === 'keep' ||
-        (action === 'send' && !sessions.agentRunning(sessionId))
-      ) {
-        this.ended.push(...all);
-        continue;
-      }
-      if (action === 'drop') continue;
+      if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
+      if (!sessions.tracksTurns(sessionId)) return 'drop';
+      // The state of a held session is not final yet.
+      if (this.held.has(sessionId)) return 'keep';
+      return ciDelivery(session, 'passed', config().reviews.sendWhen);
+    };
+    for (const [sessionId, all] of Map.groupBy(this.ended, (entry) => entry.sessionId)) {
+      const delivery = deliveryOf(sessionId);
+      if (delivery === 'drop') this.ended = this.ended.filter((entry) => !all.includes(entry));
+      if (delivery !== 'send') continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
-      sessions.sendToAgent(sessionId, withOpenQuestion([...lines, next].join('\n'), session));
-      for (const { ref, state } of all)
-        store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
-      overviewChanged(notifier, store, sessionId);
+      const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      // The message can wait behind other typed text, during which a turn can start or a prompt
+      // can open. So it is taken only at the write, and one that is not typed stays due.
+      const ready = () => {
+        const due = all.every((entry) => this.ended.includes(entry));
+        if (!due || deliveryOf(sessionId) !== 'send') return false;
+        this.ended = this.ended.filter((entry) => !all.includes(entry));
+        for (const { ref, state } of all)
+          store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
+        overviewChanged(notifier, store, sessionId);
+        return true;
+      };
+      sessions.sendToAgent(sessionId, text, { ready });
     }
   }
 
