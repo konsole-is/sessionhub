@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../test/platform.ts';
 import { defaultConfig } from '@sessionhub/protocol';
 import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
 
@@ -59,7 +60,7 @@ describe('fillTemplate', () => {
 
 describe('expandHome', () => {
   it('replaces a leading tilde only', () => {
-    expect(expandHome('~/a', '/home/me')).toBe('/home/me/a');
+    expect(expandHome('~/a', '/home/me')).toBe(join('/home/me/a'));
     expect(expandHome('~', '/home/me')).toBe('/home/me');
     expect(expandHome('/x/~/a', '/home/me')).toBe('/x/~/a');
   });
@@ -85,7 +86,7 @@ describe('saveConfig', () => {
     expect(readdirSync(dir)).toEqual(['config.json']);
   });
 
-  it('keeps the mode of the file', () => {
+  it.skipIf(windowsLacks('file modes'))('keeps the mode of the file', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
     writeFileSync(file, '{}\n');
     chmodSync(file, 0o600);

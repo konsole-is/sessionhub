@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -63,7 +64,7 @@ describe('workspaceDiff', () => {
     ]);
   });
 
-  it('skips an untracked FIFO, which git cannot add', async () => {
+  it.skipIf(windowsLacks('FIFOs'))('skips an untracked FIFO, which git cannot add', async () => {
     const { dir } = repo();
     execFileSync('mkfifo', [join(dir, 'pipe')]);
     writeFileSync(join(dir, 'new.txt'), 'new\n');

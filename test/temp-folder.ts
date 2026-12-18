@@ -50,9 +50,12 @@ export default function setup(): () => void {
   if (existsSync(join(folder, MARK))) remove(folder);
   mkdirSync(folder, { mode: 0o700 });
   writeFileSync(join(folder, MARK), '');
-  const variables = windows ? ['TEMP', 'TMP'] : ['TMPDIR'];
-  const before = variables.map((name) => [name, process.env[name]] as const);
-  for (const name of variables) process.env[name] = folder;
+  const variables: Record<string, string> = windows
+    ? // The system configuration of Git for Windows changes the line ends of text files.
+      { TEMP: folder, TMP: folder, GIT_CONFIG_NOSYSTEM: '1' }
+    : { TMPDIR: folder };
+  const before = Object.keys(variables).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, variables);
   const teardown = () => {
     process.off('exit', teardown);
     for (const [name, value] of before) {

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
@@ -770,30 +771,33 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
-  it('keeps saved copies in a private folder, readable by the owner only', () => {
-    const store = memoryStore();
-    const savedCopiesDir = join(mkdtempSync(join(tmpdir(), 'state-')), 'saved');
-    const adapter = new ClaudeAdapter({
-      store,
-      notifier: quietNotifier(),
-      savedCopiesDir,
-      agentProcessRunning: () => true,
-      agentShellPid: () => null,
-    });
-    store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
-    const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
-    writeFileSync(file, '# Plan');
-    adapter.handle(
-      hook(
-        'PostToolUse',
-        { tool_name: 'Write', tool_input: { file_path: file } },
-        { sessionEnv: 'hosted' },
-      ),
-    );
-    const copy = store.artifactsOf(['hosted'])[0]!.path!;
-    expect(statSync(savedCopiesDir).mode & 0o777).toBe(0o700);
-    expect(statSync(copy).mode & 0o777).toBe(0o600);
-  });
+  it.skipIf(windowsLacks('file modes'))(
+    'keeps saved copies in a private folder, readable by the owner only',
+    () => {
+      const store = memoryStore();
+      const savedCopiesDir = join(mkdtempSync(join(tmpdir(), 'state-')), 'saved');
+      const adapter = new ClaudeAdapter({
+        store,
+        notifier: quietNotifier(),
+        savedCopiesDir,
+        agentProcessRunning: () => true,
+        agentShellPid: () => null,
+      });
+      store.insertSession(sessionRecord({ id: 'hosted', cwd: '/home/me/repo' }));
+      const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
+      writeFileSync(file, '# Plan');
+      adapter.handle(
+        hook(
+          'PostToolUse',
+          { tool_name: 'Write', tool_input: { file_path: file } },
+          { sessionEnv: 'hosted' },
+        ),
+      );
+      const copy = store.artifactsOf(['hosted'])[0]!.path!;
+      expect(statSync(savedCopiesDir).mode & 0o777).toBe(0o700);
+      expect(statSync(copy).mode & 0o777).toBe(0o600);
+    },
+  );
 
   it('takes no copy of a file that leaves the temporary folder through ..', () => {
     const { store, adapter } = setup();

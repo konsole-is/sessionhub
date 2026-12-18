@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { windowsLacks } from '../../../test/platform.ts';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { appendToSpool, drainSpool, SPOOL_LIMIT_BYTES } from './spool.ts';
 
@@ -66,7 +67,7 @@ describe('spool', () => {
     expect(readFileSync(`${file}.bad`, 'utf8')).toContain('"at":5');
   });
 
-  it('keeps the spool private to the owner', () => {
+  it.skipIf(windowsLacks('file modes'))('keeps the spool private to the owner', () => {
     const file = spoolFile();
     appendToSpool(file, event(1));
     expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);

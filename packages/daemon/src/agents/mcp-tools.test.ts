@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
@@ -224,10 +224,10 @@ describe('McpTools.call', () => {
 
   it('stores the path of an artifact relative to the folder of the session', async () => {
     const { store, tools } = setup();
-    store.insertSession(sessionRecord({ id: 'a', cwd: '/work/widgets-api' }));
+    store.insertSession(sessionRecord({ id: 'a', cwd: resolve('/work/widgets-api') }));
     await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
     expect(store.artifactsOf(['a']).map((artifact) => artifact.path)).toEqual([
-      '/work/widgets-api/docs/plan.md',
+      resolve('/work/widgets-api/docs/plan.md'),
     ]);
   });
 
