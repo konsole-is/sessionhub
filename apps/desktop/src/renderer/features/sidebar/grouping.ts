@@ -21,7 +21,8 @@ export interface GroupedSessions {
   active: SessionGroup[];
   /**
    * Sessions whose agent said that the work is done, open and idle or ended, until the owner
-   * stops or clears them. The latest done comes first.
+   * stops or clears them. The latest done comes first. One below an active session is in the
+   * group of that session in `active` instead.
    */
   done: Session[];
   /** The other ended sessions: stopped before the work was done, or stopped or cleared from done. */
@@ -30,22 +31,28 @@ export interface GroupedSessions {
   reviews: Session[];
 }
 
-/** True for a session that the sidebar lists under Done. */
-function listedDone(session: Session): boolean {
+/** True for a session that is done and that the owner did not stop or clear yet. */
+export function awaitsClear(session: Session): boolean {
   return isDone(session) && session.done?.clearedAt === null;
 }
 
-/** True for a session that the sidebar lists under Active. */
+/** True for a session that can head a group under Active. */
 function isActive(session: Session): boolean {
-  return isLive(session) && !listedDone(session);
+  return isLive(session) && !awaitsClear(session);
 }
 
 /**
  * Puts each active session of `sessions` in a group under its highest active ancestor among
  * them, in tree order with the oldest sibling first, also when a session between them is not
- * active. A session with no active ancestor heads a group. The groups come oldest first.
+ * active. A session with no active ancestor heads a group. The groups come oldest first. A
+ * session that is not active but for which `nests` is true joins the group of its highest
+ * active ancestor, and is in no group without one.
  */
-function treeGroups(sessions: Session[], isActive: (session: Session) => boolean): SessionGroup[] {
+function treeGroups(
+  sessions: Session[],
+  isActive: (session: Session) => boolean,
+  nests: (session: Session) => boolean = () => false,
+): SessionGroup[] {
   const byId = new Map(sessions.map((session) => [session.id, session]));
   const childrenOf = new Map<string, Session[]>();
   for (const session of sessions) {
@@ -61,7 +68,7 @@ function treeGroups(sessions: Session[], isActive: (session: Session) => boolean
     }
     return false;
   };
-  const activeDescendants = (top: Session) => {
+  const descendants = (top: Session) => {
     const found: Session[] = [];
     const seen = new Set([top.id]);
     const visit = (parentId: string) => {
@@ -71,7 +78,7 @@ function treeGroups(sessions: Session[], isActive: (session: Session) => boolean
       for (const child of children) {
         if (seen.has(child.id)) continue;
         seen.add(child.id);
-        if (isActive(child)) found.push(child);
+        if (isActive(child) || nests(child)) found.push(child);
         visit(child.id);
       }
     };
@@ -81,7 +88,7 @@ function treeGroups(sessions: Session[], isActive: (session: Session) => boolean
   return sessions
     .filter((session) => isActive(session) && !hasActiveAncestor(session))
     .sort(byStart)
-    .map((session) => ({ session, children: activeDescendants(session) }));
+    .map((session) => ({ session, children: descendants(session) }));
 }
 
 const byStart = (a: Session, b: Session) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
@@ -91,11 +98,12 @@ const latestEndFirst = (a: Session, b: Session) => (b.endedAt ?? 0) - (a.endedAt
  * Groups sessions for the sidebar. Active sessions come first, the oldest at the top. A
  * change of state does not move a session within Active, so each row keeps its place and
  * Ctrl+Tab visits the rows in the same order each time. A session that is done moves to Done,
- * and back to Active when it works again. Each active descendant of an active session sits under
- * its highest active ancestor below any review session, in tree order with the oldest sibling
- * first, also when a session between them ended. A session with no active ancestor stands alone. A review
- * session is only in `reviews`, and a session that it started stands alone. Archived
- * sessions are left out.
+ * and back to Active when it works again. A done session below an active one keeps its place
+ * there until the owner stops it or no session above it is active. Each active descendant of
+ * an active session sits under its highest active ancestor below any review session, in tree
+ * order with the oldest sibling first, also when a session between them ended. An active
+ * session with no active ancestor stands alone. A review session is only in `reviews`, and a
+ * session that it started stands alone. Archived sessions are left out.
  *
  * A session of one of `projects` is only in the group of its project: there a live session
  * is active, also when it is done, and an ended one is stopped. A session nests only under a
@@ -108,8 +116,10 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
     !session.review && !!session.projectId && known.has(session.projectId);
   const sessions = all.filter((session) => !session.review && !inProject(session));
   const ended = sessions.filter((session) => session.state === 'ended').sort(latestEndFirst);
+  const active = treeGroups(sessions, isActive, awaitsClear);
+  const nested = new Set(active.flatMap((group) => group.children.map((child) => child.id)));
   const done = sessions
-    .filter(listedDone)
+    .filter((session) => awaitsClear(session) && !nested.has(session.id))
     .sort((a, b) => b.done!.at - a.done!.at || (b.endedAt ?? 0) - (a.endedAt ?? 0));
   return {
     projects: [...projects]
@@ -124,9 +134,9 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
           stopped: members.filter((session) => session.state === 'ended').sort(latestEndFirst),
         };
       }),
-    active: treeGroups(sessions, isActive),
+    active,
     done,
-    ended: ended.filter((session) => !listedDone(session)),
+    ended: ended.filter((session) => !awaitsClear(session)),
     reviews: all.filter((session) => session.review && session.state !== 'archived').sort(byStart),
   };
 }

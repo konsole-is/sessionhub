@@ -11,7 +11,7 @@ import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { Start } from '../launcher/starts.ts';
-import type { GroupedSessions, ProjectGroup } from './grouping.ts';
+import { awaitsClear, type GroupedSessions, type ProjectGroup } from './grouping.ts';
 import { useProjectFolds } from './folds.ts';
 import { NewProjectDialog } from '../projects/ProjectDialogs.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
@@ -170,7 +170,7 @@ function ProjectRow({
 }
 
 /**
- * A row with a button that shows on hover or focus: Stop in the Done group, Reopen in the
+ * A row with a button that shows on hover or focus: Stop on a done session, Reopen in the
  * Ended group. Like the rows, the button is no tab stop: the arrow keys reach it, and Alt+S
  * stops or reopens the selected session.
  */
@@ -352,6 +352,21 @@ export function Sidebar({
     },
     switchTarget: session.id === switchTargetId,
   });
+  const doneRow = (session: Session, child = false) =>
+    // sessionhub cannot stop a session that started in a terminal outside it.
+    session.outside && session.state !== 'ended' ? (
+      <SessionLink key={session.id} child={child} {...row(session)} />
+    ) : (
+      <ActionLink
+        key={session.id}
+        child={child}
+        {...row(session)}
+        action="stop"
+        onAct={(from) => {
+          refocus.current = { from, selector: '[data-group="ended"]' };
+        }}
+      />
+    );
 
   return (
     <nav ref={nav} className={styles.sidebar} style={{ width }} aria-label="Sessions">
@@ -473,9 +488,13 @@ export function Sidebar({
           {grouped.active.map(({ session, children }) => (
             <div key={session.id}>
               <SessionLink {...row(session)} />
-              {children.map((child) => (
-                <SessionLink key={child.id} child {...row(child)} />
-              ))}
+              {children.map((child) =>
+                awaitsClear(child) ? (
+                  doneRow(child, true)
+                ) : (
+                  <SessionLink key={child.id} child {...row(child)} />
+                ),
+              )}
             </div>
           ))}
           {grouped.done.length > 0 && (
@@ -513,22 +532,7 @@ export function Sidebar({
                 </button>
               </div>
               <ErrorText error={clearDone.error} />
-              {showDone &&
-                grouped.done.map((session) =>
-                  // sessionhub cannot stop a session that started in a terminal outside it.
-                  session.outside && session.state !== 'ended' ? (
-                    <SessionLink key={session.id} {...row(session)} />
-                  ) : (
-                    <ActionLink
-                      key={session.id}
-                      {...row(session)}
-                      action="stop"
-                      onAct={(from) => {
-                        refocus.current = { from, selector: '[data-group="ended"]' };
-                      }}
-                    />
-                  ),
-                )}
+              {showDone && grouped.done.map((session) => doneRow(session))}
             </>
           )}
           {grouped.ended.length > 0 && (
