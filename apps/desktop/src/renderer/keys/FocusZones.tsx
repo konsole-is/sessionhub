@@ -43,7 +43,7 @@ export const FocusZonesProvider = ZoneContext.Provider;
 /** The zones of the window, or null outside a FocusZonesProvider. */
 export const useZones = () => useContext(ZoneContext);
 
-const keyOf = (zone: Zone) => (zone.kind === 'shell' ? `shell:${zone.row}` : zone.kind);
+const keyOf = (zone: Zone) => ('row' in zone ? `${zone.kind}:${zone.row}` : zone.kind);
 
 const focusable =
   'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -175,7 +175,7 @@ export function useZoneRegistry(): ZoneRegistry {
     // On the way out, because a terminal can take the focus before its row registers.
     const onFocusOut = (event: FocusEvent) => {
       const left = registry.zoneOf(event.target as Element);
-      if (left?.kind === 'shell') lastShellRow.current = left.row;
+      if (left?.kind === 'shell' || left?.kind === 'shellBar') lastShellRow.current = left.row;
       mark(find(event.relatedTarget as Element | null));
     };
     document.addEventListener('focusin', onFocusIn);

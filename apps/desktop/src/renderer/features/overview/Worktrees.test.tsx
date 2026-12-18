@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Worktree } from '@sessionhub/protocol';
@@ -160,5 +160,33 @@ describe('Worktrees', () => {
     expect(
       screen.getByText('The git worktrees that the session makes appear here.'),
     ).toBeInTheDocument();
+  });
+});
+
+describe('Worktrees with the keyboard', () => {
+  it('walks the worktrees with Down', async () => {
+    installBridge();
+    show([worktree(), worktree({ path: '/home/test/widgets/.worktrees/feat-b', name: 'feat-b' })]);
+    const user = userEvent.setup();
+    const rows = screen.getAllByRole('listitem');
+    await user.tab();
+    expect(rows[0]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(rows[1]).toHaveFocus();
+  });
+
+  it('keeps the controls of the other worktrees out of the Tab order', async () => {
+    installBridge();
+    show([worktree(), worktree({ path: '/home/test/widgets/.worktrees/feat-b', name: 'feat-b' })]);
+    const user = userEvent.setup();
+    const rows = screen.getAllByRole('listitem');
+    const tabbable = (row: HTMLElement) =>
+      [...row.querySelectorAll<HTMLElement>('a[href], button')].map((item) => item.tabIndex);
+    expect(tabbable(rows[0]!).every((index) => index === 0)).toBe(true);
+    expect(tabbable(rows[1]!).every((index) => index === -1)).toBe(true);
+    act(() => rows[0]!.focus());
+    await user.keyboard('{ArrowDown}');
+    expect(tabbable(rows[0]!).every((index) => index === -1)).toBe(true);
+    expect(tabbable(rows[1]!).every((index) => index === 0)).toBe(true);
   });
 });

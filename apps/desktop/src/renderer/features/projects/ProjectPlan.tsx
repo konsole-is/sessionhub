@@ -1,9 +1,10 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { PhaseLink, PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
 import { phaseLinks } from '@sessionhub/protocol';
 import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { LinkLabel, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import styles from './ProjectPlan.module.css';
@@ -40,6 +41,9 @@ export function ProjectPlan({
   onOpenSession,
 }: ProjectPlanProps) {
   const [title, setTitle] = useState('');
+  // Down and Up move between the steps, and Tab goes into the step with the focus.
+  const list = useRef<HTMLOListElement>(null);
+  useArrowList(list, { items: '[data-plan-step]', rows: true });
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();
@@ -55,7 +59,7 @@ export function ProjectPlan({
       {steps.length === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
-        <ol className={overview.phases}>
+        <ol ref={list} className={overview.phases}>
           {steps.map((step, index) => (
             <StepRow
               key={step.id}
@@ -112,7 +116,7 @@ function StepRow({
     : undefined;
   const name = `"${step.title}"`;
   return (
-    <li className={`${overview.phase} ${styles.step}`} data-state={step.state}>
+    <li className={`${overview.phase} ${styles.step}`} data-state={step.state} data-plan-step>
       <span className={overview.phaseMark} aria-hidden="true" />
       <div className={overview.phaseBody}>
         {renaming ? (

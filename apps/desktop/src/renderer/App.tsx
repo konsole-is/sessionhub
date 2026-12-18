@@ -58,12 +58,13 @@ function selectionAt(target: Element): boolean {
 
 /**
  * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
- * first, else the handle between the agent terminal and the side column. Nothing for a zone
- * that is no terminal pane or the phases.
+ * first, else the handle between the agent terminal and the side column. A header counts as
+ * its pane. Nothing for a zone that is no terminal pane, header or the phases.
  */
 function focusPaneHandle(zone: Zone | null) {
-  if (zone?.kind !== 'agent' && zone?.kind !== 'shell' && zone?.kind !== 'phases') return;
-  const handle = zone.kind === 'shell' && zone.row > 0 ? `row-${zone.row}` : 'side';
+  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'phases', 'sideTabs'];
+  if (!zone || !panes.includes(zone.kind)) return;
+  const handle = 'row' in zone && zone.row > 0 ? `row-${zone.row}` : 'side';
   document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
 }
 
@@ -241,8 +242,9 @@ export function App() {
     },
     [tab, zones],
   );
-  // Whether a move went somewhere. In the sessions list, the header buttons and the tab row, a
-  // move along the zone steps through its items first.
+  // Whether a move went somewhere. In the sessions list, the header buttons, the tab row and
+  // the terminal headers, a move along the zone steps through its items first. A zone with
+  // nothing to focus, such as a header without buttons, is passed over in the same direction.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
       if (!plain && claimMove(from, move)) return true;
@@ -259,14 +261,19 @@ export function App() {
       if (step !== null && zones.stepItem(zone, step)) return true;
       // The arrows stay in the tab row, as in any tab list. Shift and an arrow leave it.
       if (plain && zone.kind === 'tabs') return true;
-      const target = nextZone(zone, move, {
+      const layout = {
         shellRows: zones.shellRowCount(),
         phases: zones.has({ kind: 'phases' }),
         page: zones.has(pageZone),
+        sideTabs: zones.has({ kind: 'sideTabs' }),
         tab,
         lastShellRow: zones.lastShellRow(),
-      });
-      return (!!target && goToZone(target)) || plain;
+      };
+      for (let target = nextZone(zone, move, layout), hops = 0; target && hops < 4; hops++) {
+        if (goToZone(target)) return true;
+        target = nextZone(target, move, layout);
+      }
+      return plain;
     },
     [goToZone, tab, zones],
   );
@@ -363,7 +370,7 @@ export function App() {
       } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'phases') goToZone(agentZone);
+        if (from === 'shell' || from === 'shellBar' || from === 'phases') goToZone(agentZone);
         setTab('terminal');
         const id = selected.id;
         setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));

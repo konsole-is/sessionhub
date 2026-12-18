@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { Worktree, WorktreeRemoval, WorktreeState } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -8,6 +8,7 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { ago } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import styles from './Overview.module.css';
 
 const stateBadge: Record<WorktreeState, { text: string; tone: Tone }> = {
@@ -117,7 +118,7 @@ function WorktreeItem({
   const badge = stateBadge[worktree.state];
   const pr = worktree.pullRequest;
   return (
-    <li className={styles.worktree}>
+    <li className={styles.worktree} data-worktree>
       <div className={styles.worktreeHead}>
         <span className={styles.worktreeName} title={worktree.path}>
           {worktree.label ?? worktree.name}
@@ -178,13 +179,16 @@ function WorktreeItem({
 export function Worktrees({ sessionId, worktrees }: { sessionId: string; worktrees: Worktree[] }) {
   const [removing, setRemoving] = useState<Worktree | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Down and Up move between the worktrees, and Tab goes into the one with the focus.
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: '[data-worktree]', rows: true });
   return (
     <>
       {notice && <p className={styles.muted}>{notice}</p>}
       {worktrees.length === 0 ? (
         <p className={styles.empty}>The git worktrees that the session makes appear here.</p>
       ) : (
-        <ul className={styles.artifacts}>
+        <ul ref={list} className={styles.artifacts}>
           {worktrees.map((worktree) => (
             <WorktreeItem
               key={worktree.path}
