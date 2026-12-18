@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { isFromOwner, type Activity as Entry } from '@sessionhub/protocol';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { when } from '../../components/format.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import styles from './Overview.module.css';
 
 /** Remembers the chosen filter, for every session and the next start. */
@@ -64,6 +65,9 @@ export function Activity({
   const [filter, setFilter] = useState<Filter>(() =>
     localStorage.getItem(FILTER) === 'mine' ? 'mine' : 'all',
   );
+  const list = useRef<HTMLOListElement>(null);
+  // Down and Up move between the messages that the terminal can scroll to.
+  useArrowList(list, { items: 'button' });
   const choose = (next: Filter) => {
     setFilter(next);
     localStorage.setItem(FILTER, next);
@@ -88,7 +92,7 @@ export function Activity({
             : 'What the session does appears here.'}
         </p>
       ) : (
-        <ol className={styles.activity}>
+        <ol ref={list} className={styles.activity}>
           {shown.map((entry) => {
             const mine = isMine(entry);
             const at = jump?.entryId === entry.id;

@@ -74,6 +74,22 @@ describe('Activity', () => {
     expect(newerAlike(activity, activity[0]!, same)).toBe(0);
   });
 
+  it('moves between the messages to jump to with the arrow keys, and jumps with Enter', async () => {
+    const jumps: number[] = [];
+    const jump = {
+      entryId: null,
+      missing: false,
+      onJump: (to: Entry) => void jumps.push(to.id),
+    };
+    const activity = [...entries, entry({ id: 0, text: 'Start', kind: 'message' })];
+    render(<Activity sessionId="s1" activity={activity} jump={jump} />);
+    const user = userEvent.setup();
+    await user.tab();
+    await user.tab();
+    await user.keyboard('{Enter}{ArrowDown}{Enter}');
+    expect(jumps).toEqual([1, 0]);
+  });
+
   it('finds the messages of the owner in the entries of an older daemon', async () => {
     const entry = (id: number, text: string) =>
       ({ id, sessionId: 's1', at: 1000, text, tone: 'info' }) as const;
