@@ -958,8 +958,41 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart };
+    return { store, reviews, agents, poll, restart, host };
   }
+
+  /** A poll that runs until `gate` resolves, and then keeps what it read at its start. */
+  function slowPoll({ reviews, host }: Pick<ReturnType<typeof ciSetup>, 'reviews' | 'host'>) {
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      await gate.promise;
+      return reads;
+    });
+    return { gate, polling: reviews.poll(false) };
+  }
+
+  it('skips a refresh whose caller gave up while another poll ran', async () => {
+    const { reviews, host } = ciSetup();
+    const { gate, polling } = slowPoll({ reviews, host });
+    const caller = new AbortController();
+    const refreshed = reviews.refresh('own', caller.signal);
+    caller.abort();
+    gate.resolve();
+    await Promise.all([polling, refreshed]);
+    expect(host.reads).toHaveLength(1);
+  });
+
+  it('refreshes after a poll that already runs, so that the read is not an older one', async () => {
+    const { store, reviews, host } = ciSetup();
+    const { gate, polling } = slowPoll({ reviews, host });
+    host.answer = () => prRead({ state: 'MERGED' });
+    const refreshed = reviews.refresh('own');
+    gate.resolve();
+    await Promise.all([polling, refreshed]);
+    expect(store.artifactsOf(['own'])[0]!.pr!.state).toBe('merged');
+  });
 
   it('records a failure as due for the owning session once two reads agree', async () => {
     const { store, reviews, poll } = ciSetup();
