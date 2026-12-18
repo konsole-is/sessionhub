@@ -1,0 +1,2 @@
+# git for Windows can change line ends at checkout, and the tests and Prettier read files as they are.
+* text=auto eol=lf
