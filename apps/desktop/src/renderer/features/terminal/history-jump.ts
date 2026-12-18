@@ -37,10 +37,13 @@ function wantedOf(text: string): Wanted {
   return { start: all.slice(0, START), whole: !cut && all.length <= START };
 }
 
-/** Whether the search cannot tell two messages apart, so that it must count them. */
-export function looksSame(a: string, b: string): boolean {
-  const [one, other] = [wantedOf(a), wantedOf(b)];
-  return one.start === other.start && one.whole === other.whole;
+/** Whether a message without its whitespace is one that the search looks for. */
+const fits = (message: string, { start, whole }: Wanted) =>
+  whole ? message === start : message.startsWith(start);
+
+/** Whether a search for the message `wanted` also finds `other`, so that it must count it. */
+export function looksSame(other: string, wanted: string): boolean {
+  return fits(squash(other), wantedOf(wanted));
 }
 
 /**
@@ -59,12 +62,11 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
 }
 
 /** The rows, from the top, where a message that matches starts. */
-function matches(rows: ScreenRow[], mark: string, { start, whole }: Wanted): number[] {
+function matches(rows: ScreenRow[], mark: string, wanted: Wanted): number[] {
   const found: number[] = [];
   rows.forEach((row, y) => {
     if (!row.text.startsWith(mark)) return;
-    const message = messageAt(rows, y, mark);
-    if (whole ? message === start : message.startsWith(start)) found.push(y);
+    if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
   });
   return found;
 }
@@ -78,13 +80,15 @@ function movedDown(from: ScreenRow[], to: ScreenRow[]): number {
   // The input box under the conversation does not move, so it says nothing.
   let end = Math.min(before.length, after.length);
   while (end > 0 && before[end - 1] === after[end - 1]) end--;
-  let best = { by: 0, equal: 0 };
+  let best = { by: 0, score: 0 };
   for (let by = 0; by < end; by++) {
-    let equal = 0;
+    let score = 0;
     // The agent can keep a row on top, which does not move.
-    for (let y = 1; y + by < end; y++)
-      if (before[y]!.trim() !== '' && before[y] === after[y + by]) equal++;
-    if (equal > best.equal) best = { by, equal };
+    for (let y = 1; y + by < end; y++) {
+      if (before[y] !== after[y + by]) score--;
+      else if (before[y]!.trim() !== '') score += 2;
+    }
+    if (score > best.score) best = { by, score };
   }
   return best.by;
 }
@@ -117,7 +121,7 @@ export async function jumpToMessage(
     const firstRow = atTop ? 0 : 1;
     for (const row of matches(rows, history.messageMark, wanted).reverse()) {
       if (row < firstRow || (passed !== null && row >= passed)) continue;
-      if (toPass === 0) return moveNearTop(screen, history, wanted, row, signal);
+      if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
       toPass--;
       passed = row;
     }
@@ -140,19 +144,22 @@ async function moveNearTop(
   history: TerminalHistory,
   wanted: Wanted,
   row: number,
+  rows: ScreenRow[],
   signal: AbortSignal,
 ): Promise<JumpResult> {
   let still = 0;
   while (row > NEAR_TOP && still < STILL) {
     if (signal.aborted) return 'stopped';
-    const rows = await screen.send(history.down);
-    const now = matches(rows, history.messageMark, wanted).findLast((y) => y > 0 && y <= row);
-    if (now === undefined) {
+    const next = await screen.send(history.down);
+    // Another message with the same text can be on the screen, so follow the rows.
+    const now = row - movedDown(next, rows);
+    if (now <= 0 || !matches(next, history.messageMark, wanted).includes(now)) {
       if (!signal.aborted) await screen.send(history.up);
       break;
     }
     still = now === row ? still + 1 : 0;
     row = now;
+    rows = next;
   }
   return signal.aborted ? 'stopped' : 'found';
 }

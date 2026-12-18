@@ -123,6 +123,22 @@ describe('jumpToMessage', () => {
     }
   });
 
+  it('stays on its message while it scrolls, with the same text close above and below', async () => {
+    // Without answer lines, the messages are as far apart as one turn of the wheel.
+    for (let lines = 0; lines < 8; lines++)
+      for (let after = 1; after < 16; after++) {
+        const messages = [...many.slice(0, 4), 'ok', 'ok', 'ok', ...many.slice(5, 5 + after)];
+        for (const [newer, index] of [6, 5, 4].entries()) {
+          const agent = agentWith(messages, { lines });
+          expect(await jump(agent, 'ok', newer)).toBe('found');
+          const name = `${lines} lines, ${after} after, ${newer} newer`;
+          expect(agent.shown(), name).toContain(index);
+          // Only the end of the conversation keeps a message away from the top.
+          if (!agent.atBottom()) expect(agent.shown().indexOf(index), name).toBeLessThanOrEqual(3);
+        }
+      }
+  });
+
   it('does not take a longer message for a short one', async () => {
     const agent = agentWith(['ok', ...many.slice(0, 9), 'ok, do it', 'done']);
     expect(await jump(agent, 'ok')).toBe('found');
@@ -185,6 +201,12 @@ describe('jumpToMessage', () => {
 });
 
 describe('looksSame', () => {
+  it('counts a message that is only the start of a long one, and not the other way around', () => {
+    const start = 'a'.repeat(60);
+    expect(looksSame(start, `${start}b`)).toBe(true);
+    expect(looksSame(`${start}b`, start)).toBe(false);
+  });
+
   it('compares the start of long messages and the whole of short ones', () => {
     expect(looksSame('ok', 'ok ')).toBe(true);
     expect(looksSame('ok', 'ok, do it')).toBe(false);
