@@ -16,7 +16,7 @@ The daemon types each message for an agent into its terminal and presses Enter. 
 Each agent can have an inbox: a way to take a message without typed input. The daemon tries the inbox first. If there is none, or it fails, the daemon types the message, and waits while the input box holds a draft.
 
 - Claude Code: the message socket of the session. Claude Code gives its address to hooks. This was tested in a real session: a message reached it during a turn, woke it when it was idle, and left the draft of the owner in place.
-- Codex: `codex queue --thread <id> --message <text>`. This was tested in a real session too: an idle session took the message after 11 seconds, and the draft stayed. The session id comes from a `SessionStart` hook. Codex comes in a second pull request.
+- Codex: `codex queue --thread <id> --message <text>`. This was tested in a real session too: an idle session took the message after 11 seconds, and the draft stayed. The session id comes from a `SessionStart` hook. The daemon gives Codex that hook on its command line, and Codex asks the owner once to trust it.
 
 Claude Code introduces a message from its socket as one of another Claude session, not of the user. So each message ends with a line that names its real sender and purpose, and the system prompt of the session explains that line. Permission prompts are outside this: no message approves one.
 

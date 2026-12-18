@@ -340,6 +340,17 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written.slice(2).map(([, data]) => data)).toEqual(['one', '\r', 'two', '\r']);
   });
 
+  it('holds a message for a draft that starts while the message before it is typed', async () => {
+    const { host, sessionService } = running();
+    const first = sessionService.deliverToAgent('A', 'one', { label });
+    void sessionService.deliverToAgent('A', 'two', { label });
+    await first;
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '\r']);
+    sessionService.ownerTypes('term-A', 'half a');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'half a']);
+  });
+
   it('drops a held message when the agent terminal ends', async () => {
     const { host, sessionService } = running();
     sessionService.ownerTypes('term-A', 'half a');

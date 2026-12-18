@@ -1234,7 +1234,8 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     const before = this.messages.get(id);
-    if (!before && !this.inboxes.has(id) && !this.drafts.has(id))
+    const mustWait = before || this.typing.has(id) || this.drafts.has(id);
+    if (!mustWait && !this.inboxes.has(id))
       return this.queueTyping(sessionId, text, true, options.ready);
     const sent = (before ?? Promise.resolve())
       .then(() => this.deliver(sessionId, id, text, options))

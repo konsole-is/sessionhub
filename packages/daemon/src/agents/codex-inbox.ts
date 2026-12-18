@@ -31,14 +31,18 @@ export class CodexInbox implements AgentInbox {
     const { program, threadId, cwd, env } = this.options;
     // With `=`, a message that starts with a dash is not read as an option.
     const args = ['queue', `--thread=${threadId}`, `--message=${text}`];
-    return new Promise((resolve) => {
-      execFile(program, args, { cwd, env, timeout: QUEUE_MS }, (error) => {
-        if (error)
-          process.stderr.write(
-            `codex queue failed: ${error.message.split('\n', 1)[0]!.slice(0, 200)}\n`,
-          );
-        resolve(!error);
-      });
-    });
+    return new Promise<void>((resolve, reject) => {
+      // It throws for some errors, such as a message that is too long for a command line.
+      execFile(program, args, { cwd, env, timeout: QUEUE_MS }, (error) =>
+        error ? reject(error) : resolve(),
+      );
+    }).then(
+      () => true,
+      (error: Error) => {
+        const reason = error.message.split('\n', 1)[0]!.slice(0, 200);
+        process.stderr.write(`codex queue failed: ${reason}\n`);
+        return false;
+      },
+    );
   }
 }
