@@ -43,8 +43,11 @@ interface Settings {
   [key: string]: unknown;
 }
 
-/** Matches a hook command that sessionhub wrote, whatever path runs the CLI. */
-const OURS = /sessionhub\S* hook claude \w+$/;
+/**
+ * Matches a hook command that sessionhub wrote, whatever path runs the CLI. On Windows a
+ * packaged app runs `sessionhub.exe` with a script, and each path can have a space.
+ */
+const OURS = /sessionhub(\S*|\.exe'? .*) hook claude \w+$/;
 
 function isDefaultDir(configDir: string): boolean {
   return resolve(configDir) === resolve(join(homedir(), '.claude'));

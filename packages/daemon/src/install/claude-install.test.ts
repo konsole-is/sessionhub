@@ -93,6 +93,18 @@ describe('withHooks', () => {
     );
   });
 
+  it('replaces and removes the hooks of an app in a folder with a space on Windows', () => {
+    const folder = 'C:\\My Apps\\sessionhub preview';
+    const app = {
+      ...cli(`${folder}\\sessionhub.exe`, `${folder}\\resources\\app\\out\\main\\cli.js`),
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    };
+    const once = withHooks({}, app);
+    expect(withHooks(once, app)).toEqual(once);
+    expect(withHooks(once, bare)).toEqual(withHooks({}, bare));
+    expect(withoutHooks(once)).toEqual(withoutHooks({}));
+  });
+
   it('keeps a matcher that has no hooks array', () => {
     const settings = { hooks: { Stop: [{ matcher: 'x' }] } } as never;
     expect(withHooks(settings, bare).hooks!.Stop![0]).toEqual({ matcher: 'x' });
