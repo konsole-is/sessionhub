@@ -3,7 +3,12 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { windowsJob, windowsProcesses, windowsProcessFolder } from './windows.ts';
+import {
+  windowsJob,
+  windowsProcessEnvironment,
+  windowsProcesses,
+  windowsProcessFolder,
+} from './windows.ts';
 
 describe.runIf(process.platform === 'win32')('the processes on Windows', () => {
   it('lists this process with its parent and its name', () => {
@@ -24,8 +29,22 @@ describe.runIf(process.platform === 'win32')('the processes on Windows', () => {
     }
   });
 
+  it('gives the environment of another process', async () => {
+    const env = { ...process.env, SESSIONHUB_TEST: 'Jón Þór = 1' };
+    const child = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], {
+      env,
+    });
+    try {
+      await new Promise((done) => child.stdout.once('data', done));
+      expect(windowsProcessEnvironment(child.pid!)).toContain('SESSIONHUB_TEST=Jón Þór = 1');
+    } finally {
+      child.kill();
+    }
+  });
+
   it('gives null for a process that does not exist', () => {
     expect(windowsProcessFolder(0xfffffff0)).toBeNull();
+    expect(windowsProcessEnvironment(0xfffffff0)).toBeNull();
   });
 
   it('puts a program in a job with the program that it started before', async () => {

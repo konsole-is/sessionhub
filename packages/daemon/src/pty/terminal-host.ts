@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
 import {
@@ -81,12 +82,14 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
+    const windows = process.platform === 'win32';
+    const mark = windows ? randomUUID() : '';
     const child = pty.spawn(options.shell, options.args, {
       name: 'xterm-256color',
       cols: options.cols ?? 120,
       rows: options.rows ?? 32,
       cwd: options.cwd,
-      env: options.env,
+      env: windows ? { ...options.env, SESSIONHUB_TERMINAL: mark } : options.env,
     });
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
@@ -95,7 +98,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       scrollback: new Scrollback(),
       stateFile: options.stateFile ?? null,
       exited,
-      programs: process.platform === 'win32' ? programsOfNewest() : null,
+      programs: windows ? programsOfNewest(`SESSIONHUB_TERMINAL=${mark}`) : null,
     };
     this.running.set(options.id, entry);
     if (this.readGroups && !this.groupsTimer) {
@@ -308,9 +311,9 @@ function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGK
   }
 }
 
-function programsOfNewest(): WindowsTerminalPrograms | null {
+function programsOfNewest(variable: string): WindowsTerminalPrograms | null {
   try {
-    return windowsTerminalPrograms();
+    return windowsTerminalPrograms(variable);
   } catch (error) {
     process.stderr.write(`could not find a terminal: ${(error as Error).message}\n`);
     return null;
