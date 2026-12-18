@@ -222,3 +222,10 @@ export const ProjectWithRunningAndStoppedSessions: Story = {
     };
   },
 };
+
+/** A daemon of another version than the app: the notice offers the restart dialog. */
+export const OlderDaemon: Story = {
+  parameters: {
+    bridge: { daemonVersion: '0.1.0', handlers: { 'restart.status': () => restart } },
+  },
+};

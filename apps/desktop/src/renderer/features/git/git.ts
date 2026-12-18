@@ -251,14 +251,26 @@ export function hostProblem(hosts: HostState[]): string | null {
   return null;
 }
 
-/** Moves the selection of a list of `count` entries with the arrow keys, Home and End. */
+/** A key event, or the fields of one that step reads. */
+type KeyLike = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
+
+/**
+ * Moves the selection of a list of `count` entries with the arrow keys, Home and End. A key
+ * event with Shift, Alt, Ctrl or Meta gives null.
+ */
 export function step(
-  key: string,
+  key: string | KeyLike,
   index: number,
   count: number,
   back: string,
   forward: string,
 ): number | null {
+  if (typeof key !== 'string') {
+    // A Shift move that no part or zone takes reaches the list handlers (App.tsx moveFocus),
+    // and it must not move the selection.
+    if (key.shiftKey || key.altKey || key.ctrlKey || key.metaKey) return null;
+    key = key.key;
+  }
   if (count === 0) return null;
   if (key === back) return Math.max(0, index - 1);
   if (key === forward) return Math.min(count - 1, index + 1);

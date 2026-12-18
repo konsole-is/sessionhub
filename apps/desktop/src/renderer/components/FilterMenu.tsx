@@ -14,7 +14,8 @@ export interface FilterOption {
  * the chosen entry after it while `value` is not null. Opening the menu puts the focus on
  * the chosen entry. In the menu, Up and Down move, Home and End go to the first and the
  * last entry, and Enter picks. A pick and Escape close the menu and give the focus back to
- * the button. A click outside, and a focus that moves out, close it.
+ * the button. A click outside, and a focus that moves out, close it. In a view with parts,
+ * the menu is a part of its own.
  */
 export function FilterMenu({
   label,
@@ -87,7 +88,7 @@ export function FilterMenu({
   };
 
   return (
-    <div ref={root} className={styles.root} onBlur={onBlur} onKeyDown={onKeyDown}>
+    <div ref={root} className={styles.root} onBlur={onBlur} onKeyDown={onKeyDown} data-part>
       <button
         ref={button}
         type="button"

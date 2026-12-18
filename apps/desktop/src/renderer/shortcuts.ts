@@ -29,6 +29,7 @@ const appActions = new Set<ActionId>([
   'archive',
   'settings',
   'prompts',
+  'resizePane',
 ]);
 
 /**

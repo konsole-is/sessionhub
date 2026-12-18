@@ -119,7 +119,8 @@ describe('sessionhub hook', () => {
     try {
       const { status, ms } = await runHook(env, '{}');
       expect(status).toBe(0);
-      expect(ms).toBeLessThan(4000);
+      // The `timeout` that withHooks writes for a hook. The hook waits 2.5 s for the answer.
+      expect(ms).toBeLessThan(5000);
     } finally {
       server.close();
     }

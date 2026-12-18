@@ -208,4 +208,17 @@ describe('step', () => {
     expect(step('x', 0, 3, 'ArrowUp', 'ArrowDown')).toBeNull();
     expect(step('ArrowDown', 0, 0, 'ArrowUp', 'ArrowDown')).toBeNull();
   });
+
+  it('gives no step for a key with Shift, Alt, Ctrl or Meta', () => {
+    const key = {
+      key: 'ArrowDown',
+      shiftKey: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    };
+    expect(step(key, 0, 3, 'ArrowUp', 'ArrowDown')).toBe(1);
+    for (const modifier of ['shiftKey', 'altKey', 'ctrlKey', 'metaKey'])
+      expect(step({ ...key, [modifier]: true }, 0, 3, 'ArrowUp', 'ArrowDown')).toBeNull();
+  });
 });

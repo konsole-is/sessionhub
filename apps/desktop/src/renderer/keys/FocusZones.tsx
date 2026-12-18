@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import type { Move, Zone } from './focus-map.ts';
 
 interface Entry {
@@ -222,7 +231,8 @@ export function claimMove(target: Element, move: Move): boolean {
 
 /**
  * Lets the element of ref take the moves of the focus that start inside it. The handler returns
- * true when it took the move; a move it leaves goes to the next zone.
+ * true when it took the move; a move it leaves goes to the next zone. A move that an element
+ * inside it already took does not reach the handler.
  */
 export function useOwnMoves(
   ref: RefObject<HTMLElement | null>,
@@ -232,15 +242,30 @@ export function useOwnMoves(
   useEffect(() => {
     handlerRef.current = handler;
   });
+  const element = useRefElement(ref);
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const onMove = (event: Event) => {
       const { detail } = event as CustomEvent<Move>;
+      if (event.defaultPrevented) return;
       if (event.target instanceof HTMLElement && handlerRef.current(detail, event.target))
         event.preventDefault();
     };
     element.addEventListener(MOVE_EVENT, onMove);
     return () => element.removeEventListener(MOVE_EVENT, onMove);
-  }, [ref]);
+  }, [element]);
+}
+
+/**
+ * The element of ref after each render, so an effect can depend on it. A component that
+ * renders its element only once its data loads gets it on that render.
+ */
+export function useRefElement<T extends HTMLElement>(ref: RefObject<T | null>): T | null {
+  const [element, setElement] = useState<T | null>(null);
+  // It runs after every render on purpose, and sets the state only when the element changed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (ref.current !== element) setElement(ref.current);
+  });
+  return element;
 }

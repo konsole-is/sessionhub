@@ -1,3 +1,6 @@
+import { useRef } from 'react';
+import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
+import { pageZone } from '../../keys/focus-map.ts';
 import { Button } from '../../components/Button.tsx';
 import type { Start } from '../launcher/starts.ts';
 import { tabs } from './SessionView.tsx';
@@ -18,8 +21,11 @@ const lineWidths = [62, 48, 71, 35, 56, 44, 67, 29];
  */
 export function StartingView({ start, onRetry, onDismiss }: StartingViewProps) {
   const failed = start.error !== null;
+  const page = useRef<HTMLElement>(null);
+  // While it starts, the view has no control, so the view itself takes the focus.
+  useFocusZone(pageZone, page, () => focusFirstInOrder(page.current) || page.current?.focus());
   return (
-    <main className={styles.view} aria-busy={!failed}>
+    <main ref={page} className={styles.view} aria-busy={!failed} tabIndex={-1}>
       <header className={styles.header}>
         <div className={styles.heading}>
           <h1 className={styles.title}>{start.name}</h1>

@@ -459,6 +459,29 @@ describe('App session actions', () => {
     ]);
   });
 
+  it('moves between the sessions list and Settings with Shift Right and Shift Left', async () => {
+    setup([session()]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    const row = within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+      name: /Add retries/,
+    });
+    expect(row).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+  });
+
+  it('moves from the sessions list into the empty view with Shift Right', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    const user = userEvent.setup();
+    act(() => screen.getByRole('button', { name: 'Settings' }).focus());
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(screen.getByRole('button', { name: 'Open Settings' })).toHaveFocus();
+  });
+
   it('runs no session shortcut while Settings shows, and puts the focus on its heading', async () => {
     const { request } = setup([session()], { 'sessions.openInEditor': () => null });
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -721,6 +744,25 @@ describe('App focus zones', () => {
     ).toHaveFocus();
     await user.keyboard('{ArrowDown}{Enter}');
     expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+  });
+
+  it('reaches the buttons at the top of the sidebar with Up from the session rows', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}');
+    expect(screen.getByRole('button', { name: 'Open the floating panel' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Open a repo/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(await agentTextarea()).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    ).toHaveFocus();
   });
 
   it('reaches the sessions list with Shift Left from the session name and the tab row', async () => {
@@ -1468,6 +1510,20 @@ describe('App focus zones', () => {
     expect(row(/Fix login/)).toHaveAttribute('tabindex', '-1');
   });
 
+  it('focuses the handle next to the focused pane on Ctrl+Shift+R, and Escape goes back', async () => {
+    setup(twoSessions, liveTerminals(2));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Agent terminal width' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(agent).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowDown}{/Shift}');
+    await user.keyboard('{Control>}{Shift>}R{/Shift}{/Control}');
+    expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
+  });
+
   it('marks the zone that has the focus, and only that zone', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
@@ -1489,7 +1545,7 @@ describe('App focus zones', () => {
     expectRingOn('header buttons');
     await user.keyboard('{Escape}{Shift>}{ArrowLeft}{/Shift}');
     expectRingOn('sessions list');
-    act(() => screen.getByRole('button', { name: /Open a repo/ }).focus());
+    act(() => screen.getByRole('separator', { name: 'Sidebar width' }).focus());
     expect(zoneRing()).toHaveLength(0);
   });
 });
@@ -2201,6 +2257,31 @@ describe('App projects', () => {
     );
     await user.click(screen.getByRole('button', { name: /Export API/ }));
     expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+  });
+
+  it('moves into the project view with Shift Right from its row, through its parts, and back', async () => {
+    setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () =>
+        projectView({
+          sessionIds: ['s1'],
+          steps: [projectStep({ id: 'st1', title: 'Export command', sessionId: 's1' })],
+        }),
+      'overview.get': () => {
+        throw new Error('no overview');
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    const view = await screen.findByRole('region', { name: 'Session export' });
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(within(view).getByRole('button', { name: 'Edit the summary' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('region', { name: 'Plan' })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(screen.getByRole('button', { name: /^Session export/ })).toHaveFocus();
   });
 
   it('opens the session that holds a step from the plan of the project view', async () => {

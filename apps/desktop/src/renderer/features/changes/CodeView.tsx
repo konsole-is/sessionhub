@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -12,6 +13,7 @@ import {
 import type { ThemedToken } from 'shiki';
 import type { DiffLineKind, LineNote, Thread } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import type { Row } from './rows.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { noThreads } from './threads.ts';
@@ -126,6 +128,7 @@ const CodeLine = memo(function CodeLine({
           {line !== null ? (
             <button
               type="button"
+              data-line-button
               aria-label={`Select line ${line}`}
               aria-pressed={selected}
               onPointerDown={(event) => {
@@ -184,17 +187,40 @@ const CodeLine = memo(function CodeLine({
       {composer && (
         <tr className={styles.threadRow}>
           <td colSpan={3} />
-          <td>{composer}</td>
+          <td>
+            {/* A part of its own that takes the focus itself, so Shift and an arrow reach it
+                without entering its text box, where they stop. */}
+            <div
+              data-part
+              data-part-self
+              tabIndex={-1}
+              role="group"
+              aria-label="Comment on the selected lines"
+            >
+              {composer}
+            </div>
+          </td>
         </tr>
       )}
     </>
   );
 });
 
+// The line numbers and the gaps, which the arrow keys walk as one list.
+const lineItems = '[data-line-button], [data-gap-button]:not(:disabled)';
+
+// Page Down and Page Up step by the lines that fit the scroller, or by this many when the
+// sizes are not known.
+const PAGE_LINES = 20;
+
 /**
  * Lines of code with line numbers. A click on a line number selects lines to comment on, Shift
  * extends the selection, and a drag down the numbers or the plus and minus column selects every
  * line it passes. The comment form shows under the last line once the drag ends.
+ * From the keyboard, the line numbers and the gaps are one Tab stop: Down, Up, Home and End
+ * move between them, Page Down and Page Up by the lines that fit the scroller. Enter selects a
+ * line, Shift and Enter extend the selection to it, and Enter on a gap shows its lines. After
+ * Enter the focus stays on the line, also when the comment form focuses itself as it mounts.
  */
 export function CodeView({
   rows,
@@ -218,6 +244,21 @@ export function CodeView({
     return byLine;
   }, [threads]);
   const notesAt = useMemo(() => new Map(notes.map((note) => [note.line, note.text])), [notes]);
+  const table = useRef<HTMLTableElement>(null);
+  useArrowList(table, { items: lineItems });
+  const onPageKey = (event: KeyboardEvent<HTMLTableElement>) => {
+    if (event.key !== 'PageDown' && event.key !== 'PageUp') return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement;
+    if (!target.matches(lineItems)) return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(lineItems)];
+    const row = target.closest('tr')?.offsetHeight ?? 0;
+    const height = target.closest<HTMLElement>('[data-main-scroller]')?.clientHeight ?? 0;
+    const step = row > 0 && height > 0 ? Math.max(1, Math.floor(height / row)) : PAGE_LINES;
+    const index = items.indexOf(target) + (event.key === 'PageDown' ? step : -step);
+    event.preventDefault();
+    items[Math.min(Math.max(index, 0), items.length - 1)]?.focus();
+  };
 
   // Read through a ref, so that a new selection does not re-render every line.
   const current = useRef({ selection, onSelect });
@@ -231,6 +272,34 @@ export function CodeView({
     else if (selection && selection.from === line && selection.to === line) onSelect(null);
     else onSelect({ from: line, to: line });
   }, []);
+  // The line number that Enter selected from, which keeps the focus over the comment form.
+  const keyed = useRef<HTMLElement | null>(null);
+  const selectByKey = useCallback(
+    (line: number, extend: boolean) => {
+      keyed.current = document.activeElement as HTMLElement | null;
+      select(line, extend);
+    },
+    [select],
+  );
+  useEffect(() => {
+    const line = keyed.current;
+    keyed.current = null;
+    if (line?.isConnected) line.focus();
+  }, [selection]);
+
+  // The first line of a gap that Enter showed, which takes the focus from the gap's button
+  // once its lines render. A file that still loads can render the gap again first.
+  const shown = useRef<number | null>(null);
+  useEffect(() => {
+    const from = shown.current;
+    if (from === null) return;
+    const first = table.current?.querySelector<HTMLElement>(
+      `tr[data-line="${from}"] [data-line-button]`,
+    );
+    // The removed button left the focus on the body. Anywhere else, the user moved it.
+    if (first && document.activeElement === document.body) first.focus();
+    if (first || !rows.some((row) => row.kind === 'gap' && row.from === from)) shown.current = null;
+  }, [rows]);
 
   // The line where a drag started, and whether it reached another line. A drag that stays on
   // its line is a click.
@@ -272,7 +341,12 @@ export function CodeView({
   }, [dragging, select]);
 
   return (
-    <table className={dragging ? `${styles.code} ${styles.dragging}` : styles.code}>
+    <table
+      ref={table}
+      className={dragging ? `${styles.code} ${styles.dragging}` : styles.code}
+      data-part
+      onKeyDown={onPageKey}
+    >
       {/* A fixed table takes its column widths from the first row, which can be a gap row
           that spans every column. The columns set them instead. */}
       <colgroup>
@@ -290,8 +364,12 @@ export function CodeView({
                 <td colSpan={4}>
                   <button
                     type="button"
+                    data-gap-button
                     disabled={!onExpandGap}
-                    onClick={() => onExpandGap?.(row.from, row.to)}
+                    onClick={(event) => {
+                      if (event.currentTarget === document.activeElement) shown.current = row.from;
+                      onExpandGap?.(row.from, row.to);
+                    }}
                   >
                     ··· {plural(count, 'unchanged line')}
                     {row.context && <span className={styles.gapContext}> · {row.context}</span>}
@@ -326,7 +404,7 @@ export function CodeView({
               focusedThread={lineThreads.length > 0 ? focusedThread : null}
               extras={line !== null && lineExtras ? lineExtras(line) : null}
               composer={!dragging && selection && line === selection.to ? composer : null}
-              onSelectLine={select}
+              onSelectLine={selectByKey}
               onPressLine={press}
               onEnterLine={enter}
             />

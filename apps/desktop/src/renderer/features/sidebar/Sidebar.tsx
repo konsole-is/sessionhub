@@ -14,7 +14,7 @@ import type { Start } from '../launcher/starts.ts';
 import type { GroupedSessions, ProjectGroup } from './grouping.ts';
 import { useProjectFolds } from './folds.ts';
 import { NewProjectDialog } from '../projects/ProjectDialogs.tsx';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
@@ -271,9 +271,16 @@ export function Sidebar({
   const [startingReview, setStartingReview] = useState(false);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
-  // The zone holds the rows and the buttons below them, so the gear button ends the list.
+  // The zone is the whole sidebar: the arrow keys step from the buttons at the top, through
+  // the rows, to the gear button at the bottom. It focuses the selected row, else the first
+  // control of the list, else the first control of the sidebar.
+  const nav = useRef<HTMLElement>(null);
   const zone = useRef<HTMLDivElement>(null);
-  useFocusZone({ kind: 'sessions' }, zone);
+  useFocusZone({ kind: 'sessions' }, nav, () => {
+    const selected = zone.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (selected) return void selected.focus();
+    return focusFirstInOrder(zone.current) || focusFirstInOrder(nav.current);
+  });
   // A Clear or Reopen button that the list removes takes the focus with it. The focus then
   // goes to the control that this selector names, unless the owner moved it.
   const refocus = useRef<{ from: HTMLElement; selector: string } | null>(null);
@@ -347,7 +354,7 @@ export function Sidebar({
   });
 
   return (
-    <nav className={styles.sidebar} style={{ width }} aria-label="Sessions">
+    <nav ref={nav} className={styles.sidebar} style={{ width }} aria-label="Sessions">
       <div className={styles.brand}>
         <img className={styles.logo} src={logoUrl} alt="" />
         sessionhub
@@ -369,7 +376,7 @@ export function Sidebar({
         )}
       </button>
       <InstallNotice />
-      <VersionNotice />
+      <VersionNotice onOpenRestart={onOpenRestart} />
       <div ref={zone} className={styles.zone}>
         <div
           className={styles.list}

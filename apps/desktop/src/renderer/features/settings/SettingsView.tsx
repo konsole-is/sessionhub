@@ -12,10 +12,13 @@ import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructi
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { pageZone } from '../../keys/focus-map.ts';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
 import {
   CheckSetting,
   NumberSetting,
@@ -115,6 +118,8 @@ export function SettingsView({
   const tabs = useRef<HTMLUListElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLElement>(null);
+  useFocusZone(pageZone, page, () => heading.current?.focus());
   const searching = query.trim() !== '';
 
   useEffect(() => heading.current?.focus(), []);
@@ -193,7 +198,7 @@ export function SettingsView({
   const current = sections.find((item) => item.id === section)!;
   const total = Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
-    <main className={styles.page}>
+    <main ref={page} className={styles.page}>
       <header className={styles.header}>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <Icon name="back" size={14} />
@@ -480,7 +485,11 @@ function Agents(props: SectionProps) {
         <SelectSetting
           label="Default agent"
           value={config.defaultAgent}
-          options={Object.keys(config.agents).map((agent) => ({ value: agent, label: agent }))}
+          options={Object.entries(config.agents).map(([agent, { command }]) => ({
+            value: agent,
+            label: agent,
+            icon: <AgentIcon agent={agent} command={command} />,
+          }))}
           error={errors.defaultAgent}
           onSave={(defaultAgent) =>
             save('defaultAgent', (current) => ({ ...current, defaultAgent }))

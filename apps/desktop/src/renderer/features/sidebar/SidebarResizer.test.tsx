@@ -44,4 +44,11 @@ describe('SidebarResizer', () => {
     fireEvent.doubleClick(handle());
     expect(handle()).toHaveAttribute('aria-valuenow', String(SIDEBAR_WIDTH.default));
   });
+
+  it('sets the default width again on Enter', () => {
+    render(<Harness />);
+    fireEvent.keyDown(handle(), { key: 'ArrowLeft' });
+    fireEvent.keyDown(handle(), { key: 'Enter' });
+    expect(handle()).toHaveAttribute('aria-valuenow', String(SIDEBAR_WIDTH.default));
+  });
 });

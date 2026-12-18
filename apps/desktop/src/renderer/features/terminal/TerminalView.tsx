@@ -3,6 +3,7 @@ import { codexCommand, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -341,6 +342,7 @@ export function TerminalView({
         aria-label="Agent terminal"
       >
         <header className={styles.bar}>
+          <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
           <span>{session.agent}</span>
           {agent &&
             !session.hooksSeen &&
@@ -399,6 +401,7 @@ export function TerminalView({
           <PaneResizer
             orientation="vertical"
             label="Agent terminal width"
+            handle="side"
             sizes={widths}
             value={widths[0]! * 100}
             onMove={moveWidth}
@@ -459,6 +462,7 @@ export function TerminalView({
                       <PaneResizer
                         orientation="horizontal"
                         label={`Shell row ${index} height`}
+                        handle={`row-${index}`}
                         sizes={heights}
                         value={heights[index - 1]! * 100}
                         onMove={moveHeight(index - 1)}

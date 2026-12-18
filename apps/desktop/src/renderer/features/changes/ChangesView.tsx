@@ -12,6 +12,7 @@ import { keys, useChanges } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
+import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
@@ -123,6 +124,9 @@ export function ChangesView({
     null,
   );
   const mainScroller = useRef<HTMLDivElement>(null);
+  // Shift and an arrow move between the file list and the parts of the open file.
+  const layout = useRef<HTMLDivElement>(null);
+  useParts(layout);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -284,6 +288,7 @@ export function ChangesView({
   return (
     <ViewerContext value={sessionId}>
       <div
+        ref={layout}
         className={styles.layout}
         style={{
           gridTemplateColumns: resizable
@@ -296,6 +301,7 @@ export function ChangesView({
           threads={view.threads}
           selected={located ? { root: located.workspace.root, path: located.file.path } : null}
           onSelect={select}
+          column
         />
         {resizable && (
           <WidthResizer
@@ -306,7 +312,15 @@ export function ChangesView({
           />
         )}
         {/* A click in the file view focuses it, so the keys that scroll start there. */}
-        <div ref={mainScroller} className={styles.main} tabIndex={-1} data-main-scroller>
+        <div
+          ref={mainScroller}
+          className={styles.main}
+          tabIndex={-1}
+          data-main-scroller
+          data-part-column
+          data-part
+          data-part-self
+        >
           <ErrorText error={error?.message ?? null} />
           {main}
         </div>

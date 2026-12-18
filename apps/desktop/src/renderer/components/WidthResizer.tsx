@@ -35,8 +35,8 @@ export function useStoredWidth(
 
 /**
  * The handle on the right edge of a column. Drag it, or use the arrow keys when it has focus,
- * to change the width. A double click sets the default width again. It sits on the border of
- * the column, so the border is the place to grab.
+ * to change the width. A double click or Enter sets the default width again. It sits on the
+ * border of the column, so the border is the place to grab.
  */
 export function WidthResizer({
   label,
@@ -62,6 +62,7 @@ export function WidthResizer({
     const step = event.shiftKey ? 64 : 16;
     if (event.key === 'ArrowLeft') onWidth(width - step);
     else if (event.key === 'ArrowRight') onWidth(width + step);
+    else if (event.key === 'Enter') onWidth(bounds.default);
     else return;
     event.preventDefault();
   };

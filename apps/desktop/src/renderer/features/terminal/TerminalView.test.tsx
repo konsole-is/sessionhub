@@ -183,6 +183,14 @@ it('points named Codex profiles without events to hook approval', async () => {
   expect(await screen.findByText(/Check \/hooks/)).toBeVisible();
 });
 
+describe('TerminalView header', () => {
+  it('shows the logo of the agent beside its name and folder', () => {
+    setup(0);
+    const bar = within(agentRegion()).getByText('/work/widgets-api').parentElement!;
+    expect(bar.querySelector('[data-provider]')).toHaveAttribute('data-provider', 'claude');
+  });
+});
+
 describe('TerminalView shell rows', () => {
   it('stacks the shell rows, top to bottom, in one strip to the right of the agent terminal', async () => {
     setup(2);
@@ -390,6 +398,19 @@ describe('TerminalView sizes', () => {
     expect(between).toHaveAttribute('aria-valuenow', '45');
     fireEvent.keyDown(between, { key: 'ArrowRight', code: 'ArrowRight' });
     expect(between).toHaveAttribute('aria-valuenow', '45');
+  });
+
+  it('sets the default sizes again on Enter on a handle', async () => {
+    setup(2);
+    const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    const between = handle('Shell row 1 height');
+    fireEvent.keyDown(width, { key: 'ArrowRight', code: 'ArrowRight' });
+    fireEvent.keyDown(between, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.keyDown(width, { key: 'Enter', code: 'Enter' });
+    expect(width).toHaveAttribute('aria-valuenow', '50');
+    expect(between).toHaveAttribute('aria-valuenow', '52');
+    fireEvent.keyDown(between, { key: 'Enter', code: 'Enter' });
+    expect(between).toHaveAttribute('aria-valuenow', '50');
   });
 
   it('gives the agent terminal and the strip no less than the smallest width', async () => {
