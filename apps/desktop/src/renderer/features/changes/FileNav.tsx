@@ -359,6 +359,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
             className={styles.navFolded}
             onClick={() => setShowFolded(!showFolded)}
             aria-expanded={showFolded}
+            aria-current={!showFolded && holds(selected, workspace, rest) ? 'true' : undefined}
           >
             {rest.length} generated or mechanical {rest.length === 1 ? 'file' : 'files'}
           </button>

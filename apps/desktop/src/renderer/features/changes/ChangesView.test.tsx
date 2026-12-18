@@ -457,6 +457,33 @@ describe('ChangesView', () => {
       expect(head.querySelector('[data-group-title]')).toHaveFocus();
     });
 
+    it('goes back to the folded generated files that hold the file with Shift Left', async () => {
+      const generated = 'internal/generated.go';
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({
+                diff: [diffFile(), diffFile({ path: generated })],
+                changes: [
+                  change([changeFile(), changeFile({ path: generated, role: 'generated' })]),
+                ],
+              }),
+            ],
+          }),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      const user = userEvent.setup();
+      const section = await screen.findByRole('button', { name: '1 generated or mechanical file' });
+      await user.click(section);
+      await user.click(document.querySelector('[data-file-key*="generated.go"]')!);
+      await user.click(section);
+      act(() => screen.getByRole('button', { name: 'Diff' }).focus());
+      expect(move('left')).toBe(true);
+      expect(section).toHaveFocus();
+    });
+
     it('reaches the comment form of the selected lines with Shift Down, not its text box', async () => {
       await show();
       act(() => screen.getByRole('button', { name: 'Select line 4' }).focus());
