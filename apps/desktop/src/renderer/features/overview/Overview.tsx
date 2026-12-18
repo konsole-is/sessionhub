@@ -34,7 +34,7 @@ function reportedAt(at: number, now: number): string {
   return age === 'now' ? 'reported just now' : `reported ${age} ago`;
 }
 
-function Attention({ session }: { session: Session }) {
+function Attention({ session, canAnswer }: { session: Session; canAnswer: boolean }) {
   const action = useAction();
   if (session.state !== 'needs_you' || !session.attention) return null;
   // An older daemon sends no attentionKind, and its permission prompts start with "Wants to ".
@@ -72,7 +72,7 @@ function Attention({ session }: { session: Session }) {
           ))}
         </div>
       )}
-      {isPermission && !session.outside && (
+      {isPermission && canAnswer && !session.outside && (
         <div className={styles.actions}>
           <Button variant="primary" aria-disabled={action.busy} onClick={() => answer(true)}>
             Allow once
@@ -281,6 +281,7 @@ export function Overview({
           )}
           {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
           <Attention
+            canAnswer={overview.canAnswerPermission ?? session.agent !== 'codex'}
             key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
             session={session}
           />

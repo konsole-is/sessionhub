@@ -109,6 +109,10 @@ it('restores a missing event but preserves an edited command', () => {
   expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks).toEqual({
     Stop: JSON.parse(changed).hooks.Stop,
   });
+  const remaining = readFileSync(hooks, 'utf8');
+  writeFileSync(hooks, remaining.replace('my command', 'hook codex Stop'));
+  expect(uninstallCodex(home, cli).problem).toBeUndefined();
+  expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks).toEqual({});
 });
 
 it('avoids leaving unmanaged entries when the shared registry cannot be written', () => {

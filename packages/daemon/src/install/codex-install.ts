@@ -108,7 +108,7 @@ function mergeHooks(
     const entry = (line: string) => ({
       hooks: [{ name, type: 'command', command: line, timeout: 5 }],
     });
-    commands[event] = command;
+    if (action === 'install') commands[event] = command;
     const old = previous?.[event];
     const ours = groups.filter((group) =>
       group.hooks.some(
@@ -118,6 +118,7 @@ function mergeHooks(
     if (ours.length > 1 || (ours[0] && (!old || !isDeepStrictEqual(ours[0], entry(old))))) {
       const problem = name + ' conflicts or was edited.';
       if (action !== 'remove') throw new Error(problem);
+      if (old) commands[event] = old;
       conflicts.push(problem);
       continue;
     }
@@ -230,8 +231,10 @@ function reconcile(
     const raw = read(hooks);
     const result = mergeHooks(raw, cli, owner.hooks, action);
     if (result.text !== undefined) writeComponent(hooks, raw, result.text);
-    if (action === 'install') owner.hooks = result.commands;
-    if (action === 'remove') delete owner.hooks;
+    if (action !== 'status') {
+      if (Object.keys(result.commands).length) owner.hooks = result.commands;
+      else delete owner.hooks;
+    }
     problems.push(...result.conflicts);
     if (result.current && options?.features?.hooks === false)
       throw new Error('Codex hooks are disabled.');

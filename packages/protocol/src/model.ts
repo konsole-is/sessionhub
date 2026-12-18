@@ -351,6 +351,7 @@ export interface Artifact {
 }
 
 export interface Overview {
+  canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;
   /** The last message of the agent, read from its transcript, when no report exists. */

@@ -381,6 +381,7 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     return {
       session: publicSession(session),
+      canAnswerPermission: !session.outside && !this.sessions.isCodex(session.agent),
       status,
       lastMessage:
         !status && session.transcriptPath
@@ -705,6 +706,11 @@ export class Daemon {
             for (const name of Object.keys(this.config.agents)) {
               const home = this.sessions.codexHome(name);
               if (home) homes.add(home);
+            }
+            for (const session of this.store.listSessions()) {
+              const dir = session.configDir;
+              if (dir && isAbsolute(dir) && this.sessions.isCodex(session.agent))
+                homes.add(resolve(dir));
             }
           }
           for (const home of homes)

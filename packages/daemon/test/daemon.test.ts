@@ -553,6 +553,31 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.tracksTurns(session.id)).toBe(true);
   });
 
+  it('discovers the expanded Codex home and leaves permission answers to the terminal', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    await setConfig({
+      agents: {
+        work: { command: `CODEX_HOME="$HOME/.work" ${command} ${fakeAgent}`, resume: null },
+      },
+      defaultAgent: 'work',
+    });
+    const { session } = await startSession();
+    const profile = join(home, '.work');
+    const env = { agent: 'codex', sessionEnv: session.id, configDir: profile };
+    await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'main' }, env));
+    await client.request(
+      'hooks.event',
+      hookEvent('PermissionRequest', { session_id: 'main', tool_name: 'Bash' }, env),
+    );
+    const overview = await client.request('overview.get', { sessionId: session.id });
+    expect
+      .soft(overview)
+      .toMatchObject({ canAnswerPermission: false, session: { state: 'needs_you' } });
+    const homes = await client.request('install.status', { agent: 'codex' });
+    expect(homes.map((item) => item.configDir)).toContain(profile);
+  });
+
   it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
     const command = join(home, 'codex');
     symlinkSync(process.execPath, command);
