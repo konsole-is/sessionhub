@@ -127,6 +127,16 @@ electron-builder makes an NSIS installer for the current user, without administr
 
 The installer has no signature, so Windows can show a warning when the owner starts it. The README explains how to continue.
 
+### Shared projects with members on other systems
+
+A member on Windows must be able to work in one project with members on Linux and macOS. Sharing between machines (phase 2 of the shared projects design) does not exist yet. Its design has no part that belongs to one system: the messages are lines of JSON, the keys are Ed25519, and an agent always runs on the machine of its own member. The native modules of Hyperswarm publish Windows binaries for x64 and arm64.
+
+Phase 2 must keep these rules:
+
+- No path of a machine is in the project record. The event `repository.added` holds the local path of the main checkout today, and identifies a repository by that path. Between two machines this fails on all systems. Phase 2 must identify a repository by its GitHub slug, as the shared projects design says, and each daemon must keep its own local path.
+- A file in a shared explanation, thread or diff has a path relative to the repository, with `/`.
+- The test of two daemons must also run with one daemon on Windows and one on Linux. The daemon on Windows must connect from the packaged app, because the Windows firewall can ask the owner about it.
+
 ### Tests and CI
 
 - The jobs `check` and `e2e` run on `windows-latest` too. Until the port is complete, the test step on Windows runs a list of test files that pass, and each pull request makes the list longer. The last pull request removes the list.
