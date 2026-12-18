@@ -6,14 +6,12 @@ export const windowsPending: readonly string[] = [
   'apps/desktop/src/main/daemon-connection.test.ts',
   'apps/desktop/src/main/login-shell.test.ts',
   'packages/cli/src/commands/commands.test.ts',
-  'packages/daemon/src/projects/project-sessions.test.ts',
   'packages/daemon/src/review-sessions/review-comments.test.ts',
   'packages/daemon/src/review-sessions/review-poller.test.ts',
   'packages/daemon/src/review-sessions/review-session-service.test.ts',
   'packages/daemon/src/review-sessions/submit.test.ts',
   'packages/daemon/src/worktrees/hooks.test.ts',
   'packages/daemon/test/daemon.test.ts',
-  'packages/daemon/test/main.test.ts',
 ];
 
 /**

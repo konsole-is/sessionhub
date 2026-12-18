@@ -122,9 +122,9 @@
 - Consumes: `windowsProcesses` from Task 4.
 - Produces: `findGitBash(): Promise<string>` (rejects with an `RpcError` that names Git for Windows and `https://git-scm.com/download/win`), `shellStateFiles(dir: string, terminalId: string): { rcFile: string; stateFile: string }`, `readShellState(stateFile: string): 'busy' | 'idle' | null`, `excludePrompt(env, prompt): Record<string, string>` (adds the first word to `MSYS2_ARG_CONV_EXCL`).
 
-- [ ] Test against a real Git Bash: idle, agent, agent stopped with Ctrl+C, job stopped with Ctrl+Z, background job only, owner `PROMPT_COMMAND` as a string and as an array, owner `PS0`, owner output at start.
-- [ ] Test prompts: `/review`, `/a:/b`, quotes, two lines, `ü`, emoji. Test a folder with a space and an apostrophe.
-- [ ] Implement, remove the state files when the terminal exits, and take the files that now pass off the list.
+- [x] Test against a real Git Bash: idle, agent, agent stopped with Ctrl+C, job stopped with Ctrl+Z, background job only, owner `PROMPT_COMMAND` as a string and as an array, owner `PS0`, owner output at start.
+- [x] Test prompts: `/review`, `/a:/b`, quotes, two lines, `ü`, emoji. Test a folder with a space and an apostrophe.
+- [x] Implement, remove the state files when the terminal exits, and take the files that now pass off the list.
 
 ### Task 6: Claude Code and the command line
 
