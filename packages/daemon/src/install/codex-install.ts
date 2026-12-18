@@ -125,9 +125,11 @@ function approvalTables(tools: unknown): string {
 function headerOf(line: string): 'server' | 'part' | 'other' | null {
   if (!line.trim().startsWith('[')) return null;
   try {
-    const server = settings.parse(parse(line)).mcp_servers?.sessionhub;
+    // The table has no keys yet, so the schema of the settings could refuse it.
+    const table = parse(line) as { mcp_servers?: { sessionhub?: object } };
+    const server = table.mcp_servers?.sessionhub;
     if (server === undefined) return 'other';
-    return Object.keys(server as object).length ? 'part' : 'server';
+    return Object.keys(server).length ? 'part' : 'server';
   } catch {
     // A line inside a value, such as an item of a nested array.
     return null;

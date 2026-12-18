@@ -204,13 +204,15 @@ it('recognizes one Codex installation through a directory alias', () => {
 describe('a config.toml that Codex rewrote', () => {
   const approvals =
     '[hooks.state]\n\n[hooks.state."hooks.json:stop:0:0"]\ntrusted_hash = "sha256:1"\n';
-  const trust = '[projects."/work"]\ntrust_level = "trusted"\n';
+  const trust =
+    '[projects."/work"]\ntrust_level = "trusted"\n\n[[skills.config]]\nname = "other"\nenabled = false\n';
   const tools = '[mcp_servers.sessionhub.tools.report_status]\napproval_mode = "approve"\n';
   const initial = '[tui]\ntheme = "dark"\n';
   const others = {
     tui: { theme: 'dark' },
     hooks: { state: { 'hooks.json:stop:0:0': { trusted_hash: 'sha256:1' } } },
     projects: { '/work': { trust_level: 'trusted' } },
+    skills: { config: [{ name: 'other', enabled: false }] },
   };
 
   /** Installs, then adds tables as Codex does: in front of the closing comment, and after it. */
