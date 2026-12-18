@@ -18,6 +18,7 @@ export type GroupId =
   | 'apps'
   | 'claude'
   | 'providers'
+  | 'integrations'
   | 'new-sessions'
   | 'instructions'
   | 'text'
@@ -100,6 +101,13 @@ export const settingsTabs: readonly SettingsTab[] = [
           'resume',
           'prompt arguments',
         ],
+      },
+      {
+        id: 'integrations',
+        title: 'Integrations',
+        description:
+          'The hooks, the MCP server and the skills that let sessionhub follow an agent, in each of its configuration folders.',
+        words: ['integration', 'install', 'connect', 'repair', 'remove', 'hooks', 'mcp', 'skills'],
       },
       {
         id: 'new-sessions',

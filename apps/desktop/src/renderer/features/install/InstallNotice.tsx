@@ -1,107 +1,99 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
-import { keys, useInstallStatus } from '../../api/queries.ts';
+import type { InstallStatus } from '@sessionhub/protocol';
+import { useInstallStatus } from '../../api/queries.ts';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
+import {
+  agentLabel,
+  integrationKey,
+  integrationState,
+  missingParts,
+  useIntegrationChanges,
+} from './integrations.ts';
 import styles from './InstallNotice.module.css';
 
-export function InstallNotice() {
-  const client = useQueryClient();
-  const { data = [], error } = useInstallStatus();
-  const [busy, setBusy] = useState(false);
-  const [problems, setProblems] = useState<string[]>([]);
-  if (!data.length && !error) return null;
+const dismissedKey = (key: string) => `install.dismissed.${key}`;
 
-  const suggested = [
-    ...new Set(
-      data
-        .filter((status) => status.available && !integrationConfigured(status))
-        .map((status) => (status.agent === 'codex' ? 'Codex' : 'Claude')),
-    ),
-  ];
-  const change = async (targets: InstallStatus[], remove = false) => {
-    if (busy) return;
-    setBusy(true);
-    const failures: string[] = [];
-    for (const { agent, configDir } of targets) {
-      try {
-        const params = agent ? { agent, configDir } : { configDir };
-        const result = remove
-          ? await request('install.remove', params)
-          : await request('install.run', params);
-        if (result.problem) failures.push(`${configDir}: ${result.problem}`);
-      } catch (failure) {
-        failures.push(`${configDir}: ${(failure as Error).message}`);
-      }
-    }
-    setProblems(failures);
-    await client.invalidateQueries({ queryKey: keys.install });
-    setBusy(false);
+/**
+ * Offers to connect an agent that is on the PATH and not connected, or to repair one whose
+ * integration is incomplete. Shows nothing when every agent works. "Not now" hides the offer to
+ * connect an agent for good: Settings still has it.
+ */
+export function InstallNotice() {
+  const { data = [] } = useInstallStatus();
+  const { busy, resultOf, change, clear } = useIntegrationChanges();
+  const [, setDismissals] = useState(0);
+
+  const needsOwner = (status: InstallStatus) => {
+    const key = integrationKey(status);
+    const state = integrationState(status);
+    if (busy === key || resultOf(status)) return true;
+    if (!status.available || state === 'connected') return false;
+    return state === 'incomplete' || localStorage.getItem(dismissedKey(key)) === null;
   };
 
-  return (
-    <details className={styles.install}>
-      <summary>
-        <span>Install integrations</span>
-        {suggested.length > 0 && (
-          <span className={styles.suggestion}>
-            {suggested.join(' and ')} detected. Install{' '}
-            {suggested.length > 1 ? 'integrations' : 'integration'}?
-          </span>
+  return data.filter(needsOwner).map((status) => {
+    const key = integrationKey(status);
+    const label = agentLabel(status);
+    const state = integrationState(status);
+    const absent = state === 'absent';
+    const result = resultOf(status);
+    const verb = absent ? 'Connect' : 'Repair';
+    return (
+      <section key={key} className={styles.card} aria-label={`${label} integration`}>
+        <div className={styles.title} title={status.configDir}>
+          <AgentIcon agent={status.agent ?? 'claude'} />
+          {state === 'connected'
+            ? `${label} is connected`
+            : absent
+              ? `Connect ${label}?`
+              : `${label} needs a repair`}
+        </div>
+        {result ? (
+          <p role={result.ok ? 'status' : 'alert'} className={result.ok ? '' : styles.error}>
+            {result.text}
+          </p>
+        ) : (
+          <p>
+            {absent
+              ? 'sessionhub can then follow its sessions and show its reports.'
+              : status.problem || missingParts(status)}
+          </p>
         )}
-      </summary>
-      {data.map((status) => {
-        const codex = status.agent === 'codex';
-        const label = codex ? 'Codex' : 'Claude';
-        const present = status.managed || status.hooks || status.mcp || status.skills;
-        return (
-          <div key={`${label}:${status.configDir}`} className={styles.row}>
-            <span>
-              {label}
-              {status.available === false ? ' (not found on PATH)' : ''} ·{' '}
-              <code>{status.configDir}</code>
-            </span>
-            <span>
-              Hooks {status.hooks ? 'configured' : 'missing'} · MCP{' '}
-              {status.mcp ? 'configured' : 'missing'}
-              {(codex || status.skills !== undefined) &&
-                ` · Skills ${status.skills ? 'installed' : 'missing'}`}
-            </span>
-            {codex && status.hooks && <span>Review SessionHub in /hooks and restart Codex.</span>}
-            {status.problem && <span className={styles.error}>{status.problem}</span>}
-            <div className={styles.actions}>
-              <Button size="sm" disabled={busy} onClick={() => void change([status])}>
-                {present ? 'Repair' : 'Install'} {label}
+        <div className={styles.actions}>
+          {result?.ok ? (
+            <Button size="sm" onClick={() => clear(key)}>
+              OK
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy !== null}
+                aria-label={`${verb} ${label}`}
+                onClick={() => void change(status, 'install')}
+              >
+                {busy === key ? 'Setting up…' : verb}
               </Button>
-              {present && (
+              {absent && (
                 <Button
                   size="sm"
-                  variant="danger"
-                  disabled={busy}
-                  onClick={() => void change([status], true)}
+                  variant="ghost"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    localStorage.setItem(dismissedKey(key), '1');
+                    clear(key);
+                    setDismissals((count) => count + 1);
+                  }}
                 >
-                  Remove {label}
+                  Not now
                 </Button>
               )}
-            </div>
-          </div>
-        );
-      })}
-      {data.length >= 2 &&
-        data.some((status) => status.agent === 'codex') &&
-        data.some((status) => status.agent !== 'codex') && (
-          <Button size="sm" disabled={busy} onClick={() => void change(data)}>
-            {data.length === 2 ? 'Install both' : 'Install in all folders'}
-          </Button>
-        )}
-      {busy && <p role="status">Updating integrations…</p>}
-      {error && <p className={styles.error}>{error.message}</p>}
-      {problems.length > 0 && (
-        <p role="alert" className={styles.error}>
-          {problems.join(' ')}
-        </p>
-      )}
-    </details>
-  );
+            </>
+          )}
+        </div>
+      </section>
+    );
+  });
 }

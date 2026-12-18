@@ -450,6 +450,32 @@
   font-size: 13.5px;
 }
 
+/* The integration of one configuration folder: its name and path, its state, its buttons. */
+.integration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: 12px var(--space-4);
+}
+
+.integrationText {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.integrationName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  font-size: 13.5px;
+}
+
 /* An agent provider: one line that opens its commands. */
 .providerHead {
   display: flex;
