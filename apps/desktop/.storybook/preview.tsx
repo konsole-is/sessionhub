@@ -24,7 +24,10 @@ function StoryData({ options, children }: { options: StoryBridgeOptions; childre
 const withStoryData: Decorator = (Story, context) => (
   // A new key for each story starts a new bridge and a new query client.
   <StoryData key={context.id} options={(context.parameters.bridge ?? {}) as StoryBridgeOptions}>
-    <Story />
+    {/* The global styles stop the page from scrolling, so a tall story scrolls in here. */}
+    <div style={{ height: '100vh', overflow: 'auto' }}>
+      <Story />
+    </div>
   </StoryData>
 );
 
