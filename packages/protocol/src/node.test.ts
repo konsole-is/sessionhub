@@ -78,7 +78,7 @@ describe('resolvePaths on Windows', () => {
       writeFileSync(join(dir, 'pipe-key'), '');
     }
     const module = new URL('./node.ts', import.meta.url).href;
-    const script = `const { resolvePaths } = await import('${module}');
+    const script = `const { resolvePaths } = await import(${JSON.stringify(module)});
       console.log(resolvePaths({ SESSIONHUB_STATE_DIR: process.argv[1] }, 'win32').socket);`;
     const runs = await Promise.all(
       Array.from({ length: 6 }, () =>
