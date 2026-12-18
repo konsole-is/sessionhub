@@ -169,10 +169,10 @@ export function gitThatHoldsFirstFetch(home: string): {
     [
       'fetch=0',
       'for arg; do [ "$arg" = fetch ] && fetch=1; done',
-      `if [ $fetch = 1 ] && rm '${hold}' 2>/dev/null; then`,
+      `if [ $fetch = 1 ] && rm '${slashed(hold)}' 2>/dev/null; then`,
       `  '${real}' "$@"; code=$?`,
-      `  touch '${held}'`,
-      `  while [ ! -e '${released}' ]; do sleep 0.02; done`,
+      `  touch '${slashed(held)}'`,
+      `  while [ ! -e '${slashed(released)}' ]; do sleep 0.02; done`,
       '  exit $code',
       'fi',
       `exec '${real}' "$@"`,

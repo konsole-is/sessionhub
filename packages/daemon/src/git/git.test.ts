@@ -791,7 +791,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
     const mirrors = mirrorsDir();
     expect(await fetchBranch(dir, 'main:refs/heads/x', mirrors, 'acme/widgets')).toBe('skipped');
     git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
-    const failSsh = join(dir, 'fail.sh');
+    const failSsh = slashed(join(dir, 'fail.sh'));
     script(failSsh, join(dir, 'ran'));
     expect(
       await withGlobalConfig(`[core]\n\tsshCommand = ${failSsh}\n`, () =>
@@ -1122,7 +1122,7 @@ describe('withoutRepoFilters', () => {
   });
 });
 
-describe('fetchFromOrigin', () => {
+describe('fetchFromOrigin', { timeout: 30_000 }, () => {
   /** A main checkout with a bare origin, and a way to push a new commit to origin. */
   function withOrigin() {
     const repo = testRepo();

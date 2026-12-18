@@ -44,7 +44,7 @@ describe('TerminalHost', () => {
     host.spawn(options);
     host.spawn(options);
     const [old, current] = ptys.slice(-2);
-    expect(old!.killed).toEqual(['SIGKILL']);
+    expect(old!.killed).toEqual([process.platform === 'win32' ? undefined : 'SIGKILL']);
 
     old!.output('old output');
     old!.exit(0);
