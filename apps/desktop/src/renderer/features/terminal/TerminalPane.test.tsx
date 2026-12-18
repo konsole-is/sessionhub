@@ -1,7 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
+import type { TerminalHandle } from './TerminalPane.tsx';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 
@@ -25,11 +27,13 @@ class FakeTerminal {
   buffer = {
     active: {
       type: 'normal' as 'normal' | 'alternate',
+      viewportY: 0,
       getLine: (y: number) => {
         const text = this.lines[y];
         if (text === undefined) return undefined;
         return {
           length: text.length,
+          translateToString: () => text,
           getCell: (x: number) => ({ getChars: () => text[x] ?? '', getWidth: () => 1 }),
         };
       },
@@ -50,6 +54,12 @@ class FakeTerminal {
   registerLinkProvider(provider: FakeLinkProvider) {
     this.linkProviders.push(provider);
     return { dispose: () => this.disposedProviders++ };
+  }
+  get rows() {
+    return this.lines.length;
+  }
+  onWriteParsed() {
+    return { dispose() {} };
   }
   loadAddon() {}
   open() {}
@@ -124,6 +134,74 @@ describe('TerminalPane', () => {
     const created = terminals.length;
     rerender(<TerminalPane {...props} rightClick="menu" />);
     expect(terminals.length).toBe(created);
+  });
+
+  describe('a jump to a message', () => {
+    const history = { toEnd: 'END', pageUp: 'PAGE', up: 'UP', down: 'DOWN', messageMark: '❯ ' };
+    const open = () => {
+      const sent: string[] = [];
+      installBridge({
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
+      });
+      const ref = createRef<TerminalHandle>();
+      const { container } = render(
+        <TerminalPane
+          ref={ref}
+          terminalId="t1"
+          fontSize={13}
+          scrollback={100}
+          rightClick="paste"
+          connectionEpoch={1}
+        />,
+      );
+      const term = terminals.at(-1)!;
+      term.lines = ['Welcome', '❯ Fix the restore', '', 'Done.'];
+      return {
+        sent,
+        pane: ref.current!,
+        term,
+        host: container.firstElementChild!.firstElementChild!,
+      };
+    };
+
+    it('reads the screen of an agent that draws on the second screen', async () => {
+      const { pane, term, sent } = open();
+      term.switchScreen('alternate');
+      expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('found');
+      expect(sent).toEqual(['END']);
+    });
+
+    it('sends no keys to an agent that prints to the first screen', async () => {
+      const { pane, sent } = open();
+      expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('missing');
+      expect(sent).toEqual([]);
+    });
+
+    it('stops when the owner presses a key or turns the wheel in the terminal', async () => {
+      const { pane, term, sent, host } = open();
+      term.switchScreen('alternate');
+      for (const stop of [() => fireEvent.keyDown(host), () => fireEvent.wheel(host)]) {
+        sent.length = 0;
+        const jump = pane.jumpTo(history, 'Not here', 0);
+        stop();
+        expect(await jump).toBe('stopped');
+        expect(sent).toEqual(['END']);
+      }
+    });
+
+    it('stops for a newer jump', async () => {
+      const { pane, term } = open();
+      term.switchScreen('alternate');
+      const first = pane.jumpTo(history, 'Not here', 0);
+      const second = pane.jumpTo(history, 'Fix the restore', 0);
+      expect(await first).toBe('stopped');
+      expect(await second).toBe('found');
+    });
   });
 
   describe('output around the attach', () => {

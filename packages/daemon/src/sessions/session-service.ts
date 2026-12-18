@@ -17,6 +17,7 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
@@ -1040,9 +1041,12 @@ export class SessionService {
   }
 
   terminals(sessionId: string): Terminal[] {
+    const command = this.agentConfig(this.store.getSession(sessionId)?.agent ?? '')?.command;
+    const history = command === undefined ? undefined : terminalHistoryOf(basename(command));
     return this.store.terminalsOf(sessionId).map((terminal) => ({
       ...terminal,
       alive: this.host.isAlive(terminal.id),
+      ...(terminal.kind === 'agent' && history && { history }),
     }));
   }
 

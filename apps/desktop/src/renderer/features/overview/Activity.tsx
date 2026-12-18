@@ -18,12 +18,49 @@ function withKind(entry: Entry): Entry {
   return isFromOwner(text) ? { ...entry, kind: 'message', text } : entry;
 }
 
+/** How many messages of the owner after entry look the same as it. Activity goes newest first. */
+export function newerAlike(
+  activity: Entry[],
+  entry: Entry,
+  alike: (a: string, b: string) => boolean,
+): number {
+  return activity
+    .slice(
+      0,
+      activity.findIndex(({ id }) => id === entry.id),
+    )
+    .map(withKind)
+    .filter(
+      (other) =>
+        other.kind === 'message' &&
+        other.sessionId === entry.sessionId &&
+        alike(other.text, entry.text),
+    ).length;
+}
+
+/** Moves the agent terminal to a message of the owner. */
+export interface MessageJump {
+  /** The entry that the terminal moves to or shows, or null. */
+  entryId: number | null;
+  /** True when the terminal does not have that message. */
+  missing: boolean;
+  onJump: (entry: Entry) => void;
+}
+
 /**
  * What the session did and what the owner sent to it, newest first, with a filter for the
  * messages of the owner. A message that the owner sent to a session below this one is an
- * entry like the others.
+ * entry like the others. With jump, each message of the owner is a button.
  */
-export function Activity({ sessionId, activity }: { sessionId: string; activity: Entry[] }) {
+export function Activity({
+  sessionId,
+  activity,
+  jump,
+}: {
+  sessionId: string;
+  activity: Entry[];
+  jump?: MessageJump;
+}) {
   const [filter, setFilter] = useState<Filter>(() =>
     localStorage.getItem(FILTER) === 'mine' ? 'mine' : 'all',
   );
@@ -52,15 +89,44 @@ export function Activity({ sessionId, activity }: { sessionId: string; activity:
         </p>
       ) : (
         <ol className={styles.activity}>
-          {shown.map((entry) => (
-            <li key={entry.id} data-tone={entry.tone} data-mine={isMine(entry) || undefined}>
-              <span className={styles.time}>{when(entry.at)}</span>
-              <span className={styles.entryText}>
-                {entry.kind === 'message' && !isMine(entry) && ASKED}
-                {entry.text}
-              </span>
-            </li>
-          ))}
+          {shown.map((entry) => {
+            const mine = isMine(entry);
+            const at = jump?.entryId === entry.id;
+            const content = (
+              <>
+                <span className={styles.time}>{when(entry.at)}</span>
+                <span className={styles.entryText}>
+                  {entry.kind === 'message' && !mine && ASKED}
+                  {entry.text}
+                </span>
+              </>
+            );
+            return (
+              <li key={entry.id} data-tone={entry.tone} data-mine={mine || undefined}>
+                {mine && jump ? (
+                  <button
+                    type="button"
+                    className={styles.jump}
+                    title="Scroll the terminal to this message"
+                    aria-current={(at && !jump.missing) || undefined}
+                    onClick={() => jump.onJump(entry)}
+                  >
+                    {content}
+                    <span className={styles.go} aria-hidden="true">
+                      ←
+                    </span>
+                  </button>
+                ) : (
+                  content
+                )}
+                {at && jump?.missing && (
+                  <p className={styles.gone} role="status">
+                    This message is no longer in the terminal.
+                  </p>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
     </>

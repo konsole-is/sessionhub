@@ -101,6 +101,20 @@ export interface DoneReport {
 
 export type TerminalKind = 'agent' | 'shell';
 
+/** How to move through the history that an agent keeps itself, and how its messages look. */
+export interface TerminalHistory {
+  /** The keys that go to the bottom of the conversation. */
+  toEnd: string;
+  /** The keys that go up by less than one screen. */
+  pageUp: string;
+  /** The keys that go up by a few rows. */
+  up: string;
+  /** The keys that go down by a few rows. */
+  down: string;
+  /** What the first row of a message of the owner starts with. */
+  messageMark: string;
+}
+
 export interface Terminal {
   id: string;
   sessionId: string;
@@ -108,6 +122,8 @@ export interface Terminal {
   title: string;
   cwd: string;
   alive: boolean;
+  /** Left out for a shell, for an agent without it, and by an older daemon. */
+  history?: TerminalHistory;
 }
 
 export type PhaseState = 'done' | 'doing' | 'waiting' | 'next';

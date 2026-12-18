@@ -399,6 +399,49 @@
   color: var(--text);
 }
 
+.activity li:has(> .jump) {
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+/* The mark sits in the padding of the panel, so the text keeps its column. */
+.jump {
+  display: flex;
+  gap: var(--space-3);
+  margin-inline: calc(-1 * var(--space-2));
+  padding: 5px var(--space-2) 5px calc(var(--space-2) - 2px);
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jump:hover,
+.jump:focus-visible {
+  background: var(--surface-hover);
+}
+
+.jump[aria-current] {
+  border-left-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.go {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.gone {
+  margin: 0 0 var(--space-1);
+  color: var(--attention);
+  font-size: var(--text-xs);
+}
+
 .entryText {
   min-width: 0;
   overflow-wrap: anywhere;

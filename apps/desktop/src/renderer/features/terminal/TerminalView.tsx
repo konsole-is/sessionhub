@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type KeyboardEvent,
   type Ref,
 } from 'react';
@@ -18,10 +19,12 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
+import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
 import { phaseLinkContext } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
+import { looksSame, type JumpResult } from './history-jump.ts';
 import { PaneResizer } from './PaneResizer.tsx';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
 import { SideColumn } from './SideColumn.tsx';
@@ -191,6 +194,15 @@ function ShellRow({
 
 const noPlacement: Placement = [];
 
+/** The last jump of the agent terminal to a message of the owner. */
+interface Jump {
+  terminalId: string;
+  /** The newest message when the jump started. */
+  lastMessage: number | undefined;
+  entryId: number;
+  state: 'moving' | JumpResult;
+}
+
 /** What the window asks of the column right of the agent terminal. */
 export interface SideActions {
   /** Shows the side of the next tab. Nothing when the column does not show. */
@@ -261,6 +273,8 @@ export function TerminalView({
   // Without an agent terminal, the agent zone is the notice, so the keys reach Reopen or Take over.
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
+  const agentPane = useRef<TerminalHandle>(null);
+  const [lastJump, setLastJump] = useState<Jump | null>(null);
   const agentBar = useRef<HTMLElement>(null);
   useFocusZone({ kind: 'agentBar' }, agentBar);
 
@@ -351,6 +365,37 @@ export function TerminalView({
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
   };
 
+  const activity = overview.data?.activity ?? [];
+  const lastMessage = activity.find((entry) => entry.kind === 'message')?.id;
+  // A new message of the owner moves the agent to its latest text, which ends the jump.
+  const jumped =
+    lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;
+  const history = agent?.history;
+  const jump: MessageJump | undefined = history && {
+    entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
+    missing: jumped?.state === 'missing',
+    onJump: (entry) => {
+      const pane = agentPane.current;
+      if (!pane) return;
+      const started: Jump = {
+        terminalId: agent.id,
+        lastMessage,
+        entryId: entry.id,
+        state: 'moving',
+      };
+      setLastJump(started);
+      void pane
+        .jumpTo(history, entry.text, newerAlike(activity, entry, looksSame))
+        // A later jump shows its own result.
+        .then((state) => setLastJump((now) => (now === started ? { ...started, state } : now)));
+    },
+  };
+  const toLatest = () => {
+    if (history) agentPane.current?.toLatest(history);
+    agentPane.current?.focus();
+    setLastJump(null);
+  };
+
   const settings: Settings = {
     fontSize: config?.terminal.fontSize ?? 13,
     scrollback: config?.terminal.scrollback ?? 10000,
@@ -406,11 +451,19 @@ export function TerminalView({
           <div className={styles.agentArea}>
             <TerminalPane
               key={agent.id}
+              ref={agentPane}
               terminalId={agent.id}
               zone={{ kind: 'agent' }}
               autoFocus
               {...settings}
             />
+            {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (
+              <div className={styles.latest}>
+                <Button variant="primary" onClick={toLatest}>
+                  Back to the latest
+                </Button>
+              </div>
+            )}
             {promptsOpen && onPrompts && (
               <PromptBar
                 sessionId={session.id}
@@ -464,6 +517,7 @@ export function TerminalView({
             onSide={choose}
             onOpenThreads={onOpenThreads}
             visible={visible}
+            jump={jump}
             style={{ flexGrow: widths[1] }}
           >
             {shown.length > 0 && (

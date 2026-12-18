@@ -525,6 +525,28 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it('tells how to move through the history of an agent that it knows, and not of a shell', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const sessionId = session.id;
+    await client.request('terminals.openShell', { sessionId });
+    const histories = async () =>
+      (await client.request('terminals.list', { sessionId })).map(({ kind, history }) => [
+        kind,
+        history?.messageMark,
+      ]);
+    expect(await histories()).toEqual([
+      ['agent', undefined],
+      ['shell', undefined],
+    ]);
+    const { agents } = await client.request('config.get', {});
+    const agent = { ...agents[session.agent]!, command: '/usr/local/bin/claude' };
+    await setConfig({ agents: { ...agents, [session.agent]: agent } });
+    expect(await histories()).toEqual([
+      ['agent', '❯ '],
+      ['shell', undefined],
+    ]);
+  });
+
   it('lets the agent report through MCP and shows it in the overview', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };

@@ -2,7 +2,7 @@ import { useRef, type CSSProperties, type ReactNode } from 'react';
 import type { Overview, Session } from '@sessionhub/protocol';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
-import { Activity } from '../overview/Activity.tsx';
+import { Activity, type MessageJump } from '../overview/Activity.tsx';
 import { Artifacts } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/ProjectPhases.tsx';
@@ -30,6 +30,7 @@ export function SideColumn({
   onSide,
   onOpenThreads,
   visible,
+  jump,
   style,
   children,
 }: {
@@ -45,6 +46,8 @@ export function SideColumn({
   onOpenThreads: (prUrl: string) => void;
   /** False while another tab of the session hides the column. */
   visible: boolean;
+  /** Without it, the messages of the owner are plain text. */
+  jump?: MessageJump;
   style?: CSSProperties;
   children?: ReactNode;
 }) {
@@ -115,7 +118,7 @@ export function SideColumn({
               visible={visible}
             />
           ) : (
-            <Activity sessionId={session.id} activity={overview?.activity ?? []} />
+            <Activity sessionId={session.id} activity={overview?.activity ?? []} jump={jump} />
           )}
         </section>
       )}
