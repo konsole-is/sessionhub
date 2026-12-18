@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { diffCommitsText } from '../git/git.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import { fileAt, pinnedDiff, pinnedDiffChanges } from './pinned-diff.ts';
@@ -11,7 +12,7 @@ function fetchedRepo() {
   return repo;
 }
 
-describe('pinnedDiff', { timeout: 30_000 }, () => {
+describe('pinnedDiff', manyGitCommands, () => {
   it('lists the changed, added, renamed, deleted and binary files between two commits', async () => {
     const repo = fetchedRepo();
     const files = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);
@@ -70,7 +71,7 @@ describe('pinnedDiff', { timeout: 30_000 }, () => {
   });
 });
 
-describe('fileAt', { timeout: 30_000 }, () => {
+describe('fileAt', manyGitCommands, () => {
   it('returns the content of a file at a commit, and null for a missing path', async () => {
     const repo = fetchedRepo();
     expect(await fileAt(repo.dir, repo.head, 'changed.txt')).toBe('one\nTWO\nthree\n');
@@ -82,7 +83,7 @@ describe('fileAt', { timeout: 30_000 }, () => {
   });
 });
 
-describe('pinnedDiffChanges', { timeout: 30_000 }, () => {
+describe('pinnedDiffChanges', manyGitCommands, () => {
   /** Commits `files` on top of the head of the pull request, and returns the commit. */
   const commitOnHead = (
     repo: ReturnType<typeof fetchedRepo>,

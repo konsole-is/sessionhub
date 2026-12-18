@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { slashed } from '../../../../test/platform.ts';
 import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
@@ -35,7 +36,7 @@ function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   });
 }
 
-describe('review sessions', { timeout: 30_000 }, () => {
+describe('review sessions', manyGitCommands, () => {
   let repo: ReturnType<typeof testRepoWithPullRequest>;
   let daemon: Daemon;
   let client: RpcClient;

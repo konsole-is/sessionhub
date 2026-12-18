@@ -15,6 +15,7 @@ import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import {
   currentBranch,
@@ -536,7 +537,7 @@ function stateOf(dir: string): string {
 // Each test runs many git processes and real fetches, which take longer than 5 s on a busy
 // machine. A test that ran out of time would go on in the background and change the global
 // git configuration of the tests after it.
-describe('fetchBranch', { timeout: 30_000 }, () => {
+describe('fetchBranch', manyGitCommands, () => {
   it('fetches <branch> from github.com into the mirror with the ssh command of the user, and writes nothing into the repository', async () => {
     const remote = repo();
     const { dir, git } = repo();
@@ -802,7 +803,7 @@ describe('fetchBranch', { timeout: 30_000 }, () => {
   });
 });
 
-describe('fetchBranch and the mirror', { timeout: 30_000 }, () => {
+describe('fetchBranch and the mirror', manyGitCommands, () => {
   /** A remote with `count` files that allows partial fetches, a folder whose origin is acme/widgets, and a user ssh command for the remote. */
   function setupFetch(count = 1) {
     const remote = repo();
@@ -1122,7 +1123,7 @@ describe('withoutRepoFilters', () => {
   });
 });
 
-describe('fetchFromOrigin', { timeout: 30_000 }, () => {
+describe('fetchFromOrigin', manyGitCommands, () => {
   /** A main checkout with a bare origin, and a way to push a new commit to origin. */
   function withOrigin() {
     const repo = testRepo();
