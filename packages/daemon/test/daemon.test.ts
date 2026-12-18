@@ -26,11 +26,13 @@ import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
+import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
+import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { sessionRecord } from './helpers.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
@@ -189,6 +191,35 @@ describe('daemon over its socket', () => {
       expect(start).toBe(position);
       position = start! + data.length;
     }
+  });
+
+  it('shows a waiting session with a failed check as needing the owner in the list and the overview', async () => {
+    client.close();
+    await daemon.stop();
+    await startDaemon({ hosts: new HostRegistry([new FakeCodeHost()]) });
+    const { session } = await startSession();
+    const oid = '3f2a9c1d0e';
+    const check = { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED' };
+    const nodes = [{ ...check, conclusion: 'FAILURE', detailsUrl: null, databaseId: 1 }];
+    const read = prRead({
+      headRefOid: oid,
+      commits: { nodes: [{ commit: { oid, statusCheckRollup: { contexts: { nodes } } } }] },
+    } as never);
+    const url = 'https://github.com/acme/widgets/pull/5';
+    daemon.store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
+    daemon.store.saveHostItem('github:acme/widgets#5', {
+      ...read,
+      fetchedAt: Date.now(),
+      final: false,
+    });
+    const wait = { state: 'waiting', attention: 'a review', waitingSince: 1 } as const;
+    daemon.store.updateSession(session.id, wait);
+    const shown = { state: 'needs_you', attention: 'widgets #5: lint failed' };
+    expect(await client.request('sessions.list', {})).toMatchObject([shown]);
+    const overview = await client.request('overview.get', { sessionId: session.id });
+    expect(overview.session).toMatchObject(shown);
+    // The restart check still sees the wait that a restart would cut off.
+    expect((await client.request('restart.status', {})).midTurn).toMatchObject([wait]);
   });
 
   it('locates files of the session from the folder of a terminal', async () => {
