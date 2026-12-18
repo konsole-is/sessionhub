@@ -488,7 +488,7 @@ function Agents(props: SectionProps) {
         />
         <CheckSetting
           label="Remind the agent to report its work at the end of a turn"
-          hint="Only Claude Code agents, once a turn, when they changed files without an explanation or a status report."
+          hint="Remind Claude Code and Codex once per turn when changes lack an explanation or a status report."
           checked={config.remindToReport}
           error={errors.remindToReport}
           onSave={(remindToReport) =>
@@ -499,7 +499,7 @@ function Agents(props: SectionProps) {
       <SettingsGroup id="instructions">
         <TextAreaSetting
           label="Instructions for each session"
-          hint="Added to the system prompt of each session that sessionhub starts, for agents that take them (Claude Code). They come before your global instructions. A change reaches a session when it starts or reopens."
+          hint="Claude Code and Codex receive these instructions when a session starts or reopens. Codex also receives them after compaction."
           value={config.agentInstructions}
           defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
           error={errors.agentInstructions}

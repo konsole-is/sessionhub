@@ -85,8 +85,7 @@ function projectTables(lines: string[]): Map<string, string[]> | null {
 
 /**
  * Codex keeps trust in config.toml, under CODEX_HOME or `~/.codex`, as
- * `[projects."<path>"]` with `trust_level = "trusted"`. The repository has no TOML
- * parser, so the preparer reads only project table headers and appends one table.
+ * `[projects."<path>"]` with `trust_level = "trusted"`. The preparer reads only project table headers and appends one table.
  */
 export const codexPreparer: WorktreePreparer = {
   extraCopyFiles: [],

@@ -1,50 +1,89 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import type { InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys, useInstallStatus } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import styles from './InstallNotice.module.css';
 
-/** Offers to install the hooks and the MCP server in each Claude configuration folder that lacks them. */
 export function InstallNotice() {
   const client = useQueryClient();
-  const missing = (useInstallStatus().data ?? []).filter((status) => !status.hooks || !status.mcp);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  if (missing.length === 0) return null;
+  const { data = [], error } = useInstallStatus();
+  const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<string[]>([]);
+  if (!data.length && !error) return null;
 
-  const install = async (configDir: string) => {
-    if (busy !== null) return;
-    setBusy(configDir);
-    setError(null);
-    try {
-      await request('install.run', { configDir });
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(null);
-      void client.invalidateQueries({ queryKey: keys.install });
+  const change = async (targets: InstallStatus[], remove = false) => {
+    if (busy) return;
+    setBusy(true);
+    const failures: string[] = [];
+    for (const { agent, configDir } of targets) {
+      try {
+        const params = agent ? { agent, configDir } : { configDir };
+        const result = remove
+          ? await request('install.remove', params)
+          : await request('install.run', params);
+        if (result.problem) failures.push(`${configDir}: ${result.problem}`);
+      } catch (failure) {
+        failures.push(`${configDir}: ${(failure as Error).message}`);
+      }
     }
+    setProblems(failures);
+    await client.invalidateQueries({ queryKey: keys.install });
+    setBusy(false);
   };
 
   return (
-    <div className={styles.notice} role="status">
-      {missing.map((status) => (
-        <div key={status.configDir} className={styles.row}>
-          <span>
-            Claude in <code>{status.configDir}</code> does not report to sessionhub yet.
-          </span>
-          <Button
-            size="sm"
-            variant="primary"
-            aria-disabled={busy !== null}
-            onClick={() => void install(status.configDir)}
-          >
-            {busy === status.configDir ? 'Installing' : 'Install'}
+    <details className={styles.install}>
+      <summary>Install integrations</summary>
+      {data.map((status) => {
+        const codex = status.agent === 'codex';
+        const label = codex ? 'Codex' : 'Claude';
+        const present = status.hooks || status.mcp || status.skills;
+        return (
+          <div key={`${label}:${status.configDir}`} className={styles.row}>
+            <span>
+              {label} · <code>{status.configDir}</code>
+            </span>
+            <span>
+              Hooks {status.hooks ? 'configured' : 'missing'} · MCP{' '}
+              {status.mcp ? 'configured' : 'missing'}
+              {codex && ` · Skills ${status.skills ? 'installed' : 'missing'}`}
+            </span>
+            {codex && status.hooks && <span>Review SessionHub in /hooks and restart Codex.</span>}
+            {status.problem && <span className={styles.error}>{status.problem}</span>}
+            <div className={styles.actions}>
+              <Button size="sm" disabled={busy} onClick={() => void change([status])}>
+                {present ? 'Repair' : 'Install'} {label}
+              </Button>
+              {present && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => void change([status], true)}
+                >
+                  Remove {label}
+                </Button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {data.length >= 2 &&
+        data.some((status) => status.agent === 'codex') &&
+        data.some((status) => status.agent !== 'codex') && (
+          <Button size="sm" disabled={busy} onClick={() => void change(data)}>
+            {data.length === 2 ? 'Install both' : 'Install in all folders'}
           </Button>
-        </div>
-      ))}
-      {error && <p className={styles.error}>{error}</p>}
-    </div>
+        )}
+      {busy && <p role="status">Updating integrations…</p>}
+      {error && <p className={styles.error}>{error.message}</p>}
+      {problems.length > 0 && (
+        <p role="alert" className={styles.error}>
+          {problems.join(' ')}
+        </p>
+      )}
+    </details>
   );
 }

@@ -5,7 +5,7 @@ import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/
 import type { CliCommand, Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import { FEATURES, RpcError, VERSION } from '@sessionhub/protocol';
-import { ClaudeAdapter } from './agents/claude-adapter.ts';
+import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
@@ -23,7 +23,8 @@ import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
-import { install, installStatus } from './install/claude-install.ts';
+import { codexStatus, installCodex, uninstallCodex } from './install/codex-install.ts';
+import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
@@ -307,6 +308,10 @@ export class Daemon {
     // Spooled events are older than this start, so recovery has the last word.
     this.drainSpool();
     this.sessions.recoverAfterStart();
+    for (const session of this.store.listSessions()) {
+      if (session.agent === 'codex' && session.needsReopen)
+        collectTranscriptReplies(this.store, session);
+    }
     this.resuming = this.sessions.resumeAfterStart();
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
@@ -377,7 +382,7 @@ export class Daemon {
       status,
       lastMessage:
         !status && session.transcriptPath
-          ? (lastAssistantMessage(session.transcriptPath)?.text ?? null)
+          ? (lastAssistantMessage(session.transcriptPath, session.agent)?.text ?? null)
           : null,
       children: children.map(publicSession),
       artifacts: this.store.artifactsOf(ids),
@@ -430,6 +435,16 @@ export class Daemon {
         this.checkoutWatch.see(session),
         new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
       ]);
+      if (event.agent === 'codex' && event.event === 'SessionStart') {
+        const additionalContext = this.sessions.launchInstructions(session.id, true);
+        return additionalContext
+          ? {
+              stdout: JSON.stringify({
+                hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext },
+              }),
+            }
+          : null;
+      }
       if (!ci) return null;
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
@@ -492,7 +507,7 @@ export class Daemon {
     // The agents that the stop kills report their end. The hook spools such an event, and
     // the next start reads it.
     if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
-    if (event.agent !== 'claude')
+    if (event.agent !== 'claude' && event.agent !== 'codex')
       throw new RpcError(`no adapter for the agent ${event.agent}`, 'invalid');
     if (event.id !== undefined) {
       // A hook spools an event when the daemon did not answer in time, also when the
@@ -664,11 +679,38 @@ export class Daemon {
         this.notifier.changed('git');
         return this.config;
       },
-      'install.status': ({ configDir }) => {
+      'install.status': ({ configDir, agent }) => {
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
-        return dirs.map((dir) => installStatus(dir, this.cliCommand));
+        const statuses =
+          agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
+        if (agent === 'codex' || agent === 'both')
+          statuses.push(
+            codexStatus(
+              expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME),
+              this.cliCommand,
+              this.env.HOME,
+            ),
+          );
+        return statuses;
       },
-      'install.run': ({ configDir }) => install(configDir, this.cliCommand),
+      'install.run': ({ configDir, agent }) =>
+        agent === 'codex'
+          ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
+          : install(configDir, this.cliCommand),
+      'install.remove': async ({ configDir, agent }) => {
+        if (agent === 'codex')
+          return uninstallCodex(
+            expandHome(configDir, this.env.HOME),
+            this.cliCommand,
+            this.env.HOME,
+          );
+        const removed = await uninstall(configDir);
+        const status = installStatus(configDir, this.cliCommand);
+        if (removed.mcpLeftIn)
+          status.problem =
+            removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
+        return status;
+      },
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': async ({ caller, tool, args }) => {
         let session: SessionRecord | null = null;

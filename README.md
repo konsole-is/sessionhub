@@ -22,11 +22,11 @@ The agents of a project read the plan and link their phases to its steps, so eac
 
 ## Supported agents
 
-sessionhub supports Claude Code. Support for more agents comes soon.
+sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use Claude Code. Sessionhub blocks Codex launches there because repository settings could run commands.
 
 ## Installation
 
-sessionhub runs on Linux (x64) and macOS 12 or later. You must have git and Claude Code (the `claude` command) installed.
+sessionhub runs on Linux (x64) and macOS 12 or later. You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -42,7 +42,17 @@ On macOS, download the `.dmg` file. Use `mac-arm64` for Apple silicon or `mac-x6
 xattr -dr com.apple.quarantine /Applications/sessionhub.app
 ```
 
-When the app starts for the first time, click Install in the sidebar to connect it to Claude Code.
+Open **Install integrations** in the sidebar. Choose **Install Claude**, **Install Codex** or **Install both**. To start new sessions with Codex, choose `codex` under **Default agent** in Settings.
+
+### Connect Codex
+
+You can also run `sessionhub install --agent codex` from the terminal. On macOS, the CLI is at `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub`. Sessionhub adds its hooks and MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the `sessionhub` and `sessionhub-project` skills in `~/.agents/skills`.
+
+1. In Codex, open `/hooks`, review the SessionHub commands and approve them if you trust them. Restart Codex.
+2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the server.
+3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and use **Repair Codex** in the sidebar.
+
+Run `sessionhub uninstall --agent codex` to remove the integration. Sessionhub keeps edited entries and skills that another Codex home still uses.
 
 ## Contributing
 

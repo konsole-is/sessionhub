@@ -67,7 +67,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     event,
     payload,
     sessionEnv: process.env.SESSIONHUB_SESSION ?? null,
-    configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+    configDir: (agent === 'codex' ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR) ?? null,
     ancestors: chain.pids,
     ancestorNames: chain.names,
     at: Date.now(),

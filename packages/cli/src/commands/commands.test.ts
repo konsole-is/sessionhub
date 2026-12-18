@@ -199,6 +199,19 @@ describe('sessionhub hook', () => {
     });
   });
 
+  it('reports the Codex home independently of Claude settings', () => {
+    const env = { ...isolatedEnv(), CODEX_HOME: '/codex', CLAUDE_CONFIG_DIR: '/claude' };
+    const result = spawnSync(process.execPath, [bin, 'hook', 'codex', 'SessionStart'], {
+      env,
+      input: '{}',
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(readFileSync(resolvePaths(env).spool, 'utf8'))).toMatchObject({
+      agent: 'codex',
+      configDir: '/codex',
+    });
+  });
+
   it('exits 0 on input that is not JSON', () => {
     const result = spawnSync(process.execPath, [bin, 'hook', 'claude', 'Stop'], {
       env: isolatedEnv(),
@@ -362,6 +375,51 @@ describe('sessionhub daemon', () => {
       cli('daemon', 'stop');
     }
     expect(readFileSync(dump, 'utf8')).not.toMatch(/^SESSIONHUB_CLI/m);
+  });
+
+  it('installs, repairs and removes Codex without touching Claude', () => {
+    const env = isolatedEnv();
+    const dir = join(env.HOME!, 'codex-home');
+    env.CODEX_HOME = dir;
+    const fakeBin = join(env.HOME!, 'bin');
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, 'codex'), '#!/bin/sh\necho codex-cli 0.178.0\n', { mode: 0o755 });
+    env.PATH = `${fakeBin}:${env.PATH}`;
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    try {
+      expect(cli('install', '--agent', 'codex')).toMatchObject({
+        status: 0,
+        stdout: expect.stringContaining('/hooks'),
+      });
+      const hooks = join(dir, 'hooks.json');
+      writeFileSync(hooks, '{}');
+      expect(cli('install', '--agent', 'codex').status).toBe(0);
+      expect(readFileSync(hooks, 'utf8')).toContain('SessionStart');
+      expect(cli('uninstall', '--agent', 'codex').status).toBe(0);
+      expect(readFileSync(hooks, 'utf8')).not.toContain('sessionhub');
+      expect(existsSync(join(env.HOME!, '.claude'))).toBe(false);
+    } finally {
+      cli('daemon', 'stop');
+    }
+  });
+
+  it('checks both homes independently without installing anything', () => {
+    const env = isolatedEnv();
+    env.CODEX_HOME = join(env.HOME!, 'codex-home');
+    env.CLAUDE_CONFIG_DIR = join(env.HOME!, 'claude-home');
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    try {
+      const result = cli('install', '--agent', 'both', '--status');
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(`Claude ${env.CLAUDE_CONFIG_DIR}`);
+      expect(result.stdout).toContain(`Codex ${env.CODEX_HOME}`);
+      expect(existsSync(env.CODEX_HOME)).toBe(false);
+      expect(existsSync(env.CLAUDE_CONFIG_DIR)).toBe(false);
+    } finally {
+      cli('daemon', 'stop');
+    }
   });
 
   it('installs into a relative --config-dir below the folder where it runs', () => {

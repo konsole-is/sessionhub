@@ -342,6 +342,9 @@ export function TerminalView({
       >
         <header className={styles.bar}>
           <span>{session.agent}</span>
+          {agent && session.agent === 'codex' && !session.hooksSeen && (
+            <span role="status">No hook events yet. Check /hooks.</span>
+          )}
           <span className={styles.cwd}>{session.cwd}</span>
           <span className={styles.tools}>
             {agent && onPrompts && (

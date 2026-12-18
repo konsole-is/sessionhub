@@ -849,6 +849,9 @@ export interface RestartStatus {
 }
 
 export interface InstallStatus {
+  agent?: 'claude' | 'codex';
+  skills?: boolean;
+  problem?: string;
   configDir: string;
   hooks: boolean;
   mcp: boolean;

@@ -71,6 +71,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'config.get',
   'install.status',
   'install.run',
+  'install.remove',
 ]);
 
 /** Throws an RpcError with the code 'forbidden' for a method that the renderer may not call. */

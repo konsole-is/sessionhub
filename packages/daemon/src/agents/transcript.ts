@@ -23,35 +23,76 @@ interface RawEntry {
   isMeta?: boolean;
   timestamp?: string;
   message?: { role?: string; content?: unknown };
+  payload?: {
+    type?: string;
+    phase?: string;
+    message?: unknown;
+    role?: string;
+    content?: unknown;
+  };
 }
 
-function textOf(content: unknown): string {
+function textOf(content: unknown, type = 'text'): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
     .filter(
       (part): part is { type: string; text: string } =>
-        part?.type === 'text' && typeof part.text === 'string',
+        part?.type === type && typeof part.text === 'string',
     )
     .map((part) => part.text)
     .join('\n');
 }
 
+function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
+  const { type, payload, timestamp } = entry;
+  if (!payload || typeof timestamp !== 'string' || payload.phase === 'commentary') return null;
+  const at = Date.parse(timestamp);
+  if (!Number.isFinite(at)) return null;
+  if (type === 'event_msg') {
+    const text = typeof payload.message === 'string' ? payload.message.trim() : '';
+    if (!text) return null;
+    if (payload.type === 'user_message') return { role: 'user', text, at };
+    if (payload.type === 'agent_message') return { role: 'assistant', text, at };
+  }
+  if (type === 'response_item' && payload.type === 'message') {
+    const { role } = payload;
+    if (role !== 'user' && role !== 'assistant') return null;
+    const text = textOf(payload.content, role === 'user' ? 'input_text' : 'output_text').trim();
+    if (text) return { role, text, at };
+  }
+  return null;
+}
+
 /**
- * Lists the text messages of the user and the agent in a Claude Code transcript (JSON
+ * Lists the text messages of the user and the agent in a transcript (JSON
  * lines), in the order of the file, without entries marked `isMeta`. Only the end of the
  * file is read.
  */
-export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
+export function transcriptEntries(
+  file: string,
+  tailBytes = 512_000,
+  agent = 'claude',
+): TranscriptEntry[] {
   const raw = readTail(file, tailBytes);
   if (raw === null) return [];
   const entries: TranscriptEntry[] = [];
+  const seen = new Set<string>();
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     let entry: RawEntry;
     try {
       entry = JSON.parse(line) as RawEntry;
     } catch {
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    if (agent === 'codex') {
+      const message = rolloutMessage(entry);
+      if (!message || seen.has(line)) continue;
+      seen.add(line);
+      const previous = entries.at(-1);
+      if (previous?.role !== message.role || previous.text !== message.text) entries.push(message);
       continue;
     }
     const role = entry.message?.role;
@@ -63,7 +104,9 @@ export function transcriptEntries(file: string, tailBytes = 512_000): Transcript
   return entries;
 }
 
-export function lastAssistantMessage(file: string): TranscriptMessage | null {
-  const last = transcriptEntries(file).findLast((entry) => entry.role === 'assistant');
+export function lastAssistantMessage(file: string, agent = 'claude'): TranscriptMessage | null {
+  const last = transcriptEntries(file, undefined, agent).findLast(
+    (entry) => entry.role === 'assistant',
+  );
   return last ? { at: last.at, text: last.text } : null;
 }

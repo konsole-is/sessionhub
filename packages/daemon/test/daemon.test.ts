@@ -515,6 +515,70 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it('installs, checks and removes Codex without a Claude configuration', async () => {
+    const params = { agent: 'codex' as const, configDir: '~/.codex' };
+    const installed = await client.request('install.run', params);
+    expect(installed).toMatchObject({
+      agent: 'codex',
+      configDir: join(home, '.codex'),
+      hooks: true,
+      skills: true,
+      mcp: true,
+    });
+    expect(await client.request('install.status', { agent: 'codex' })).toEqual([installed]);
+    expect(await client.request('install.remove', params)).toMatchObject({
+      hooks: false,
+      skills: false,
+      mcp: false,
+    });
+    expect(existsSync(join(home, '.claude'))).toBe(false);
+  });
+
+  it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
+    const command = join(home, 'codex');
+    symlinkSync(process.execPath, command);
+    await setConfig({
+      agents: { codex: { command: `${command} ${fakeAgent}`, resume: null } },
+      defaultAgent: 'codex',
+    });
+    const sessions = [await startSession(), await startSession()];
+    const ids = sessions.map(({ session }) => session.id);
+    for (const id of ids) {
+      const env = { agent: 'codex', sessionEnv: id };
+      const answer = await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: id }, env),
+      );
+      expect(JSON.parse(answer!.stdout!).hookSpecificOutput).toMatchObject({
+        hookEventName: 'SessionStart',
+        additionalContext: expect.stringContaining('sessionhub'),
+      });
+      expect(daemon.sessions.tracksTurns(id)).toBe(true);
+      await client.request(
+        'hooks.event',
+        hookEvent('UserPromptSubmit', { prompt: id, session_id: id }, env),
+      );
+      const caller = { sessionEnv: id, parentPid: 0 };
+      await client.request('mcp.call', { caller, tool: 'report_status', args: { summary: id } });
+    }
+    for (const id of ids) {
+      const caller = { sessionEnv: id, parentPid: 0 };
+      const result = await client.request('mcp.call', { caller, tool: 'read_status', args: {} });
+      expect(JSON.parse(result.text).summary).toBe(id);
+      expect(daemon.sessions.get(id).state).toBe('working');
+    }
+  });
+
+  it('refuses Codex in untrusted reviews before creating a worktree', async () => {
+    await setConfig({
+      agents: { codex: { command: 'codex', resume: 'codex resume {id}' } },
+      defaultAgent: 'codex',
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo, agent: 'codex' }, 'owner', { untrustedCode: true }),
+    ).rejects.toThrow(/untrusted/);
+  });
+
   it('lets the agent report through MCP and shows it in the overview', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };
@@ -1860,7 +1924,8 @@ describe('daemon over its socket', () => {
         });
       writeFileSync(
         paths.spool,
-        [event('codex', 1, 'x'), '7', '{"cut short', event('claude', 2, 'abc')].join('\n') + '\n',
+        [event('unsupported', 1, 'x'), '7', '{"cut short', event('claude', 2, 'abc')].join('\n') +
+          '\n',
       );
     });
     expect(await client.request('sessions.list', {})).toMatchObject([

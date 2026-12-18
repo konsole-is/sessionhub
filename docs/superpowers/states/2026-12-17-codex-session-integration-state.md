@@ -6,10 +6,13 @@ tracking_issue: 247
 feature_branch: feat/codex-session-integration
 status: foundational-wave
 ---
+
 # Codex session integration
 
 ## Phases
+
 Design approved. One PR to main. Implementation and review pending.
 
 ## Resume checklist
+
 Check the branch, issue 247, working tree and plan before continuing.
