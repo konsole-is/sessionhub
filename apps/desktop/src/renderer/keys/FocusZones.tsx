@@ -33,7 +33,7 @@ export interface ZoneRegistry {
   stepItem(zone: Zone, step: 1 | -1): boolean;
   /** The number of shell rows on the screen, each a zone. */
   shellRowCount(): number;
-  /** The shell row that last held the focus, or null when no shell row held it yet. */
+  /** The shell row that last held the focus, or null when none did or that row is gone. */
   lastShellRow(): number | null;
 }
 
@@ -112,7 +112,8 @@ const items = (element: HTMLElement) =>
  */
 export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
-  const lastShellRow = useRef<number | null>(null);
+  // The element, because the number of a row changes when a row above it goes away.
+  const lastShell = useRef<HTMLElement | null>(null);
   const registry = useMemo<ZoneRegistry>(() => {
     const matching = (element: Element | null) => {
       let best: { zone: Zone; element: HTMLElement } | null = null;
@@ -154,7 +155,12 @@ export function useZoneRegistry(): ZoneRegistry {
       },
       shellRowCount: () =>
         [...entries.current.values()].filter(({ zone }) => zone.kind === 'shell').length,
-      lastShellRow: () => lastShellRow.current,
+      lastShellRow: () => {
+        for (const { zone, entry } of entries.current.values())
+          if (zone.kind === 'shell' && entry.ref.current && entry.ref.current === lastShell.current)
+            return zone.row;
+        return null;
+      },
     };
   }, []);
 
@@ -175,7 +181,8 @@ export function useZoneRegistry(): ZoneRegistry {
     // On the way out, because a terminal can take the focus before its row registers.
     const onFocusOut = (event: FocusEvent) => {
       const left = registry.zoneOf(event.target as Element);
-      if (left?.kind === 'shell' || left?.kind === 'shellBar') lastShellRow.current = left.row;
+      if (left?.kind === 'shell' || left?.kind === 'shellBar')
+        lastShell.current = registry.elementOf({ kind: 'shell', row: left.row });
       mark(find(event.relatedTarget as Element | null));
     };
     document.addEventListener('focusin', onFocusIn);
