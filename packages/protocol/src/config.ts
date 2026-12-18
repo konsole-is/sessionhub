@@ -71,7 +71,7 @@ const notificationsSchema = z
   })
   .default(() => ({ ...defaultNotifications }));
 
-/** Review feedback on the pull requests and issues of the sessions. */
+/** Review feedback on the pull requests and issues of the sessions, and the review sessions. */
 const reviewsSchema = z
   .object({
     /** The kinds of entries that wait for the owner, and that auto-fix sends. */
@@ -97,6 +97,8 @@ const reviewsSchema = z
     ciRule: z.string().default(DEFAULT_CI_RULE),
     /** The text under each CI result message. */
     ciInstructions: z.string().default(DEFAULT_CI_INSTRUCTIONS),
+    /** Added to the end of the first prompt of each review session. Empty adds nothing. */
+    startInstructions: z.string().default(''),
     notifications: notificationsSchema,
   })
   // A new object for each parse, so that a change to one configuration reaches no other.
@@ -110,6 +112,7 @@ const reviewsSchema = z
     ciResults: true,
     ciRule: DEFAULT_CI_RULE,
     ciInstructions: DEFAULT_CI_INSTRUCTIONS,
+    startInstructions: '',
     notifications: { ...defaultNotifications },
   }));
 
