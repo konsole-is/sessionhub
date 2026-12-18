@@ -6,6 +6,7 @@ export * from './fuzzy-score.ts';
 export * from './methods.ts';
 export * from './model.ts';
 export * from './owner-messages.ts';
+export * from './path-names.ts';
 export * from './phase-links.ts';
 export * from './project-messages.ts';
 export * from './review-messages.ts';

@@ -19,6 +19,7 @@ import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
+import { isWindowsPath, pathBelow } from '@sessionhub/protocol';
 
 interface Located {
   workspace: Workspace;
@@ -44,21 +45,19 @@ function locate(view: View, ref: FileRef | null): Located | null {
  */
 function fileAt(view: View, path: string): FileRef | null {
   for (const workspace of view.workspaces) {
-    const relative = path.startsWith(`${workspace.root}/`)
-      ? path.slice(workspace.root.length + 1)
-      : path.startsWith('/')
-        ? null
-        : path.replace(/^\.\//, '');
+    const relative =
+      pathBelow(workspace.root, path) ??
+      (path.startsWith('/') || isWindowsPath(path) ? null : path.replace(/^\.\//, ''));
     if (relative !== null && locate(view, { root: workspace.root, path: relative }))
       return { root: workspace.root, path: relative };
   }
   const workspace =
-    view.workspaces.find((candidate) => path.startsWith(`${candidate.root}/`)) ??
+    view.workspaces.find((candidate) => pathBelow(candidate.root, path) !== null) ??
     view.workspaces[0];
   if (!workspace) return null;
   return {
     root: workspace.root,
-    path: path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path,
+    path: pathBelow(workspace.root, path) ?? path,
   };
 }
 

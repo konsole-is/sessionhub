@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +9,7 @@ import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-sk
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
+import { realPath } from '../fs/folders.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -309,7 +310,7 @@ export function mcpRemoveCommand(configDir: string): string {
 /** settings.json of a folder. Through a symlink, the file it names, so that the link stays. */
 function settingsFileOf(configDir: string): string {
   const linked = join(configDir, 'settings.json');
-  return existsSync(linked) ? realpathSync(linked) : linked;
+  return existsSync(linked) ? realPath(linked) : linked;
 }
 
 /** The environment for a `claude` that works on the configuration folder `configDir`. */

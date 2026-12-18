@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import type {
   Change,
   ChangeFile,
@@ -39,6 +39,7 @@ import type {
   TestLinkRecord,
 } from '../store/store.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
+import { isBelow, isWithin, pathInRepository, realPathOrNull } from '../fs/folders.ts';
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
@@ -323,9 +324,9 @@ export class ChangesService {
     const dir = resolve(session.cwd, root);
     const gitRoot = await repoRoot(dir);
     const own = (await this.roots(session)).filter((ref) => ref.sessionId === session.id);
-    let real = realPath(gitRoot ?? dir);
+    let real = realPathOrNull(gitRoot ?? dir);
     while (real !== null) {
-      const match = own.find((ref) => realPath(ref.root) === real);
+      const match = own.find((ref) => realPathOrNull(ref.root) === real);
       if (match) return match.root;
       const parent = gitRoot === null ? dirname(real) : real;
       real = parent === real ? null : parent;
@@ -354,15 +355,15 @@ export class ChangesService {
    * paths that leave the folder, also through a symlink. The file need not exist.
    */
   async resolveFile(session: SessionRecord, root: string, path: string): Promise<string> {
-    const real = realPath(root);
+    const real = realPathOrNull(root);
     const roots = await this.roots(session);
-    if (real === null || !roots.some((ref) => realPath(ref.root) === real))
+    if (real === null || !roots.some((ref) => realPathOrNull(ref.root) === real))
       throw new RpcError(`${root} is not a folder of this session`, 'invalid');
     const full = join(real, path);
     let existing = full;
     while (!entryExists(existing) && existing !== real) existing = dirname(existing);
-    const target = realPath(existing);
-    if (!isInside(real, full) || target === null || !isInside(real, target + '/'))
+    const target = realPathOrNull(existing);
+    if (!isBelow(real, full) || target === null || !isWithin(real, target))
       throw new RpcError('the path leaves the folder', 'invalid');
     return full;
   }
@@ -380,26 +381,26 @@ export class ChangesService {
     if (paths.length > MAX_LOCATE_PATHS)
       throw new RpcError(`at most ${MAX_LOCATE_PATHS} paths at once`, 'invalid');
     const roots = (await this.roots(session)).flatMap((ref) => {
-      const real = realPath(ref.root);
+      const real = realPathOrNull(ref.root);
       return real === null ? [] : [{ root: ref.root, real }];
     });
     // The deepest folder wins, so a file in a nested repository belongs to it.
     roots.sort((a, b) => b.real.length - a.real.length);
     return paths.map((path) => {
-      const target = realPath(resolve(cwd, path));
+      const target = realPathOrNull(resolve(cwd, path));
       if (target === null || !isFile(target)) return null;
-      const owner = roots.find((candidate) => isInside(candidate.real, target));
-      return owner ? { root: owner.root, path: relative(owner.real, target) } : null;
+      const owner = roots.find((candidate) => isBelow(candidate.real, target));
+      return owner ? { root: owner.root, path: pathInRepository(owner.real, target) } : null;
     });
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
   async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
     const full = await this.resolveFile(session, root, path);
-    const target = realPath(full);
-    const folder = realPath(root);
+    const target = realPathOrNull(full);
+    const folder = realPathOrNull(root);
     if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
-    if (!isInside(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
+    if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
@@ -623,11 +624,6 @@ function sortFiles(files: ChangeFile[]): ChangeFile[] {
   );
 }
 
-/** True when `path` is below the folder `root`. */
-function isInside(root: string, path: string): boolean {
-  return path.startsWith(root.endsWith('/') ? root : root + '/');
-}
-
 function isFile(path: string): boolean {
   try {
     return statSync(path).isFile();
@@ -643,14 +639,5 @@ function entryExists(path: string): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-/** The path with every symlink resolved, so that two names of one folder compare equal. Null when it does not exist. */
-function realPath(path: string): string | null {
-  try {
-    return realpathSync(path);
-  } catch {
-    return null;
   }
 }

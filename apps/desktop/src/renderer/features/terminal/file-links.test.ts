@@ -106,3 +106,22 @@ describe('cellText', () => {
     expect(cellText(cellLine(['a', null, 'b'])).text).toBe('a b');
   });
 });
+
+describe('paths on Windows', () => {
+  it('finds paths with a drive and with either slash, with their line', () => {
+    const text = 'C:\\repo\\src\\a.ts:42:7 and src\\b.ts, D:/x/c.ts.';
+    expect(findPaths(text, true).map(({ path, line }) => [path, line])).toEqual([
+      ['C:\\repo\\src\\a.ts', 42],
+      ['src\\b.ts', null],
+      ['D:/x/c.ts', null],
+    ]);
+    expect(findPaths('see https://x.io/a.ts', true)).toEqual([]);
+  });
+
+  it('opens a file URL with a drive', () => {
+    expect(pathOfFileUrl('file:///C:/my%20repo/a.ts#L3')).toEqual({
+      path: 'C:/my repo/a.ts',
+      line: 3,
+    });
+  });
+});

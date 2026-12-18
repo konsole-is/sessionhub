@@ -1,4 +1,5 @@
-import { isAbsolute, join, normalize, relative } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { pathInRepository } from '../fs/folders.ts';
 
 export type CoverageFormat = 'lcov' | 'cobertura' | 'go';
 
@@ -50,7 +51,7 @@ class Collector {
 /** Makes a path from a report relative to the repository root. */
 function toRepoPath(path: string, root: string, base = root): string {
   const absolute = isAbsolute(path) ? path : join(base, path);
-  return normalize(relative(root, absolute));
+  return pathInRepository(root, absolute);
 }
 
 export function parseLcov(text: string, root: string): Coverage {

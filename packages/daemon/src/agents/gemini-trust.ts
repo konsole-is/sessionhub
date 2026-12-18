@@ -1,9 +1,10 @@
-import { mkdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { mkdirSync, rmdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { envValue, readTrustRecord, replaceTrustRecord } from './trust-files.ts';
 import type { WorktreePreparer } from './worktree-preparers.ts';
+import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 const TRUST_LEVELS = ['TRUST_FOLDER', 'TRUST_PARENT', 'DO_NOT_TRUST'] as const;
 type TrustLevel = (typeof TRUST_LEVELS)[number];
@@ -17,19 +18,6 @@ function normalize(path: string): string {
     : absolute;
 }
 
-function realOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function isInside(parent: string, child: string): boolean {
-  const path = relative(parent, child);
-  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-}
-
 /**
  * Gemini's answer for the folder `folder`: the rule with the longest path that covers it
  * decides, and null means that no rule covers it. A TRUST_PARENT rule covers the folder
@@ -38,12 +26,12 @@ function isInside(parent: string, child: string): boolean {
 function trustOf(rules: Rules, folder: string): boolean | null {
   const normalized = new Map<string, TrustLevel>();
   for (const [path, value] of Object.entries(rules)) normalized.set(normalize(path), value);
-  const target = normalize(realOrSelf(folder));
+  const target = normalize(realPathOrSame(folder));
   let longest = -1;
   let level: TrustLevel | null = null;
   for (const [path, value] of normalized) {
-    const covered = normalize(realOrSelf(value === 'TRUST_PARENT' ? dirname(path) : path));
-    if (isInside(covered, target) && path.length > longest) {
+    const covered = normalize(realPathOrSame(value === 'TRUST_PARENT' ? dirname(path) : path));
+    if (isWithin(covered, target) && path.length > longest) {
       longest = path.length;
       level = value;
     }
@@ -79,7 +67,7 @@ const LOCK_RETRY_MS = 50;
  * it cannot make the lock folder for another reason.
  */
 async function withGeminiLock(file: string, work: () => void): Promise<boolean> {
-  const lock = `${realpathSync(file)}.lock`;
+  const lock = `${realPath(file)}.lock`;
   for (let attempt = 1; ; attempt++) {
     try {
       mkdirSync(lock);

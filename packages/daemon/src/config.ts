@@ -11,13 +11,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { configSchema, defaultConfig, type Config } from '@sessionhub/protocol';
 
 /** Replaces a leading `~` with the home folder. */
 export function expandHome(path: string, home = homedir()): string {
   if (path === '~') return home;
-  if (path.startsWith('~/')) return join(home, path.slice(2));
+  if (path.startsWith('~/') || path.startsWith(`~${sep}`)) return join(home, path.slice(2));
   return path;
 }
 

@@ -1,9 +1,10 @@
-import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { claudeJsonFile } from '../install/claude-install.ts';
 import { envValue, readTrustRecord, replaceTrustRecord } from './trust-files.ts';
 import type { WorktreePreparer } from './worktree-preparers.ts';
+import { isWithin, realPath } from '../fs/folders.ts';
+import { isWindowsPath } from '@sessionhub/protocol';
 
 type Projects = Record<string, unknown>;
 
@@ -20,15 +21,35 @@ function isTrusted(projects: Projects, folder: string): boolean {
   let home: string;
   try {
     // The record keys are real paths, and HOME can be a symlink.
-    home = realpathSync(homedir());
+    home = realPath(homedir());
   } catch {
     return false;
   }
   for (let current = folder; ; current = dirname(current)) {
-    const entry = projects[current];
+    const key = keyOf(projects, current);
+    const entry = key === null ? null : projects[key];
     if (current !== home && isObject(entry) && entry.hasTrustDialogAccepted === true) return true;
     if (dirname(current) === current) return false;
   }
+}
+
+/**
+ * The key of the record of the folder, or null without one. On Windows, a record can have
+ * either slash and another case, because these differ between versions of Claude Code.
+ */
+function keyOf(projects: Projects, folder: string): string | null {
+  if (Object.hasOwn(projects, folder)) return folder;
+  if (process.platform !== 'win32') return null;
+  const names = (key: string) =>
+    isWindowsPath(key) && isWithin(key, folder) && isWithin(folder, key);
+  return Object.keys(projects).find(names) ?? null;
+}
+
+/** The key for a new record of the folder: on Windows with the slash of the other records. */
+function newKey(projects: Projects, folder: string): string {
+  if (process.platform !== 'win32') return folder;
+  const backslash = Object.keys(projects).some((key) => key.includes('\\'));
+  return backslash ? folder : folder.replaceAll('\\', '/');
 }
 
 /**
@@ -52,8 +73,9 @@ export const claudePreparer: WorktreePreparer = {
     if (!isObject(data) || !isObject(data.projects)) return;
     const projects = data.projects;
     if (!isTrusted(projects, mainCheckout) || isTrusted(projects, worktree)) return;
-    const entry = projects[worktree];
-    projects[worktree] = { ...(isObject(entry) ? entry : {}), hasTrustDialogAccepted: true };
+    const key = keyOf(projects, worktree) ?? newKey(projects, worktree);
+    const entry = projects[key];
+    projects[key] = { ...(isObject(entry) ? entry : {}), hasTrustDialogAccepted: true };
     replaceTrustRecord(file, JSON.stringify(data, null, 2));
   },
 };
