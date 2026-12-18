@@ -499,9 +499,10 @@ export class ThreadService {
   /**
    * The agent's answer through reply_to_comment, and what the agent is told back. An
    * owner's thread, or a comment, review text or conflict from the Git tab, is resolved with
-   * `resolve`; a comment or review text then counts as read. On a thread sent to fix the
-   * answer is posted on the code host, and `resolve` resolves a review thread there and
-   * records the entry as fixed. When the post fails, the answer stays for the owner to post.
+   * `resolve`; a comment or review text then counts as read. `resolve` also withdraws the
+   * question that the session asked about the entry. On a thread sent to fix the answer is
+   * posted on the code host, and `resolve` resolves a review thread there and records the
+   * entry as fixed. When the post fails, the answer stays for the owner to post.
    */
   async agentReply(
     sessionId: string,
@@ -520,11 +521,13 @@ export class ThreadService {
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
-    if (resolve && key && (entry === 'comment' || entry === 'review')) {
-      // markRead settles the session, so the question goes first.
-      this.store.clearHostQuestion(key, host!.threadId);
+    if (resolve && key) {
+      // markRead and touch settle the session, so the question goes first.
+      this.store.clearHostQuestion(key, entry === 'conflict' ? 'conflict' : host!.threadId);
       // An edit after the text that the agent got still waits.
-      this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
+      if (entry === 'comment' || entry === 'review')
+        this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
+      else this.reviews.touch(key);
     }
     if (thread.fix && host) {
       const reply = this.get(threadId)

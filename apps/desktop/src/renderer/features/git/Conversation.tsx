@@ -43,12 +43,21 @@ export function Conversation({
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const filterRow = useRef<HTMLDivElement>(null);
-  const entries = filterConversation(conversation(item), filter);
+  // An answer can take an entry out of the filter. It stays until the owner chooses a filter,
+  // so that the owner sees the answer and what the session says to it.
+  const [messaged, setMessaged] = useState<ReadonlySet<string>>(new Set());
+  const all = conversation(item);
+  const matching = new Set(filterConversation(all, filter));
+  const entries = all.filter((entry) => matching.has(entry) || messaged.has(entry.id));
+  const choose = (next: ConversationFilter) => {
+    setMessaged(new Set());
+    onFilter(next);
+  };
   const onFilterKey = (event: KeyboardEvent, index: number) => {
     const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
-    onFilter(filters[next]!);
+    choose(filters[next]!);
     filterRow.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
   };
   const open = item.pullRequest?.state === 'open' || item.pullRequest?.state === 'draft';
@@ -69,7 +78,7 @@ export function Conversation({
             role="radio"
             aria-checked={filter === id}
             tabIndex={filter === id ? 0 : -1}
-            onClick={() => onFilter(id)}
+            onClick={() => choose(id)}
             onKeyDown={(event) => onFilterKey(event, index)}
           >
             {conversationFilterLabels[id]}
@@ -89,6 +98,7 @@ export function Conversation({
                 entry={entry}
                 sessionId={sessionId}
                 threads={threads}
+                onMessage={() => setMessaged((ids) => new Set(ids).add(entry.id))}
                 {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
               />
             </li>
@@ -108,11 +118,14 @@ function Entry({
   onOpenInChanges,
   sessionId,
   threads,
+  onMessage,
 }: {
   item: HostItem;
   entry: ConversationEntry;
   sessionId: string;
   threads: Thread[];
+  /** Called when the owner sends a message to the session about the entry. */
+  onMessage: () => void;
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const action = useAction();
@@ -240,6 +253,7 @@ function Entry({
         thread={chat}
         question={entry.question}
         waitingId={entry.waitingId}
+        onMessage={onMessage}
       />
       <section className={styles.onHost} aria-label={`On ${item.hostName}, public`}>
         <p className={styles.chatHead}>

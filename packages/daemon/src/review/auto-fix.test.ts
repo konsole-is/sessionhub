@@ -832,6 +832,39 @@ describe('AutoFix', () => {
     expect(store.getSession('A')!.attentionKind).not.toBe('review');
   });
 
+  it('withdraws the question about a review thread when the session resolves it with an answer', async () => {
+    const { autoFix, settings, addReviews, threads, store, reviews, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ threads: [reviewThread('T_a', 'R_bot', 'copilot', 'Check for null.')] });
+    await autoFix.run();
+    reviews.markRead(KEY, ['IC_1', 'IC_2', 'T1']);
+    const threadId = store.findHostThread('A', 'T_a')!;
+    threads.askOwner('A', threadId, 'Is a follow-up fine?');
+    expect(waiting()).toContainEqual(
+      expect.objectContaining({ threadId: 'T_a', question: 'Is a follow-up fine?' }),
+    );
+    await threads.agentReply('A', threadId, 'Still looking.', false);
+    expect(waiting().map((entry) => entry.threadId)).toContain('T_a');
+    await threads.agentReply('A', threadId, 'The follow-up solved this.', true);
+    expect(waiting().map((entry) => entry.threadId)).not.toContain('T_a');
+  });
+
+  it('withdraws the question about merge conflicts when the session resolves it with an answer', async () => {
+    const { threads, store, waiting } = await setup();
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'conflict', id: 'conflict' },
+      body: '',
+      fix: true,
+    });
+    threads.askOwner('A', thread.id, 'Keep both changes?');
+    expect(waiting()).toContainEqual(expect.objectContaining({ question: 'Keep both changes?' }));
+    await threads.agentReply('A', thread.id, 'Kept both.', true);
+    expect(store.hostQuestions().get(KEY)?.size ?? 0).toBe(0);
+  });
+
   it('gives an edited comment that the owner sends to fix again to the agent, and clears it with the answer', async () => {
     const { add, threads, typed, waiting } = await setup();
     const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };

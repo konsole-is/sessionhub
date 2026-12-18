@@ -5,6 +5,7 @@ import type { GitView as GitViewData, HostItem, Thread } from '@sessionhub/proto
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { thread as changesThread } from '../../test/changes.ts';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { prItem, pullRequestDetail } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -787,6 +788,65 @@ describe('The private chat with the session', () => {
         expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: true }),
         expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true }),
       ]);
+    });
+
+    /** Shows a question that the owner's answer closes, as the daemon does. */
+    const showAnswerable = () => {
+      let answered = false;
+      installBridge({
+        'git.get': () => ({
+          items: [answered ? item() : waits()],
+          hosts: [],
+          threads: [
+            answered
+              ? asked('T1', {
+                  messages: [
+                    ...askedThread().messages,
+                    { ...asked('T1').messages[1]!, id: 99, body: 'Yes, there too.' },
+                  ],
+                })
+              : askedThread(),
+          ],
+        }),
+        'git.ask': () => {
+          answered = true;
+          void client.invalidateQueries({ queryKey: keys.git('s1') });
+          return askedThread();
+        },
+      });
+      const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    };
+
+    it.each(['All', 'Waits for me'])(
+      'keeps the entry and its open chat after the owner answers, with the filter %s',
+      async (name) => {
+        const user = userEvent.setup();
+        showAnswerable();
+        await openConversation();
+        await user.click(filter(name));
+        await user.type(
+          screen.getByRole('textbox', { name: 'Answer Claude' }),
+          'Yes, there too.{Enter}',
+        );
+        const field = await screen.findByRole('textbox', { name: 'Message Claude' });
+        expect(field).toBeVisible();
+        const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
+          name: /^With Claude/,
+        });
+        expect(within(chat).getByText('Yes, there too.')).toBeVisible();
+        expect(within(chat).getByText(question)).toBeVisible();
+      },
+    );
+
+    it('drops an answered entry from Waits for me when the owner chooses the filter again', async () => {
+      const user = userEvent.setup();
+      showAnswerable();
+      await openConversation();
+      await user.click(filter('Waits for me'));
+      await user.click(screen.getByRole('button', { name: 'Go ahead' }));
+      await screen.findByRole('textbox', { name: 'Message Claude' });
+      await user.click(filter('Waits for me'));
+      expect(screen.getByText('Nothing here for this filter.')).toBeInTheDocument();
     });
 
     it('closes it without telling the session by marking the entry as read', async () => {
