@@ -1,9 +1,16 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
-import type { Activity as ActivityEntry, Artifact, Session } from '@sessionhub/protocol';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type {
+  Activity as ActivityEntry,
+  Artifact,
+  ArtifactRequest,
+  Session,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useGit, useOverview, useWorktrees } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { AskedDot } from '../../components/AskedDot.tsx';
 import { Button } from '../../components/Button.tsx';
+import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
@@ -28,6 +35,9 @@ interface OverviewProps {
   onOpenGitItem?: (url: string) => void;
   /** Opens a file in the Changes tab. */
   onOpenFile?: (path: string) => void;
+  /** The id of the request of the agent that the side panel opened last, kept while the view closes. */
+  openedRequest?: number | null;
+  onOpenedRequest?: (requestId: number) => void;
 }
 
 function reportedAt(at: number, now: number): string {
@@ -126,12 +136,20 @@ function SidePanel({
   activity,
   onOpenThreads,
   artifactFocus,
+  onArtifactFocused,
+  asked,
+  openedRequest,
+  onOpenedRequest,
 }: {
   sessionId: string;
   artifacts: Artifact[];
   activity: ActivityEntry[];
   onOpenThreads: (prUrl: string) => void;
   artifactFocus: ArtifactFocus | null;
+  onArtifactFocused: () => void;
+  asked: ArtifactRequest | null;
+  openedRequest: number | null;
+  onOpenedRequest: ((requestId: number) => void) | undefined;
 }) {
   const { data: worktrees, error: worktreesError } = useWorktrees(sessionId);
   const [tab, setTab] = useState<SideTab>(readSideTab);
@@ -141,6 +159,15 @@ function SidePanel({
     setHandled(artifactFocus.nonce);
     setTab('artifacts');
   }
+  // So does a request of the agent, once. To hide a panel that the owner works in would take
+  // the focus from it.
+  const panel = useRef<HTMLElement>(null);
+  const askedId = asked?.id;
+  useLayoutEffect(() => {
+    if (askedId === undefined || askedId === openedRequest) return;
+    if (!panel.current?.contains(document.activeElement) && !dialogOpen()) setTab('artifacts');
+    onOpenedRequest?.(askedId);
+  }, [askedId, openedRequest, onOpenedRequest]);
   const choose = (next: SideTab) => {
     setTab(next);
     localStorage.setItem(SIDE_TAB, next);
@@ -151,7 +178,7 @@ function SidePanel({
     { id: 'worktrees', label: 'Worktrees', count: worktrees?.length ?? 0 },
   ];
   return (
-    <aside className={styles.side} data-part-column>
+    <aside ref={panel} className={styles.side} data-part-column>
       <div
         className={styles.sideTabs}
         role="tablist"
@@ -185,6 +212,7 @@ function SidePanel({
                 <span className={styles.count}>{item.count}</span>
               </>
             )}
+            {item.id === 'artifacts' && asked && tab !== 'artifacts' && <AskedDot />}
           </button>
         ))}
       </div>
@@ -197,7 +225,13 @@ function SidePanel({
         aria-labelledby={`overview-${tab}-tab`}
       >
         {tab === 'artifacts' ? (
-          <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} focus={artifactFocus} />
+          <Artifacts
+            artifacts={artifacts}
+            onOpenThreads={onOpenThreads}
+            focus={artifactFocus}
+            onFocused={onArtifactFocused}
+            asked={asked}
+          />
         ) : tab === 'worktrees' ? (
           worktreesError ? (
             <p className={styles.empty}>{worktreesError.message}</p>
@@ -234,12 +268,15 @@ export function Overview({
   onOpenThreads,
   onOpenGitItem,
   onOpenFile,
+  openedRequest = null,
+  onOpenedRequest,
 }: OverviewProps) {
   const { data: overview, error } = useOverview(sessionId);
   const { data: git } = useGit(sessionId);
   const now = useNow();
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const showArtifact = useCallback((id: number) => setArtifactFocus({ id, nonce: Date.now() }), []);
+  const artifactFocused = useCallback(() => setArtifactFocus(null), []);
   const phasesRef = useRef<HTMLElement>(null);
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
@@ -340,6 +377,10 @@ export function Overview({
           activity={activity}
           onOpenThreads={onOpenThreads}
           artifactFocus={artifactFocus}
+          onArtifactFocused={artifactFocused}
+          asked={overview.artifactRequest ?? null}
+          openedRequest={openedRequest}
+          onOpenedRequest={onOpenedRequest}
         />
       }
     />

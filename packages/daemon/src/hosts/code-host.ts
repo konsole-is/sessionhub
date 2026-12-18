@@ -123,10 +123,15 @@ export interface PullRequestForReview {
   title: string;
   author: string;
   baseRefName: string;
+  /** The commit of the base branch that the host compares with. A merge or a close keeps it. */
+  baseRefOid: string;
   headRefName: string;
+  headRefOid: string;
   state: PullRequestStatus['state'];
   /** True when the owner wrote the pull request. */
   viewerIsAuthor: boolean;
+  /** True when the pull request asks the owner by name for a review. */
+  reviewRequested: boolean;
 }
 
 /** The text of the error that `submitReview` rejects with while the owner has a pending review. */
@@ -257,8 +262,17 @@ export interface CodeHost extends HostLinks {
    * `reviewRequested`.
    */
   openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>>;
-  /** The open pull requests, in any repository, that ask the owner for a review. */
-  reviewRequested(): Promise<HostPullRequestRow[]>;
+  /**
+   * The slug that the host uses now for each repository `slugs`, by the slug that was asked
+   * for. They differ after a rename. A repository that the host does not find gives no entry.
+   * Rejects when a request fails.
+   */
+  currentSlugs(slugs: string[]): Promise<Map<string, string>>;
+  /**
+   * The open pull requests, in any repository, that ask the owner for a review. `incomplete` is
+   * the message of the host when it left some out, else null. Rejects when the read fails.
+   */
+  reviewRequested(): Promise<{ rows: HostPullRequestRow[]; incomplete: string | null }>;
   /**
    * Sends one review of the owner, with its threads and replies. Unless it rejects with
    * `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not publish the review.

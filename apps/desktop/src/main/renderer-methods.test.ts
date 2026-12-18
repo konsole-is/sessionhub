@@ -27,7 +27,6 @@ function methodsTheRendererCalls(): string[] {
 
 /** The methods of the review view, which the allowlist holds before the renderer calls them. */
 const REVIEW_METHODS = [
-  'reviews.candidates',
   'reviews.start',
   'reviews.get',
   'reviews.readFile',

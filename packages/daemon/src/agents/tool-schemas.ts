@@ -217,6 +217,22 @@ export const toolSchemas = {
       .optional()
       .describe('A file of the artifact, absolute or relative to the folder of this session.'),
   }),
+  show_artifacts: z.object({
+    artifacts: z
+      .array(z.string().min(1).max(2048))
+      .min(1)
+      .max(10)
+      .describe(
+        'The artifacts to look at, each by the url or the path that you gave to add_artifact. The first one scrolls into view.',
+      ),
+    note: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe('One or two plain sentences: what the owner must look at, and why.'),
+  }),
   reply_to_comment: z.object({
     comment_id: z.number().int().positive(),
     text: z.string().min(1),
@@ -402,6 +418,8 @@ export const toolDescriptions: Record<ToolName, string> = {
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact: 'Show a pull request, issue, document or other result in the overview.',
+  show_artifacts:
+    'Ask the owner to look at artifacts of this session. sessionhub opens the list of artifacts beside your terminal, marks these and shows your note. Use it only when the owner must look at something in this turn, such as a plan to approve. Add the artifact with add_artifact first. A new call replaces the request before it, and the next message of the owner ends it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
@@ -428,6 +446,7 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
+  '- When the owner must look at an artifact in this turn, such as a plan to approve, call show_artifacts before the turn ends. Do not call it for work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',

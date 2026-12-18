@@ -15,6 +15,7 @@ import { RpcError, reviewProposeMessage, reviewStartPrompt } from '@sessionhub/p
 import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
+  configuredOrigin,
   currentBranch,
   fetchCommits,
   fetchPullRequest,
@@ -24,18 +25,21 @@ import {
   generatedByAttributes,
   mergeBase,
   pinCommit,
-  remoteUrl,
   repository,
   showFilePrefix,
-  tryGit,
   unpinCommits,
 } from '../git/git.ts';
-import type { RepoRef } from '../hosts/code-host.ts';
+import {
+  slugOf,
+  type CodeHost,
+  type PullRequestForReview,
+  type RepoRef,
+} from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
-import { reviewCandidates } from './candidates.ts';
+import { localClones, withClones, type Clone } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
 import { diffLinesRefusal, fileAt, pinnedDiff, reviewRefs } from './pinned-diff.ts';
@@ -62,6 +66,16 @@ export interface ReviewSessionDeps {
   /** The owner's text for the first prompt of each review session, as the configuration has it now. */
   startInstructions: () => string;
   fetchTimeoutMs?: number;
+}
+
+/** The result of a read of `host`. A read that fails rejects with the code `unavailable`. */
+function reading<T>(host: CodeHost, read: Promise<T>): Promise<T> {
+  return read.catch((error: unknown) => {
+    throw new RpcError(
+      `could not read ${host.displayName}: ${(error as Error).message}`,
+      'unavailable',
+    );
+  });
 }
 
 /**
@@ -96,11 +110,76 @@ export class ReviewSessionService {
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
   }
 
-  async candidates(): Promise<ResultOf<'reviews.candidates'>> {
-    const host = this.hosts.get('github');
+  async localRepositories(): Promise<ResultOf<'reviews.repositories'>> {
+    return (await this.clones()).map(({ slug, name, path }) => ({ slug, name, path }));
+  }
+
+  /**
+   * Rejects with `not_cloned` when `repo` is not a main checkout of `repositories.list`,
+   * `invalid` when its origin is on no code host that sessionhub reaches, and `unavailable` when
+   * the host gives no data for the repository.
+   */
+  async openPullRequests({
+    repo,
+  }: ParamsOf<'reviews.openPullRequests'>): Promise<ResultOf<'reviews.openPullRequests'>> {
+    const path = await this.mainCheckoutOf(repo);
+    const { host: hostId, slug } = await this.repoOf(path);
+    const host = this.hosts.get(hostId)!;
+    const read = (await reading(host, host.openPullRequests([slug]))).get(slug);
+    if (!read)
+      throw new RpcError(
+        `${host.displayName} gives no data for ${slug}. Make sure that the repository exists and that you can see it.`,
+        'unavailable',
+      );
+    return read.pullRequests.map((row) => ({ ...row, repoPath: path }));
+  }
+
+  async requested(): Promise<ResultOf<'reviews.requested'>> {
+    const clones = await this.clones();
+    const perHost = await Promise.all(
+      this.hosts.all().map(async (host) => {
+        const { rows, incomplete } = await reading(host, host.reviewRequested());
+        return { pullRequests: await reading(host, withClones(host, rows, clones)), incomplete };
+      }),
+    );
+    return {
+      pullRequests: perHost.flatMap(({ pullRequests }) => pullRequests),
+      incomplete: perHost.flatMap(({ incomplete }) => incomplete ?? []).join('; ') || null,
+    };
+  }
+
+  async resolveLink({
+    url,
+  }: ParamsOf<'reviews.resolveLink'>): Promise<ResultOf<'reviews.resolveLink'>> {
+    const ref = this.hosts.parseUrl(url.trim());
+    const host = ref && this.hosts.get(ref);
     if (!host)
-      return { repositories: [], pullRequests: [], error: 'sessionhub cannot reach GitHub.' };
-    return reviewCandidates(host, await this.repositories(), remoteUrl);
+      throw new RpcError(
+        'This is not a link to a pull request that sessionhub can read.',
+        'invalid',
+      );
+    const found = await reading(host, host.pullRequestForReview(slugOf(ref), ref.number));
+    if (!found) return null;
+    // The host gives the current name of the repository, which a link can have from before a rename.
+    const current = host.parseUrl(found.url) ?? ref;
+    const { title, author, headRefName, baseRefName, state, reviewRequested } = found;
+    const row = {
+      slug: slugOf(current),
+      number: ref.number,
+      url: found.url,
+      title,
+      author,
+      headRefName,
+      baseRefName,
+      state,
+      reviewRequested,
+    };
+    const [candidate] = await reading(host, withClones(host, [row], await this.clones()));
+    return candidate!;
+  }
+
+  private async clones(): Promise<Clone[]> {
+    return localClones(this.hosts, await this.repositories(), configuredOrigin);
   }
 
   /**
@@ -138,12 +217,7 @@ export class ReviewSessionService {
       );
     });
     if (!found) throw new RpcError(`${repo.slug} has no pull request #${number}`, 'not_found');
-    const fetched = await fetchPullRequest(
-      mainCheckout,
-      number,
-      found.baseRefName,
-      this.fetchTimeoutMs,
-    );
+    const fetched = await this.fetchForReview(mainCheckout, number, found);
     if (!fetched)
       throw new RpcError(
         `could not fetch pull request #${number} and ${found.baseRefName} from the origin of ${mainCheckout}`,
@@ -211,6 +285,16 @@ export class ReviewSessionService {
     return session;
   }
 
+  /** Fetches the head of a pull request and the commit that its diff starts from, or null. */
+  private async fetchForReview(mainCheckout: string, number: number, found: PullRequestForReview) {
+    if (found.state === 'open' || found.state === 'draft')
+      return fetchPullRequest(mainCheckout, number, found.baseRefName, this.fetchTimeoutMs);
+    // The base branch can be gone by now. After a merge it can hold the head, so the diff is empty.
+    const { headRefOid: head, baseRefOid: baseTip } = found;
+    const fetched = await fetchCommits(mainCheckout, [head, baseTip], this.fetchTimeoutMs);
+    return fetched ? { head, baseTip } : null;
+  }
+
   /** The real path of the main checkout `repo` of `repositories.list`, else `not_cloned`. */
   private async mainCheckoutOf(repo: string): Promise<string> {
     const notCloned = new RpcError(`${repo} is not a repository on this machine`, 'not_cloned');
@@ -231,14 +315,9 @@ export class ReviewSessionService {
 
   /** The repository of the origin of `mainCheckout` on a code host that sessionhub reaches. */
   private async repoOf(mainCheckout: string): Promise<RepoRef> {
-    // The URL as configured, before an insteadOf rewrite, and the first one, as git fetches from it.
-    const url = (await tryGit(mainCheckout, ['config', '--get-all', 'remote.origin.url']))?.split(
-      '\n',
-    )[0];
-    for (const host of url ? this.hosts.all() : []) {
-      const found = host.matchFetchUrl(url!);
-      if (found) return found;
-    }
+    const url = await configuredOrigin(mainCheckout);
+    const found = url && this.hosts.matchFetchUrl(url);
+    if (found) return found;
     throw new RpcError(
       `the origin of ${mainCheckout} is on no code host that sessionhub reaches`,
       'invalid',

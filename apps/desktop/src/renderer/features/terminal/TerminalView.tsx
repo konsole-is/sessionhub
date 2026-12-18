@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -12,6 +13,7 @@ import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.
 import { useAction } from '../../api/useAction.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
+import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
@@ -22,7 +24,7 @@ import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { PaneResizer } from './PaneResizer.tsx';
-import { nextSide, shownSide, sidesOf, type Side } from './side.ts';
+import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
 import { SideColumn } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
@@ -201,19 +203,22 @@ export interface SideActions {
  * the phases of the session, with the project plan for a session in a project, its artifacts,
  * its activity, or its shells, stacked in rows. The parent keeps the placement of the shells
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
- * and onSide get each new one. A shell that opens shows the shells.
+ * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
+ * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
+ * a dialog is open over it, and only the tab of the artifacts shows the request.
  */
 export function TerminalView({
   session,
   connectionEpoch,
   placement,
   onPlacement,
-  side,
+  side: choice,
   onSide,
   sideActions,
   onOpenThreads,
   onOpenGitItem,
   onOpenFile,
+  visible = true,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -223,8 +228,8 @@ export function TerminalView({
   placement: Placement;
   onPlacement: (placement: Placement) => void;
   /** The side that the owner chose, or null before a choice. */
-  side: Side | null;
-  onSide: (side: Side) => void;
+  side: SideChoice | null;
+  onSide: (choice: SideChoice) => void;
   sideActions?: Ref<SideActions>;
   /** Opens the Changes tab at the review threads of a pull request. */
   onOpenThreads: (prUrl: string) => void;
@@ -235,6 +240,8 @@ export function TerminalView({
    * path in a terminal names, at its line.
    */
   onOpenFile?: (path: string, line?: number) => void;
+  /** False while another tab of the session hides the view. */
+  visible?: boolean;
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
   /**
@@ -287,10 +294,14 @@ export function TerminalView({
         shells: shells.length,
       })
     : [];
-  const sideShown = shownSide(side, sides);
+  const sideShown = shownSide(choice?.side ?? null, sides);
+  const asked = overview.data?.artifactRequest?.id;
+  // Until the overview loads, the request that was open before the view closed stays known.
+  const opened = asked ?? choice?.request ?? null;
+  const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
-      if (sideShown) onSide(nextSide(sideShown, sides));
+      if (sideShown) choose(nextSide(sideShown, sides));
     },
   }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
@@ -299,12 +310,21 @@ export function TerminalView({
     if (!listed) return;
     const before = shellCount.current;
     shellCount.current = shells.length;
-    if (before !== null && shells.length > before) onSide('shells');
-  }, [listed, shells.length, onSide]);
+    if (before !== null && shells.length > before) choose('shells');
+  }, [listed, shells.length, choose]);
+
+  const zones = useZones();
+  useEffect(() => {
+    if (!sideShown || asked === undefined || asked === choice?.request) return;
+    const from = zones?.zoneOf(document.activeElement)?.kind;
+    // To hide a shell that the owner types in would take the focus from it. An open dialog gives
+    // the focus back when it closes, and the shell must still show then.
+    const inColumn = from === 'shell' || from === 'shellBar' || from === 'sideBody';
+    choose(inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
+  }, [sideShown, asked, choice?.request, choose, zones, visible]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
-  const zones = useZones();
   const shownBefore = useRef(shown);
   useEffect(() => {
     const before = shownBefore.current;
@@ -449,8 +469,9 @@ export function TerminalView({
             sides={sides}
             side={sideShown}
             shellCount={shells.length}
-            onSide={onSide}
+            onSide={choose}
             onOpenThreads={onOpenThreads}
+            visible={visible}
             style={{ flexGrow: widths[1] }}
           >
             {shown.length > 0 && (

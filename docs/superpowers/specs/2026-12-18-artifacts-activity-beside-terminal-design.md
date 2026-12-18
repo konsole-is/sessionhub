@@ -56,8 +56,9 @@ The look follows the sketch that the owner approved. The stories `Terminal/Side 
 - A new MCP tool, `show_artifacts`, takes one or more artifacts and an optional note. The agent names an artifact by the URL or the path that it gave to `add_artifact`. An unknown artifact is an error that names it.
 - The daemon keeps one request for each session. A new request replaces the old one. The next message of the owner, or a click on Dismiss, ends it.
 - The column opens Artifacts once for each request. The note sits under the filters and above the list. The artifacts have the accent mark, and the first one scrolls into view. A filter that hides one of them gives way, as it does for a phase link.
+- If the keyboard focus is in the column, such as in a shell, the column stays at its tab and only the dot shows. To hide that shell would take the focus from it.
 - If the owner goes to another tab, a dot on Artifacts says that the request is still there.
-- If the owner looks at another session or tab, the request waits and shows when they open the Terminal tab. The Overview shows the same note and marks.
+- If the owner looks at another session or tab, the request waits and shows when they open the Terminal tab. The Overview shows the same note and marks. It opens its Artifacts tab once for each request, with the same rule for the focus.
 - The instructions and the sessionhub skill tell the agent to use the tool only when the owner must look at something in this turn.
 
 ### The activity

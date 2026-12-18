@@ -255,6 +255,7 @@ describe('GithubHost.checkLog', () => {
 
 describe('GithubHost.pullRequestForReview', () => {
   const answer = (patch: Record<string, unknown> = {}) => ({
+    viewer: { login: 'owner' },
     repository: {
       pullRequest: {
         url: 'https://github.com/acme/widgets/pull/7',
@@ -262,9 +263,12 @@ describe('GithubHost.pullRequestForReview', () => {
         state: 'OPEN',
         isDraft: false,
         baseRefName: 'main',
+        baseRefOid: 'b'.repeat(40),
         headRefName: 'faster-export',
+        headRefOid: 'a'.repeat(40),
         viewerDidAuthor: false,
         author: { login: 'mona' },
+        reviewRequests: { nodes: [] },
         ...patch,
       },
     },
@@ -281,14 +285,30 @@ describe('GithubHost.pullRequestForReview', () => {
       title: 'Faster export',
       author: 'mona',
       baseRefName: 'main',
+      baseRefOid: 'b'.repeat(40),
       headRefName: 'faster-export',
+      headRefOid: 'a'.repeat(40),
       state: 'open',
       viewerIsAuthor: true,
+      reviewRequested: false,
     });
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain('repository(owner: "acme", name: "widgets")');
     expect(queries[0]).toContain('pullRequest(number: 7)');
     expect(queries[0]).not.toMatch(/^mutation/);
+  });
+
+  it('lets the next read of the pull request ask for the reviews of the owner by login', async () => {
+    const sent: Array<Record<string, unknown> | undefined> = [];
+    const host = new GithubHost(async (_query, variables) => {
+      sent.push(variables);
+      return answer();
+    });
+    await host.pullRequestForReview('acme/widgets', 7);
+    await host.fetchItems([
+      { host: 'github', owner: 'acme', repo: 'widgets', number: 7, kind: 'pr' },
+    ]);
+    expect(sent).toEqual([undefined, { viewer: 'owner' }]);
   });
 
   it('gives the state of a draft, a merged and a closed pull request', async () => {
@@ -298,6 +318,14 @@ describe('GithubHost.pullRequestForReview', () => {
     expect(await state({ isDraft: true })).toBe('draft');
     expect(await state({ state: 'MERGED' })).toBe('merged');
     expect(await state({ state: 'CLOSED' })).toBe('closed');
+  });
+
+  it('tells whether the pull request asks the owner for a review', async () => {
+    const reviewRequests = {
+      nodes: [{ requestedReviewer: {} }, { requestedReviewer: { login: 'Owner' } }],
+    };
+    const host = new GithubHost(async () => answer({ reviewRequests }));
+    expect((await host.pullRequestForReview('acme/widgets', 7))!.reviewRequested).toBe(true);
   });
 
   it('gives null when GitHub answers NOT_FOUND, and rejects on any other error', async () => {

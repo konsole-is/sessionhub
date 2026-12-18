@@ -40,6 +40,7 @@ const meta = {
     shellCount: 2,
     onSide: () => {},
     onOpenThreads: () => {},
+    visible: true,
   },
 } satisfies Meta<typeof SideColumn>;
 
@@ -49,5 +50,23 @@ type Story = StoryObj<typeof meta>;
 export const PhasesTab: Story = {};
 
 export const ArtifactsTab: Story = { args: { side: 'artifacts' } };
+
+const asked = {
+  id: 1,
+  sessionId: 's1',
+  artifactIds: [5, 6],
+  note: 'Compare the plan with the settings page. The page allows 0 retries, and the plan does not mention that.',
+  at: now,
+};
+
+/** The agent asked the owner to look at two artifacts. */
+export const AgentAsks: Story = {
+  args: { side: 'artifacts', overview: { ...meta.args.overview, artifactRequest: asked } },
+};
+
+/** The same request, while the owner looks at another tab. */
+export const AgentAsksBehindATab: Story = {
+  args: { side: 'phases', overview: { ...meta.args.overview, artifactRequest: asked } },
+};
 
 export const ActivityTab: Story = { args: { side: 'activity' } };

@@ -341,6 +341,14 @@ const migrations: string[] = [
   UPDATE activity SET kind = 'message', text = substr(text, length('You asked: ') + 1)
     WHERE substr(text, 1, length('You asked: ')) = 'You asked: '
     AND is_from_owner(substr(text, length('You asked: ') + 1));`,
+  // AUTOINCREMENT gives a request that replaces another one an id that was never used.
+  `CREATE TABLE artifact_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
+    artifact_ids TEXT NOT NULL,
+    note TEXT,
+    at INTEGER NOT NULL
+  );`,
 ];
 
 export type Database = DatabaseSync;

@@ -19,7 +19,7 @@ import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
-import type { Side } from './features/terminal/side.ts';
+import type { SideChoice } from './features/terminal/side.ts';
 import type { SideActions } from './features/terminal/TerminalView.tsx';
 import { useProjectFolds } from './features/sidebar/folds.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
@@ -121,12 +121,23 @@ export function App() {
       setPlacements((all) => ({ ...all, [sessionId]: placement })),
     [],
   );
-  // What the column right of the agent terminal shows, for each session.
-  const [sides, setSides] = useState<Record<string, Side>>({});
+  // What the owner chose to see right of the agent terminal, for each session.
+  const [sides, setSides] = useState<Record<string, SideChoice>>({});
   const sideActions = useRef<SideActions>(null);
   const sideOf = useCallback(
-    (sessionId: string) => (side: Side) =>
-      setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
+    (sessionId: string) => (choice: SideChoice) =>
+      setSides((all) => {
+        const before = all[sessionId];
+        const same = before?.side === choice.side && before.request === choice.request;
+        return same ? all : { ...all, [sessionId]: choice };
+      }),
+    [],
+  );
+  // The request of the agent that the Overview opened last, for each session.
+  const [overviewRequests, setOverviewRequests] = useState<Record<string, number>>({});
+  const overviewRequestOf = useCallback(
+    (sessionId: string) => (requestId: number) =>
+      setOverviewRequests((all) => ({ ...all, [sessionId]: requestId })),
     [],
   );
   // The section that Settings opens at.
@@ -548,6 +559,8 @@ export function App() {
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
                 sideActions={sideActions}
+                overviewRequest={overviewRequests[selected.id] ?? null}
+                onOverviewRequest={overviewRequestOf(selected.id)}
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}

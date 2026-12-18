@@ -404,6 +404,7 @@ export class Daemon {
           : null,
       children: children.map(publicSession),
       artifacts: this.store.artifactsOf([sessionId, ...below]),
+      artifactRequest: this.store.artifactRequest(sessionId),
       activity: this.store.activityShown(sessionId, below),
     };
   }
@@ -581,6 +582,11 @@ export class Daemon {
       'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
+      'artifacts.dismissRequest': ({ sessionId, requestId }) => {
+        const ended = this.store.endArtifactRequest(sessionId, requestId);
+        if (ended) this.notifier.changed('overview', sessionId);
+        return ended;
+      },
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
@@ -662,7 +668,10 @@ export class Daemon {
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),
-      'reviews.candidates': () => this.reviewSessions.candidates(),
+      'reviews.repositories': () => this.reviewSessions.localRepositories(),
+      'reviews.openPullRequests': (params) => this.reviewSessions.openPullRequests(params),
+      'reviews.requested': () => this.reviewSessions.requested(),
+      'reviews.resolveLink': (params) => this.reviewSessions.resolveLink(params),
       'reviews.start': (params) => this.reviewSessions.start(params),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>

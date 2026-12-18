@@ -783,6 +783,24 @@ describe('daemon over its socket', () => {
     expect(daemon.store.listSessions()).toHaveLength(0);
   });
 
+  it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const sessionId = session.id;
+    const call = (tool: string, args: Record<string, unknown>) =>
+      client.request('mcp.call', { caller: { sessionEnv: sessionId, parentPid: 0 }, tool, args });
+    const url = 'https://example.com/page';
+    await call('add_artifact', { kind: 'other', title: 'Page', url });
+    await call('show_artifacts', { artifacts: [url], note: 'Try the form.' });
+    const { artifacts, artifactRequest } = await client.request('overview.get', { sessionId });
+    expect(artifactRequest).toMatchObject({
+      artifactIds: [artifacts[0]!.id],
+      note: 'Try the form.',
+    });
+    const requestId = artifactRequest!.id;
+    await client.request('artifacts.dismissRequest', { sessionId, requestId });
+    expect((await client.request('overview.get', { sessionId })).artifactRequest).toBeNull();
+  });
+
   it('lets the agent report through MCP and shows it in the overview', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };
