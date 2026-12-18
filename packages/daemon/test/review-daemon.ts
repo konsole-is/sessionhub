@@ -52,6 +52,7 @@ export async function reviewDaemon() {
     baseRefName: 'main',
     baseRefOid: repo.baseTip,
     headRefName: 'faster-export',
+    headRefOid: repo.head,
     state: 'open',
     viewerIsAuthor: false,
     reviewRequested: false,

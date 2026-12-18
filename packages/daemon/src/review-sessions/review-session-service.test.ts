@@ -83,6 +83,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
       baseRefName: 'main',
       baseRefOid: repo.baseTip,
       headRefName: 'faster-export',
+      headRefOid: repo.head,
       state: 'open',
       viewerIsAuthor: false,
       reviewRequested: false,
@@ -135,6 +136,20 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(view.base).toBe(repo.mergeBase);
     expect(view.workspace.diff.map((file) => file.path)).toContain('changed.txt');
   });
+
+  it.each(['merged', 'closed'] as const)(
+    'starts a review of a %s pull request whose base branch is gone',
+    async (state) => {
+      host.reviewable.set('acme/widgets#1', {
+        ...host.reviewable.get('acme/widgets#1')!,
+        baseRefName: 'deleted',
+        state,
+      });
+      const view = await client.request('reviews.get', { sessionId: (await start()).id });
+      expect(view.head).toBe(repo.head);
+      expect(view.base).toBe(repo.mergeBase);
+    },
+  );
 
   it('gives the start prompt to the agent', async () => {
     const session = await start();
@@ -666,6 +681,7 @@ describe('reviews.candidates', () => {
       headRefName: 'feat/export',
       baseRefName: 'main',
       baseRefOid: 'b'.repeat(40),
+      headRefOid: 'a'.repeat(40),
       state: 'merged' as const,
       viewerIsAuthor: false,
       reviewRequested: true,

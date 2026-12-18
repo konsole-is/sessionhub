@@ -29,7 +29,12 @@ import {
   showFilePrefix,
   unpinCommits,
 } from '../git/git.ts';
-import { slugOf, type CodeHost, type RepoRef } from '../hosts/code-host.ts';
+import {
+  slugOf,
+  type CodeHost,
+  type PullRequestForReview,
+  type RepoRef,
+} from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
@@ -212,28 +217,13 @@ export class ReviewSessionService {
       );
     });
     if (!found) throw new RpcError(`${repo.slug} has no pull request #${number}`, 'not_found');
-    const fetched = await fetchPullRequest(
-      mainCheckout,
-      number,
-      found.baseRefName,
-      this.fetchTimeoutMs,
-    );
+    const fetched = await this.fetchForReview(mainCheckout, number, found);
     if (!fetched)
       throw new RpcError(
         `could not fetch pull request #${number} and ${found.baseRefName} from the origin of ${mainCheckout}`,
         'unavailable',
       );
-    let baseTip = fetched.baseTip;
-    if (found.state === 'merged') {
-      // After a merge commit, the base branch holds the head, so its tip gives an empty diff.
-      baseTip = found.baseRefOid;
-      if (!(await fetchCommits(mainCheckout, [baseTip], this.fetchTimeoutMs)))
-        throw new RpcError(
-          `could not fetch the base of the merged pull request #${number} from the origin of ${mainCheckout}`,
-          'unavailable',
-        );
-    }
-    const base = await mergeBase(mainCheckout, fetched.head, baseTip);
+    const base = await mergeBase(mainCheckout, fetched.head, fetched.baseTip);
     if (!base)
       throw new RpcError(
         `pull request #${number} has no commit in common with ${found.baseRefName}`,
@@ -293,6 +283,16 @@ export class ReviewSessionService {
     this.notifier.changed('sessions');
     this.notifier.changed('reviews', session.id);
     return session;
+  }
+
+  /** Fetches the head of a pull request and the commit that its diff starts from, or null. */
+  private async fetchForReview(mainCheckout: string, number: number, found: PullRequestForReview) {
+    if (found.state === 'open' || found.state === 'draft')
+      return fetchPullRequest(mainCheckout, number, found.baseRefName, this.fetchTimeoutMs);
+    // The base branch can be gone by now. After a merge it can hold the head, so the diff is empty.
+    const { headRefOid: head, baseRefOid: baseTip } = found;
+    const fetched = await fetchCommits(mainCheckout, [head, baseTip], this.fetchTimeoutMs);
+    return fetched ? { head, baseTip } : null;
   }
 
   /** The real path of the main checkout `repo` of `repositories.list`, else `not_cloned`. */
