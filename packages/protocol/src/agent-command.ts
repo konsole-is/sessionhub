@@ -50,6 +50,40 @@ export function claudeCommand(command: string) {
   return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
 }
 
+/**
+ * Adds the shell words `words`, which start with a space, to the arguments of the agent that
+ * `command` starts: before a comment, another command or a `--` that follows them.
+ */
+export function addAgentArguments(command: string, words: string): string {
+  const codex = codexCommand(command);
+  const start = (codex.matches ? codex : claudeCommand(command)).argumentsAt;
+  const end = start === undefined ? command.length : argumentsEnd(command, start);
+  if (!words || end === command.length) return command + words;
+  return `${command.slice(0, end).trimEnd()}${words} ${command.slice(end)}`;
+}
+
+/** The index in `command` where the arguments that start at `from` end. */
+function argumentsEnd(command: string, from: number): number {
+  let quote: string | null = null;
+  let depth = 0;
+  for (let i = from; i < command.length; i++) {
+    const char = command[i]!;
+    if (char === '\\' && quote !== "'") i++;
+    else if (quote) quote = char === quote ? null : quote;
+    else if (`"'\``.includes(char)) quote = char;
+    else if (char === '(') depth++;
+    else if (char === ')') depth--;
+    else if (depth === 0) {
+      const startsWord = i === from || /\s/.test(command[i - 1]!);
+      if (startsWord && (char === '#' || /^--(?=\s|$)/.test(command.slice(i, i + 3)))) return i;
+      // In a redirection such as 2>&1, & does not end the command.
+      const redirects = char === '&' && (command[i - 1] === '>' || command[i + 1] === '>');
+      if (';|&\n'.includes(char) && !redirects) return i;
+    }
+  }
+  return command.length;
+}
+
 function agentCommand(command: string, agent: string, variable: string) {
   const starts: number[] = [];
   const words = splitWords(command, true, starts);
@@ -85,7 +119,14 @@ function agentCommand(command: string, agent: string, variable: string) {
     if (word.startsWith('-')) continue;
     const program = word.split('/').at(-1);
     if (program === agent)
-      return { matches: true, program: word, home: changesHome ? null : home, exec, foreground };
+      return {
+        matches: true,
+        program: word,
+        home: changesHome ? null : home,
+        exec,
+        foreground,
+        argumentsAt: starts[index + 1] ?? command.length,
+      };
     if (program === 'env') {
       env = true;
       continue;

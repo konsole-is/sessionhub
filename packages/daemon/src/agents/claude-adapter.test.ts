@@ -160,7 +160,8 @@ describe('ClaudeAdapter', () => {
       agentProcessRunning: () => true,
       agentShellPid: () => null,
       setInbox,
-      inboxOf: (session, event, hook) => inboxOf(session, 'claude', event, hook, {}),
+      inboxOf: (session, event, hook) =>
+        inboxOf(session, { command: 'claude', hasMessageRule: true }, event, hook, {}),
     });
     store.insertSession(sessionRecord({ id: 'S' }));
     const from = { sessionEnv: 'S', inbox: { address: '/run/a.sock', token: 't' } };
@@ -170,6 +171,34 @@ describe('ClaudeAdapter', () => {
     expect(setInbox).toHaveBeenLastCalledWith('S', expect.any(ClaudeInbox));
     adapter.handle(hook('Stop', { permission_mode: 'bypassPermissions' }, from));
     expect(setInbox).toHaveBeenLastCalledWith('S', null);
+  });
+
+  it('lets a spooled event take the message socket away, but not bring one', () => {
+    const store = memoryStore();
+    const setInbox = vi.fn();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+      setInbox,
+      inboxOf: (session, event, hook) =>
+        inboxOf(session, { command: 'claude', hasMessageRule: true }, event, hook, {}),
+    });
+    store.insertSession(sessionRecord({ id: 'S' }));
+    const at = Date.now();
+    const from = { sessionEnv: 'S', inbox: { address: '/run/a.sock', token: 't' } };
+    const spooled = (mode: string, when: number) =>
+      adapter.handle(hook('PreToolUse', { permission_mode: mode }, { ...from, at: when }), true);
+    spooled('default', at);
+    expect(setInbox).not.toHaveBeenCalled();
+    adapter.handle(hook('UserPromptSubmit', { permission_mode: 'default' }, { ...from, at }));
+    setInbox.mockClear();
+    spooled('plan', at - 1);
+    expect(setInbox).not.toHaveBeenCalled();
+    spooled('plan', at + 1);
+    expect(setInbox).toHaveBeenCalledWith('S', null);
   });
 
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {
@@ -1267,6 +1296,42 @@ describe('collectTranscriptReplies', () => {
     adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, env));
     adapter.handle(hook('Stop', {}, env));
     expect(last(id)).toMatchObject({ author: 'you' });
+  });
+
+  it('answers a comment that reached the agent during a turn that another prompt started', () => {
+    const { store, threads, write, last } = setupThreads(2);
+    const [early, added] = threads;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+    });
+    const peer = (at: string, id: number) => ({
+      ...user(
+        at,
+        `Another Claude session sent a message:\n[sessionhub comment ${id} · f.go]\nWhy?`,
+      ),
+      isMeta: true,
+      origin: { kind: 'peer' },
+    });
+    write([
+      peer('10:00:40', early!),
+      agent('10:00:50', 'An earlier turn.'),
+      user('10:01:00', 'Run the tests'),
+      peer('10:01:30', added!),
+      agent('10:02:00', 'The tests pass, and it is for speed.'),
+    ]);
+    const env = { sessionEnv: 'hosted' };
+    const at = Date.parse('2026-12-13T10:01:00Z');
+    adapter.handle(hook('UserPromptSubmit', { prompt: 'Run the tests' }, { ...env, at }));
+    adapter.handle(hook('Stop', {}, env));
+    expect(last(added!)).toMatchObject({
+      author: 'agent',
+      body: expect.stringContaining('for speed'),
+    });
+    expect(last(early!)).toMatchObject({ author: 'you' });
   });
 
   it('gives a comment queued during another turn no answer from that turn', () => {

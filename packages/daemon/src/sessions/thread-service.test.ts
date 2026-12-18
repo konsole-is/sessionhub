@@ -324,7 +324,6 @@ describe('SessionService with a draft or an inbox', () => {
       ['term-A', 'Fix it'],
       ['term-A', '\r'],
     ]);
-    expect(ready).toHaveBeenCalledTimes(1);
   });
 
   it('holds typed messages while the owner has a draft, says so once, and keeps their order', async () => {
@@ -402,6 +401,56 @@ describe('SessionService with a draft or an inbox', () => {
     notifier.changed('sessions', 'A');
     expect(await sent).toBe(true);
     expect(host.written.map(([, data]) => data)).toEqual(['one', '1', '\r']);
+  });
+
+  it('presses no Enter into a permission prompt that opens during the last look at the agent', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    vi.spyOn(host, 'refreshForeground').mockImplementationOnce(async () => {
+      store.updateSession('A', dialog);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(host.written.map(([, data]) => data)).toEqual(['one']);
+    store.updateSession('A', { state: 'working' });
+    notifier.changed('sessions', 'A');
+    expect(await sent).toBe(true);
+  });
+
+  it('keeps the order of a message that is being typed and one for a new inbox', async () => {
+    const { host, sessionService } = running();
+    const { state, inbox } = fakeInbox();
+    const first = sessionService.deliverToAgent('A', 'one', { label });
+    sessionService.setInbox('A', inbox);
+    const second = sessionService.deliverToAgent('A', 'two', { label });
+    await tick();
+    expect(state.got).toEqual([]);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(host.written.map(([, data]) => data)).toEqual(['one', '\r']);
+    expect(state.got).toHaveLength(1);
+  });
+
+  it('asks again if a message has to go out after the inbox did not take it', async () => {
+    const { host, sessionService } = running();
+    let due = true;
+    const send = async () => {
+      due = false;
+      return false;
+    };
+    sessionService.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    expect(await sessionService.deliverToAgent('A', 'one', { label, ready: () => due })).toBe(
+      false,
+    );
+    expect(host.written).toEqual([]);
+  });
+
+  it('takes no message while keys of the owner wait for the Enter of another one', async () => {
+    const { sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(true);
+    sessionService.ownerTypes('term-A', 'my draft');
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
+    await sent;
+    expect(sessionService.takesMessage('A', 'a comment')).toBe(false);
   });
 
   it('writes keys that the owner presses during the typing after the Enter', async () => {

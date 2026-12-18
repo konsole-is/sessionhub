@@ -252,7 +252,7 @@ export class ClaudeAdapter {
    * The comment that the current turn of each session answers, by session id, or null
    * when its prompt was not a comment.
    */
-  private readonly turnComments = new Map<string, number | null>();
+  private readonly turnComments = new Map<string, TurnStart>();
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
@@ -321,8 +321,9 @@ export class ClaudeAdapter {
     }
     // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
-    const inbox = spooled ? undefined : this.inboxOf(session, event, payload);
-    if (inbox !== undefined) this.setInbox(session.id, inbox);
+    const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
+    // An event from the spool can only take an inbox away.
+    if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
@@ -352,7 +353,7 @@ export class ClaudeAdapter {
         if (!spooled) void this.turns?.start(session.id, event.at);
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
-        this.turnComments.set(session.id, commentId);
+        this.turnComments.set(session.id, { commentId, at: event.at });
         if (payload.prompt && isFromOwner(payload.prompt)) {
           this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
           // A replayed message from before the request does not end it.
@@ -421,15 +422,9 @@ export class ClaudeAdapter {
           this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
         const current = this.store.getSession(session.id)!;
-        const seen = this.turnComments.has(session.id);
-        const commentId = this.turnComments.get(session.id) ?? null;
+        const turn = this.turnComments.get(session.id) ?? null;
         this.turnComments.delete(session.id);
-        // Without the prompt of the turn, as after a restart of the daemon, the transcript
-        // tells which comment the turn answered.
-        if (
-          (commentId !== null || !seen) &&
-          collectTranscriptReplies(this.store, current, commentId, event.agent) > 0
-        )
+        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0)
           changesChanged(this.notifier, this.store, session.id);
         break;
       }
@@ -697,40 +692,55 @@ export class ClaudeAdapter {
   }
 }
 
+/** The start of a turn: its time, and the comment that its prompt holds, if any. */
+interface TurnStart {
+  commentId: number | null;
+  at: number;
+}
+
 /**
- * Adds the agent's answer from the transcript to the comment thread that the last turn
+ * Adds the agent's answer from the transcript to each comment thread that the last turn
  * answered, for agents that answered in the terminal instead of with reply_to_comment.
- * `commentId` names that thread when the caller saw the prompt of the turn; otherwise the
- * last prompt in the transcript must start with the thread's reference. At most one
- * thread gets an answer per call.
+ * Those are the thread of the prompt and the threads of comments that reached the agent
+ * during the turn. Without `turn`, when the caller did not see the prompt, it is the thread
+ * of the last prompt in the transcript. Returns the number of answers.
  */
 export function collectTranscriptReplies(
   store: Store,
   session: SessionRecord,
-  commentId: number | null = null,
+  turn: TurnStart | null = null,
   agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
   const waiting = store.threadsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath, undefined, agent);
-  const prompt = entries.findLastIndex((entry) => entry.role === 'user');
-  const id = commentId ?? (prompt === -1 ? null : commentIdOf(entries[prompt]!.text));
-  const thread = waiting.find((candidate) => candidate.id === id);
-  if (!thread) return 0;
-  const asked = thread.messages.at(-1)!.at;
-  const answer = entries
-    .slice(commentId === null ? prompt + 1 : 0)
-    .filter((entry) => entry.role === 'assistant' && entry.at > asked)
-    .at(-1);
-  if (!answer) return 0;
-  store.addMessage({
-    threadId: thread.id,
-    author: 'agent',
-    authorName: agent === 'codex' ? 'Codex' : 'Claude',
-    body: answer.text,
-    at: answer.at,
-    fromTranscript: true,
+  const last = entries.findLastIndex((entry) => entry.role === 'user');
+  /** The index in `entries` from which an answer counts, by the id of the comment. */
+  const askedAt = new Map<number | null, number>();
+  if (turn) askedAt.set(turn.commentId, 0);
+  entries.forEach((entry, index) => {
+    if (turn ? entry.peer && entry.at >= turn.at : index === last)
+      askedAt.set(commentIdOf(entry.text), index + 1);
   });
-  return 1;
+  let answers = 0;
+  for (const thread of waiting) {
+    const from = askedAt.get(thread.id);
+    if (from === undefined) continue;
+    const asked = thread.messages.at(-1)!.at;
+    const answer = entries
+      .slice(from)
+      .findLast((entry) => entry.role === 'assistant' && entry.at > asked);
+    if (!answer) continue;
+    store.addMessage({
+      threadId: thread.id,
+      author: 'agent',
+      authorName: agent === 'codex' ? 'Codex' : 'Claude',
+      body: answer.text,
+      at: answer.at,
+      fromTranscript: true,
+    });
+    answers += 1;
+  }
+  return answers;
 }

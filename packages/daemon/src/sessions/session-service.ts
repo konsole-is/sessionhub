@@ -13,6 +13,7 @@ import type {
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
+  addAgentArguments,
   codexCommand,
   RpcError,
   resolveWorktreeSettings,
@@ -21,6 +22,7 @@ import {
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
+import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
@@ -186,7 +188,7 @@ export interface InternalCreateOptions {
 
 export interface SendOptions {
   label: MessageLabel;
-  /** Runs once, just before the message goes out. When it returns false, nothing is sent. */
+  /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
 }
 
@@ -213,6 +215,8 @@ export class SessionService {
   private readonly wakes: (() => void)[] = [];
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
+  /** How the agent of each agent terminal was started, by terminal id. */
+  private readonly launches = new Map<string, AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -456,11 +460,12 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const start =
-        agentConfig.command +
+      const command = addAgentArguments(
+        agentConfig.command,
         (model !== null && template !== undefined ? modelArgs(template) : '') +
-        this.launchArgs(record.id, agentConfig.command);
-      const command = prompt ? `${start} ${promptArgs}` : start;
+          this.launchArgs(record.id, agentConfig.command) +
+          (prompt ? ` ${promptArgs}` : ''),
+      );
       await this.startAgentTerminal(now, command, {
         ...(prompt ? { SESSIONHUB_PROMPT: prompt } : {}),
         ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
@@ -1007,9 +1012,11 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        resume +
+        addAgentArguments(
+          resume,
           (model !== null && template !== undefined ? modelArgs(template) : '') +
-          this.launchArgs(sessionId, resume),
+            this.launchArgs(sessionId, resume),
+        ),
         {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
           ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
@@ -1179,9 +1186,9 @@ export class SessionService {
     return this.host.runsJob(terminal.id) === true;
   }
 
-  /** The command that starts the agent called `agent`. */
-  commandOf(agent: string): string {
-    return this.agentConfig(agent)?.command ?? agent;
+  /** How the agent in the terminal of the session was started, or undefined without one. */
+  launchOf(sessionId: string): AgentLaunch | undefined {
+    return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
   isCodexSession(session: Session): boolean {
@@ -1301,7 +1308,9 @@ export class SessionService {
    */
   takesMessage(sessionId: string, purpose: string): boolean {
     const id = this.agentTerminal(sessionId)?.id;
-    if (id === undefined || this.inboxes.has(id) || !this.drafts.has(id)) return true;
+    if (id === undefined || this.inboxes.has(id)) return true;
+    // Keys that wait for the Enter of another message can become a draft.
+    if (!this.drafts.has(id) && !this.heldKeys.get(id)?.length) return true;
     this.noteWait(sessionId, id, purpose);
     return false;
   }
@@ -1331,10 +1340,11 @@ export class SessionService {
 
   /**
    * Sends a message to the agent: through its inbox, or else as typed input, which waits
-   * while the input box holds a draft of the owner or a dialog is open. The message can also wait behind others:
-   * `ready`, when given, runs once, just before the message goes out, and when it returns
-   * false, nothing is sent. Returns false when the agent does not run. Await refreshAgents
-   * first, so that no text reaches a shell whose agent just exited.
+   * while the input box holds a draft of the owner or a dialog is open. The message can also
+   * wait behind others: `ready`, when given, runs just before the message goes out, and again
+   * before the typing when the inbox did not take it. When it returns false, nothing is sent.
+   * Returns false when the agent does not run. Await refreshAgents first, so that no text
+   * reaches a shell whose agent just exited.
    */
   sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
     return this.queueMessage(sessionId, text, options) !== null;
@@ -1362,14 +1372,16 @@ export class SessionService {
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
-    if (!mustWait && !this.inboxes.has(id))
-      return this.queueTyping(sessionId, text, true, options.ready ?? (() => true));
-    const sent = (before ?? Promise.resolve())
-      .then(() => this.deliver(sessionId, id, text, options))
-      .catch((error: Error) => {
-        process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
-        return false;
-      });
+    const atOnce =
+      !mustWait && !this.inboxes.has(id)
+        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true))
+        : null;
+    const sent = (
+      atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
+    ).catch((error: Error) => {
+      process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
+      return false;
+    });
     this.messages.set(id, sent);
     void sent.then(() => {
       if (this.messages.get(id) === sent) this.messages.delete(id);
@@ -1383,7 +1395,7 @@ export class SessionService {
     text: string,
     { label, ready }: SendOptions,
   ): Promise<boolean> {
-    let due = ready ?? (() => true);
+    const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
     for (;;) {
       const inbox = this.inboxes.get(terminalId);
@@ -1402,7 +1414,6 @@ export class SessionService {
           open.close();
           return false;
         }
-        due = () => true;
         if (await open.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
           return true;
       }
@@ -1460,13 +1471,14 @@ export class SessionService {
       this.heldKeys.set(id, []);
       try {
         await pause(SUBMIT_DELAY_MS);
-        while (ready && this.dialogOpen(sessionId)) {
+        for (;;) {
+          if (!(await this.stillRuns(sessionId, id))) return false;
+          // No wait can come between this look and the Enter, which would answer a dialog.
+          if (!ready || !this.dialogOpen(sessionId)) break;
           this.releaseKeys(id);
           await this.nextChange();
-          if (!(await this.stillRuns(sessionId, id))) return false;
           this.heldKeys.set(id, []);
         }
-        if (!(await this.stillRuns(sessionId, id))) return false;
         this.host.write(id, SUBMIT);
         this.drafts.typed(id, SUBMIT);
         this.draftGone(sessionId, id);
@@ -1822,6 +1834,7 @@ export class SessionService {
    * they are empty, or when the file cannot be written: the agent then starts without them.
    */
   private instructionArgs(sessionId: string, command: string): string {
+    this.messageCodes.delete(sessionId);
     const instructions = instructionsFor(command);
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
@@ -1839,6 +1852,7 @@ export class SessionService {
       makePrivateDir(this.instructionsDir);
       writeFileSync(file, `${text}\n`, { mode: 0o600 });
     } catch (error) {
+      this.messageCodes.delete(sessionId);
       process.stderr.write(`cannot write the instructions of session ${sessionId}: ${error}\n`);
       return '';
     }
@@ -1952,6 +1966,7 @@ export class SessionService {
       cwd: session.cwd,
     };
     this.store.insertTerminal(record);
+    this.launches.set(record.id, { command, hasMessageRule: this.messageCodes.has(session.id) });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     const { shell, args } = this.shellCommand();
@@ -1991,6 +2006,7 @@ export class SessionService {
 
   private onTerminalExit(terminalId: string): void {
     this.histories.delete(terminalId);
+    this.launches.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);
     this.heldKeys.delete(terminalId);

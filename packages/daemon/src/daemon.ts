@@ -291,8 +291,10 @@ export class Daemon {
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
-      inboxOf: (session, event, hook) =>
-        inboxOf(session, this.sessions.commandOf(session.agent), event, hook, this.env),
+      inboxOf: (session, event, hook) => {
+        const launch = this.sessions.launchOf(session.id);
+        return launch && inboxOf(session, launch, event, hook, this.env);
+      },
       setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
       startedAt: () => this.startedAt,
     });

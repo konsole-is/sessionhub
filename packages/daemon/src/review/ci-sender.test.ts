@@ -297,7 +297,7 @@ describe('CiSender', () => {
     await sender.run();
     await sender.run();
     expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
-    expect(activity()).toContain('Told the agent: #5 was merged');
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
   });
 
   it('tells a working session about a merge only when its turn ends with a wait', async () => {
@@ -348,6 +348,21 @@ describe('CiSender', () => {
       3000,
     );
     expect(typed().match(/was merged/g)).toHaveLength(1);
+  });
+
+  it('keeps a merge message due when it does not reach the agent', async () => {
+    const { store, sessions, sender, settle, activity } = await setup();
+    await settle({ 5: ciRead(passing) });
+    store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValueOnce(false);
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(activity()).not.toContain('Told the agent: #5 was merged');
+    await sender.run();
+    await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
+    await sender.run();
+    expect(deliver).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a failure while the owner writes a draft, and sends the result of that time', async () => {

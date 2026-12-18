@@ -318,7 +318,11 @@ export class ReviewPoller {
     const told = this.sessions
       .deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose: NEW_HEAD_PURPOSE },
-        ready: () => this.store.review(sessionId)?.head === head,
+        ready: () => {
+          const now = this.store.review(sessionId);
+          const open = now?.state !== 'merged' && now?.state !== 'closed';
+          return open && now?.head === head && now.notifiedHead !== head;
+        },
       })
       .then((sent) => {
         if (sent && this.store.review(sessionId))

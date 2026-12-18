@@ -324,6 +324,12 @@ export class ProjectService {
     return PROJECT_CHANGED_NOTE;
   }
 
+  /** Makes a note that was taken due again, because it did not reach the agent. */
+  returnNote(sessionId: string): void {
+    this.changed.add(sessionId);
+    this.noteAt.delete(sessionId);
+  }
+
   /** The earliest time at which the session can get its next change note. */
   noteDueAt(sessionId: string): number {
     const last = this.noteAt.get(sessionId);

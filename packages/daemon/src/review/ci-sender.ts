@@ -77,6 +77,8 @@ export class CiSender {
   private readonly held = new Set<string>();
   /** The merged and closed pull requests that their sessions were not told about yet. */
   private ended: EndedPullRequest[] = [];
+  /** Those of `ended` whose message is on its way. */
+  private readonly telling = new Set<EndedPullRequest>();
 
   constructor(options: CiSenderOptions) {
     this.options = options;
@@ -202,7 +204,10 @@ export class CiSender {
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'passed', config().reviews.sendWhen);
     };
-    for (const [sessionId, all] of Map.groupBy(this.ended, (entry) => entry.sessionId)) {
+    for (const [sessionId, all] of Map.groupBy(
+      this.ended.filter((entry) => !this.telling.has(entry)),
+      (entry) => entry.sessionId,
+    )) {
       const delivery = deliveryOf(sessionId);
       if (delivery === 'drop') this.ended = this.ended.filter((entry) => !all.includes(entry));
       if (delivery !== 'send' || !sessions.takesMessage(sessionId, ENDED_PURPOSE)) continue;
@@ -210,20 +215,26 @@ export class CiSender {
       const next = 'If you waited for this, go on with the work. It needs no answer.';
       const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
       // The message can wait behind other typed text, during which a turn can start or a prompt
-      // can open. So it is taken only at the write, and one that is not typed stays due.
-      const ready = () => {
-        const due = all.every((entry) => this.ended.includes(entry));
-        if (!due || deliveryOf(sessionId) !== 'send') return false;
-        this.ended = this.ended.filter((entry) => !all.includes(entry));
-        for (const { ref, state } of all)
-          store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
-        overviewChanged(notifier, store, sessionId);
-        return true;
-      };
-      sessions.sendToAgent(sessionId, text, {
-        label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
-        ready,
-      });
+      // can open. One that does not reach the agent stays due.
+      const ready = () =>
+        all.every((entry) => this.ended.includes(entry)) && deliveryOf(sessionId) === 'send';
+      for (const entry of all) this.telling.add(entry);
+      sessions
+        .deliverToAgent(sessionId, text, {
+          label: { from: 'sessionhub', purpose: ENDED_PURPOSE },
+          ready,
+        })
+        .then((sent) => {
+          for (const entry of all) this.telling.delete(entry);
+          if (!sent) return;
+          this.ended = this.ended.filter((entry) => !all.includes(entry));
+          for (const { ref, state } of all)
+            store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
+          overviewChanged(notifier, store, sessionId);
+        })
+        .catch((error: Error) => {
+          process.stderr.write(`cannot record an ended pull request: ${error.message}\n`);
+        });
     }
   }
 

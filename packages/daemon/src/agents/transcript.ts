@@ -8,6 +8,8 @@ export interface TranscriptMessage {
 
 export interface TranscriptEntry extends TranscriptMessage {
   role: 'user' | 'assistant';
+  /** Another process sent it to the session. */
+  peer?: boolean;
 }
 
 /** Reads the end of a regular file, so that a long transcript does not load whole. */
@@ -108,7 +110,8 @@ export function transcriptEntries(
     const content = textOf(entry.message!.content);
     const text = (peer ? content.replace(PEER_INTRODUCTION, '') : content).trim();
     if (!text) continue;
-    entries.push({ role, at: entry.timestamp ? Date.parse(entry.timestamp) : 0, text });
+    const at = entry.timestamp ? Date.parse(entry.timestamp) : 0;
+    entries.push({ role, at, text, ...(peer ? { peer } : {}) });
   }
   return entries;
 }

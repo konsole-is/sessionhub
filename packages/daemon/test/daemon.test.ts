@@ -611,7 +611,7 @@ describe('daemon over its socket', () => {
     });
     const { session, terminal } = await startSession();
     await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work"]');
+    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
     await client.request(
       'hooks.event',
       hookEvent(

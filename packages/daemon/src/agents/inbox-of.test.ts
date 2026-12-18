@@ -22,7 +22,9 @@ const event = (agent: string, patch: Partial<HookEventParams> = {}): HookEventPa
   ...patch,
 });
 const of = (command: string, from: HookEventParams, hook: InboxFields) =>
-  inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), command, from, hook, { HOME: '/home/me' });
+  inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), { command, hasMessageRule: true }, from, hook, {
+    HOME: '/home/me',
+  });
 
 it('gives the message socket of a Claude Code session that delivers at once', () => {
   expect(
@@ -39,6 +41,19 @@ it('gives no inbox while the settings of the owner hold messages', () => {
   expect(of('claude', from, { permission_mode: 'default' })).toBeNull();
 });
 
+it('gives no inbox to a Claude whose system prompt does not explain the messages', () => {
+  const launch = { command: 'claude', hasMessageRule: false };
+  const session = sessionRecord({ id: 'S', cwd: '/r' });
+  const from = event('claude', { configDir: '/none' });
+  expect(inboxOf(session, launch, from, { permission_mode: 'default' }, {})).toBeNull();
+});
+
+it('takes the inbox away for a hook event without the address', () => {
+  const from = event('claude', { configDir: '/none', inbox: undefined });
+  expect(of('claude', from, { permission_mode: 'plan' })).toBeNull();
+  expect(of('claude', from, { permission_mode: 'default' })).toBeUndefined();
+});
+
 it('gives no inbox for a Claude that another agent started', () => {
   expect(of('gemini', event('claude'), { permission_mode: 'default' })).toBeUndefined();
 });
@@ -50,7 +65,7 @@ it('runs the Codex program of the session, with its PATH and its folder', () => 
   expect(inbox).toBeInstanceOf(CodexInbox);
   expect(inbox).toMatchObject({
     options: {
-      program: '/home/me/bin/codex',
+      program: join('/home/me', 'bin/codex'),
       threadId: 'T',
       cwd: '/r',
       env: { PATH: '/session/bin', CODEX_HOME: '/codex' },

@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { claudeCommand } from '@sessionhub/protocol';
 import type { CliCommand } from '@sessionhub/protocol/node';
 import { ClaudeInstructions } from './claude-instructions.ts';
 
@@ -39,5 +40,6 @@ export function programName(command: string): string {
 
 /** How the agent that `command` starts takes instructions, or null when it takes none. */
 export function instructionsFor(command: string): AgentInstructions | null {
-  return BY_PROGRAM.get(programName(command)) ?? null;
+  const name = claudeCommand(command).matches ? 'claude' : programName(command);
+  return BY_PROGRAM.get(name) ?? null;
 }
