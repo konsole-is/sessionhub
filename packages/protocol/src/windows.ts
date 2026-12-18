@@ -44,6 +44,10 @@ function load() {
     createJob: kernel32.func('intptr __stdcall CreateJobObjectW(void*, void*)'),
     assignToJob: kernel32.func('bool __stdcall AssignProcessToJobObject(intptr, intptr)'),
     endJob: kernel32.func('bool __stdcall TerminateJobObject(intptr, uint32)'),
+    terminate: kernel32.func('bool __stdcall TerminateProcess(intptr, uint32)'),
+    times: kernel32.func(
+      'bool __stdcall GetProcessTimes(intptr, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*)',
+    ),
     query: ntdll.func(
       'int32 __stdcall NtQueryInformationProcess(intptr, uint32, _Out_ uint8*, uint32, void*)',
     ),
@@ -80,10 +84,14 @@ export function windowsProcesses(): WindowsProcess[] {
 
 const PROCESS_TERMINATE = 0x1;
 const PROCESS_SET_QUOTA = 0x100;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
 /** A group of programs: those that were added, and every program that one of them starts. */
 export interface WindowsJob {
-  /** Adds the process `pid`. Nothing happens when it already ended. */
+  /**
+   * Adds the process `pid` and the programs that it started by now. Call it before Node.js
+   * reports the exit of the process, because its id can belong to another program after that.
+   */
   add(pid: number): void;
   /** Ends all programs of the job. */
   end(): void;
@@ -91,19 +99,102 @@ export interface WindowsJob {
   close(): void;
 }
 
-/** Creates a job. Create it before its program starts, so that no program of it is missed. */
+/** When the process of `handle` started, as a number that grows with the time. */
+function startTime(times: ReturnType<typeof load>['times'], handle: number): bigint | null {
+  const start = Buffer.alloc(8);
+  const other = Buffer.alloc(8);
+  return times(handle, start, other, other, other) ? start.readBigUInt64LE() : null;
+}
+
+/** Creates a job. Create it before its program starts, because the first job loads koffi. */
 export function windowsJob(): WindowsJob {
-  const { open, close, createJob, assignToJob, endJob } = (api ??= load());
+  const { open, close, createJob, assignToJob, endJob, times } = (api ??= load());
   const job = createJob(null, null) as number;
+  /** Adds a process that did not start before `since`, and gives its start time. */
+  const assign = (pid: number, since: bigint): bigint | null => {
+    const access = PROCESS_TERMINATE | PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION;
+    const handle = open(access, false, pid) as number;
+    if (handle === 0) return null;
+    try {
+      const start = startTime(times, handle);
+      if (start === null || start < since) return null;
+      assignToJob(job, handle);
+      return start;
+    } finally {
+      close(handle);
+    }
+  };
   return {
     add: (pid) => {
-      const handle = open(PROCESS_TERMINATE | PROCESS_SET_QUOTA, false, pid) as number;
-      if (handle === 0) return;
-      assignToJob(job, handle);
-      close(handle);
+      const start = assign(pid, 0n);
+      if (start === null) return;
+      // Node.js cannot start a program in a job, so the program can already have started
+      // others. An older process with this parent id belongs to an earlier process `pid`.
+      const added = new Set([pid]);
+      for (let size = 0; size < added.size;) {
+        size = added.size;
+        for (const each of windowsProcesses())
+          if (added.has(each.ppid) && !added.has(each.pid) && assign(each.pid, start) !== null)
+            added.add(each.pid);
+      }
     },
     end: () => void endJob(job, 1),
     close: () => void close(job),
+  };
+}
+
+/** The programs of a terminal. A program with a window of its own, such as an editor, is not one. */
+export interface WindowsTerminalPrograms {
+  /** Ends the programs that still run in the terminal, also after it closed. */
+  end(): void;
+  /** Lets go of the terminal. After that, `end` does nothing. */
+  close(): void;
+}
+
+const PROCESS_CONSOLE_HOST = 49;
+
+/**
+ * The programs of the terminal that this process opened last, or null when Windows does not
+ * tell. Call it right after the terminal opened, before this process opens another one.
+ */
+export function windowsTerminalPrograms(): WindowsTerminalPrograms | null {
+  const { open, close, query, terminate, times } = (api ??= load());
+  // Each terminal has a console host, a process that is a child of the one that opened it.
+  // An open handle keeps its id from other processes.
+  let hostPid = 0;
+  let hostHandle = 0;
+  let hostStart = 0n;
+  for (const { pid, ppid, name } of windowsProcesses()) {
+    if (ppid !== process.pid || !/^(conhost|openconsole)$/i.test(name)) continue;
+    const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+    if (handle === 0) continue;
+    const start = startTime(times, handle) ?? 0n;
+    if (start <= hostStart) {
+      close(handle);
+      continue;
+    }
+    if (hostHandle !== 0) close(hostHandle);
+    [hostPid, hostHandle, hostStart] = [pid, handle, start];
+  }
+  if (hostHandle === 0) return null;
+  return {
+    end: () => {
+      if (hostHandle === 0) return;
+      for (const { pid } of windowsProcesses()) {
+        const access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+        const handle = open(access, false, pid) as number;
+        if (handle === 0) continue;
+        const bytes = Buffer.alloc(8);
+        // The two low bits are flags.
+        if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0)
+          if (Number(bytes.readBigUInt64LE() & ~3n) === hostPid) terminate(handle, 1);
+        close(handle);
+      }
+    },
+    close: () => {
+      if (hostHandle !== 0) close(hostHandle);
+      hostHandle = 0;
+    },
   };
 }
 
