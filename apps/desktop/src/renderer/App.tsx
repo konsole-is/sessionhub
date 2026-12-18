@@ -133,6 +133,13 @@ export function App() {
       }),
     [],
   );
+  // The request of the agent that the Overview opened last, for each session.
+  const [overviewRequests, setOverviewRequests] = useState<Record<string, number>>({});
+  const overviewRequestOf = useCallback(
+    (sessionId: string) => (requestId: number) =>
+      setOverviewRequests((all) => ({ ...all, [sessionId]: requestId })),
+    [],
+  );
   // The section that Settings opens at.
   const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
@@ -552,6 +559,8 @@ export function App() {
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
                 sideActions={sideActions}
+                overviewRequest={overviewRequests[selected.id] ?? null}
+                onOverviewRequest={overviewRequestOf(selected.id)}
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}

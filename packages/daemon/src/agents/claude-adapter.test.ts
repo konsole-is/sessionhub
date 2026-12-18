@@ -405,16 +405,27 @@ describe('ClaudeAdapter', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
     store.setArtifactRequest('hosted', [1], null);
-    const prompt = (text: string, at: number) =>
-      adapter.handle({
-        ...hook('UserPromptSubmit', { prompt: text }, { sessionEnv: 'hosted' }),
-        at,
-      });
+    const prompt = (text: string, at: number, spooled: boolean) =>
+      adapter.handle(
+        { ...hook('UserPromptSubmit', { prompt: text }, { sessionEnv: 'hosted' }), at },
+        spooled,
+      );
     const now = Date.now();
-    prompt('<task-notification>', now + 1);
-    prompt('Sent before the request', now - 60_000);
+    prompt('<task-notification>', now + 1, false);
+    prompt('Sent before the request', now - 60_000, true);
     expect(store.artifactRequest('hosted')).not.toBeNull();
-    prompt('Looks good', now + 2);
+    prompt('Looks good', now + 2, true);
+    expect(store.artifactRequest('hosted')).toBeNull();
+  });
+
+  it('ends the request on a live message, also when the clock moved back since the request', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    store.setArtifactRequest('hosted', [1], null);
+    adapter.handle({
+      ...hook('UserPromptSubmit', { prompt: 'Looks good' }, { sessionEnv: 'hosted' }),
+      at: Date.now() - 60_000,
+    });
     expect(store.artifactRequest('hosted')).toBeNull();
   });
 

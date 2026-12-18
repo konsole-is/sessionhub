@@ -71,6 +71,9 @@ interface SessionViewProps {
   side: SideChoice | null;
   onSide: (choice: SideChoice) => void;
   sideActions?: Ref<SideActions>;
+  /** The request of the agent that the Overview opened last, kept while the view closes. */
+  overviewRequest?: number | null;
+  onOverviewRequest?: (requestId: number) => void;
   /** Whether the prompt bar of the session is open, and how to open or close it. */
   promptsOpen?: boolean;
   onPrompts?: (open: boolean, refocus: boolean) => void;
@@ -101,6 +104,8 @@ export function SessionView({
   side,
   onSide,
   sideActions,
+  overviewRequest = null,
+  onOverviewRequest,
   promptsOpen,
   onPrompts,
   onOpenPromptSettings,
@@ -214,6 +219,8 @@ export function SessionView({
               onOpenThreads={onOpenThreads}
               {...(onOpenGitItem ? { onOpenGitItem } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
+              openedRequest={overviewRequest}
+              {...(onOverviewRequest ? { onOpenedRequest: onOverviewRequest } : {})}
             />
           )}
         </div>
