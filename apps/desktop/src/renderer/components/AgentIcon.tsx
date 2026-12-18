@@ -18,14 +18,26 @@ const marks = {
 
 type Provider = keyof typeof marks;
 
-/** The provider that the text names as a program, such as `~/bin/claude` or `claude-work`. */
-function providerIn(text: string): Provider | null {
-  for (const word of text.split(/\s+/)) {
-    if (/^\w+=/.test(word)) continue; // A variable, such as HOME=/work/claude.
-    const match = /^(claude|codex|gemini)(?![a-z])/i.exec(word.split('/').at(-1)!);
-    if (match) return match[1]!.toLowerCase() as Provider;
-  }
-  return null;
+/** Programs that run the program that a later word of the command names. */
+const launchers = new Set(['env', 'exec', 'command', 'npx', 'pnpx', 'bunx', 'pnpm', 'yarn', 'dlx']);
+
+/** The last part of a path, such as `claude` of `~/bin/claude`. */
+const baseName = (path: string) => path.split('/').at(-1)!;
+
+/** The program that a start command runs, without its folder, or an empty text for none. */
+function programOf(command: string): string {
+  const words = command.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? [];
+  const program = words
+    .map((word) => word.replace(/["']/g, ''))
+    // The words that can come before the program: variables, launchers and their options.
+    .find((word) => !/^(\w+=|-)/.test(word) && !launchers.has(baseName(word)));
+  return baseName(program ?? '');
+}
+
+/** The provider that a name starts with, such as `claude` or `gemini-cli`. */
+function providerOf(name: string): Provider | null {
+  const match = /^(claude|codex|gemini)(?![a-z])/i.exec(name);
+  return match ? (match[1]!.toLowerCase() as Provider) : null;
 }
 
 /**
@@ -43,7 +55,7 @@ export function AgentIcon({
   command?: string;
   size?: number;
 }) {
-  const provider = providerIn(command) ?? providerIn(agent);
+  const provider = providerOf(programOf(command)) ?? providerOf(agent);
   return (
     <span data-provider={provider ?? 'other'} style={{ display: 'inline-flex', flex: 'none' }}>
       {provider ? (

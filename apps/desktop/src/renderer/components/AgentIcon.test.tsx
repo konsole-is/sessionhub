@@ -17,7 +17,10 @@ describe('AgentIcon', () => {
   it.each([
     ['~/bin/claude --verbose', 'claude'],
     ['HOME=/work/claude codex', 'codex'],
-    ['npx @google/gemini-cli', 'gemini'],
+    ['npx -y @google/gemini-cli', 'gemini'],
+    ['env HOME=/work/codex claude', 'claude'],
+    ['"claude" --verbose', 'claude'],
+    ["'/opt/my tools/codex' --search", 'codex'],
   ])('finds the provider of an agent with its own name in the command %s', (command, provider) => {
     expect(shown('work', command)).toBe(provider);
   });
@@ -34,5 +37,10 @@ describe('AgentIcon', () => {
   it('shows the icon for other agents when neither names a provider', () => {
     expect(shown('aider', 'aider')).toBe('other');
     expect(shown('claudette', '/home/claude/bin/agent')).toBe('other');
+  });
+
+  it('takes no provider from the arguments of another program', () => {
+    expect(shown('aider', 'aider --read ./claude')).toBe('other');
+    expect(shown('aider', 'aider codex')).toBe('other');
   });
 });
