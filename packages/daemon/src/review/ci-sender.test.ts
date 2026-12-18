@@ -35,13 +35,13 @@ class FakeTerminals extends EventEmitter {
   }
 }
 
-/** A check run of GitHub Actions whose log id is the length of its name. It runs while `conclusion` is null. */
-const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE' | null) => ({
+/** A check run of GitHub Actions with the job `job`, whose log id is the length of its name. It runs while `conclusion` is null. */
+const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE' | null, job = name) => ({
   __typename: 'CheckRun',
   name,
   status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
   conclusion,
-  detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+  detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${job}`,
   databaseId: name.length,
   checkSuite: { app: { slug: 'github-actions' } },
 });
@@ -98,7 +98,7 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
   };
   const typed = () => terminals.written.join('');
   const activity = () => store.activityOf(['A']).map((entry) => entry.text);
-  return { store, cwd, terminals, code, settings, sender, settle, typed, activity };
+  return { store, cwd, terminals, code, settings, reviews, sender, settle, typed, activity };
 }
 
 describe('ciDelivery', () => {
@@ -247,6 +247,21 @@ describe('CiSender', () => {
     await vi.waitFor(() => expect(typed().slice(before)).toContain('1 of 2 checks failed'));
   });
 
+  it('sends a rerun that started and ended the same way between two reads', async () => {
+    const { store, sender, settle, typed, code, reviews } = await setup();
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    const before = typed().length;
+    const rerun = ciRead([run('lint', 'FAILURE', 'lint-2'), run('test', 'SUCCESS')]);
+    code.answer = (ref) => (ref.kind === 'pr' ? rerun : issueRead());
+    await reviews.poll(true);
+    // One read alone can miss a check that registers late.
+    expect(store.ciResult(key(5))).toBeNull();
+    await reviews.poll(true);
+    await sender.run();
+    await vi.waitFor(() => expect(typed().slice(before)).toContain('1 of 2 checks failed'));
+  });
+
   it('reminds a session of the question that it asked the owner', async () => {
     const { store, sender, settle, typed } = await setup();
     store.updateSession('A', {
@@ -280,6 +295,19 @@ describe('CiSender', () => {
     await sender.run();
     expect(typed()).toBe('');
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
+  it('tells a waiting session about a merge once its process groups can be read again', async () => {
+    const { store, terminals, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    terminals.runsJob = () => null;
+    await sender.run();
+    expect(typed()).toBe('');
+    terminals.runsJob = () => true;
     await sender.run();
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
@@ -439,6 +467,20 @@ describe('CiSender hook notes', () => {
     expect(store.ciResult(key(5))?.status).toBe('due');
     expect(sender.take('A', 'stop', true)).toContain('All 2 checks passed.');
     expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it('reminds the agent of its question in a note at the end of the turn', async () => {
+    const { store, sender, settle } = await setup([5], { state: 'working' });
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    store.updateSession('A', {
+      state: 'needs_you',
+      attention: 'Merge it?',
+      attentionKind: 'question',
+    });
+    const note = sender.take('A', 'stop', true);
+    expect(note).toContain('All 2 checks passed.');
+    expect(note).toContain('still waits for an answer: "Merge it?"');
   });
 
   it('gives nothing to the hook before the logs of the result are saved', async () => {

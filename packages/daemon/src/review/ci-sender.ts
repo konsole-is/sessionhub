@@ -199,15 +199,14 @@ export class CiSender {
         !session ||
         session.outside ||
         isReviewSession(store, sessionId) ||
-        !sessions.tracksTurns(sessionId) ||
-        !sessions.agentRunning(sessionId)
+        !sessions.tracksTurns(sessionId)
       )
         continue;
-      const action = this.held.has(sessionId)
-        ? 'keep'
-        : ciDelivery(session, 'passed', config().reviews.sendWhen);
-      if (action === 'keep') this.ended.push(...all);
-      if (action !== 'send') continue;
+      const action = ciDelivery(session, 'passed', config().reviews.sendWhen);
+      // A live agent whose process groups cannot be read counts as not running for a moment.
+      const later = this.held.has(sessionId) || !sessions.agentRunning(sessionId);
+      if (action === 'keep' || (action === 'send' && later)) this.ended.push(...all);
+      if (action !== 'send' || later) continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
       sessions.sendToAgent(sessionId, withOpenQuestion([...lines, next].join('\n'), session));
@@ -248,7 +247,8 @@ export class CiSender {
     }
     this.noteSent(sessionId, taken);
     overviewChanged(notifier, store, sessionId);
-    return ciMessages(items, settings.ciInstructions).join('\n\n');
+    const session = store.getSession(sessionId)!;
+    return ciMessages(items, withOpenQuestion(settings.ciInstructions, session)).join('\n\n');
   }
 
   private matches(ready: ReadyResult, entry: DueCiResult): boolean {

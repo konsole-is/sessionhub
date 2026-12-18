@@ -23,7 +23,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksRun, ciResultOf, type CiResult } from './ci-results.ts';
+import { checksReran, checksRun, ciResultOf, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
@@ -458,9 +458,14 @@ export class ReviewService {
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
     // A rerun on the same commit is news also when it ends the same way.
-    if (known && known.status !== 'due' && known.commit === detail.headRefOid && checksRun(detail))
-      this.store.removeCiResult(member.key);
-    const result = ciResultOf(before, detail);
+    const reran =
+      !!known &&
+      known.status !== 'due' &&
+      known.commit === detail.headRefOid &&
+      checksReran(before, detail);
+    if (reran) this.store.removeCiResult(member.key);
+    // The next read confirms the result of the rerun.
+    const result = reran ? null : ciResultOf(before, detail);
     if (result)
       this.store.recordCiResult(member.key, result.commit, result.outcome, 'due', Date.now());
     const now = this.store.ciResult(member.key);
