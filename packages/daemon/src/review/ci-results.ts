@@ -27,7 +27,7 @@ export function checksRun(detail: PullRequestDetail): boolean {
   return onHead(detail) && detail.checks.some((check) => check.state === 'running');
 }
 
-/** The checks of `current` ran again since the read `previous` of the same commit, or run now. */
+/** A check of `current` runs now, or ran since the read `previous` of the same commit. */
 export function checksReran(
   previous: PullRequestDetail | null,
   current: PullRequestDetail,

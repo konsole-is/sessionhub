@@ -203,10 +203,17 @@ export class CiSender {
       )
         continue;
       const action = ciDelivery(session, 'passed', config().reviews.sendWhen);
-      // A live agent whose process groups cannot be read counts as not running for a moment.
-      const later = this.held.has(sessionId) || !sessions.agentRunning(sessionId);
-      if (action === 'keep' || (action === 'send' && later)) this.ended.push(...all);
-      if (action !== 'send' || later) continue;
+      // The state of a held session is not final yet. A live agent whose process groups cannot
+      // be read counts as not running for a moment.
+      if (
+        this.held.has(sessionId) ||
+        action === 'keep' ||
+        (action === 'send' && !sessions.agentRunning(sessionId))
+      ) {
+        this.ended.push(...all);
+        continue;
+      }
+      if (action === 'drop') continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
       sessions.sendToAgent(sessionId, withOpenQuestion([...lines, next].join('\n'), session));

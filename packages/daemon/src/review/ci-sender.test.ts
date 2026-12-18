@@ -312,6 +312,18 @@ describe('CiSender', () => {
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
 
+  it('keeps a merge for a held idle session, whose turn can still go on', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    sender.hold('A');
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
+    sender.release('A');
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
   it('does not wake an idle session about a merge', async () => {
     const { store, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });
