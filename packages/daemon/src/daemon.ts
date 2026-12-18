@@ -308,7 +308,7 @@ export class Daemon {
   async start(): Promise<void> {
     // listen() fails when another daemon serves the socket. That daemon owns the
     // database, so nothing may write to it before this point.
-    await this.server.listen(this.paths.socket);
+    await this.server.listen(this.paths);
     this.startedAt = Date.now();
     // Spooled events are older than this start, so recovery has the last word.
     this.drainSpool();

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { RpcClient } from '@sessionhub/protocol';
-import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
@@ -50,7 +50,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
       return 0;
     case 'start':
       try {
-        (await connectToDaemon(paths.socket, 800)).close();
+        (await connectToDaemon(paths, 800)).close();
         process.stdout.write('The daemon already runs.\n');
         return 0;
       } catch {
@@ -61,7 +61,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
     case 'stop': {
       let client: RpcClient;
       try {
-        client = await connectToDaemon(paths.socket, 800, { timeoutMs: 5000 });
+        client = await connectToDaemon(paths, 800, { timeoutMs: 5000 });
       } catch {
         process.stdout.write('The daemon does not run.\n');
         return 0;
@@ -69,7 +69,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
       // The daemon can end before its answer arrives.
       await client.request('daemon.stop', {}).catch(() => {});
       client.close();
-      if (!(await stopsAnswering(paths.socket, 10_000))) {
+      if (!(await stopsAnswering(paths, 10_000))) {
         process.stderr.write('The daemon did not stop.\n');
         return 1;
       }
@@ -78,7 +78,7 @@ async function daemonCommand(action: string | undefined): Promise<number> {
     }
     case 'status':
       try {
-        const client = await connectToDaemon(paths.socket, 800, { timeoutMs: 5000 });
+        const client = await connectToDaemon(paths, 800, { timeoutMs: 5000 });
         const { version, pid } = await client.request('hello', { client: 'cli' });
         client.close();
         process.stdout.write(
@@ -95,12 +95,12 @@ async function daemonCommand(action: string | undefined): Promise<number> {
   }
 }
 
-/** Whether the daemon on `socket` stops answering within `timeoutMs`. */
-async function stopsAnswering(socket: string, timeoutMs: number): Promise<boolean> {
+/** Whether the daemon of `paths` stops answering within `timeoutMs`. */
+async function stopsAnswering(paths: Paths, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      (await connectToDaemon(socket, 500)).close();
+      (await connectToDaemon(paths, 500)).close();
     } catch {
       return true;
     }

@@ -1,16 +1,10 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
-import { createServer, type Server, type Socket } from 'node:net';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import type { Server, Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolvePaths } from '@sessionhub/protocol/node';
+import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
 import { DaemonConnection } from './daemon-connection.ts';
 
 let work: string;
@@ -42,9 +36,7 @@ async function fakeDaemon(
   methods: string[] = [],
   features?: string[],
 ): Promise<Server> {
-  const socket = resolvePaths().socket;
-  mkdirSync(join(socket, '..'), { recursive: true });
-  const created = createServer((connection) => {
+  return listenAsDaemon(resolvePaths(), (connection) => {
     sockets.push(connection);
     connection.setEncoding('utf8');
     connection.on('data', (chunk: string) => {
@@ -56,8 +48,6 @@ async function fakeDaemon(
       }
     });
   });
-  await new Promise<void>((resolve) => created.listen(socket, resolve));
-  return created;
 }
 
 beforeEach(() => {
@@ -156,9 +146,7 @@ describe('DaemonConnection', () => {
   it('keeps the count of a reloaded page when an attach of the old page fails late', async () => {
     const methods: string[] = [];
     let failFirstAttach = () => {};
-    const socket = resolvePaths().socket;
-    mkdirSync(join(socket, '..'), { recursive: true });
-    server = createServer((peer) => {
+    server = await listenAsDaemon(resolvePaths(), (peer) => {
       peer.setEncoding('utf8');
       let attaches = 0;
       peer.on('data', (chunk: string) => {
@@ -172,7 +160,6 @@ describe('DaemonConnection', () => {
         }
       });
     });
-    await new Promise<void>((resolve) => server!.listen(socket, resolve));
     connection = new DaemonConnection({ cli: fakeCli() });
     connection.connect();
     await vi.waitFor(() => expect(connection!.state).toBe('connected'));
