@@ -39,7 +39,13 @@ import type {
   TestLinkRecord,
 } from '../store/store.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
-import { isBelow, isWithin, pathInRepository, realPathOrNull } from '../fs/folders.ts';
+import {
+  isBelow,
+  isOnOtherShare,
+  isWithin,
+  pathInRepository,
+  realPathOrNull,
+} from '../fs/folders.ts';
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
@@ -387,7 +393,11 @@ export class ChangesService {
     // The deepest folder wins, so a file in a nested repository belongs to it.
     roots.sort((a, b) => b.real.length - a.real.length);
     return paths.map((path) => {
-      const target = realPathOrNull(resolve(cwd, path));
+      const named = resolve(cwd, path);
+      // The path comes from terminal output, which any program can write.
+      const folders = roots.flatMap(({ root, real }) => [root, real]);
+      if (isOnOtherShare(named, folders)) return null;
+      const target = realPathOrNull(named);
       if (target === null || !isFile(target)) return null;
       const owner = roots.find((candidate) => isBelow(candidate.real, target));
       return owner ? { root: owner.root, path: pathInRepository(owner.real, target) } : null;

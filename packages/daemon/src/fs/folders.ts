@@ -51,6 +51,20 @@ export function isBelow(
 }
 
 /**
+ * Whether the absolute path `path` is on a network share and in none of `folders`. Only
+ * Windows has such paths. To open one sends the login of the owner to the server that it
+ * names, so do not open such a path from a source that the owner does not control.
+ */
+export function isOnOtherShare(
+  path: string,
+  folders: string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== 'win32' || !/^[\\/]{2}/.test(path)) return false;
+  return !folders.some((folder) => isWithin(folder, path, platform));
+}
+
+/**
  * The path of `path` from the folder `root`, with `/` on every system, as git and the diffs
  * write the paths of a repository.
  */

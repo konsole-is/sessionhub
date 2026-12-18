@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   isBelow,
+  isOnOtherShare,
   isWithin,
   pathFromGit,
   pathInRepository,
@@ -54,6 +55,16 @@ describe('pathFromGit', () => {
     expect(pathFromGit('c:/Users/jon/my repo', 'win32')).toBe('C:\\Users\\jon\\my repo');
     expect(pathFromGit('//server/share/repo', 'win32')).toBe('\\\\server\\share\\repo');
     expect(pathFromGit('/home/jon/a\\b', 'linux')).toBe('/home/jon/a\\b');
+  });
+});
+
+describe('isOnOtherShare', () => {
+  it('holds for a share that no folder is on, on Windows only', () => {
+    const folders = ['C:\\repo', '\\\\files\\team\\repo'];
+    expect(isOnOtherShare('\\\\other\\team\\a.ts', folders, 'win32')).toBe(true);
+    expect(isOnOtherShare('\\\\files\\team\\repo\\a.ts', folders, 'win32')).toBe(false);
+    expect(isOnOtherShare('C:\\other\\a.ts', folders, 'win32')).toBe(false);
+    expect(isOnOtherShare('//other/a.ts', folders, 'linux')).toBe(false);
   });
 });
 

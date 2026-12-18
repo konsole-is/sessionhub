@@ -10,14 +10,16 @@ export interface PathMatch {
 
 // A run of the characters that file paths use, with an optional :line or :line:column after it.
 const CANDIDATE = /[\w.@+~/-]+(?::(\d+)(?::\d+)?)?/g;
-// The same on Windows, where a path can start with a drive and can have `\\` between its parts.
+// The same on Windows, where a path can start with a drive and can have `\` between its parts.
 const WINDOWS_CANDIDATE = /(?:\b[a-z]:(?=[\\/]))?[\w.@+~/\\-]+(?::(\d+)(?::\d+)?)?/gi;
+/** The start of a path on a network share, such as `\\server\share\a.ts`. */
+const SHARE = /^\\\\[\w.-]+\\[\w.-]/;
 /** A file name that ends in an extension, such as `index.ts` or `README.md`. */
 const EXTENSION = /\.[a-z][\w]*$/i;
 
 /**
  * The file paths in `text`: text with a `/`, or a name with an extension, that is not a web
- * address. With `windows`, also a path such as `C:\\repo\\a.ts` or `src\\a.ts`. The daemon
+ * address. With `windows`, also a path such as `C:\repo\a.ts` or `src\a.ts`. The daemon
  * decides later which of them name files.
  */
 export function findPaths(text: string, windows = false): PathMatch[] {
@@ -31,7 +33,8 @@ export function findPaths(text: string, windows = false): PathMatch[] {
     let path = match[0].replace(/:\d+(?::\d+)?$/, '');
     // A full stop or a hyphen at the end belongs to the sentence, not to the path.
     if (line === null) path = path.replace(/[.-]+$/, '');
-    if (!isPathLike(windows ? path.replaceAll('\\', '/') : path)) continue;
+    const isShare = windows && SHARE.test(path);
+    if (!isShare && !isPathLike(windows ? path.replaceAll('\\', '/') : path)) continue;
     const end = start + (line === null ? path.length : match[0].length);
     found.push({ start, end, path, line });
   }
@@ -65,7 +68,7 @@ export function pathOfFileUrl(url: string): { path: string; line: number | null 
     line = Number(suffix[1]);
     path = path.slice(0, suffix.index);
   }
-  // The URL of `C:\\a.ts` is `file:///C:/a.ts`.
+  // The URL of `C:\a.ts` is `file:///C:/a.ts`.
   if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
   return { path, line };
 }
