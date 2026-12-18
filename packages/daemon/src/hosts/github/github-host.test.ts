@@ -118,6 +118,49 @@ describe('GithubHost.fetchItems', () => {
   });
 });
 
+describe('GithubHost.pullRequestStates', () => {
+  it('gives the state of each pull request in one request', async () => {
+    const queries: string[] = [];
+    const host = new GithubHost(async (query) => {
+      queries.push(query);
+      return {
+        pr0: { pullRequest: { state: 'OPEN', isDraft: false } },
+        pr1: { pullRequest: { state: 'OPEN', isDraft: true } },
+        pr2: { pullRequest: { state: 'MERGED', isDraft: false } },
+        pr3: { pullRequest: { state: 'CLOSED', isDraft: true } },
+      };
+    });
+    const refs = [1, 2, 3, 4].map((number) => ref(number, 'pr'));
+    expect([...(await host.pullRequestStates(refs)).values()]).toEqual([
+      'open',
+      'draft',
+      'merged',
+      'closed',
+    ]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toMatch(/reviewThreads|comments/);
+  });
+
+  it('leaves out a pull request that GitHub does not find, and gives the others', async () => {
+    const host = new GithubHost(async () => {
+      throw new GraphqlError('Could not resolve', {
+        pr0: null,
+        pr1: { pullRequest: { state: 'MERGED', isDraft: false } },
+      });
+    });
+    expect(await host.pullRequestStates([ref(1, 'pr'), ref(2, 'pr')])).toEqual(
+      new Map([['github:acme/widgets#2', 'merged']]),
+    );
+  });
+
+  it('rejects when GitHub gives no data', async () => {
+    const host = new GithubHost(async () => {
+      throw new HostUnavailableError('gh is not logged in');
+    });
+    await expect(host.pullRequestStates([ref(1, 'pr')])).rejects.toThrow('gh is not logged in');
+  });
+});
+
 describe('ghGraphql', () => {
   it('says how to log in when gh is not logged in', async () => {
     const error = await withFakeGh(

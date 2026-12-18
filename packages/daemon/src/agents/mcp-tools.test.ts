@@ -27,7 +27,7 @@ import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
-function setup(options: Pick<McpToolsOptions, 'refreshPullRequests'> = {}) {
+function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -1472,38 +1472,60 @@ describe('end_turn done', () => {
   });
 
   it('accepts done for a pull request that merged since the last read of the code host', async () => {
-    const refreshed: string[] = [];
+    const { url, status } = openPr('open', 1);
+    const asked: string[] = [];
     const { store, tools } = setup({
-      refreshPullRequests: async (sessionId) => {
-        refreshed.push(sessionId);
-        store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+      pullRequestStates: async (sessionId) => {
+        asked.push(sessionId);
+        return new Map([[url, 'merged']]);
       },
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
-    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 1).url });
-    store.setPullRequest(id, 'PR', openPr('open', 1).status);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
     await tools.call(caller, 'end_turn', report);
-    expect(refreshed).toEqual(['a']);
+    expect(asked).toEqual(['a']);
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
-  it('does not read the code host for done when each pull request is merged', async () => {
-    const refreshPullRequests = vi.fn(async () => {});
-    const { store, tools } = setup({ refreshPullRequests });
-    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
-    const { id } = store.addArtifact('a', {
-      kind: 'pr',
-      title: 'PR',
-      url: openPr('merged', 1).url,
+  it('accepts done when a poll finds the merge after the code host answered', async () => {
+    const { url, status } = openPr('open', 1);
+    const { store, tools } = setup({
+      pullRequestStates: async () => {
+        store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+        return new Map([[url, 'open']]);
+      },
     });
-    store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
     await tools.call(caller, 'end_turn', report);
-    expect(refreshPullRequests).not.toHaveBeenCalled();
+    expect(store.getSession('a')!.done).not.toBeNull();
   });
 
-  it('checks done against the last read when the refresh fails', async () => {
+  it('refuses done with the state that the code host gives now', async () => {
+    const { url, status } = openPr('draft', 1);
+    const unread = openPr('open', 2).url;
     const { store, tools } = setup({
-      refreshPullRequests: async () => {
+      pullRequestStates: async () =>
+        new Map([
+          [url, 'open'],
+          [unread, 'draft'],
+        ]),
+    });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', status);
+    store.addArtifact('a', { kind: 'pr', title: 'PR', url: unread });
+    const refused = tools.call(caller, 'end_turn', report);
+    const message = (await refused.catch((error: Error) => error.message)) as string;
+    expect(message).toContain(`The pull request ${url} is open.`);
+    expect(message).toContain(`The pull request ${unread} is draft.`);
+  });
+
+  it('checks done against the last read when the code host cannot be read', async () => {
+    const { store, tools } = setup({
+      pullRequestStates: async () => {
         throw new Error('no network');
       },
     });
@@ -1519,10 +1541,10 @@ describe('end_turn done', () => {
   it('checks done against the last read when the code host does not answer in time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const asked = Promise.withResolvers<AbortSignal>();
+      const asked = Promise.withResolvers<void>();
       const { store, tools } = setup({
-        refreshPullRequests: (_sessionId, signal) => {
-          asked.resolve(signal);
+        pullRequestStates: () => {
+          asked.resolve();
           return new Promise(() => {});
         },
       });
@@ -1533,11 +1555,9 @@ describe('end_turn done', () => {
       const refused = expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
         `The pull request ${url} is open.`,
       );
-      const signal = await asked.promise;
-      expect(signal.aborted).toBe(false);
+      await asked.promise;
       await vi.advanceTimersByTimeAsync(20_000);
       await refused;
-      expect(signal.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }
