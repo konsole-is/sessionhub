@@ -1056,7 +1056,12 @@ describe('ReviewService CI results', () => {
     await poll(ciRead(failing));
     await poll(ciRead(failing, 'c3', 'MERGED'));
     expect(reviews.takeEndedCi()).toEqual([
-      { sessionId: 'own', ref: expect.objectContaining({ number: 5 }) },
+      {
+        sessionId: 'own',
+        ref: expect.objectContaining({ number: 5 }),
+        state: 'merged',
+        seenOpen: true,
+      },
     ]);
   });
 

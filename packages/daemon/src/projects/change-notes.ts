@@ -7,10 +7,11 @@ import type { ProjectService } from './project-service.ts';
 
 /**
  * What to do now with a due change note for `session`: type it, keep it, or drop it. It
- * follows the rule for a failed CI run: nothing is typed while a turn runs, or while a
- * question or a permission prompt waits, because the typed text would answer the prompt.
+ * follows the rule for a failed CI run, but it also waits while a question to the owner
+ * waits: the note is no reason to take the question off the screen of the owner.
  */
 export function noteDelivery(session: SessionRecord): 'send' | 'keep' | 'drop' {
+  if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';
   return ciDelivery(session, 'failed', 'idle');
 }
 
