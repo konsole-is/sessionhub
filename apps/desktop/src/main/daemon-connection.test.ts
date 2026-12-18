@@ -61,6 +61,7 @@ beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'sessionhub-desktop-'));
   log = join(work, 'starts.log');
   process.env.SESSIONHUB_RUNTIME_DIR = join(work, 'run');
+  process.env.SESSIONHUB_STATE_DIR = join(work, 'state');
   process.env.CLAUDECODE = '1';
 });
 
