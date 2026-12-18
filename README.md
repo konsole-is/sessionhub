@@ -22,7 +22,7 @@ The agents of a project read the plan and link their phases to its steps, so eac
 
 ## Supported agents
 
-sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use Claude Code. Sessionhub blocks Codex launches there because repository settings could run commands.
+sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use the built-in Claude Code profile. Sessionhub requires a direct Claude command there so it can disable repository settings and MCP servers. It refuses Codex and shell wrappers in these worktrees.
 
 ## Installation
 

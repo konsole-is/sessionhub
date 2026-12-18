@@ -578,11 +578,20 @@ describe('daemon over its socket', () => {
   it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
     const command = join(home, 'codex');
     symlinkSync(process.execPath, command);
+    writeFileSync(join(home, '.bashrc'), 'CODEX_PROFILE=work\n');
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
     await setConfig({
-      agents: { work: { command: `exec ${command} ${fakeAgent} # work profile`, resume: null } },
+      agents: {
+        work: {
+          command: `exec ${command} ${fakeAgent} --profile "$CODEX_PROFILE" # work profile`,
+          resume: null,
+        },
+      },
       defaultAgent: 'work',
     });
-    const { session } = await startSession();
+    const { session, terminal } = await startSession();
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
+    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work"]');
     await client.request(
       'hooks.event',
       hookEvent(
@@ -654,18 +663,23 @@ describe('daemon over its socket', () => {
     }
   });
 
-  it.each(['codex', 'env CODEX_HOME=/tmp/profile codex', 'env -u OPENAI_API_KEY codex'])(
-    'refuses %s in untrusted reviews before creating a worktree',
-    async (command) => {
-      await setConfig({
-        agents: { work: { command, resume: null } },
-        defaultAgent: 'work',
-      });
-      await expect(
-        daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
-      ).rejects.toThrow(/untrusted/);
-    },
-  );
+  it.each([
+    'codex',
+    'env CODEX_HOME=/tmp/profile codex',
+    'env -u OPENAI_API_KEY codex',
+    'export CODEX_HOME=/tmp/profile && codex',
+    'claude && codex',
+    './claude',
+    'wrapper',
+  ])('refuses %s in untrusted reviews before creating a worktree', async (command) => {
+    await setConfig({
+      agents: { work: { command, resume: null } },
+      defaultAgent: 'work',
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo }, 'owner', { untrustedCode: true }),
+    ).rejects.toThrow(/untrusted/);
+  });
 
   it('invalidates an outstanding completion check on Codex interruption', async () => {
     const { session } = await startSession();

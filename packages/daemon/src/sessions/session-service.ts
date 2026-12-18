@@ -346,10 +346,12 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
-    if (this.isCodex(agent) && (internal.untrustedCode || this.inUntrustedCode(folder)))
-      throw new RpcError(
-        'Codex cannot isolate project settings in an untrusted review.',
-        'invalid',
+    if (internal.untrustedCode || this.inUntrustedCode(folder))
+      this.requireIsolatedLaunch(
+        agent,
+        agentConfig.command,
+        model ? template : undefined,
+        params.prompt ? agentConfig.prompt : undefined,
       );
     let prompt = params.prompt;
     if (prompt && this.isCodex(agent)) {
@@ -944,14 +946,11 @@ export class SessionService {
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
     const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
-    if (codex && this.inUntrustedCode(session.cwd))
-      throw new RpcError(
-        'Codex cannot isolate project settings in an untrusted review.',
-        'invalid',
-      );
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
+    if (this.inUntrustedCode(session.cwd))
+      this.requireIsolatedLaunch(session.agent, resume, model ? template : undefined);
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
@@ -1651,6 +1650,30 @@ export class SessionService {
     return instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('');
   }
 
+  private requireIsolatedLaunch(
+    agent: string,
+    command: string,
+    model?: string,
+    prompt?: string,
+  ): void {
+    // A wrapper or shell operator can divert the isolation arguments to another command.
+    const program = command.trim().split(' ')[0]!;
+    const direct = (text: string) =>
+      /^[a-zA-Z0-9_@%+=:,./ -]+$/.test(text) && !text.split(' ').includes('--');
+    if (
+      this.isCodex(agent) ||
+      !instructionsFor(command) ||
+      (program !== 'claude' && !isAbsolute(program)) ||
+      !direct(command) ||
+      (model && !direct(model.replace('{model}', 'model'))) ||
+      (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))
+    )
+      throw new RpcError(
+        'Use a direct Claude command to isolate project settings in an untrusted review.',
+        'invalid',
+      );
+  }
+
   /**
    * True when the folder of the session is in a worktree that a session created for code
    * that the owner does not trust, also when another session created it.
@@ -1725,7 +1748,13 @@ export class SessionService {
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
-    if (codexCommand(command).exec) command = `${shellQuote(shell)} -c ${shellQuote(command)}`;
+    if (codexCommand(command).exec) {
+      // Evaluate the quoted profile inside the existing shell, including its local variables.
+      command =
+        basename(shell) === 'fish'
+          ? command.replace(/^\s*exec\s+/, '')
+          : `( eval ${shellQuote(command)} )`;
+    }
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
