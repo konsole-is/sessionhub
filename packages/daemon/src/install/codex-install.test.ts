@@ -332,6 +332,15 @@ describe('a config.toml that Codex rewrote', () => {
     expect(readFileSync(config, 'utf8')).toBe(text);
   });
 
+  it('says to remove the tool approvals too, and a repair then works', () => {
+    const text = rewritten(cli, tools).replace('"cli.ts"', '"mine.ts"');
+    writeFileSync(config, text);
+    expect(codexStatus(home, cli).problem).toContain('each [mcp_servers.sessionhub.*] table');
+    writeFileSync(config, initial + trust);
+    expect(installCodex(home, cli)).toMatchObject({ mcp: true });
+    expect(codexStatus(home, cli).problem).toBeUndefined();
+  });
+
   it('still refuses a server that the user changed', () => {
     const text = rewritten(cli, approvals).replace(
       'tool_timeout_sec = 120',

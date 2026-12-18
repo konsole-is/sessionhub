@@ -26,7 +26,7 @@ export const Conflict: Story = {
       ...codexConnected,
       mcp: false,
       problem:
-        '/home/owner/.codex/config.toml: The sessionhub MCP server in this file is not the one that sessionhub installed. To replace it, remove [mcp_servers.sessionhub] from the file, then repair.',
+        '/home/owner/.codex/config.toml: The sessionhub MCP server in this file is not the one that sessionhub installed. To replace it, remove [mcp_servers.sessionhub] and each [mcp_servers.sessionhub.*] table from the file, then repair.',
     },
   },
 };

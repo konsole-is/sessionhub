@@ -306,7 +306,8 @@ function reconcile(
     if (server !== undefined && (!previous || !isDeepStrictEqual(core, serverOf(previous))))
       throw new Error(
         'The sessionhub MCP server in this file is not the one that sessionhub installed. ' +
-          `To replace it, remove ${SERVER_TABLE} from the file, then repair.`,
+          `To replace it, remove ${SERVER_TABLE} and each [mcp_servers.sessionhub.*] table from ` +
+          'the file, then repair.',
       );
     const current = server !== undefined && previous === block;
     if (action === 'status') return current;
