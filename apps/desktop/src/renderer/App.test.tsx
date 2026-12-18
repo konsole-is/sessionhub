@@ -2073,6 +2073,25 @@ describe('App review alerts', () => {
   });
 });
 
+describe('App requests of the agent', () => {
+  it('opens the artifacts of the Overview once, also after a switch to another tab', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [pr.id], note: 'Look.', at: 1 };
+    setup([session({ id: 's1' })], { 'overview.get': () => overviewOf({ artifactRequest }) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const side = () =>
+      within(screen.getByRole('tablist', { name: 'Artifacts, activity and worktrees' }));
+    await waitFor(() =>
+      expect(side().getByRole('tab', { name: /Artifacts/, selected: true })).toBeInTheDocument(),
+    );
+    await user.click(side().getByRole('tab', { name: /Activity/ }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(side().getByRole('tab', { name: /Activity/, selected: true })).toBeInTheDocument();
+  });
+});
+
 describe('App phase links', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 

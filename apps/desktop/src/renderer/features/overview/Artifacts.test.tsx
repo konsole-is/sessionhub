@@ -167,6 +167,26 @@ describe('Artifacts with a request of the agent', () => {
     expect(scrolled).toEqual([document.querySelector('[data-artifact="2"]')]);
   });
 
+  it('keeps the focus on Dismiss when a new request replaces this one, without its error', async () => {
+    installBridge({
+      'artifacts.dismissRequest': () => {
+        throw new Error('The daemon is gone');
+      },
+    });
+    const list = (request: typeof asked) => (
+      <Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={request} />
+    );
+    const { rerender } = render(list(asked));
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    await userEvent.setup().click(dismiss);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The daemon is gone');
+    dismiss.focus();
+    rerender(list({ ...asked, id: 5, note: 'Read this one.' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Read this one.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveFocus();
+  });
+
   it('ends the request on Dismiss', async () => {
     const dismissed: unknown[] = [];
     installBridge({

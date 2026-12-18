@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Artifact, ArtifactRequest } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
-import { useAction } from '../../api/useAction.ts';
+import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { IconButton } from '../../components/Button.tsx';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
@@ -53,9 +53,12 @@ function RequestNote({
   /** Runs at once, while the button can still hold the focus. */
   onDismiss: () => void;
 }) {
-  const action = useAction();
+  // By request, because the note stays mounted when a new request takes the place of this one.
+  const action = useKeyedAction();
   const count = asked.artifactIds.length;
   const { sessionId, id: requestId } = asked;
+  const key = String(requestId);
+  const { busy, error } = action.get(key);
   return (
     <div className={styles.asked} role="status">
       <div>
@@ -63,14 +66,14 @@ function RequestNote({
           The agent asks you to look at {count === 1 ? 'this artifact' : `these ${count} artifacts`}
         </span>
         {asked.note}
-        <ErrorText error={action.error} />
+        <ErrorText error={error} />
       </div>
       <IconButton
         label="Dismiss"
-        aria-disabled={action.busy}
+        aria-disabled={busy}
         onClick={() => {
           onDismiss();
-          void action.run(() => request('artifacts.dismissRequest', { sessionId, requestId }));
+          void action.run(key, () => request('artifacts.dismissRequest', { sessionId, requestId }));
         }}
       >
         <Icon name="close" size={14} />
@@ -87,6 +90,7 @@ export function Artifacts({
   artifacts,
   onOpenThreads,
   focus = null,
+  onFocused,
   asked = null,
   visible = true,
 }: {
@@ -94,6 +98,8 @@ export function Artifacts({
   onOpenThreads: (prUrl: string) => void;
   /** An artifact to show and focus, such as one that a phase links to. */
   focus?: ArtifactFocus | null;
+  /** Called once the focus moved, so that a list that mounts later does not move it again. */
+  onFocused?: () => void;
   /** The artifacts that the agent asks the owner to look at. They never take the focus. */
   asked?: ArtifactRequest | null;
   /** False while the list is mounted in a part of the window that does not show. */
@@ -135,7 +141,8 @@ export function Artifacts({
     const link = list.current?.querySelector<HTMLElement>(`[data-artifact="${focus.id}"] a`);
     link?.scrollIntoView?.({ block: 'nearest' });
     link?.focus();
-  }, [focus]);
+    onFocused?.();
+  }, [focus, onFocused]);
 
   return (
     <>
@@ -156,7 +163,6 @@ export function Artifacts({
           )}
           {asked && (
             <RequestNote
-              key={asked.id}
               asked={asked}
               onDismiss={() => list.current?.querySelector<HTMLElement>('a')?.focus()}
             />
