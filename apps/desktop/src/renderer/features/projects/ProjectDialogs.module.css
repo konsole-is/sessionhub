@@ -10,7 +10,13 @@
   margin: 0;
 }
 
+.body p + p {
+  margin-top: var(--space-2);
+}
+
 .title {
+  overflow-wrap: anywhere;
+  padding-right: 28px;
   margin: 0;
   color: var(--text);
   font-size: var(--text-xl);

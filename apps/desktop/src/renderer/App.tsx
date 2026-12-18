@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import type { Project, Session } from '@sessionhub/protocol';
 import { bridge, request } from './api/bridge.ts';
 import { useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
@@ -10,6 +10,7 @@ import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { isStartKey, useStarts } from './features/launcher/starts.ts';
+import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
@@ -106,6 +107,7 @@ export function App() {
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
+  const [deleting, setDeleting] = useState<Project | null>(null);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
@@ -493,6 +495,7 @@ export function App() {
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
               onOpenProject={openProject}
+              onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
@@ -512,6 +515,7 @@ export function App() {
                 projectId={projectId}
                 sessions={sessions}
                 onOpenSession={select}
+                onDeleteProject={setDeleting}
               />
             ) : selectedStart ? (
               <StartingView
@@ -569,8 +573,31 @@ export function App() {
               <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
             )}
           </div>
+          {deleting && (
+            <DeleteProjectDialog
+              project={deleting}
+              count={
+                sessions.filter((s) => s.projectId === deleting.id && s.state !== 'archived').length
+              }
+              onClose={() => setDeleting(null)}
+              onDeleted={() => {
+                if (projectId === deleting.id) {
+                  setProjectId(null);
+                  if (view === 'project') setView('session');
+                }
+                setDeleting(null);
+              }}
+            />
+          )}
           {launcherOpen && (
             <Launcher
+              initialProjectId={
+                view === 'project'
+                  ? projectId
+                  : view === 'session'
+                    ? (selected?.projectId ?? selectedStart?.projectId ?? null)
+                    : null
+              }
               onClose={() => setLauncherOpen(false)}
               onStart={(start) => {
                 setLauncherOpen(false);

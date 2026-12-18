@@ -1784,6 +1784,15 @@ export class Store {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   }
 
+  /** Erases the project including the log that could otherwise restore it. */
+  deleteProject(projectId: string): void {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM project_pending_changes WHERE project_id = ?').run(projectId);
+      this.db.prepare('DELETE FROM project_events WHERE project_id = ?').run(projectId);
+      this.deleteProjectRows(projectId);
+    });
+  }
+
   /** Replaces a pending change with the same id. */
   insertPendingChange(change: PendingPlanChange): void {
     const { id, projectId, at, ...body } = change;

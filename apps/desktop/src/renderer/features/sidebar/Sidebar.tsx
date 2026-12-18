@@ -33,6 +33,7 @@ interface SidebarProps {
   onSelect: (sessionId: string) => void;
   /** The open project, whose row shows as the current one. */
   selectedProjectId?: string | null;
+  onDeleteProject?: (project: Project) => void;
   onOpenProject: (projectId: string) => void;
   /** False for a daemon without projects, which hides the Projects section. */
   projectsSupported?: boolean;
@@ -124,7 +125,9 @@ function ProjectRow({
   selected,
   onOpen,
   onToggle,
+  onDelete,
 }: {
+  onDelete: ((project: Project) => void) | undefined;
   group: ProjectGroup;
   folded: boolean;
   selected: boolean;
@@ -133,6 +136,7 @@ function ProjectRow({
 }) {
   const { project } = group;
   const meta = projectMeta(group);
+  const menu = useRef<HTMLDivElement>(null);
   return (
     <div className={styles.projectRow}>
       <button
@@ -141,6 +145,15 @@ function ProjectRow({
         aria-current={selected ? 'true' : undefined}
         tabIndex={-1}
         onClick={() => onOpen(project)}
+        onContextMenu={(event) => {
+          if (!menu.current) return;
+          event.preventDefault();
+          const popup = menu.current;
+          popup.showPopover();
+          popup.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - popup.offsetWidth))}px`;
+          popup.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - popup.offsetHeight))}px`;
+          popup.querySelector('button')?.focus();
+        }}
       >
         <span className={styles.projectMark}>
           <Icon name="project" size={12} />
@@ -165,6 +178,26 @@ function ProjectRow({
       >
         <Icon name={folded ? 'chevron' : 'down'} size={12} />
       </button>
+      {onDelete && (
+        <div
+          ref={menu}
+          className={styles.projectMenu}
+          popover="auto"
+          role="menu"
+          aria-label={project.name}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              menu.current?.hidePopover();
+              onDelete(project);
+            }}
+          >
+            Delete project
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -255,6 +288,7 @@ export function Sidebar({
   onSelect,
   selectedProjectId = null,
   onOpenProject,
+  onDeleteProject,
   projectsSupported = true,
   onOpenLauncher,
   onOpenRestart,
@@ -424,6 +458,7 @@ export function Sidebar({
                   folded={folded}
                   selected={project.id === selectedProjectId}
                   onOpen={(opened) => onOpenProject(opened.id)}
+                  onDelete={onDeleteProject}
                   onToggle={() => folds.toggleProject(project.id)}
                 />
                 {!folded && (

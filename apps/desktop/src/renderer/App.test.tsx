@@ -2456,6 +2456,36 @@ describe('App prompt bar', () => {
 describe('App projects', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
+  it('starts in the open project and lets a project session opt out on the next launch', async () => {
+    const { request } = setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
+      'launcher.search': () => [{ path: '/work/api', name: 'api', kind: 'repo', detail: '~/work' }],
+      'sessions.create': () => new Promise(() => {}),
+    });
+    const user = userEvent.setup();
+    const row = await screen.findByRole('button', { name: /^Session export/ });
+    await user.click(screen.getByRole('button', { name: /Open a repo/ }));
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    expect(field).toHaveDisplayValue('Session export');
+    await user.selectOptions(field, 'No project');
+    expect(field).toHaveDisplayValue('No project');
+    await user.keyboard('{Escape}');
+    await user.click(row);
+    await screen.findByRole('region', { name: 'Session export' });
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveDisplayValue('Session export');
+    expect(screen.getByRole('combobox', { name: 'Repo name or path' })).toHaveFocus();
+    await screen.findByRole('option', { name: /api/ });
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        'sessions.create',
+        expect.objectContaining({ projectId: 'p1' }),
+      ),
+    );
+  });
+
   it('opens a project from the sidebar, and a session row opens the session again', async () => {
     setup([session({ id: 's1', title: 'Export API', projectId: 'p1' })], {
       'projects.list': () => [

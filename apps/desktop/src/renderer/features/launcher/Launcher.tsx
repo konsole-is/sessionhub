@@ -11,6 +11,7 @@ import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
 
 interface LauncherProps {
+  initialProjectId?: string | null;
   onClose: () => void;
   /** Starts a session. The app shows it at once and closes the launcher. */
   onStart: (start: StartRequest) => void;
@@ -25,14 +26,16 @@ const kindLabel = { repo: 'repo', pinned: 'pinned', folder: 'folder' } as const;
 const projectKey = platform === 'mac' ? 'Ctrl+Alt+J' : 'Alt+J';
 
 /** Checks the chosen profile and offers setup before starting an agent for the selected folder. */
-export function Launcher({ onClose, onStart }: LauncherProps) {
+export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) {
   const listId = useId();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [agentIndex, setAgentIndex] = useState(0);
   const projects = useProjects();
   // Empty for no project.
-  const [projectId, setProjectId] = useState('');
+  const [projectId, setProjectId] = useState(initialProjectId ?? '');
+  const destination = projects.find((project) => project.id === projectId);
+  const unavailable = !!projectId && !destination;
   const projectField = useRef<HTMLSelectElement>(null);
   const entries = useLauncher(query).data ?? [];
   const config = useConfig().data;
@@ -55,7 +58,7 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
     error?: string;
   }>();
   const start = async (entry: { path: string; name: string }, inMainCheckout = false) => {
-    if (started.current) return;
+    if (started.current || unavailable) return;
     started.current = true;
     setChecking(true);
     const selection: StartRequest = {
@@ -118,7 +121,28 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
 
   return (
     <Dialog label="Open a repo" onClose={onClose} top width={620}>
+      {projects.length > 0 && (
+        <label className={styles.project} data-selected={destination ? 'true' : undefined}>
+          <span>New session in</span>
+          <select
+            aria-label="Project"
+            disabled={checking}
+            ref={projectField}
+            value={destination?.id ?? ''}
+            onChange={(event) => setProjectId(event.target.value)}
+          >
+            <option value="">No project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+          <span>{keyLabel(projectKey, platform)} picks a project</span>
+        </label>
+      )}
       <input
+        data-dialog-focus
         ref={field}
         readOnly={checking}
         className={styles.input}
@@ -136,6 +160,14 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         }}
         onKeyDown={onKeyDown}
       />
+      {unavailable && (
+        <p role="alert" className={styles.none}>
+          Project unavailable.{' '}
+          <button type="button" onClick={() => setProjectId('')}>
+            Start outside a project instead
+          </button>
+        </p>
+      )}
       {checking && (
         <p className={styles.none} role="status">
           Checking integrations…
@@ -160,33 +192,19 @@ export function Launcher({ onClose, onStart }: LauncherProps) {
         ))}
       </ul>
       {entries.length === 0 && <p className={styles.none}>No folder matches.</p>}
-      {projects.length > 0 && (
-        <label className={styles.project}>
-          <span>Project</span>
-          <select
-            disabled={checking}
-            ref={projectField}
-            value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
-          >
-            <option value="">No project</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       <footer className={styles.footer}>
         <span className={styles.agent}>
           Enter starts
           {agent && <AgentIcon agent={agent} command={config?.agents[agent]?.command} />}
           <strong>{agent ?? 'the agent'}</strong>
+          {destination && (
+            <span className={styles.destination} title={destination.name}>
+              in {destination.name}
+            </span>
+          )}
         </span>
         <span>Shift+Enter starts in the main checkout</span>
         {agents.length > 1 && <span>Tab picks another agent</span>}
-        {projects.length > 0 && <span>{keyLabel(projectKey, platform)} picks a project</span>}
         <span>Esc closes</span>
       </footer>
     </Dialog>
