@@ -401,21 +401,19 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('idle');
   });
 
-  it('records the prompt as activity, but not a comment typed by sessionhub', () => {
+  it('records the prompts of the owner as messages, and no other prompt', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
-    adapter.handle(
-      hook('UserPromptSubmit', { prompt: 'Fix the restore' }, { sessionEnv: 'hosted' }),
-    );
-    adapter.handle(
-      hook(
-        'UserPromptSubmit',
-        { prompt: '[sessionhub comment 3 · a.go line 1] why?' },
-        { sessionEnv: 'hosted' },
-      ),
-    );
-    expect(store.activityOf(['hosted']).map((entry) => entry.text)).toEqual([
-      'You asked: Fix the restore',
+    for (const prompt of [
+      'Fix the restore',
+      '[sessionhub comment 3 · a.go line 1] why?',
+      '[sessionhub checks on #4] All checks passed.',
+      '[sessionhub message from session a1 "Fix API"] Done.',
+      '<task-notification>\n<task-id>b1</task-id>',
+    ])
+      adapter.handle(hook('UserPromptSubmit', { prompt }, { sessionEnv: 'hosted' }));
+    expect(store.activityOf(['hosted'])).toMatchObject([
+      { kind: 'message', text: 'Fix the restore' },
     ]);
   });
 

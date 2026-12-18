@@ -1,5 +1,6 @@
 import type {
   Activity,
+  ActivityKind,
   ActivityTone,
   Artifact,
   ArtifactKind,
@@ -343,8 +344,19 @@ function toColumnValue(value: unknown): string | number | null {
   return value as string | number | null;
 }
 
-/** The number of activity entries that each session keeps. */
-export const ACTIVITY_KEPT = 200;
+/** The number of activity entries of each kind that a session keeps. */
+export const ACTIVITY_KEPT: Record<ActivityKind, number> = { event: 200, message: 500 };
+
+function toActivity(row: Row): Activity {
+  return {
+    id: row.id as number,
+    sessionId: row.session_id as string,
+    at: row.at as number,
+    text: row.text as string,
+    tone: row.tone as ActivityTone,
+    kind: row.kind as ActivityKind,
+  };
+}
 
 function toCiResult(row: Row): CiResultRecord {
   return {
@@ -569,19 +581,35 @@ export class Store {
     };
   }
 
-  /** Adds an entry and keeps only the newest ACTIVITY_KEPT entries of the session. */
   addActivity(sessionId: string, text: string, tone: ActivityTone = 'info', at = Date.now()): void {
-    this.db
-      .prepare('INSERT INTO activity (session_id, at, text, tone) VALUES (?, ?, ?, ?)')
-      .run(sessionId, at, text, tone);
-    this.db
-      .prepare(
-        `DELETE FROM activity WHERE session_id = ? AND id NOT IN
-         (SELECT id FROM activity WHERE session_id = ? ORDER BY at DESC, id DESC LIMIT ?)`,
-      )
-      .run(sessionId, sessionId, ACTIVITY_KEPT);
+    this.insertActivity(sessionId, 'event', text, tone, at);
   }
 
+  /** Adds a message that the owner sent to the agent of the session. */
+  addOwnerMessage(sessionId: string, text: string, at = Date.now()): void {
+    this.insertActivity(sessionId, 'message', text, 'info', at);
+  }
+
+  private insertActivity(
+    sessionId: string,
+    kind: ActivityKind,
+    text: string,
+    tone: ActivityTone,
+    at: number,
+  ): void {
+    this.db
+      .prepare('INSERT INTO activity (session_id, at, text, tone, kind) VALUES (?, ?, ?, ?, ?)')
+      .run(sessionId, at, text, tone, kind);
+    this.db
+      .prepare(
+        `DELETE FROM activity WHERE session_id = ? AND kind = ? AND id NOT IN
+         (SELECT id FROM activity WHERE session_id = ? AND kind = ?
+          ORDER BY at DESC, id DESC LIMIT ?)`,
+      )
+      .run(sessionId, kind, sessionId, kind, ACTIVITY_KEPT[kind]);
+  }
+
+  /** The newest entries of the sessions, newest first. */
   activityOf(sessionIds: string[], limit = 50): Activity[] {
     if (sessionIds.length === 0) return [];
     const marks = sessionIds.map(() => '?').join(', ');
@@ -591,13 +619,25 @@ export class Store {
           `SELECT * FROM activity WHERE session_id IN (${marks}) ORDER BY at DESC, id DESC LIMIT ?`,
         )
         .all(...sessionIds, limit) as Row[]
-    ).map((row) => ({
-      id: row.id as number,
-      sessionId: row.session_id as string,
-      at: row.at as number,
-      text: row.text as string,
-      tone: row.tone as ActivityTone,
-    }));
+    ).map(toActivity);
+  }
+
+  /**
+   * What the activity of a session shows, newest first: every message that the owner sent to
+   * it, and the newest limit other entries of the session and of the sessions below it.
+   */
+  activityShown(sessionId: string, below: string[], limit = 50): Activity[] {
+    const marks = [sessionId, ...below].map(() => '?').join(', ');
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM activity WHERE session_id = ? AND kind = 'message' OR id IN
+           (SELECT id FROM activity WHERE session_id IN (${marks})
+            AND NOT (session_id = ? AND kind = 'message') ORDER BY at DESC, id DESC LIMIT ?)
+           ORDER BY at DESC, id DESC`,
+        )
+        .all(sessionId, sessionId, ...below, sessionId, limit) as Row[]
+    ).map(toActivity);
   }
 
   // Artifacts

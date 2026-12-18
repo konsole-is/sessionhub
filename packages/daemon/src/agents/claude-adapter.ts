@@ -163,6 +163,9 @@ function postsPullRequest(segment: string): boolean {
   return /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(segment);
 }
 
+/** A prompt that sessionhub types, or that Claude Code sends itself when a task of it ends. */
+const notFromOwner = /^\s*(?:\[sessionhub |<task-notification>)/;
+
 function truncate(text: string, length: number): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > length ? `${line.slice(0, length - 1)}…` : line;
@@ -282,14 +285,8 @@ export class ClaudeAdapter {
         if (!spooled) void this.turns?.start(session.id, event.at);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, commentId);
-        if (payload.prompt && commentId === null) {
-          this.store.addActivity(
-            session.id,
-            `You asked: ${truncate(payload.prompt, 160)}`,
-            'info',
-            event.at,
-          );
-        }
+        if (payload.prompt && !notFromOwner.test(payload.prompt))
+          this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
         break;
       }
       case 'PreToolUse': {

@@ -3041,7 +3041,7 @@ describe('daemon over its socket', () => {
     await client.request('hooks.event', event);
     const [session] = daemon.store.listSessions();
     expect(
-      daemon.store.activityOf([session!.id]).filter((entry) => entry.text === 'You asked: Fix it'),
+      daemon.store.activityOf([session!.id]).filter((entry) => entry.text === 'Fix it'),
     ).toHaveLength(1);
     await expect(
       client.request('hooks.event', { ...event, id: 'event-2', ancestors: ['1'] } as never),

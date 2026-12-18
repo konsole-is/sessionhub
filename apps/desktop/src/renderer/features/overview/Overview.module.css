@@ -358,7 +358,17 @@
   display: flex;
   gap: var(--space-3);
   padding: 3px 0;
-  color: var(--text-soft);
+  color: var(--text-dim);
+}
+
+.activity li[data-mine] {
+  padding-block: 5px;
+  color: var(--text);
+}
+
+.entryText {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .activity li[data-tone='attention'] {

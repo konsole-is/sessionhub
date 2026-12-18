@@ -239,12 +239,19 @@ export interface StatusReport {
 
 export type ActivityTone = 'info' | 'attention' | 'done';
 
+export type ActivityKind = 'event' | 'message';
+
 export interface Activity {
   id: number;
   sessionId: string;
   at: number;
   text: string;
   tone: ActivityTone;
+  /**
+   * `message` for a message that the owner sent to the agent, with its start as the text. An
+   * older daemon leaves this out, and starts the text of a message with "You asked: ".
+   */
+  kind?: ActivityKind;
 }
 
 export type ArtifactKind = 'pr' | 'issue' | 'claude' | 'file' | 'other';

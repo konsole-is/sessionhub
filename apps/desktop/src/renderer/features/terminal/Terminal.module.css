@@ -43,7 +43,7 @@
   display: none;
 }
 
-/* The column right of the agent terminal: the phases or the strip of shells. */
+/* The column right of the agent terminal: the tabs and the side that shows. */
 .side {
   display: flex;
   flex: 1 1 0;
@@ -66,7 +66,7 @@
   font-size: var(--text-xs);
 }
 
-.phases {
+.sideBody {
   flex: 1;
   min-height: 0;
   overflow: auto;

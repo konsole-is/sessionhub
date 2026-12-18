@@ -1,0 +1,114 @@
+import { useRef, type CSSProperties, type ReactNode } from 'react';
+import type { Overview, Session } from '@sessionhub/protocol';
+import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
+import { Activity } from '../overview/Activity.tsx';
+import { Artifacts } from '../overview/Artifacts.tsx';
+import type { PhaseLinkContext } from '../overview/Phases.tsx';
+import { SessionPhases } from '../projects/ProjectPhases.tsx';
+import type { Side } from './side.ts';
+import styles from './Terminal.module.css';
+
+const labels: Record<Side, string> = {
+  phases: 'Phases',
+  artifacts: 'Artifacts',
+  activity: 'Activity',
+  shells: 'Shells',
+};
+
+/**
+ * The column to the right of the agent terminal, with a tab for each side that it offers. The
+ * children are the shells. They stay mounted while another side shows, and hide themselves.
+ */
+export function SideColumn({
+  session,
+  overview,
+  links,
+  sides,
+  side,
+  shellCount,
+  onSide,
+  onOpenThreads,
+  style,
+  children,
+}: {
+  session: Session;
+  /** Undefined while it loads. */
+  overview: Pick<Overview, 'status' | 'artifacts' | 'activity'> | undefined;
+  links: PhaseLinkContext;
+  sides: readonly Side[];
+  side: Side;
+  shellCount: number;
+  onSide: (side: Side) => void;
+  /** Opens the Changes tab at the review threads of a pull request. */
+  onOpenThreads: (prUrl: string) => void;
+  style?: CSSProperties;
+  children?: ReactNode;
+}) {
+  const bar = useRef<HTMLElement>(null);
+  useFocusZone({ kind: 'sideTabs' }, bar);
+  const body = useRef<HTMLElement>(null);
+  // A side can have no control, such as phases without steps or links. Then the side itself
+  // takes the focus.
+  useFocusZone(
+    side === 'shells' ? null : { kind: 'sideBody' },
+    body,
+    () => focusFirstInOrder(body.current) || body.current?.focus(),
+  );
+  const artifacts = overview?.artifacts ?? [];
+  const counts: Partial<Record<Side, number>> = { artifacts: artifacts.length, shells: shellCount };
+
+  return (
+    <div className={styles.side} style={style}>
+      <header ref={bar} className={styles.bar}>
+        <div
+          className={`${styles.shellTabs} ${styles.sideTabs}`}
+          role="tablist"
+          aria-label="Side column"
+        >
+          {sides.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={side === item}
+              onClick={() => onSide(item)}
+            >
+              {labels[item]}
+              {counts[item] !== undefined && (
+                <>
+                  {' '}
+                  <span className={styles.count}>{counts[item]}</span>
+                </>
+              )}
+            </button>
+          ))}
+        </div>
+      </header>
+      {side !== 'shells' && (
+        <section
+          key={side}
+          ref={body}
+          className={styles.sideBody}
+          aria-label={labels[side]}
+          tabIndex={-1}
+          // The side that the owner works in stays, also when a side that goes first by
+          // default appears.
+          onFocus={() => onSide(side)}
+        >
+          {side === 'phases' ? (
+            <SessionPhases
+              session={session}
+              phases={overview?.status?.phases ?? []}
+              links={links}
+            />
+          ) : side === 'artifacts' ? (
+            <Artifacts artifacts={artifacts} onOpenThreads={onOpenThreads} />
+          ) : (
+            <Activity sessionId={session.id} activity={overview?.activity ?? []} />
+          )}
+        </section>
+      )}
+      {children}
+    </div>
+  );
+}

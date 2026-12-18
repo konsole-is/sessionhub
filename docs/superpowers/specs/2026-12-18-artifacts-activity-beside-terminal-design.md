@@ -41,7 +41,7 @@ The tests did not cover a compacted conversation that is resumed later, or anoth
 
 ## Design
 
-The sketch is the reference for the look: the stories `Sketches/Terminal side column`. Delete its two files, `SideColumnSketch.stories.tsx` and `SideColumnSketch.module.css`, when the real parts have stories.
+The look follows the sketch that the owner approved. The stories `Terminal/Side column` show it.
 
 ### The tabs
 
@@ -63,7 +63,7 @@ The sketch is the reference for the look: the stories `Sketches/Terminal side co
 ### The activity
 
 - Messages of the owner stand out and are buttons. Other entries are dim text. A filter shows "All" or "My messages".
-- The daemon stores a message as a message, not only as the text "You asked: ...". Old entries with that text count as messages.
+- The daemon stores a message as a message, not only as the text "You asked: ...". Old entries with that text count as messages. A message that sessionhub types, and a notice that Claude Code sends itself about a background task, do not count.
 - Today a session keeps 200 entries and the app gets the newest 50. The messages of the owner get their own limit, 500 for each session, and the app gets all of them.
 
 ### The jump
@@ -79,7 +79,7 @@ The sketch is the reference for the look: the stories `Sketches/Terminal side co
 
 ## Delivery
 
-1. The emoji widths of the terminal: xterm.js gets its Unicode 11 add-on, `@xterm/addon-unicode11`, so that it counts an emoji as two cells, as Claude Code does. This is a fix of its own.
+1. The emoji widths of the terminal: xterm.js gets its grapheme add-on, `@xterm/addon-unicode-graphemes`, so that it counts an emoji as two cells, as Claude Code does. The Unicode 11 add-on counts an emoji with a variation selector, such as a warning sign, as one cell. This is a fix of its own.
 2. The tabs, with the shared Activity component.
 3. The request of the agent.
 4. The jump.

@@ -19,7 +19,8 @@ import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
 import type { Placement } from './features/terminal/placement.ts';
-import { otherSide, type Side } from './features/terminal/side.ts';
+import type { Side } from './features/terminal/side.ts';
+import type { SideActions } from './features/terminal/TerminalView.tsx';
 import { useProjectFolds } from './features/sidebar/folds.ts';
 import { groupSessions, navigationOrder } from './features/sidebar/grouping.ts';
 import { Sidebar } from './features/sidebar/Sidebar.tsx';
@@ -60,10 +61,10 @@ function selectionAt(target: Element): boolean {
 /**
  * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
  * first, else the handle between the agent terminal and the side column. A header counts as
- * its pane. Nothing for a zone that is no terminal pane, header or the phases.
+ * its pane. Nothing for a zone that is no terminal pane, header or part of the side column.
  */
 function focusPaneHandle(zone: Zone | null) {
-  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'phases', 'sideTabs'];
+  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'sideBody', 'sideTabs'];
   if (!zone || !panes.includes(zone.kind)) return;
   const handle = 'row' in zone && zone.row > 0 ? `row-${zone.row}` : 'side';
   document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
@@ -71,7 +72,7 @@ function focusPaneHandle(zone: Zone | null) {
 
 /**
  * Closes the open shell of the row that holds the focus, else of the row that last held it, else
- * of the top row. Nothing while the phases show in place of the shells.
+ * of the top row. Nothing while another side of the column shows in place of the shells.
  */
 function closeShell(zones: ZoneRegistry) {
   const focused = zones.zoneOf(document.activeElement);
@@ -121,9 +122,10 @@ export function App() {
     [],
   );
   // What the column right of the agent terminal shows, for each session.
-  const [sides, setSides] = useState<Record<string, Side | null>>({});
+  const [sides, setSides] = useState<Record<string, Side>>({});
+  const sideActions = useRef<SideActions>(null);
   const sideOf = useCallback(
-    (sessionId: string) => (side: Side | null) =>
+    (sessionId: string) => (side: Side) =>
       setSides((all) => (all[sessionId] === side ? all : { ...all, [sessionId]: side })),
     [],
   );
@@ -270,7 +272,7 @@ export function App() {
       if (plain && zone.kind === 'tabs') return true;
       const layout = {
         shellRows: zones.shellRowCount(),
-        phases: zones.has({ kind: 'phases' }),
+        sideBody: zones.has({ kind: 'sideBody' }),
         page: zones.has(pageZone),
         sideTabs: zones.has({ kind: 'sideTabs' }),
         tab,
@@ -379,10 +381,9 @@ export function App() {
       } else if (action === 'phases' && selected && !selected.outside) {
         // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'shellBar' || from === 'phases') goToZone(agentZone);
+        if (from === 'shell' || from === 'shellBar' || from === 'sideBody') goToZone(agentZone);
         setTab('terminal');
-        const id = selected.id;
-        setSides((all) => ({ ...all, [id]: otherSide(all[id] ?? 'shells') }));
+        sideActions.current?.showNext();
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
       else if (action === 'rename') header?.startRename();
@@ -546,6 +547,7 @@ export function App() {
                 onShellPlacement={placeShellsOf(selected.id)}
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
+                sideActions={sideActions}
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}

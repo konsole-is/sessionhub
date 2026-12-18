@@ -860,7 +860,7 @@ describe('App focus zones', () => {
     expect(textareaOf(bottom!)).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
     expect(textareaOf(top!)).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveFocus();
   });
 
@@ -2153,13 +2153,17 @@ describe('App side column of the terminal', () => {
       shiftKey: true,
     });
 
-  it('switches between the phases and the shells on Ctrl+Shift+P', async () => {
+  it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
     switchSide();
     expect(await screen.findByRole('region', { name: 'Phases' })).toBeInTheDocument();
     switchSide();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull());
+    expect(await screen.findByRole('region', { name: 'Artifacts' })).toBeInTheDocument();
+    switchSide();
+    expect(await screen.findByRole('region', { name: 'Activity' })).toBeInTheDocument();
+    switchSide();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull());
     expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
   });
 
