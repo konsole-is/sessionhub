@@ -59,9 +59,18 @@ function punctuationDir(): string {
   return join(import.meta.dirname, '..', '..', 'resources', 'punctuation');
 }
 
-/** A packaged app runs the CLI through its own launcher, which uses the Node.js inside Electron. */
+/**
+ * A packaged app runs the CLI with the Node.js inside Electron: through its own launcher, or
+ * directly on Windows, which cannot start a shell script.
+ */
 function cli(): CliCommand {
   if (!app.isPackaged) return workspaceCli();
+  if (process.platform === 'win32')
+    return {
+      command: process.execPath,
+      args: [join(process.resourcesPath, 'app', 'out', 'main', 'cli.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    };
   return { command: join(process.resourcesPath, 'bin', 'sessionhub'), args: [] };
 }
 

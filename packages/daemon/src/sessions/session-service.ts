@@ -24,11 +24,11 @@ import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
-import { instructionsFor } from '../agents/launch-instructions.ts';
+import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
-import { expandHome, fillTemplate } from '../config.ts';
+import { expandHome, fillTemplate, literalFolder } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
@@ -147,6 +147,9 @@ function rejectUnsafePrompt(prompt: string, afterOptions: boolean): void {
 }
 
 const TERMINAL_EXIT_MS = 2000;
+
+/** Windows gives a program 5 seconds to end after its terminal closed. */
+const PROGRAM_EXIT_MS = 5000;
 
 /** The most levels of sessions that agents can start below a session that the owner started. */
 export const MAX_NESTING = 3;
@@ -809,6 +812,19 @@ export class SessionService {
     }
   }
 
+  /**
+   * The folders that processes work in, or null when they cannot be listed. On Windows, the
+   * programs of a terminal can end after its shell, so it waits a short time for `folder`.
+   */
+  private async foldersAfterStop(folder: string): Promise<string[] | null> {
+    const end = Date.now() + (process.platform === 'win32' ? PROGRAM_EXIT_MS : 0);
+    for (;;) {
+      const folders = await this.processFolders().catch(() => null);
+      if (!folders?.some((dir) => isWithin(folder, dir)) || Date.now() >= end) return folders;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   private async cleanWorktree(
     sessionId: string,
     created: CreatedWorktree,
@@ -821,7 +837,7 @@ export class SessionService {
     const reservedBefore = reserved();
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
-    const folders = await this.processFolders().catch(() => null);
+    const folders = await this.foldersAfterStop(folder);
     const sessionUses = this.store
       .listSessions()
       .some(
@@ -1216,8 +1232,7 @@ export class SessionService {
     if (!this.isCodex(agent)) return null;
     const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
     if (home === null) return null;
-    const dir = expandHome(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
-    return isAbsolute(dir) && !/[$`\\]/.test(dir) ? resolve(dir) : null;
+    return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
 
   /** True when the agent of the session reports the start and end of each turn. */
@@ -1903,13 +1918,14 @@ export class SessionService {
     prompt?: string,
   ): void {
     // Even a direct Claude command can load repository settings with extra flags.
-    const [program, ...args] = command.split(/ +/).filter(Boolean);
+    const words = command.match(/("[^"]*"|'[^']*')(?= |$)|[^ ]+/g) ?? [];
+    const [program, ...args] = words;
     const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
     if (
       this.isCodex(agent) ||
       !instructionsFor(command) ||
       !program ||
-      (program !== 'claude' && !/^\/[\w@%+=:,./-]*claude$/.test(program)) ||
+      !isDirectClaude(program) ||
       (args.length > 0 && !resume) ||
       (model !== undefined && model !== '--model {model}') ||
       (prompt !== undefined && !['{prompt}', '-- {prompt}'].includes(prompt))

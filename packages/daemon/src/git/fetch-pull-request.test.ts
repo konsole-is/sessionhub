@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import {
   fetchCommits,
@@ -12,7 +13,7 @@ import {
   unpinCommits,
 } from './git.ts';
 
-describe('fetchPullRequest', { timeout: 30_000 }, () => {
+describe('fetchPullRequest', manyGitCommands, () => {
   it('returns the head of the pull request and the tip of its base branch', async () => {
     const repo = testRepoWithPullRequest();
     expect(await fetchPullRequest(repo.dir, 1, 'main', 10_000)).toEqual({
@@ -48,7 +49,7 @@ describe('fetchPullRequest', { timeout: 30_000 }, () => {
   });
 });
 
-describe('fetchCommits', { timeout: 30_000 }, () => {
+describe('fetchCommits', manyGitCommands, () => {
   it('fetches commits by id that the clone does not have', async () => {
     const repo = testRepoWithPullRequest();
     const pushed = repo.pushHead();
@@ -71,7 +72,7 @@ describe('fetchCommits', { timeout: 30_000 }, () => {
   });
 });
 
-describe('pinned commits', { timeout: 30_000 }, () => {
+describe('pinned commits', manyGitCommands, () => {
   it('pins commits under a prefix, finds their merge base, and unpins only that prefix', async () => {
     const repo = testRepoWithPullRequest();
     const fetched = (await fetchPullRequest(repo.dir, 1, 'main', 10_000))!;
@@ -85,7 +86,7 @@ describe('pinned commits', { timeout: 30_000 }, () => {
   });
 });
 
-describe('showFilePrefix', { timeout: 30_000 }, () => {
+describe('showFilePrefix', manyGitCommands, () => {
   it('gives at most the first bytes of a file at a commit, and null for a missing path', async () => {
     const repo = testRepoWithPullRequest();
     writeFileSync(join(repo.dir, 'large.txt'), 'x'.repeat(1_000_000));

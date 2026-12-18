@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { instructionsFor, programName } from './launch-instructions.ts';
+import { instructionsFor, isDirectClaude, programName } from './launch-instructions.ts';
 
 describe('programName', () => {
   it('is the file name of the first word', () => {
@@ -51,5 +51,45 @@ describe('untrustedCodeArgs', () => {
       '--strict-mcp-config',
     ]);
     vi.unstubAllEnvs();
+  });
+});
+
+describe('isDirectClaude', () => {
+  it('takes the name or a full path, and no path that the repository can hold', () => {
+    for (const word of ['claude', '/usr/local/bin/claude'])
+      expect(isDirectClaude(word, 'linux')).toBe(true);
+    for (const word of ['./claude', 'bin/claude', 'C:/bin/claude', '/bin/claude;x', '$X/claude'])
+      expect(isDirectClaude(word, 'linux')).toBe(false);
+  });
+
+  it('takes a path with a drive only on Windows', () => {
+    for (const word of ['claude', 'claude.exe', 'C:/Users/jon/bin/claude.exe', '/c/bin/claude'])
+      expect(isDirectClaude(word, 'win32')).toBe(true);
+    for (const word of ['./claude', 'C:claude', 'C:bin/claude', 'C:\\bin\\claude'])
+      expect(isDirectClaude(word, 'win32')).toBe(false);
+  });
+
+  it('takes a quoted path with a space, and no quoted text that the shell changes', () => {
+    for (const word of [`"/opt/my tools/claude"`, `'/opt/my tools/claude'`])
+      expect(isDirectClaude(word, 'linux')).toBe(true);
+    for (const word of [
+      `"C:/Users/Jane Doe/.local/bin/claude.exe"`,
+      `'C:\\Users\\Jane Doe\\.local\\bin\\claude.exe'`,
+    ])
+      expect(isDirectClaude(word, 'win32')).toBe(true);
+    for (const word of [
+      '"my tools/claude"',
+      '"./my tools/claude"',
+      '"/opt/$X/claude"',
+      '"/opt/`x`/claude"',
+      '"/opt/x";"/claude"',
+      `'/opt/x';'/claude'`,
+      '"/opt/my tools/claude',
+      `"/opt/my tools/claude'`,
+      '/opt/my tools/claude',
+      '"C:/my tools/claude"',
+    ])
+      expect(isDirectClaude(word, 'linux'), word).toBe(false);
+    expect(isDirectClaude('"C:my tools/claude"', 'win32')).toBe(false);
   });
 });

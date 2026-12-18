@@ -11,7 +11,8 @@ function fakeShell(script: string): string {
   return file;
 }
 
-describe('loginShellPath', () => {
+// Windows gives an app the full PATH, so the app does not ask a login shell there.
+describe.skipIf(process.platform === 'win32')('loginShellPath', () => {
   it('resolves to the PATH that the shell prints', async () => {
     const shell = fakeShell('PATH=/opt/tools/bin:/usr/bin; eval "$2"');
     await expect(loginShellPath(shell)).resolves.toBe('/opt/tools/bin:/usr/bin');

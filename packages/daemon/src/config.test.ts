@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { windowsLacks } from '../../../test/platform.ts';
 import { defaultConfig } from '@sessionhub/protocol';
-import { expandHome, fillTemplate, loadConfig, saveConfig } from './config.ts';
+import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
 
 describe('loadConfig', () => {
   it('loads a file whose shortcuts hold a value of the wrong type', () => {
@@ -101,5 +101,23 @@ describe('saveConfig', () => {
     saveConfig(link, defaultConfig());
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(existsSync(join(dir, 'dotfiles', 'config.json'))).toBe(true);
+  });
+});
+
+describe('literalFolder', () => {
+  it.skipIf(process.platform === 'win32')(
+    'gives an absolute folder, and none that a shell still changes',
+    () => {
+      expect(literalFolder('~/work', '/home/jon', 'linux')).toBe('/home/jon/work');
+      for (const path of ['$ROOT/work', '/a/`b`', 'work', '/a\\b'])
+        expect(literalFolder(path, '/home/jon', 'linux')).toBeNull();
+    },
+  );
+
+  it('takes backslashes on Windows, and no path without a drive', () => {
+    for (const path of ['C:\\Users\\jon\\work', 'C:/Users/jon/work'])
+      expect(literalFolder(path, 'C:\\Users\\jon', 'win32')).toBe('C:\\Users\\jon\\work');
+    for (const path of ['/c/Users/jon', 'C:work', 'work', 'C:\\$ROOT'])
+      expect(literalFolder(path, 'C:\\Users\\jon', 'win32')).toBeNull();
   });
 });

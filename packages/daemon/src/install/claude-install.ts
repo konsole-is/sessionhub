@@ -43,8 +43,11 @@ interface Settings {
   [key: string]: unknown;
 }
 
-/** Matches a hook command that sessionhub wrote, whatever path runs the CLI. */
-const OURS = /sessionhub\S* hook claude \w+$/;
+/**
+ * Matches a hook command that sessionhub wrote, whatever path runs the CLI. On Windows a
+ * packaged app runs `sessionhub.exe` with a script, and each path can have a space.
+ */
+const OURS = /sessionhub(\S*|\.exe'? .*) hook claude \w+$/;
 
 function isDefaultDir(configDir: string): boolean {
   return resolve(configDir) === resolve(join(homedir(), '.claude'));
@@ -62,7 +65,11 @@ export function claudeJsonFile(configDir: string): string {
 
 /** The command line of the sessionhub hook of one event, as settings.json holds it. */
 export function hookCommandLine(cli: CliCommand, event: string): string {
-  return [cli.command, ...cli.args, 'hook', 'claude', event].map(shellQuote).join(' ');
+  const variables = Object.entries(cli.env ?? {}).map(
+    ([name, value]) => `${name}=${shellQuote(value)}`,
+  );
+  const words = [cli.command, ...cli.args, 'hook', 'claude', event].map(shellQuote);
+  return [...variables, ...words].join(' ');
 }
 
 function hooksOf(matcher: HookMatcher): HookCommand[] {
@@ -150,6 +157,7 @@ function readableText(file: string): string | null {
 interface McpServer {
   command?: string;
   args?: string[];
+  env?: Record<string, string>;
 }
 
 /**
@@ -174,7 +182,10 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
   const server = registeredServer(configDir);
   const wanted = [cli.command, ...sessionhubMcpServer(cli).args];
   const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
-  const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
+  const mcp =
+    actual.length === wanted.length &&
+    actual.every((word, i) => word === wanted[i]) &&
+    Object.entries(cli.env ?? {}).every(([name, value]) => server?.env?.[name] === value);
   const skills = [...SKILLS].every(
     ([name, markdown]) => readableText(skillFile(configDir, name)) === markdown,
   );
@@ -190,8 +201,10 @@ export function sessionhubMcpServer(cli: CliCommand): {
   type: 'stdio';
   command: string;
   args: string[];
+  env?: Record<string, string>;
 } {
-  return { type: 'stdio', command: cli.command, args: [...cli.args, 'mcp'] };
+  const server = { type: 'stdio' as const, command: cli.command, args: [...cli.args, 'mcp'] };
+  return cli.env ? { ...server, env: cli.env } : server;
 }
 
 function registeredServer(configDir: string): McpServer | undefined {
@@ -343,11 +356,19 @@ async function registerMcpServer(configDir: string, cli: CliCommand): Promise<vo
   const env = claudeEnv(configDir);
   const previous = registeredServer(configDir);
   const server = sessionhubMcpServer(cli);
+  // After the name, because --env takes each word up to the next flag.
+  const variables = Object.entries(server.env ?? {}).flatMap(([name, value]) => [
+    '--env',
+    `${name}=${value}`,
+  ]);
   // `claude mcp add` refuses a name that is registered already.
   await runClaude(['mcp', 'remove', '--scope', 'user', 'sessionhub'], env).catch(() => {});
   try {
     await runClaude(
-      ['mcp', 'add', '--scope', 'user', 'sessionhub', '--', server.command, ...server.args],
+      [
+        ...['mcp', 'add', '--scope', 'user', 'sessionhub', ...variables],
+        ...['--', server.command, ...server.args],
+      ],
       env,
     );
   } catch (error) {

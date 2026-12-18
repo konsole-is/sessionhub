@@ -2,6 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DiffFile } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { mapLines, mapPlace, oldSideFile } from './line-map.ts';
 import { pinnedDiff } from './pinned-diff.ts';
@@ -14,7 +15,7 @@ const homes: string[] = [];
 
 afterEach(() => {
   for (const home of homes.splice(0))
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** The diff of the file `path` from the text `before` to the text `after`, as git gives it. */
@@ -38,7 +39,7 @@ function withLinesAfter(count: number, after: number, added: number): string {
   return lines.join('\n') + '\n';
 }
 
-describe('mapLines', { timeout: 30_000 }, () => {
+describe('mapLines', manyGitCommands, () => {
   it('keeps the number of a line above the first hunk', async () => {
     const diff = await diffOf(numbered(40), withLinesAfter(40, 30, 10));
     expect(mapLines(diff, 3, 5)).toEqual({ from: 3, to: 5 });
@@ -101,7 +102,7 @@ describe('mapLines', { timeout: 30_000 }, () => {
   });
 });
 
-describe('mapPlace', { timeout: 30_000 }, () => {
+describe('mapPlace', manyGitCommands, () => {
   it('keeps the lines of a renamed file and takes its new path', async () => {
     const repo = testRepo();
     homes.push(repo.home);

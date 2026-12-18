@@ -1,12 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { slashed } from '../../../../test/platform.ts';
 import { reviewStartPrompt, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, type Paths } from '@sessionhub/protocol/node';
-import { testDaemonPaths } from '../../test/helpers.ts';
+import { oneLine, testDaemonPaths } from '../../test/helpers.ts';
 import { FakeCodeHost } from '../../test/fake-code-host.ts';
 import { Daemon, type DaemonOptions } from '../daemon.ts';
 import { HostUnavailableError } from '../hosts/code-host.ts';
@@ -27,7 +36,7 @@ function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   });
 }
 
-describe('review sessions', { timeout: 30_000 }, () => {
+describe('review sessions', manyGitCommands, () => {
   let repo: ReturnType<typeof testRepoWithPullRequest>;
   let daemon: Daemon;
   let client: RpcClient;
@@ -96,7 +105,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
     vi.unstubAllEnvs();
     // An agent or git process of the session can still write in the folder for a moment after
     // the daemon stops, and macOS then fails the delete with ENOTEMPTY.
-    rmSync(repo.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(repo.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 
@@ -168,7 +177,9 @@ describe('review sessions', { timeout: 30_000 }, () => {
     });
     const session = await start();
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('Name the risks first.'));
+    await waitFor(() =>
+      oneLine(daemon.host.buffer(terminal!.id)).includes('Name the risks first.'),
+    );
   });
 
   it('gives the same session to a second start, and to two starts at once', async () => {
@@ -374,7 +385,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('starts Claude Code without the settings and MCP servers of the repository', async () => {
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     // No Claude configuration exists: the server comes from the sessionhub command.
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, 'no-claude-config'));
     client.close();
@@ -425,7 +436,7 @@ describe('review sessions', { timeout: 30_000 }, () => {
   });
 
   it('launches one agent, for untrusted code, when a reopen comes while the session starts', async () => {
-    const claude = join(home, 'claude');
+    const claude = slashed(join(home, 'claude'));
     client.close();
     await daemon.stop();
     // The first look at the main checkout holds the start for a while.
@@ -472,46 +483,54 @@ describe('review sessions', { timeout: 30_000 }, () => {
     expect(JSON.parse(lines[0]!.slice('args: '.length).trim())).toContain('--strict-mcp-config');
   });
 
-  it('launches each session in a review worktree for untrusted code, on start and on resume', async () => {
-    const claude = join(home, 'claude');
-    const config = await client.request('config.get', {});
-    await client.request('config.set', {
-      config: {
-        ...config,
-        agents: {
-          ...config.agents,
-          claude: { command: claude, resume: `${claude} --resume {id}` },
+  it.each([
+    ['a path', '.', ''],
+    ['a quoted path with a space', 'my tools', '"'],
+  ])(
+    'launches each session in a review worktree for untrusted code, from %s',
+    async (_, folder, quote) => {
+      mkdirSync(join(home, folder), { recursive: true });
+      if (folder !== '.') copyFileSync(join(home, 'claude'), join(home, folder, 'claude'));
+      const claude = quote + slashed(join(home, folder, 'claude')) + quote;
+      const config = await client.request('config.get', {});
+      await client.request('config.set', {
+        config: {
+          ...config,
+          agents: {
+            ...config.agents,
+            claude: { command: claude, resume: `${claude} --resume {id}` },
+          },
         },
-      },
-    });
-    /** The arguments of the newest agent launch of the session. */
-    const lastArgs = async (sessionId: string) => {
-      const agents = (await client.request('terminals.list', { sessionId })).filter(
-        (terminal) => terminal.kind === 'agent',
-      );
-      const terminal = agents.at(-1)!;
-      await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-      const line = daemon.host
-        .buffer(terminal.id)
-        .split('\n')
-        .findLast((text) => text.startsWith('args: '))!;
-      return JSON.parse(line.slice('args: '.length).trim()) as string[];
-    };
-    const review = await start();
-    mkdirSync(join(review.cwd, 'sub'));
-    for (const cwd of [review.cwd, join(review.cwd, 'sub')]) {
-      const session = await client.request('sessions.create', { cwd, agent: 'claude' });
-      expect(await lastArgs(session.id)).toContain('--strict-mcp-config');
-      await client.request('sessions.stop', { sessionId: session.id });
-      daemon.store.updateSession(session.id, { agentSessionId: `agent-${session.id}` });
-      await client.request('sessions.reopen', { sessionId: session.id });
-      const resumed = await lastArgs(session.id);
-      expect(resumed.slice(0, 2)).toEqual(['--resume', `agent-${session.id}`]);
-      expect(resumed).toContain('--strict-mcp-config');
-    }
-    const elsewhere = await client.request('sessions.create', { cwd: repo.dir, agent: 'claude' });
-    expect(await lastArgs(elsewhere.id)).not.toContain('--strict-mcp-config');
-  });
+      });
+      /** The arguments of the newest agent launch of the session. */
+      const lastArgs = async (sessionId: string) => {
+        const agents = (await client.request('terminals.list', { sessionId })).filter(
+          (terminal) => terminal.kind === 'agent',
+        );
+        const terminal = agents.at(-1)!;
+        await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
+        const line = daemon.host
+          .buffer(terminal.id)
+          .split('\n')
+          .findLast((text) => text.startsWith('args: '))!;
+        return JSON.parse(line.slice('args: '.length).trim()) as string[];
+      };
+      const review = await start();
+      mkdirSync(join(review.cwd, 'sub'));
+      for (const cwd of [review.cwd, join(review.cwd, 'sub')]) {
+        const session = await client.request('sessions.create', { cwd, agent: 'claude' });
+        expect(await lastArgs(session.id)).toContain('--strict-mcp-config');
+        await client.request('sessions.stop', { sessionId: session.id });
+        daemon.store.updateSession(session.id, { agentSessionId: `agent-${session.id}` });
+        await client.request('sessions.reopen', { sessionId: session.id });
+        const resumed = await lastArgs(session.id);
+        expect(resumed.slice(0, 2)).toEqual(['--resume', `agent-${session.id}`]);
+        expect(resumed).toContain('--strict-mcp-config');
+      }
+      const elsewhere = await client.request('sessions.create', { cwd: repo.dir, agent: 'claude' });
+      expect(await lastArgs(elsewhere.id)).not.toContain('--strict-mcp-config');
+    },
+  );
 
   it.each([
     'export CODEX_HOME=/tmp/profile && codex resume {id}',
@@ -589,7 +608,7 @@ describe('reviews.candidates', () => {
   afterEach(async () => {
     client?.close();
     await daemon?.stop();
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     if (paths) rmSync(paths.runtimeDir, { recursive: true, force: true });
   });
 

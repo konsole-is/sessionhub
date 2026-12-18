@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequestOptions, RpcClient } from '@sessionhub/protocol';
 import {
+  cliCommandFromEnv,
   connectToDaemon,
   daemonEnv,
   resolvePaths,
@@ -13,11 +14,19 @@ import {
 } from '@sessionhub/protocol/node';
 
 /**
- * The command that runs this CLI, for hooks and for the MCP registration.
- * The launcher of a packaged app sets `SESSIONHUB_CLI` to its own path.
+ * The command that runs this CLI, for hooks and for the MCP registration. The launcher of a
+ * packaged app sets `SESSIONHUB_CLI` to its own path. On Windows it does not, because Claude
+ * Code starts an MCP server without a shell, and only a shell can run a launcher.
  */
 export function cliCommand(): CliCommand {
-  if (process.env.SESSIONHUB_CLI) return { command: process.env.SESSIONHUB_CLI, args: [] };
+  const given = cliCommandFromEnv();
+  if (given) return given;
+  if (process.versions.electron)
+    return {
+      command: process.execPath,
+      args: [process.argv[1]!],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    };
   const bin = fileURLToPath(new URL('../bin/sessionhub.js', import.meta.url));
   return { command: process.execPath, args: [bin] };
 }
@@ -36,7 +45,7 @@ export function spawnDaemon(paths: Paths = resolvePaths()): DaemonStart {
   try {
     const child = spawn(cli.command, [...cli.args, 'daemon', 'run'], {
       cwd: homedir(),
-      env: daemonEnv(),
+      env: { ...daemonEnv(), ...cli.env },
       detached: true,
       windowsHide: true,
       stdio: ['ignore', log, log],

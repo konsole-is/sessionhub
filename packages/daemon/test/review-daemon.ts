@@ -85,7 +85,7 @@ export async function reviewDaemon() {
       client.close();
       await daemon.stop();
       vi.unstubAllEnvs();
-      rmSync(repo.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(repo.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       rmSync(paths.runtimeDir, { recursive: true, force: true });
     },
   };

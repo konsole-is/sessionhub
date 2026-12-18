@@ -133,7 +133,10 @@ function agentCommand(command: string, agent: string, variable: string) {
       continue;
     }
     if (word.startsWith('-')) continue;
-    const program = word.split('/').at(-1);
+    const program = word
+      .split(/[\\/]/)
+      .at(-1)!
+      .replace(/\.(exe|cmd)$/i, '');
     if (program === agent)
       return {
         matches: true,

@@ -102,7 +102,7 @@ while [ "$i" -lt "$count" ]; do
   i=$((i + 1))
 done
 own=$(GIT_CONFIG_COUNT=$index git rev-parse --git-path hooks 2>/dev/null) || exit 0
-case "$own" in /*) ;; *) own="$(pwd -P)/$own" ;; esac
+case "$own" in /* | [A-Za-z]:[\\\\/]*) ;; *) own="$(pwd -P)/$own" ;; esac
 [ "$(cd "$own" 2>/dev/null && pwd -P)" = "$here" ] && exit 0
 [ -x "$own/$name" ] || exit 0
 if [ -n "$kept" ]; then

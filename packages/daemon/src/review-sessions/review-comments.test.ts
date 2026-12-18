@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HostReviewThread, Notifications, ParamsOf, Session } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
 
 const thread = (patch: Partial<HostReviewThread> = {}): HostReviewThread => ({
@@ -22,7 +23,7 @@ const thread = (patch: Partial<HostReviewThread> = {}): HostReviewThread => ({
   ...patch,
 });
 
-describe('drafts and comment actions', { timeout: 30_000 }, () => {
+describe('drafts and comment actions', manyGitCommands, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;
   let changes: Notifications['changed'][];

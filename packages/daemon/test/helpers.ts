@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolvePaths, shellQuote, type Paths } from '@sessionhub/protocol/node';
 import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
+import { stripAnsi } from '../src/pty/scrollback.ts';
 import { openDatabase } from '../src/store/db.ts';
 import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
 
@@ -33,6 +34,14 @@ export function fakeCodex(dir: string): string {
   if (process.platform === 'win32') linkSync(process.execPath, join(dir, 'codex.exe'));
   else symlinkSync(process.execPath, join(dir, 'codex'));
   return slashed(join(dir, 'codex'));
+}
+
+/**
+ * The output of a terminal without escape sequences and line ends. Windows breaks a line
+ * that is wider than the terminal.
+ */
+export function oneLine(output: string): string {
+  return stripAnsi(output).replaceAll(/[\r\n]/g, '');
 }
 
 /** The longest Unix socket path, in bytes, that macOS takes. Linux takes 107. */

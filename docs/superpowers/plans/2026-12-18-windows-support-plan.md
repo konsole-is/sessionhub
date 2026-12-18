@@ -18,8 +18,8 @@
 | 2 Named pipe                       | #269  | `feat/windows-daemon-pipe`       | #278         | done  |
 | 3 Paths                            | #270  | `feat/windows-folder-paths`      | #281         | done  |
 | 4 Processes                        | #271  | `feat/windows-processes`         | #282         | done  |
-| 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` |              | doing |
-| 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      |              | next  |
+| 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` | #300         | done  |
+| 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      |              | doing |
 | 7 Installer                        | #274  | `feat/windows-installer`         |              | next  |
 | 8 Documents                        | #275  | `docs/windows-support`           |              | next  |
 
@@ -133,9 +133,9 @@
 - Create: `apps/desktop/build/bin/sessionhub.cmd`
 - Modify: `apps/desktop/build/bin/sessionhub`, `packages/protocol/src/node.ts` (`CliCommand.env?: Record<string, string>`), `claude-install.ts`, `daemon-control.ts`, `daemon-connection.ts`, the Codex and Gemini code that reads `CliCommand`
 
-- [ ] Test: the hook line runs in Git Bash from a folder with a space; the MCP registration has the program, the arguments and `ELECTRON_RUN_AS_NODE`; on Linux and macOS the output of the installer stays the same, byte for byte.
-- [ ] Add `windows-latest` to the `e2e` job.
-- [ ] Take the last files off the list, and delete the list and its code.
+- [x] Test: the hook line runs in Git Bash from a folder with a space; the MCP registration has the program, the arguments and `ELECTRON_RUN_AS_NODE`; on Linux and macOS the output of the installer stays the same, byte for byte.
+- [x] Add `windows-latest` to the `e2e` job.
+- [x] Take the last files off the list, and delete the list and its code.
 
 ### Task 7: Installer
 

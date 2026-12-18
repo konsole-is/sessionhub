@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RpcError, type ParamsOf, type Session } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
 import type { ReviewCommentRecord } from '../store/store.ts';
 
-describe('reviews.submit', { timeout: 30_000 }, () => {
+describe('reviews.submit', manyGitCommands, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;
 

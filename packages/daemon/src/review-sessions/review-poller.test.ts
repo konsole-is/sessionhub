@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
@@ -11,7 +12,7 @@ import { proposeComments } from './proposals.ts';
 
 const NEW_HEAD_TEXT = 'New commits arrived';
 
-describe('the review poller', { timeout: 30_000 }, () => {
+describe('the review poller', manyGitCommands, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;
 
@@ -699,7 +700,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 });
 
-describe('the expected head of a Reviewed mark', { timeout: 30_000 }, () => {
+describe('the expected head of a Reviewed mark', manyGitCommands, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;
 
@@ -761,7 +762,7 @@ describe('the expected head of a Reviewed mark', { timeout: 30_000 }, () => {
   });
 });
 
-describe('the expected head of a review question', { timeout: 30_000 }, () => {
+describe('the expected head of a review question', manyGitCommands, () => {
   let env: Awaited<ReturnType<typeof reviewDaemon>>;
   let session: Session;
 
