@@ -19,6 +19,9 @@ describe('AgentIcon', () => {
     ['HOME=/work/claude codex', 'codex'],
     ['npx -y @google/gemini-cli', 'gemini'],
     ['env HOME=/work/codex claude', 'claude'],
+    ['env -u GEMINI_API_KEY -C /work/codex claude', 'claude'],
+    ['npx -p codex-tools claude', 'claude'],
+    ['command -p claude', 'claude'],
     ['"claude" --verbose', 'claude'],
     ["'/opt/my tools/codex' --search", 'codex'],
   ])('finds the provider of an agent with its own name in the command %s', (command, provider) => {

@@ -18,8 +18,18 @@ const marks = {
 
 type Provider = keyof typeof marks;
 
-/** Programs that run the program that a later word of the command names. */
-const launchers = new Set(['env', 'exec', 'command', 'npx', 'pnpx', 'bunx', 'pnpm', 'yarn', 'dlx']);
+/** Programs that run the program that a later word names, each with its options that take a value. */
+const launchers: ReadonlyMap<string, readonly string[]> = new Map([
+  ['env', ['-u', '--unset', '-C', '--chdir']],
+  ['exec', ['-a']],
+  ['command', []],
+  ['npx', ['-p', '--package']],
+  ['bunx', ['-p', '--package']],
+  ['pnpx', ['--package']],
+  ['pnpm', ['-C', '--dir', '--filter', '--package']],
+  ['yarn', ['--cwd']],
+  ['dlx', ['-p', '--package']],
+]);
 
 /** The last part of a path, such as `claude` of `~/bin/claude`. */
 const baseName = (path: string) => path.split('/').at(-1)!;
@@ -27,11 +37,18 @@ const baseName = (path: string) => path.split('/').at(-1)!;
 /** The program that a start command runs, without its folder, or an empty text for none. */
 function programOf(command: string): string {
   const words = command.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? [];
-  const program = words
-    .map((word) => word.replace(/["']/g, ''))
-    // The words that can come before the program: variables, launchers and their options.
-    .find((word) => !/^(\w+=|-)/.test(word) && !launchers.has(baseName(word)));
-  return baseName(program ?? '');
+  let withValue: readonly string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!.replace(/["']/g, '');
+    if (withValue.includes(word)) i++;
+    else if (!/^(\w+=|-)/.test(word)) {
+      const name = baseName(word);
+      const options = launchers.get(name);
+      if (!options) return name;
+      withValue = options;
+    }
+  }
+  return '';
 }
 
 /** The provider that a name starts with, such as `claude` or `gemini-cli`. */
