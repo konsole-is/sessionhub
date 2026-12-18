@@ -112,6 +112,11 @@ describe('configFromOlderDaemon', () => {
     expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
   });
 
+  it('gives review settings without instructions for the start of a review an empty text', () => {
+    const { startInstructions: _instructions, ...reviews } = defaultConfig().reviews;
+    expect(configFromOlderDaemon({ ...defaultConfig(), reviews })).toEqual(defaultConfig());
+  });
+
   it('keeps the Review alerts that the daemon sends', () => {
     const config: Config = defaultConfig();
     config.reviews.autoFix = true;

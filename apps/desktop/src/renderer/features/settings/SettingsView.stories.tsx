@@ -65,6 +65,28 @@ export const Git: Story = { args: { initialSection: 'git' } };
 
 export const AutoFix: Story = { args: { initialSection: 'autofix' } };
 
+export const Reviews: Story = { args: { initialSection: 'reviews' } };
+
+export const ReviewsWithInstructions: Story = {
+  args: { initialSection: 'reviews' },
+  parameters: {
+    bridge: daemon({
+      handlers: {
+        'config.get': () => {
+          const base = config();
+          return {
+            ...base,
+            reviews: {
+              ...base.reviews,
+              startInstructions: 'Tell me first which files carry the most risk, and why.',
+            },
+          };
+        },
+      },
+    }),
+  },
+};
+
 export const Repositories: Story = { args: { initialSection: 'repositories' } };
 
 export const Prompts: Story = { args: { initialSection: 'prompts' } };
