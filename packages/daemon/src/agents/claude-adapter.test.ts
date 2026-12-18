@@ -1062,6 +1062,15 @@ describe('collectTranscriptReplies', () => {
     expect(collectTranscriptReplies(store, codex)).toBe(0);
     write([
       prompt,
+      {
+        timestamp: prompt.timestamp,
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '<skill>SessionHub instructions</skill>' }],
+        },
+      },
       progress,
       record({ type: 'agent_message', phase: 'final_answer', message: 'Zero' }),
     ]);

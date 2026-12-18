@@ -57,8 +57,9 @@ function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   }
   if (type === 'response_item' && payload.type === 'message') {
     const { role } = payload;
-    if (role !== 'user' && role !== 'assistant') return null;
-    const text = textOf(payload.content, role === 'user' ? 'input_text' : 'output_text').trim();
+    // Codex also stores skill instructions as user response items. Only user_message starts a prompt.
+    if (role !== 'assistant') return null;
+    const text = textOf(payload.content, 'output_text').trim();
     if (text) return { role, text, at };
   }
   return null;

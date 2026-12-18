@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -94,6 +94,26 @@ it('detects disabled discovery and hooks without changing the user settings', ()
   writeFileSync(config, disabled);
   expect(installCodex(home, cli)).toMatchObject({ hooks: false, skills: false, mcp: true });
   expect(readFileSync(config, 'utf8')).toContain(disabled);
+});
+
+it('uses the last matching skill name or document path rule without changing the rules', () => {
+  installCodex(home, cli);
+  const base = readFileSync(config, 'utf8');
+  const rule = (selector: string, enabled: boolean) =>
+    `\n[[skills.config]]\n${selector}\nenabled = ${enabled}\n`;
+  const name = 'name = " sessionhub "';
+  const alias = join(home, 'alias');
+  symlinkSync(join(home, '.agents/skills/sessionhub'), alias, 'junction');
+  const file = 'path = ' + JSON.stringify(join(alias, 'SKILL.md'));
+  const disabled = base + rule(name, false);
+  writeFileSync(config, disabled);
+  expect.soft(codexStatus(home, cli).skills).toBe(false);
+  const enabled = disabled + rule(file, false) + rule(name, true);
+  writeFileSync(config, enabled);
+  expect.soft(installCodex(home, cli).skills).toBe(true);
+  expect(readFileSync(config, 'utf8')).toBe(enabled);
+  writeFileSync(config, base + rule(name, false) + rule(file, true));
+  expect(codexStatus(home, cli).skills).toBe(true);
 });
 
 it('restores a missing event but preserves an edited command', () => {

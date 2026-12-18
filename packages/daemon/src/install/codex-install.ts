@@ -7,6 +7,7 @@ import type { InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { parse, stringify } from 'smol-toml';
 import { z } from 'zod';
+import { expandHome } from '../config.ts';
 import { CODEX_HOOK_EVENTS } from '../agents/codex-events.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
@@ -32,7 +33,13 @@ const settings = z.looseObject({
   skills: z
     .looseObject({
       config: z
-        .array(z.looseObject({ path: z.string().optional(), enabled: z.boolean().optional() }))
+        .array(
+          z.looseObject({
+            path: z.string().optional(),
+            name: z.string().optional(),
+            enabled: z.boolean(),
+          }),
+        )
         .optional(),
     })
     .optional(),
@@ -265,15 +272,20 @@ function reconcile(
       }
       const present =
         action === 'install' || (raw === markdown && record?.homes.includes(configDir) === true);
-      if (
-        present &&
-        (options?.features?.skip_host_skill_discovery ||
-          options?.skills?.config?.some(
-            (item) => item.enabled === false && (item.path === file || item.path === dirname(file)),
-          ))
-      )
+      if (!present || !options) return false;
+      const canonical = realpathSync(file);
+      const rule = options.skills?.config?.findLast(({ name: selector, path }) => {
+        if (path === undefined) return selector?.trim() === name;
+        if (selector !== undefined) return false;
+        try {
+          return realpathSync(resolve(configDir, expandHome(path, home))) === canonical;
+        } catch {
+          return false;
+        }
+      });
+      if (options.features?.skip_host_skill_discovery || rule?.enabled === false)
         throw new Error('Codex skill discovery is disabled.');
-      return present && options !== undefined;
+      return true;
     });
   });
   status.skills = installed.every(Boolean);
