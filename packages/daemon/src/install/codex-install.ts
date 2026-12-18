@@ -12,7 +12,7 @@ import { CODEX_HOOK_EVENTS } from '../agents/codex-events.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
-import { realPath } from '../fs/folders.ts';
+import { realPath, realPathOrSame } from '../fs/folders.ts';
 
 const skills = [
   [SKILL_NAME, SKILL_MARKDOWN],
@@ -152,15 +152,19 @@ function mergeHooks(
   };
 }
 
+function ownedHomes(owners: z.infer<typeof registry>): string[] {
+  return [
+    ...Object.keys(owners.homes),
+    ...Object.values(owners.skills).flatMap((skill) => skill.homes),
+  ].filter(isAbsolute);
+}
+
 export function managedCodexHomes(home = homedir()): string[] {
   try {
     const raw = read(join(home, '.agents', 'sessionhub.json'));
     if (!raw) return [];
     const owners = registry.parse(JSON.parse(raw));
-    return [
-      ...Object.keys(owners.homes),
-      ...Object.values(owners.skills).flatMap((skill) => skill.homes),
-    ].filter(isAbsolute);
+    return ownedHomes(owners);
   } catch {
     // The status check for the default home reports an unreadable registry.
     return [];
@@ -210,11 +214,16 @@ function reconcile(
   } catch (error) {
     return { ...status, problem: manifest + ': ' + (error as Error).message };
   }
+  const canonicalDir = realPathOrSame(configDir);
+  const known = ownedHomes(owners);
+  const key = known.includes(configDir)
+    ? configDir
+    : (known.find((dir) => realPathOrSame(dir) === canonicalDir) ?? configDir);
   const managed = () =>
-    Object.hasOwn(owners.homes, configDir) ||
-    Object.values(owners.skills).some((skill) => skill.homes.includes(configDir));
+    Object.hasOwn(owners.homes, key) ||
+    Object.values(owners.skills).some((skill) => skill.homes.includes(key));
   const previouslyManaged = managed();
-  const owner = owners.homes[configDir] ?? {};
+  const owner = owners.homes[key] ?? {};
   const config = join(configDir, 'config.toml');
   let options: z.infer<typeof settings> | undefined;
   status.mcp = attempt(config, () => {
@@ -285,10 +294,10 @@ function reconcile(
         writeComponent(file, raw, markdown);
         owners.skills[name] = {
           hash: hash(markdown),
-          homes: [...new Set([...(record?.homes ?? []), configDir])],
+          homes: [...new Set([...(record?.homes ?? []), key])],
         };
       } else if (action === 'remove' && record) {
-        const remaining = record.homes.filter((home) => home !== configDir);
+        const remaining = record.homes.filter((home) => home !== key);
         if (remaining.length) record.homes = remaining;
         else {
           writeComponent(file, raw, undefined);
@@ -297,7 +306,7 @@ function reconcile(
         return false;
       }
       const present =
-        action === 'install' || (raw === markdown && record?.homes.includes(configDir) === true);
+        action === 'install' || (raw === markdown && record?.homes.includes(key) === true);
       if (!present || !options) return false;
       const canonical = realPath(file);
       const rule = options.skills?.config?.findLast(({ name: selector, path }) => {
@@ -318,8 +327,8 @@ function reconcile(
   if (
     action !== 'status' &&
     !attempt(manifest, () => {
-      if (Object.keys(owner).length) owners.homes[configDir] = owner;
-      else delete owners.homes[configDir];
+      if (Object.keys(owner).length) owners.homes[key] = owner;
+      else delete owners.homes[key];
       const empty = !Object.keys(owners.homes).length && !Object.keys(owners.skills).length;
       update(manifest, original, empty ? undefined : JSON.stringify(owners, null, 2) + '\n');
       return true;

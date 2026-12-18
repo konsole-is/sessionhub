@@ -184,3 +184,19 @@ it('keeps a section added after the MCP server separate from an earlier comment'
   expect(uninstallCodex(home, cli).problem).toBeUndefined();
   expect(parse(readFileSync(config, 'utf8'))).toEqual({ features: { hooks: false } });
 });
+
+it('recognizes one Codex installation through a directory alias', () => {
+  const dir = join(home, 'work');
+  const alias = join(home, '.codex');
+  installCodex(dir, cli);
+  symlinkSync(dir, alias, 'junction');
+  expect(codexStatus(alias, cli)).toMatchObject({
+    managed: true,
+    hooks: true,
+    skills: true,
+    mcp: true,
+  });
+  expect(installCodex(alias, cli).problem).toBeUndefined();
+  expect(uninstallCodex(dir, cli).problem).toBeUndefined();
+  expect(existsSync(skill)).toBe(false);
+});

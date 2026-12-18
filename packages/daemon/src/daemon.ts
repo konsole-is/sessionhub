@@ -1,3 +1,4 @@
+import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -737,8 +738,13 @@ export class Daemon {
                 homes.add(resolve(dir));
             }
           }
-          for (const home of homes)
+          const seen = new Set<string>();
+          for (const home of homes) {
+            const path = realPathOrSame(home);
+            if (seen.has(path)) continue;
+            seen.add(path);
             statuses.push(codexStatus(home, this.cliCommand, this.env.HOME));
+          }
         }
         if (agent !== 'both') return statuses;
         const found = availableAgents(this.env);
