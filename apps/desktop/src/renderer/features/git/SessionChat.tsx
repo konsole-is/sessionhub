@@ -57,6 +57,7 @@ export function SessionChat({
   thread,
   question,
   waitingId,
+  onMessage,
 }: {
   item: HostItem;
   sessionId: string;
@@ -66,6 +67,8 @@ export function SessionChat({
   question?: string | null;
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
+  /** Called when a message to the session starts to send. */
+  onMessage?: () => void;
 }) {
   const action = useAction();
   const messages = (thread?.messages ?? []).filter((message) => message.author !== 'host');
@@ -85,21 +88,31 @@ export function SessionChat({
   const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));
-  const send = (body: string, fix: boolean) =>
-    request('git.ask', { key: item.key, sessionId, entry, body, fix });
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
   const name = agent ?? 'the session';
   const canPost = (message: Message) =>
     entry.kind !== 'conflict' && !fixing && message.author === 'agent';
 
-  // The chat opens by itself only when the owner has something to do in it.
+  // The chat opens by itself only when the owner has something to do in it, and stays open
+  // after a message of the owner.
   const needsYou = Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
   // What the owner is asked now. A choice to open or close the chat holds only while it
   // stays the same: an edit of a comment that waits again keeps its waiting id.
   const attention = needsYou ? `${waitingId ?? ''}:${question ?? ''}` : null;
-  const [chosen, setChosen] = useState<{ open: boolean; attention: string | null } | null>(null);
-  if (chosen && chosen.attention !== attention) setChosen(null);
+  const [chosen, setChosen] = useState<{
+    open: boolean;
+    attention: string | null;
+    /** The owner sent a message, so the chat stays open when its question closes. */
+    sent?: boolean;
+  } | null>(null);
+  if (chosen && chosen.attention !== attention)
+    setChosen(chosen.sent ? { ...chosen, attention } : null);
   const open = chosen && chosen.attention === attention ? chosen.open : needsYou;
+  const send = (body: string, fix: boolean) => {
+    onMessage?.();
+    setChosen({ open: true, attention, sent: true });
+    return request('git.ask', { key: item.key, sessionId, entry, body, fix });
+  };
   const Name = name.charAt(0).toUpperCase() + name.slice(1);
   const status = question
     ? `${Name} asks you`

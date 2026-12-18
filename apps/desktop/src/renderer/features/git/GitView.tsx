@@ -53,6 +53,8 @@ export function GitView({
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // The item that is open although the owner chose none. It stays open when it leaves the filter.
+  const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
   const items = view?.items ?? [];
   // A target by URL waits for the items, which give its key.
@@ -99,7 +101,16 @@ export function GitView({
   // The rows in the order on the screen, which the arrow keys follow.
   const shown = groups.flatMap((group) => group.items);
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
-  const selected = items.find((item) => item.key === selectedKey) ?? shown[0] ?? null;
+  const selected =
+    items.find((item) => item.key === selectedKey) ??
+    items.find((item) => item.key === openedKey) ??
+    shown[0] ??
+    null;
+  if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
+  const chooseFilter = (next: GitFilter) => {
+    setFilter(next);
+    setOpenedKey(null);
+  };
   // The row that Tab reaches: the selected one, else the first, when a filter hides it.
   const focusIndex = Math.max(
     0,
@@ -126,7 +137,7 @@ export function GitView({
     const next = step(event, index, gitFilters.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
-    setFilter(gitFilters[next]!);
+    chooseFilter(gitFilters[next]!);
     filterRow.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
   };
   const openItem = (key: string) => {
@@ -156,7 +167,7 @@ export function GitView({
               role="radio"
               aria-checked={filter === item}
               tabIndex={filter === item ? 0 : -1}
-              onClick={() => setFilter(item)}
+              onClick={() => chooseFilter(item)}
               onKeyDown={(event) => onFilterKey(event, index)}
             >
               {filterLabels[item]}
@@ -169,7 +180,10 @@ export function GitView({
             title="Filter by session"
             options={sessionOptions}
             value={chosenSession}
-            onChange={setSessionFilter}
+            onChange={(id) => {
+              setSessionFilter(id);
+              setOpenedKey(null);
+            }}
           />
         )}
         {problem && <p className={styles.problem}>{problem}</p>}

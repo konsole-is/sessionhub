@@ -93,7 +93,9 @@ comment on those lines.
 
 Review feedback from a pull request or issue comes the same way. When such feedback
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
-id N and your question. The owner answers in the Git tab.
+id N and your question. The owner answers in the Git tab. When the question no longer
+needs an answer, withdraw it: call \`reply_to_comment\` with the same id and \`resolved\`
+true. Before you merge a pull request, look at the questions that you asked about it.
 
 ## propose_review_comments
 
