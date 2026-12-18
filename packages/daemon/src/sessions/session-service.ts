@@ -148,6 +148,9 @@ function rejectUnsafePrompt(prompt: string, afterOptions: boolean): void {
 
 const TERMINAL_EXIT_MS = 2000;
 
+/** Windows gives a program 5 seconds to end after its terminal closed. */
+const PROGRAM_EXIT_MS = 5000;
+
 /** The most levels of sessions that agents can start below a session that the owner started. */
 export const MAX_NESTING = 3;
 /** The most child sessions of one session that run at the same time. */
@@ -809,6 +812,19 @@ export class SessionService {
     }
   }
 
+  /**
+   * The folders that processes work in, or null when they cannot be listed. On Windows, the
+   * programs of a terminal can end after its shell, so it waits a short time for `folder`.
+   */
+  private async foldersAfterStop(folder: string): Promise<string[] | null> {
+    const end = Date.now() + (process.platform === 'win32' ? PROGRAM_EXIT_MS : 0);
+    for (;;) {
+      const folders = await this.processFolders().catch(() => null);
+      if (!folders?.some((dir) => isWithin(folder, dir)) || Date.now() >= end) return folders;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   private async cleanWorktree(
     sessionId: string,
     created: CreatedWorktree,
@@ -821,7 +837,7 @@ export class SessionService {
     const reservedBefore = reserved();
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
-    const folders = await this.processFolders().catch(() => null);
+    const folders = await this.foldersAfterStop(folder);
     const sessionUses = this.store
       .listSessions()
       .some(
