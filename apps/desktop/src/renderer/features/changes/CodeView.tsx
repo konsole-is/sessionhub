@@ -296,7 +296,8 @@ export function CodeView({
     const first = table.current?.querySelector<HTMLElement>(
       `tr[data-line="${from}"] [data-line-button]`,
     );
-    if (first) first.focus();
+    // The removed button left the focus on the body. Anywhere else, the user moved it.
+    if (first && document.activeElement === document.body) first.focus();
     if (first || !rows.some((row) => row.kind === 'gap' && row.from === from)) shown.current = null;
   }, [rows]);
 

@@ -206,13 +206,13 @@ describe('CodeView', () => {
 
   describe('with the keyboard', () => {
     /** The code of the two hunks, with its selection kept, in a scroller like the file view's. */
-    function Keyed() {
+    function Keyed({ fileLines = lines }: { fileLines?: string[] | null }) {
       const [selection, setSelection] = useState<LineRange | null>(null);
       const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
       return (
         <div data-main-scroller>
           <CodeView
-            rows={diffRows(hunks, lines, expanded)}
+            rows={diffRows(hunks, fileLines, expanded)}
             tokens={null}
             threads={[]}
             selection={selection}
@@ -284,6 +284,21 @@ describe('CodeView', () => {
       expect(line(7)).toHaveFocus();
       await user.keyboard('{ArrowDown}');
       expect(line(8)).toHaveFocus();
+    });
+
+    it('focuses the first line of a gap once the file loads, unless the focus moved away', async () => {
+      const user = userEvent.setup();
+      for (const moves of [false, true]) {
+        const { rerender, unmount } = render(<Keyed fileLines={null} />);
+        act(() => gap(12).focus());
+        await user.keyboard('{Enter}');
+        expect(gap(12)).toHaveFocus();
+        const after = screen.getByRole('button', { name: 'After the code' });
+        if (moves) act(() => after.focus());
+        rerender(<Keyed />);
+        expect(moves ? after : line(7)).toHaveFocus();
+        unmount();
+      }
     });
 
     it('selects a line with Enter and extends the selection with Shift and Enter', async () => {
