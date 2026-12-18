@@ -1,3 +1,4 @@
+import type { TerminalHistory } from '@sessionhub/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -9,6 +10,12 @@ import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
 import { cellText } from './file-links.ts';
+import {
+  jumpToMessage,
+  type HistoryScreen,
+  type JumpResult,
+  type ScreenRow,
+} from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
@@ -46,6 +53,61 @@ interface LinkTip {
 /** What a parent can do with a terminal pane. */
 export interface TerminalHandle {
   focus(): void;
+  /**
+   * Scrolls the agent to a message, as jumpToMessage does. A new jump, or a key press or a
+   * wheel turn of the owner in the terminal, stops it. Missing when the agent does not draw on
+   * the second screen, where it keeps its own history.
+   */
+  jumpTo(history: TerminalHistory, text: string, newer: number): Promise<JumpResult>;
+  /** Stops a jump, and scrolls the agent to the bottom of its conversation. */
+  toLatest(history: TerminalHistory): void;
+}
+
+/** How long the agent can take to start to draw, in milliseconds. */
+const DRAW_START = 200;
+/** How long no output comes when the agent finished a draw, in milliseconds. */
+const DRAW_QUIET = 25;
+
+function screenRow(term: Terminal, y: number): ScreenRow {
+  const buffer = term.buffer.active;
+  const line = buffer.getLine(buffer.viewportY + y);
+  const cell = line?.getCell(0);
+  return {
+    text: line?.translateToString(true) ?? '',
+    background:
+      !cell || cell.isBgDefault() ? null : `${cell.getBgColorMode()}:${cell.getBgColor()}`,
+  };
+}
+
+/** Whether an agent draws on the second screen. Once it ends, the keys reach its shell. */
+const hasAgent = (term: Terminal) => term.buffer.active.type === 'alternate';
+
+/** The screen of a terminal, for a search that stops when the agent ends. */
+function historyScreen(term: Terminal, terminalId: string, stop: AbortController): HistoryScreen {
+  return {
+    send: async (keys) => {
+      if (!hasAgent(term)) {
+        stop.abort();
+        return [];
+      }
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          parsed.dispose();
+          clearTimeout(quiet);
+          clearTimeout(limit);
+          resolve();
+        };
+        let quiet: ReturnType<typeof setTimeout> | undefined;
+        const limit = setTimeout(finish, DRAW_START);
+        const parsed = term.onWriteParsed(() => {
+          clearTimeout(quiet);
+          quiet = setTimeout(finish, DRAW_QUIET);
+        });
+        void request('terminals.write', { terminalId, data: keys }).catch(finish);
+      });
+      return Array.from({ length: term.rows }, (_, y) => screenRow(term, y));
+    },
+  };
 }
 
 /** One terminal of the daemon, shown with xterm.js. */
@@ -65,7 +127,27 @@ export function TerminalPane({
   const terminal = useRef<Terminal | null>(null);
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
-  useImperativeHandle(ref, () => ({ focus: () => terminal.current?.focus() }), []);
+  const jump = useRef<AbortController | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => terminal.current?.focus(),
+      jumpTo: async (history, text, newer) => {
+        jump.current?.abort();
+        const term = terminal.current;
+        if (!term || !hasAgent(term)) return 'missing';
+        const stop = (jump.current = new AbortController());
+        const screen = historyScreen(term, terminalId, stop);
+        return jumpToMessage(screen, history, text, newer, stop.signal);
+      },
+      toLatest: (history) => {
+        jump.current?.abort();
+        if (!terminal.current || !hasAgent(terminal.current)) return;
+        void request('terminals.write', { terminalId, data: history.toEnd }).catch(() => {});
+      },
+    }),
+    [terminalId],
+  );
   // Read through a ref, so that a shell tab that hides or shows keeps its terminal.
   const focusOnOpen = useRef(autoFocus);
   useEffect(() => {
@@ -203,6 +285,9 @@ export function TerminalPane({
       write(RAW_CTRL_V);
     };
     element.addEventListener('paste', onPaste, true);
+    const stopJump = () => jump.current?.abort();
+    element.addEventListener('keydown', stopJump, true);
+    element.addEventListener('wheel', stopJump, { capture: true, passive: true });
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
     let pending: Array<{ data: string; start?: number }> | null = [];
@@ -261,11 +346,14 @@ export function TerminalPane({
 
     return () => {
       disposed = true;
+      stopJump();
       setTip(null);
       linkProvider.dispose();
       observer.disconnect();
       element.removeEventListener('contextmenu', onContextMenu);
       element.removeEventListener('paste', onPaste, true);
+      element.removeEventListener('keydown', stopJump, true);
+      element.removeEventListener('wheel', stopJump, true);
       offData();
       offExit();
       void request('terminals.detach', { terminalId }).catch(() => {});

@@ -543,6 +543,34 @@ describe('daemon over its socket', () => {
     expect((await client.request('overview.get', { sessionId })).artifactRequest).toBeNull();
   });
 
+  it('tells how to move through the history of an agent that it knows, and not of a shell', async () => {
+    const marks = async (sessionId: string) =>
+      (await client.request('terminals.list', { sessionId })).map(({ kind, history }) => [
+        kind,
+        history?.messageMark,
+      ]);
+    const useCommand = async (command: string) => {
+      const { agents } = await client.request('config.get', {});
+      await setConfig({ agents: { ...agents, fake: { ...agents.fake!, command } } });
+    };
+    const other = await client.request('sessions.create', { cwd: repo });
+    const claude = join(home, 'claude');
+    writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${fakeAgent}'\n`);
+    chmodSync(claude, 0o755);
+    await useCommand(`${claude} --model opus`);
+    const known = await client.request('sessions.create', { cwd: repo });
+    await client.request('terminals.openShell', { sessionId: known.id });
+    const expected = [
+      ['agent', '❯ '],
+      ['shell', undefined],
+    ];
+    expect(await marks(known.id)).toEqual(expected);
+    // A new command in the settings does not change the agents that run.
+    expect(await marks(other.id)).toEqual([['agent', undefined]]);
+    await useCommand('another-agent');
+    expect(await marks(known.id)).toEqual(expected);
+  });
+
   it('lets the agent report through MCP and shows it in the overview', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const caller = { sessionEnv: session.id, parentPid: 0 };

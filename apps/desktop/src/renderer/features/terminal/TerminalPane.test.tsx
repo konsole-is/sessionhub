@@ -1,7 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
+import type { TerminalHandle } from './TerminalPane.tsx';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 
@@ -17,6 +19,8 @@ class FakeTerminal {
   disposedProviders = 0;
   /** The text of each line, one character per cell. */
   lines: string[] = [];
+  /** The color behind each line, or none for the color of the terminal. */
+  backgrounds: Array<number | undefined> = [];
   written: string[] = [];
   pasted: string[] = [];
   writesAfterDispose = 0;
@@ -25,12 +29,20 @@ class FakeTerminal {
   buffer = {
     active: {
       type: 'normal' as 'normal' | 'alternate',
+      viewportY: 0,
       getLine: (y: number) => {
         const text = this.lines[y];
         if (text === undefined) return undefined;
         return {
           length: text.length,
-          getCell: (x: number) => ({ getChars: () => text[x] ?? '', getWidth: () => 1 }),
+          translateToString: () => text,
+          getCell: (x: number) => ({
+            getChars: () => text[x] ?? '',
+            getWidth: () => 1,
+            isBgDefault: () => this.backgrounds[y] === undefined,
+            getBgColorMode: () => 0,
+            getBgColor: () => this.backgrounds[y],
+          }),
         };
       },
     },
@@ -50,6 +62,12 @@ class FakeTerminal {
   registerLinkProvider(provider: FakeLinkProvider) {
     this.linkProviders.push(provider);
     return { dispose: () => this.disposedProviders++ };
+  }
+  get rows() {
+    return this.lines.length;
+  }
+  onWriteParsed() {
+    return { dispose() {} };
   }
   loadAddon() {}
   open() {}
@@ -124,6 +142,92 @@ describe('TerminalPane', () => {
     const created = terminals.length;
     rerender(<TerminalPane {...props} rightClick="menu" />);
     expect(terminals.length).toBe(created);
+  });
+
+  describe('a jump to a message', () => {
+    const history = { toEnd: 'END', pageUp: 'PAGE', up: 'UP', down: 'DOWN', messageMark: '❯ ' };
+    const open = () => {
+      const sent: string[] = [];
+      installBridge({
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
+      });
+      const ref = createRef<TerminalHandle>();
+      const { container } = render(
+        <TerminalPane
+          ref={ref}
+          terminalId="t1"
+          fontSize={13}
+          scrollback={100}
+          rightClick="paste"
+          connectionEpoch={1}
+        />,
+      );
+      const term = terminals.at(-1)!;
+      term.lines = ['Welcome', '❯ Fix the restore', '', 'Done.'];
+      return {
+        sent,
+        pane: ref.current!,
+        term,
+        host: container.firstElementChild!.firstElementChild!,
+      };
+    };
+
+    it('reads the screen of an agent that draws on the second screen', async () => {
+      const { pane, term, sent } = open();
+      term.switchScreen('alternate');
+      expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('found');
+      expect(sent).toEqual(['END']);
+    });
+
+    it('sends no keys to an agent that prints to the first screen', async () => {
+      const { pane, sent } = open();
+      expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('missing');
+      expect(sent).toEqual([]);
+    });
+
+    it('reads where a message ends from the color behind its rows', async () => {
+      const { pane, term } = open();
+      term.switchScreen('alternate');
+      term.lines = ['Welcome', '❯ ok', '', '  now fix it', '', 'Done.'];
+      term.backgrounds = [undefined, 8, 8, 8];
+      expect(await pane.jumpTo(history, 'ok\n\nnow fix it', 0)).toBe('found');
+    });
+
+    it('sends no keys to the shell once the agent ends', async () => {
+      const { pane, term, sent } = open();
+      term.switchScreen('alternate');
+      const jump = pane.jumpTo(history, 'Not here', 0);
+      term.switchScreen('normal');
+      expect(await jump).toBe('stopped');
+      pane.toLatest(history);
+      expect(sent).toEqual(['END']);
+    });
+
+    it('stops when the owner presses a key or turns the wheel in the terminal', async () => {
+      const { pane, term, sent, host } = open();
+      term.switchScreen('alternate');
+      for (const stop of [() => fireEvent.keyDown(host), () => fireEvent.wheel(host)]) {
+        sent.length = 0;
+        const jump = pane.jumpTo(history, 'Not here', 0);
+        stop();
+        expect(await jump).toBe('stopped');
+        expect(sent).toEqual(['END']);
+      }
+    });
+
+    it('stops for a newer jump', async () => {
+      const { pane, term } = open();
+      term.switchScreen('alternate');
+      const first = pane.jumpTo(history, 'Not here', 0);
+      const second = pane.jumpTo(history, 'Fix the restore', 0);
+      expect(await first).toBe('stopped');
+      expect(await second).toBe('found');
+    });
   });
 
   describe('output around the attach', () => {

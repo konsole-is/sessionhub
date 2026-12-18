@@ -9,6 +9,7 @@ import type {
   RestartStatus,
   Session,
   Terminal,
+  TerminalHistory,
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
@@ -17,6 +18,7 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { instructionsFor } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
@@ -198,6 +200,8 @@ export class SessionService {
   private loggedUnreadableGroups = false;
   /** The message that each agent terminal types now, by terminal id. */
   private readonly typing = new Map<string, Promise<boolean>>();
+  /** How to move through the history of the agent in each agent terminal, by terminal id. */
+  private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
   private readonly store: Store;
   private readonly host: TerminalHost;
@@ -1040,10 +1044,10 @@ export class SessionService {
   }
 
   terminals(sessionId: string): Terminal[] {
-    return this.store.terminalsOf(sessionId).map((terminal) => ({
-      ...terminal,
-      alive: this.host.isAlive(terminal.id),
-    }));
+    return this.store.terminalsOf(sessionId).map((terminal) => {
+      const history = this.histories.get(terminal.id);
+      return { ...terminal, alive: this.host.isAlive(terminal.id), ...(history && { history }) };
+    });
   }
 
   /** Throws for a session that is archived or being archived. */
@@ -1663,6 +1667,8 @@ export class SessionService {
       cwd: session.cwd,
     };
     this.store.insertTerminal(record);
+    const history = terminalHistoryOf(command);
+    if (history) this.histories.set(record.id, history);
     const { shell, args } = this.shellCommand();
     this.host.spawn({
       id: record.id,
@@ -1693,6 +1699,7 @@ export class SessionService {
   }
 
   private onTerminalExit(terminalId: string): void {
+    this.histories.delete(terminalId);
     let terminal: TerminalRecord;
     try {
       terminal = this.findTerminal(terminalId);

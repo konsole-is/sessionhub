@@ -70,3 +70,19 @@ export const AgentAsksBehindATab: Story = {
 };
 
 export const ActivityTab: Story = { args: { side: 'activity' } };
+
+const jump = { entryId: null, missing: false, onJump: () => {} };
+const message = activity.find(({ kind, sessionId }) => kind === 'message' && sessionId === 's1')!;
+
+/** An agent whose terminal can scroll to a message, so each message is a button. */
+export const MessagesToJumpTo: Story = { args: { side: 'activity', jump } };
+
+/** The terminal shows the marked message. */
+export const JumpedToAMessage: Story = {
+  args: { side: 'activity', jump: { ...jump, entryId: message.id } },
+};
+
+/** The message is gone, for example after /clear. */
+export const MessageIsGone: Story = {
+  args: { side: 'activity', jump: { ...jump, entryId: message.id, missing: true } },
+};

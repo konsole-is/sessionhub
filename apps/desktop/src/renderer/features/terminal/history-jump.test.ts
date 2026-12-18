@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import { jumpToMessage, looksSame, type ScreenRow } from './history-jump.ts';
+
+const history = { toEnd: 'end', pageUp: 'page', up: 'up', down: 'down', messageMark: '❯ ' };
+const ROWS = 20;
+const COLS = 40;
+
+const plain = (text: string): ScreenRow => ({ text, background: null });
+
+/** A message as the agent shows it: wrapped, on one background, with the mark on its first row. */
+function wrapped(message: string, background: string | null): ScreenRow[] {
+  const rows: string[] = [];
+  for (const line of message.split('\n')) {
+    if (line === '') rows.push('');
+    for (let at = 0; at < line.length; at += COLS - 2)
+      rows.push(`${rows.length === 0 ? '❯ ' : '  '}${line.slice(at, at + COLS - 2)}`);
+  }
+  return rows.map((text) => ({ text, background }));
+}
+
+/**
+ * An agent with a conversation of these messages, each with an answer. It keeps a copy of the
+ * message above the screen on the top row, and an input box with a draft at the bottom. Above
+ * the bottom, it draws a hint over the last row of the conversation.
+ */
+function agentWith(
+  messages: string[],
+  {
+    lines = 7,
+    onSend = (_: string) => {},
+    draft = 'my draft',
+    background = 'grey' as string | null,
+    under = [] as string[],
+  } = {},
+) {
+  const text: ScreenRow[] = [plain('Welcome')];
+  const starts: number[] = [];
+  messages.forEach((message, index) => {
+    starts.push(text.length);
+    text.push(...wrapped(message, background), ...under.map(plain), plain(''));
+    for (let line = 0; line < lines; line++) text.push(plain(`  answer ${index} line ${line}`));
+    text.push(plain(''));
+  });
+  const height = ROWS - 4;
+  const bottom = Math.max(0, text.length - height);
+  let top = bottom;
+  const screen = () => {
+    const rows = text.slice(top, top + height);
+    const above = starts.findLastIndex((start) => start < top);
+    if (above !== -1 && top !== bottom) {
+      const message = messages[above]!;
+      const copy = message.length > COLS - 3 ? `${message.slice(0, COLS - 3)}…` : message;
+      rows[0] = { text: `❯ ${copy}`, background };
+    }
+    if (top !== bottom) {
+      const last = rows.at(-1)!;
+      rows[rows.length - 1] = { ...last, text: `${last.text.padEnd(20)} Jump to bottom` };
+    }
+    while (rows.length < height) rows.push(plain(''));
+    return [...rows, ...['────', `❯\u00a0${draft}`, '────', '  status'].map(plain)];
+  };
+  return {
+    /** The index of the message that starts on each row of the screen. */
+    shown: () => screen().map((_, y) => starts.indexOf(top + y)),
+    atBottom: () => top === bottom,
+    send: (keys: string) => {
+      onSend(keys);
+      if (keys === 'end') top = bottom;
+      if (keys === 'page') top -= height / 2;
+      if (keys === 'up') top -= 3;
+      if (keys === 'down') top += 3;
+      top = Math.min(bottom, Math.max(0, top));
+      return Promise.resolve(screen());
+    },
+  };
+}
+type Agent = ReturnType<typeof agentWith>;
+
+const jump = (agent: Agent, text: string, newer = 0, signal = new AbortController().signal) =>
+  jumpToMessage(agent, history, text, newer, signal);
+const nearTop = (agent: Agent) => agent.shown().findIndex((message) => message !== -1);
+
+const many = Array.from(
+  { length: 40 },
+  (_, i) => `Question ${i}: how does part ${i} of the restore queue work when the disk is full?`,
+);
+
+describe('jumpToMessage', () => {
+  it('puts each message of a long conversation near the top, under its copy on the top row', async () => {
+    for (const index of [0, 1, 17, 30]) {
+      const agent = agentWith(many);
+      expect(await jump(agent, many[index]!)).toBe('found');
+      const row = agent.shown().indexOf(index);
+      expect(row, `message ${index}`).toBeGreaterThanOrEqual(1);
+      expect(row, `message ${index}`).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('finds the last message, which cannot move to the top', async () => {
+    const agent = agentWith(many);
+    expect(await jump(agent, many.at(-1)!)).toBe('found');
+    expect(agent.shown()).toContain(39);
+  });
+
+  it('finds a long message by the start that sessionhub keeps of it', async () => {
+    const long = `Explain this: ${'word '.repeat(60)}`;
+    const agent = agentWith([...many.slice(0, 5), long, ...many.slice(5)]);
+    expect(await jump(agent, `${long.slice(0, 159)}…`)).toBe('found');
+    expect(nearTop(agent)).toBeLessThanOrEqual(3);
+    expect(agent.shown()).toContain(5);
+  });
+
+  it('counts the messages with the same text from the bottom, also two on one screen', async () => {
+    for (const lines of [1, 7, 30]) {
+      const messages = [...many.slice(0, 4), 'ok', 'ok', 'ok', many[5]!, 'ok', many[6]!];
+      for (const [newer, index] of [8, 6, 5, 4].entries()) {
+        const agent = agentWith(messages, { lines });
+        expect(await jump(agent, 'ok', newer)).toBe('found');
+        const first = agent.shown().find((message) => messages[message] === 'ok');
+        expect(agent.shown(), `${lines} lines, ${newer} newer`).toContain(index);
+        if (lines > 1 && index < 8) expect(first).toBe(index);
+      }
+    }
+  });
+
+  it('stays on its message while it scrolls, with the same text close above and below', async () => {
+    // Without answer lines, the messages are as far apart as one turn of the wheel.
+    for (let lines = 0; lines < 8; lines++)
+      for (let after = 1; after < 16; after++) {
+        const messages = [...many.slice(0, 4), 'ok', 'ok', 'ok', ...many.slice(5, 5 + after)];
+        for (const [newer, index] of [6, 5, 4].entries()) {
+          const agent = agentWith(messages, { lines });
+          expect(await jump(agent, 'ok', newer)).toBe('found');
+          const name = `${lines} lines, ${after} after, ${newer} newer`;
+          expect(agent.shown(), name).toContain(index);
+          // Only the end of the conversation keeps a message away from the top.
+          if (!agent.atBottom()) expect(agent.shown().indexOf(index), name).toBeLessThanOrEqual(3);
+        }
+      }
+  });
+
+  it('does not take a longer message for a short one', async () => {
+    const agent = agentWith(['ok', ...many.slice(0, 9), 'ok, do it', 'done']);
+    expect(await jump(agent, 'ok')).toBe('found');
+    expect(agent.shown()).toContain(0);
+  });
+
+  it('does not take the first paragraph of a message for a whole one', async () => {
+    // Each number of lines puts the long message on other rows, also half below the screen.
+    for (let lines = 1; lines < 12; lines++) {
+      const longer = 'ok\n\nnow fix the regression';
+      const agent = agentWith(['ok', ...many.slice(0, 4), longer, ...many.slice(4, 8)], { lines });
+      expect(await jump(agent, 'ok')).toBe('found');
+      expect(agent.shown(), `${lines} lines`).toContain(0);
+      expect(await jump(agent, longer)).toBe('found');
+      expect(agent.shown(), `${lines} lines`).toContain(5);
+    }
+  });
+
+  it('finds a short message with rows of the agent right under it, such as an image', async () => {
+    const agent = agentWith(['look [Image #1]', ...many.slice(0, 5)], {
+      under: ['  ⎿  [Image #1]'],
+    });
+    expect(await jump(agent, 'look [Image #1]')).toBe('found');
+    expect(agent.shown()).toContain(0);
+  });
+
+  it('does not take a draft in the input box for a message', async () => {
+    const agent = agentWith(many, { draft: many[3]! });
+    expect(await jump(agent, many[3]!)).toBe('found');
+    expect(agent.shown()).toContain(3);
+  });
+
+  it('finds a message in a terminal without colors', async () => {
+    const agent = agentWith(['ok', ...many], { background: null });
+    expect(await jump(agent, 'ok')).toBe('found');
+    expect(agent.shown()).toContain(0);
+    expect(await jump(agent, many[9]!)).toBe('found');
+    expect(agent.shown()).toContain(10);
+  });
+
+  it('goes back to the bottom when the message is gone', async () => {
+    const agent = agentWith(many);
+    expect(await jump(agent, 'A message from before /clear')).toBe('missing');
+    expect(agent.atBottom()).toBe(true);
+    expect(await jump(agent, many[3]!, 1)).toBe('missing');
+  });
+
+  it('sends nothing more after a stop', async () => {
+    const stop = new AbortController();
+    const sent: string[] = [];
+    const agent = agentWith(many, {
+      onSend: (keys) => {
+        sent.push(keys);
+        if (sent.length === 5) stop.abort();
+      },
+    });
+    expect(await jump(agent, many[0]!, 0, stop.signal)).toBe('stopped');
+    expect(sent).toHaveLength(5);
+  });
+});
+
+describe('looksSame', () => {
+  it('counts a message that is only the start of a long one, and not the other way around', () => {
+    const start = 'a'.repeat(60);
+    expect(looksSame(start, `${start}b`)).toBe(true);
+    expect(looksSame(`${start}b`, start)).toBe(false);
+  });
+
+  it('compares the start of long messages and the whole of short ones', () => {
+    expect(looksSame('ok', 'ok ')).toBe(true);
+    expect(looksSame('ok', 'ok, do it')).toBe(false);
+    expect(looksSame('a'.repeat(70), `${'a'.repeat(60)}b`)).toBe(true);
+  });
+});
