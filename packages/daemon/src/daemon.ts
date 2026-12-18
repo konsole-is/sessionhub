@@ -248,6 +248,7 @@ export class Daemon {
       notifier: this.notifier,
       projects: this.projects,
       dropDone: (sessionId) => this.turns.dropDone(sessionId),
+      refreshPullRequests: (sessionId) => this.reviews.refresh(sessionId),
     });
     this.turns = new TurnReports({
       roots: async (sessionId) => {

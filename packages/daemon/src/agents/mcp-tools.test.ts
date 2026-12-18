@@ -22,12 +22,12 @@ import { ThreadService } from '../sessions/thread-service.ts';
 import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
-import { McpTools } from './mcp-tools.ts';
+import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
-function setup() {
+function setup(options: Pick<McpToolsOptions, 'refreshPullRequests'> = {}) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -52,6 +52,7 @@ function setup() {
     changes: new ChangesService(store, () => false),
     notifier,
     projects,
+    ...options,
   });
   return { store, tools, notifier, sessions, projects };
 }
@@ -1468,6 +1469,61 @@ describe('end_turn done', () => {
     expect(message).toContain(
       `did not read the state of the pull request ${openPr('open', 4).url}`,
     );
+  });
+
+  it('accepts done for a pull request that merged since the last read of the code host', async () => {
+    const refreshed: string[] = [];
+    const { store, tools } = setup({
+      refreshPullRequests: async (sessionId) => {
+        refreshed.push(sessionId);
+        store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+      },
+    });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 1).url });
+    store.setPullRequest(id, 'PR', openPr('open', 1).status);
+    await tools.call(caller, 'end_turn', report);
+    expect(refreshed).toEqual(['a']);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('does not read the code host for done when each pull request is merged', async () => {
+    const refreshPullRequests = vi.fn(async () => {});
+    const { store, tools } = setup({ refreshPullRequests });
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const { id } = store.addArtifact('a', {
+      kind: 'pr',
+      title: 'PR',
+      url: openPr('merged', 1).url,
+    });
+    store.setPullRequest(id, 'PR', openPr('merged', 1).status);
+    await tools.call(caller, 'end_turn', report);
+    expect(refreshPullRequests).not.toHaveBeenCalled();
+  });
+
+  it('checks done against the last read when the code host does not answer in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const asked = Promise.withResolvers<void>();
+      const { store, tools } = setup({
+        refreshPullRequests: () => {
+          asked.resolve();
+          return new Promise(() => {});
+        },
+      });
+      store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+      const { url, status } = openPr('open', 1);
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+      store.setPullRequest(id, 'PR', status);
+      const refused = expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(
+        `The pull request ${url} is open.`,
+      );
+      await asked.promise;
+      await vi.advanceTimersByTimeAsync(20_000);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('drops a done call that a later end_turn replaced while git ran', async () => {

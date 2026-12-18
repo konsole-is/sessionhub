@@ -958,8 +958,25 @@ describe('ReviewService CI results', () => {
       host.answer = (ref) => (ref.kind === 'pr' ? read : issueRead());
       await reviews.poll(true);
     };
-    return { store, reviews, agents, poll, restart };
+    return { store, reviews, agents, poll, restart, host };
   }
+
+  it('refreshes after a poll that already runs, so that the read is not an older one', async () => {
+    const { store, reviews, host } = ciSetup();
+    const gate = Promise.withResolvers<void>();
+    const fetchItems = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const reads = await fetchItems(refs);
+      await gate.promise;
+      return reads;
+    });
+    const polling = reviews.poll(false);
+    host.answer = () => prRead({ state: 'MERGED' });
+    const refreshed = reviews.refresh('own');
+    gate.resolve();
+    await Promise.all([polling, refreshed]);
+    expect(store.artifactsOf(['own'])[0]!.pr!.state).toBe('merged');
+  });
 
   it('records a failure as due for the owning session once two reads agree', async () => {
     const { store, reviews, poll } = ciSetup();

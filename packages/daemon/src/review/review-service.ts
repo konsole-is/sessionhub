@@ -103,7 +103,8 @@ export class ReviewService {
   /** The pull requests that merged or closed since the last takeEndedCi. */
   private endedCi: EndedPullRequest[] = [];
   private timer: NodeJS.Timeout | null = null;
-  private running = false;
+  /** The poll that runs now. */
+  private polling: Promise<void> | null = null;
   /** The base fetches that wait for a free slot. */
   private readonly fetchQueue: Array<[string, BaseFetch]> = [];
   /** The keys of the base fetches that wait or run, so that a poll adds no second one. */
@@ -153,8 +154,23 @@ export class ReviewService {
    * rate is not asked again before the time it gave, also when `force` is true.
    */
   async poll(force: boolean, sessionId?: string): Promise<void> {
-    if (!this.config().hosts.github.enabled || this.running) return;
-    this.running = true;
+    if (!this.config().hosts.github.enabled || this.polling) return;
+    this.polling = this.readItems(force, sessionId).finally(() => {
+      this.polling = null;
+    });
+    await this.polling;
+  }
+
+  /**
+   * Reads every pull request and issue of the session `sessionId` with a read that starts
+   * after this call. Like a forced `poll`, it keeps the last read when the host cannot be read.
+   */
+  async refresh(sessionId: string): Promise<void> {
+    while (this.polling) await this.polling;
+    await this.poll(true, sessionId);
+  }
+
+  private async readItems(force: boolean, sessionId?: string): Promise<void> {
     const fetches = new Map<string, BaseFetch>();
     const touched = new Set<string>();
     try {
@@ -222,8 +238,6 @@ export class ReviewService {
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
-    } finally {
-      this.running = false;
     }
     for (const id of touched) gitChanged(this.notifier, this.store, id);
     this.askOwners();
