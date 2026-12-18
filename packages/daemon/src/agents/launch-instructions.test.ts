@@ -68,4 +68,28 @@ describe('isDirectClaude', () => {
     for (const word of ['./claude', 'C:claude', 'C:bin/claude', 'C:\\bin\\claude'])
       expect(isDirectClaude(word, 'win32')).toBe(false);
   });
+
+  it('takes a quoted path with a space, and no quoted text that the shell changes', () => {
+    for (const word of [`"/opt/my tools/claude"`, `'/opt/my tools/claude'`])
+      expect(isDirectClaude(word, 'linux')).toBe(true);
+    for (const word of [
+      `"C:/Users/Jane Doe/.local/bin/claude.exe"`,
+      `'C:\\Users\\Jane Doe\\.local\\bin\\claude.exe'`,
+    ])
+      expect(isDirectClaude(word, 'win32')).toBe(true);
+    for (const word of [
+      '"my tools/claude"',
+      '"./my tools/claude"',
+      '"/opt/$X/claude"',
+      '"/opt/`x`/claude"',
+      '"/opt/x";"/claude"',
+      `'/opt/x';'/claude'`,
+      '"/opt/my tools/claude',
+      `"/opt/my tools/claude'`,
+      '/opt/my tools/claude',
+      '"C:/my tools/claude"',
+    ])
+      expect(isDirectClaude(word, 'linux'), word).toBe(false);
+    expect(isDirectClaude('"C:my tools/claude"', 'win32')).toBe(false);
+  });
 });

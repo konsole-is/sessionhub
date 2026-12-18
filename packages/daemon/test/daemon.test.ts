@@ -763,6 +763,9 @@ describe('daemon over its socket', () => {
     'claude --settings .claude/settings.json',
     'claude --mcp-config=.mcp.json',
     './claude',
+    '"./my tools/claude"',
+    '"/opt/my tools/claude" --settings .claude/settings.json',
+    '"/opt/my tools/claude"&& codex',
     'wrapper',
   ])('refuses %s in untrusted reviews before creating a worktree', async (command) => {
     await setConfig({

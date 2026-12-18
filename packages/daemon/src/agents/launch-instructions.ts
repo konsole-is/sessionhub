@@ -45,11 +45,21 @@ export function instructionsFor(command: string): AgentInstructions | null {
 }
 
 /**
- * Whether a word of a shell command is `claude` or a full path to it. A relative path can
- * lead into the folder of the session, and a path with a drive is relative outside Windows.
+ * Whether a word of a shell command is `claude` or a full path to it. Quotes around the whole
+ * word can hold a path with spaces. A relative path can lead into the folder of the session,
+ * and a path with a drive is relative outside Windows.
  */
 export function isDirectClaude(word: string, platform = process.platform): boolean {
-  return platform === 'win32'
+  const windows = platform === 'win32';
+  const quoted = /^(["'])(.*)\1$/.exec(word)?.[2];
+  if (quoted !== undefined) {
+    // A shell acts on these characters in double quotes, and a quote ends the word early.
+    if (/["'$`!]/.test(quoted)) return false;
+    return windows
+      ? /^(([a-z]:)?[\\/](.*[\\/])?)?claude(\.exe|\.cmd)?$/i.test(quoted)
+      : /^(\/(.*\/)?)?claude$/.test(quoted);
+  }
+  return windows
     ? /^([a-z]:\/[\w@%+=:,./-]*|\/[\w@%+=:,./-]*)?claude(\.exe|\.cmd)?$/i.test(word)
     : /^(\/[\w@%+=:,./-]*)?claude$/.test(word);
 }

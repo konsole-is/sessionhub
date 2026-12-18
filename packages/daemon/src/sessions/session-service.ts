@@ -1918,7 +1918,8 @@ export class SessionService {
     prompt?: string,
   ): void {
     // Even a direct Claude command can load repository settings with extra flags.
-    const [program, ...args] = command.split(/ +/).filter(Boolean);
+    const words = command.match(/("[^"]*"|'[^']*')(?= |$)|[^ ]+/g) ?? [];
+    const [program, ...args] = words;
     const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
     if (
       this.isCodex(agent) ||
