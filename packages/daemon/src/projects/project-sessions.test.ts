@@ -2,13 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
-
-const fakeAgent = fileURLToPath(new URL('../../test/fixtures/fake-agent.mjs', import.meta.url));
+import { fakeAgentCommand } from '../../test/helpers.ts';
 
 function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -50,7 +48,7 @@ describe('sessions in a project', () => {
     writeFileSync(
       paths.config,
       JSON.stringify({
-        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+        agents: { fake: { command: fakeAgentCommand, resume: null } },
         defaultAgent: 'fake',
         hosts: { github: { enabled: false } },
         worktrees: { startSessionsInWorktree: false },

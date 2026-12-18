@@ -1,28 +1,19 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
-import { connectToDaemon, shellQuote } from '@sessionhub/protocol/node';
+import { connectToDaemon } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { testRepoWithPullRequest } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost } from './fake-code-host.ts';
-import { testDaemonPaths } from './helpers.ts';
-
-const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
+import { fakeAgentCommand, testDaemonPaths } from './helpers.ts';
 
 export function fakeClaude(home: string): string {
   const program = join(home, 'claude');
-  writeFileSync(
-    program,
-    `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(fakeAgent)} "$@"\n`,
-    {
-      mode: 0o755,
-    },
-  );
-  return program;
+  writeFileSync(program, `#!/bin/sh\nexec ${fakeAgentCommand} "$@"\n`, { mode: 0o755 });
+  return slashed(program);
 }
 
 /**

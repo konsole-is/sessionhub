@@ -165,6 +165,7 @@ export class Daemon {
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
+      shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
     });
     this.projects = new ProjectService({
@@ -389,7 +390,7 @@ export class Daemon {
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         await polling;
-        this.host.killAll();
+        await this.host.killAll();
         await this.server.close();
         this.store.db.close();
       } finally {

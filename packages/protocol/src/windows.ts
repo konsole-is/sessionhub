@@ -154,19 +154,42 @@ export function windowsJob(): WindowsJob {
 
 /** The programs of a terminal. A program with a window of its own, such as an editor, is not one. */
 export interface WindowsTerminalPrograms {
+  /** Whether a program still runs in the terminal, also after it closed. */
+  remain(): boolean;
   /** Ends the programs that still run in the terminal, also after it closed. */
   end(): void;
-  /** Lets go of the terminal. After that, `end` does nothing. */
+  /** Lets go of the terminal. After that, the others find no program. */
   close(): void;
 }
 
 const PROCESS_CONSOLE_HOST = 49;
+/** The age, in units of 100 ns, at which a program that did not run yet will never run. */
+const NEVER_RAN_AGE = 10_000_000n;
+
+/**
+ * The age of the process of `handle` when it did not run yet, and null when it did or when it
+ * is older than `since`. A program that starts while its terminal closes can stay like this
+ * forever, and locks its folder.
+ */
+function ageBeforeFirstRun(
+  times: ReturnType<typeof load>['times'],
+  handle: number,
+  since: bigint,
+): bigint | null {
+  const [start, exit, kernel, user] = [8, 8, 8, 8].map((size) => Buffer.alloc(size));
+  if (!times(handle, start, exit, kernel, user)) return null;
+  if (kernel!.readBigUInt64LE() + user!.readBigUInt64LE() > 0n) return null;
+  const started = start!.readBigUInt64LE();
+  // Windows counts from the year 1601.
+  return started < since ? null : BigInt(Date.now() + 11_644_473_600_000) * 10_000n - started;
+}
 
 /**
  * The programs of the terminal that this process opened last, or null when Windows does not
  * tell. Call it right after the terminal opened, before this process opens another one.
+ * `variable` is a `NAME=value` from the environment of the terminal that no other terminal has.
  */
-export function windowsTerminalPrograms(): WindowsTerminalPrograms | null {
+export function windowsTerminalPrograms(variable: string): WindowsTerminalPrograms | null {
   const { open, close, query, terminate, times } = (api ??= load());
   // Each terminal has a console host, a process that is a child of the one that opened it.
   // An open handle keeps its id from other processes.
@@ -186,19 +209,46 @@ export function windowsTerminalPrograms(): WindowsTerminalPrograms | null {
     [hostPid, hostHandle, hostStart] = [pid, handle, start];
   }
   if (hostHandle === 0) return null;
-  return {
-    end: () => {
-      if (hostHandle === 0) return;
-      for (const { pid } of windowsProcesses()) {
-        const access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
-        const handle = open(access, false, pid) as number;
-        if (handle === 0) continue;
-        const bytes = Buffer.alloc(8);
+  /** False when `pid` is newer than its child `handle`, so that it is the id of a later process. */
+  const isParent = (pid: number, handle: number): boolean => {
+    const parent = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+    if (parent === 0) return true;
+    const [started, childStarted] = [startTime(times, parent), startTime(times, handle)];
+    close(parent);
+    return started === null || childStarted === null || started <= childStarted;
+  };
+  /**
+   * Calls `use` with a handle of each program of the terminal, and gives their number. Until a
+   * program connects to its terminal, Windows names its parent as its console host. Only its
+   * environment then tells its terminal. `use` gets such a program once it can no longer start.
+   */
+  const each = (access: number, use: (handle: number) => void): number => {
+    if (hostHandle === 0) return 0;
+    let found = 0;
+    const processes = windowsProcesses();
+    const pids = new Set(processes.map(({ pid }) => pid));
+    for (const { pid, ppid } of processes) {
+      const handle = open(access, false, pid) as number;
+      if (handle === 0) continue;
+      const bytes = Buffer.alloc(8);
+      if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0) {
         // The two low bits are flags.
-        if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0)
-          if (Number(bytes.readBigUInt64LE() & ~3n) === hostPid) terminate(handle, 1);
-        close(handle);
+        const host = Number(bytes.readBigUInt64LE() & ~3n);
+        let age: bigint | null = null;
+        if (host === ppid && !(pids.has(ppid) && isParent(ppid, handle)))
+          age = ageBeforeFirstRun(times, handle, hostStart);
+        if (age !== null && !windowsProcessEnvironment(pid)?.includes(variable)) age = null;
+        if (host === hostPid || age !== null) found++;
+        if (host === hostPid || (age !== null && age > NEVER_RAN_AGE)) use(handle);
       }
+      close(handle);
+    }
+    return found;
+  };
+  return {
+    remain: () => each(PROCESS_QUERY_LIMITED_INFORMATION, () => {}) > 0,
+    end: () => {
+      each(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, (handle) => terminate(handle, 1));
     },
     close: () => {
       if (hostHandle !== 0) close(hostHandle);
@@ -210,17 +260,22 @@ export function windowsTerminalPrograms(): WindowsTerminalPrograms | null {
 const PROCESS_QUERY_INFORMATION = 0x400;
 const PROCESS_VM_READ = 0x10;
 
+type Memory = (address: bigint, length: number) => Buffer | null;
+
 /**
- * The current folder of the process `pid`, or null when this user cannot read it, such as
- * for a process of another user. Windows has no call for it, so it comes from the start
- * parameters in the memory of the process. Their place is the same in every 64-bit Windows.
+ * Gives `use` a reader of the memory of the process `pid` and the address of its start
+ * parameters. Null when this user cannot read them, such as for a process of another user.
+ * Windows has no call for what they hold. Their layout is the same in every 64-bit Windows.
  */
-export function windowsProcessFolder(pid: number): string | null {
+function readParameters<T>(
+  pid: number,
+  use: (memory: Memory, parameters: bigint) => T | null,
+): T | null {
   api ??= load();
   const { read, query } = api;
   const handle = api.open(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) as number;
   if (handle === 0) return null;
-  const memory = (address: bigint, length: number): Buffer | null => {
+  const memory: Memory = (address, length) => {
     const bytes = Buffer.alloc(length);
     return address !== 0n && read(handle, address, bytes, length, null) ? bytes : null;
   };
@@ -228,13 +283,36 @@ export function windowsProcessFolder(pid: number): string | null {
     // PROCESS_BASIC_INFORMATION holds the address of the process environment block (PEB).
     const basic = Buffer.alloc(48);
     if (query(handle, 0, basic, basic.length, null) !== 0) return null;
-    // PEB.ProcessParameters, and in it CurrentDirectory.DosPath: a length and an address.
+    // PEB.ProcessParameters
     const parameters = memory(basic.readBigUInt64LE(8) + 0x20n, 8);
-    const path = parameters && memory(parameters.readBigUInt64LE() + 0x38n, 16);
-    const length = path?.readUInt16LE() ?? 0;
-    const text = length > 0 && path ? memory(path.readBigUInt64LE(8), length) : null;
-    return text?.toString('utf16le') ?? null;
+    return parameters && use(memory, parameters.readBigUInt64LE());
   } finally {
     api.close(handle);
   }
+}
+
+/** The current folder of the process `pid`, or null when this user cannot read it. */
+export function windowsProcessFolder(pid: number): string | null {
+  return readParameters(pid, (memory, parameters) => {
+    // CurrentDirectory.DosPath: a length and an address.
+    const path = memory(parameters + 0x38n, 16);
+    const length = path?.readUInt16LE() ?? 0;
+    const text = length > 0 && path ? memory(path.readBigUInt64LE(8), length) : null;
+    return text?.toString('utf16le') ?? null;
+  });
+}
+
+/**
+ * The environment that the process `pid` started with, as `NAME=value` texts, or null when
+ * this user cannot read it.
+ */
+export function windowsProcessEnvironment(pid: number): string[] | null {
+  return readParameters(pid, (memory, parameters) => {
+    // Environment and EnvironmentSize.
+    const address = memory(parameters + 0x80n, 8);
+    const size = memory(parameters + 0x3f0n, 8);
+    const text =
+      address && size && memory(address.readBigUInt64LE(), Number(size.readBigUInt64LE()));
+    return text ? text.toString('utf16le').split('\0') : null;
+  });
 }

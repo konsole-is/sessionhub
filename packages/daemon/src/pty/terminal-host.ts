@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
+import { RpcError } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -10,6 +13,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
 export interface SpawnOptions {
@@ -20,11 +24,14 @@ export interface SpawnOptions {
   env: Record<string, string>;
   cols?: number;
   rows?: number;
+  /** On Windows, the file where the shell writes whether it runs a command. */
+  stateFile?: string;
 }
 
 interface Running {
   process: pty.IPty;
   scrollback: Scrollback;
+  stateFile: string | null;
   exited: Promise<void>;
   /** Only on Windows, until the terminal closes or its shell exits. */
   programs: WindowsTerminalPrograms | null;
@@ -41,7 +48,8 @@ const GROUPS_REFRESH_MS = 1000;
 export interface TerminalHostOptions {
   /**
    * Reads the foreground process groups of the shells. Without it, Linux reads /proc for
-   * each question, and other systems run `ps` for all shells every second.
+   * each question, and macOS runs `ps` for all shells every second. Windows has no process
+   * groups: there each shell writes its own state (`SpawnOptions.stateFile`).
    */
   readForegroundGroups?: ForegroundGroupReader;
 }
@@ -50,6 +58,7 @@ export interface TerminalHostOptions {
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
   private checkedHelper = false;
+  private closingAll = false;
   private readonly readGroups: ForegroundGroupReader | null;
   /** The last foreground process group read for each terminal. */
   private readonly groups = new Map<string, number>();
@@ -62,11 +71,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     super();
     this.readGroups =
       options.readForegroundGroups ??
-      (process.platform === 'linux' ? null : foregroundGroupsFromPs);
+      (process.platform === 'darwin' ? foregroundGroupsFromPs : null);
   }
 
-  /** Kills a process that still runs with the same id, and keeps only the new one. */
+  /**
+   * Kills a process that still runs with the same id, and keeps only the new one. Throws an
+   * RpcError once killAll started.
+   */
   spawn(options: SpawnOptions): void {
+    if (this.closingAll) throw new RpcError('sessionhub is stopping', 'unavailable');
     this.groups.delete(options.id);
     const previous = this.running.get(options.id);
     if (previous) {
@@ -75,17 +88,24 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     }
     if (!this.checkedHelper && process.platform === 'darwin') makeSpawnHelperExecutable();
     this.checkedHelper = true;
+    const windows = process.platform === 'win32';
+    const mark = windows ? randomUUID() : '';
     const child = pty.spawn(options.shell, options.args, {
       name: 'xterm-256color',
       cols: options.cols ?? 120,
       rows: options.rows ?? 32,
       cwd: options.cwd,
-      env: options.env,
+      env: windows ? { ...options.env, SESSIONHUB_TERMINAL: mark } : options.env,
     });
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
-    const programs = process.platform === 'win32' ? programsOfNewest() : null;
-    const entry: Running = { process: child, scrollback: new Scrollback(), exited, programs };
+    const entry: Running = {
+      process: child,
+      scrollback: new Scrollback(),
+      stateFile: options.stateFile ?? null,
+      exited,
+      programs: windows ? programsOfNewest(`SESSIONHUB_TERMINAL=${mark}`) : null,
+    };
     this.running.set(options.id, entry);
     if (this.readGroups && !this.groupsTimer) {
       this.groupsTimer = setInterval(() => {
@@ -106,6 +126,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       if (this.running.get(options.id) !== entry) return;
       this.running.delete(options.id);
       this.groups.delete(options.id);
+      if (entry.stateFile) removeShellState(entry.stateFile);
       if (this.running.size === 0 && this.groupsTimer) {
         clearInterval(this.groupsTimer);
         this.groupsTimer = null;
@@ -158,13 +179,18 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   /**
    * True when the shell of the terminal runs a job in the foreground, such as an agent
-   * or a script that starts one. Off Linux the answer can be old; await refreshForeground
+   * or a script that starts one. On macOS the answer can be old; await refreshForeground
    * first for a fresh one. Null when the terminal is not running or its process groups
    * cannot be read.
    */
   runsJob(id: string): boolean | null {
     const pid = this.pid(id);
     if (pid === null) return null;
+    const stateFile = this.running.get(id)?.stateFile;
+    if (stateFile) {
+      const state = readShellState(stateFile);
+      return state === null ? null : state === 'busy';
+    }
     const group = this.readGroups ? this.groups.get(id) : foregroundGroupFromProc(pid);
     return group === undefined || group === null ? null : group !== pid;
   }
@@ -217,12 +243,37 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     await Promise.race([entry.exited, delay(timeoutMs)]);
   }
 
-  killAll(): void {
-    for (const id of this.running.keys()) this.kill(id);
+  /**
+   * Closes all terminals. On Windows, it resolves once their programs ended, because a
+   * program that starts while its terminal closes runs on after the daemon.
+   */
+  async killAll(): Promise<void> {
+    this.closingAll = true;
+    for (const [id, entry] of [...this.running]) {
+      this.kill(id);
+      // node-pty can crash when the shells of two terminals end at the same time on Windows.
+      if (process.platform === 'win32') await Promise.race([entry.exited, sleep(200)]);
+    }
+    const start = Date.now();
+    while ([...closing].some(hasPrograms) && Date.now() < start + STOP_MS + END_MS) {
+      if (Date.now() >= start + STOP_MS) for (const programs of closing) endPrograms(programs);
+      await sleep(50);
+    }
+    for (const programs of closing) finishClosing(programs);
   }
 
-  /** Resolves once the terminal prints its first output, or after the timeout. */
-  waitForOutput(id: string, timeoutMs: number): Promise<void> {
+  /**
+   * Resolves once the terminal prints its first output, or after the timeout. A shell with a
+   * state file must show its first prompt: Windows itself prints to a new terminal.
+   */
+  async waitForOutput(id: string, timeoutMs: number): Promise<void> {
+    const stateFile = this.running.get(id)?.stateFile;
+    if (stateFile) {
+      const end = Date.now() + timeoutMs;
+      while (readShellState(stateFile) !== 'idle' && this.isAlive(id) && Date.now() < end)
+        await delay(25);
+      return;
+    }
     return new Promise((resolve) => {
       if (this.buffer(id).length > 0) return resolve();
       const done = () => {
@@ -243,6 +294,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 const closed = new WeakSet<pty.IPty>();
 /** The time that Windows gives the programs of a closed terminal to end is 5 seconds. */
 const PROGRAMS_END_MS = 6000;
+/** The time that the programs of all terminals get to end when the daemon stops on Windows. */
+const STOP_MS = 2000;
+/**
+ * The time after that to end the rest. A program that never ran ends only after one second,
+ * and others can start until then.
+ */
+const END_MS = 1500;
+/** The programs of the terminals that closed less than PROGRAMS_END_MS ago on Windows. */
+const closing = new Set<WindowsTerminalPrograms>();
 
 /**
  * Signals the shell of a terminal. Windows has no signals: there, both close the terminal,
@@ -255,10 +315,10 @@ function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGK
       closed.add(terminal);
       terminal.kill();
       // A program that starts while the terminal closes is not told, and runs on without it.
-      setTimeout(() => {
-        endPrograms(programs);
-        programs?.close();
-      }, PROGRAMS_END_MS).unref();
+      if (programs) {
+        closing.add(programs);
+        setTimeout(() => finishClosing(programs), PROGRAMS_END_MS).unref();
+      }
     }
     if (name === 'SIGKILL') endPrograms(programs);
   } catch {
@@ -266,12 +326,26 @@ function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGK
   }
 }
 
-function programsOfNewest(): WindowsTerminalPrograms | null {
+function programsOfNewest(variable: string): WindowsTerminalPrograms | null {
   try {
-    return windowsTerminalPrograms();
+    return windowsTerminalPrograms(variable);
   } catch (error) {
     process.stderr.write(`could not find a terminal: ${(error as Error).message}\n`);
     return null;
+  }
+}
+
+function finishClosing(programs: WindowsTerminalPrograms): void {
+  if (!closing.delete(programs)) return;
+  endPrograms(programs);
+  programs.close();
+}
+
+function hasPrograms(programs: WindowsTerminalPrograms): boolean {
+  try {
+    return programs.remain();
+  } catch {
+    return false;
   }
 }
 

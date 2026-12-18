@@ -1,6 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
   Config,
@@ -44,7 +45,9 @@ import {
   type ProcessRow,
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
-import type { TerminalHost } from '../pty/terminal-host.ts';
+import { findGitBash } from '../pty/git-bash.ts';
+import { excludePrompt, shellStateFiles } from '../pty/shell-state.ts';
+import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
@@ -82,6 +85,8 @@ export interface SessionServiceOptions {
    * agent gets instructions.
    */
   instructionsDir?: string;
+  /** The folder of the files where the shells on Windows write their state. Default a temporary one. */
+  shellStateDir?: string;
   /** The command that runs sessionhub, as the install registers it with each agent. */
   cliCommand?: CliCommand;
   /**
@@ -230,6 +235,7 @@ export class SessionService {
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
   private readonly instructionsDir: string | null;
+  private readonly shellStateDir: string;
   private readonly cliCommand: CliCommand;
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
@@ -277,6 +283,8 @@ export class SessionService {
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.unpinReviewOf = options.unpinReview ?? null;
     this.instructionsDir = options.instructionsDir ?? null;
+    this.shellStateDir =
+      options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
     this.repositories = new RepositoryNames(
       (cwd) => {
@@ -467,7 +475,7 @@ export class SessionService {
           (prompt ? ` ${promptArgs}` : ''),
       );
       await this.startAgentTerminal(now, command, {
-        ...(prompt ? { SESSIONHUB_PROMPT: prompt } : {}),
+        ...(prompt ? this.promptEnv(prompt) : {}),
         ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
       });
       this.notifier.changed('sessions');
@@ -733,12 +741,13 @@ export class SessionService {
 
   /**
    * Waits until no cleanup holds the folder of the session. Throws for a session that is
-   * archived or being archived.
+   * archived or being archived, and once the daemon stops.
    */
   private async waitToOpen(sessionId: string): Promise<void> {
     this.rejectArchived(sessionId);
     await this.waitForCleanup(this.get(sessionId).cwd);
     this.rejectArchived(sessionId);
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
   }
 
   /**
@@ -984,6 +993,7 @@ export class SessionService {
     const terminals = this.store.terminalsOf(sessionId);
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
       if (
         session.usesCodex !== undefined &&
@@ -1125,8 +1135,8 @@ export class SessionService {
       title: `Shell ${count + 1}`,
       cwd: session.cwd,
     };
-    this.store.insertTerminal(record);
     this.spawnShell(record);
+    this.store.insertTerminal(record);
     terminalsChanged(this.notifier, this.store, sessionId);
     return { ...record, alive: true };
   }
@@ -1252,11 +1262,12 @@ export class SessionService {
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
     const job = this.host.runsJob(terminal.id);
     if (job !== null) return job;
+    // Windows does not name the foreground program. The shell writes its state at its first
+    // prompt, so a shell without one still starts, and can have the agent's command waiting.
+    if (process.platform === 'win32') return true;
     // On macOS /bin/sh runs bash, so there the bare shell of /bin/sh counts as a job.
     const foreground = this.host.foreground(terminal.id);
-    return (
-      foreground !== null && programName(foreground) !== programName(this.shellCommand().shell)
-    );
+    return foreground !== null && programName(foreground) !== programName(this.ownShell());
   }
 
   /** The pid of the shell of the agent terminal, or null when it does not run. */
@@ -1939,8 +1950,16 @@ export class SessionService {
     }
   }
 
-  private shellCommand(): { shell: string; args: string[] } {
-    return { shell: this.env.SHELL || '/bin/bash', args: ['-i'] };
+  /** How to start the owner's shell in the terminal `terminalId`: on Windows, Git Bash. */
+  private shellCommand(terminalId: string): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
+    if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
+    const shell = findGitBash(this.env);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId);
+    return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
+  }
+
+  private ownShell(): string {
+    return this.env.SHELL || '/bin/bash';
   }
 
   /**
@@ -1955,6 +1974,12 @@ export class SessionService {
       COLORTERM: 'truecolor',
     };
     return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
+  }
+
+  /** The variables that bring the first prompt to the agent. */
+  private promptEnv(prompt: string): Record<string, string> {
+    const exclusion = process.platform === 'win32' ? excludePrompt(childEnv(this.env), prompt) : {};
+    return { SESSIONHUB_PROMPT: prompt, ...exclusion };
   }
 
   /** False once the daemon stops, or once the session is archived, being archived or ended. */
@@ -1976,15 +2001,14 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
+    const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
     this.launches.set(record.id, { command, hasMessageRule: this.messageCodes.has(session.id) });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
-    const { shell, args } = this.shellCommand();
     this.host.spawn({
       id: record.id,
-      shell,
-      args,
+      ...shell,
       cwd: session.cwd,
       env: { ...this.terminalEnv(session.id), ...extraEnv },
     });
@@ -1995,7 +2019,7 @@ export class SessionService {
     const { foreground } = codexCommand(command);
     if (foreground) {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
-      command = basename(shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
+      command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
     if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
@@ -2005,11 +2029,9 @@ export class SessionService {
   }
 
   private spawnShell(record: TerminalRecord): void {
-    const { shell, args } = this.shellCommand();
     this.host.spawn({
       id: record.id,
-      shell,
-      args,
+      ...this.shellCommand(record.id),
       cwd: record.cwd,
       env: this.terminalEnv(null),
     });

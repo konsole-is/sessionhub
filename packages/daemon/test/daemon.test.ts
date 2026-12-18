@@ -14,7 +14,6 @@ import {
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROJECT_CHANGED_NOTE,
@@ -31,13 +30,13 @@ import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { processFolders } from '../src/worktrees/folders-in-use.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
+import { windowsProcesses } from '@sessionhub/protocol/windows';
+import { slashed } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
-import { sessionRecord } from './helpers.ts';
+import { fakeAgent, fakeAgentCommand, fakeCodex, sessionRecord } from './helpers.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
-
-const fakeAgent = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
 
 function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -111,16 +110,22 @@ describe('daemon over its socket', () => {
   });
 
   /**
-   * The ancestors of a hook that the agent of the session ran through `sh`: the agent is
-   * the child of the shell of the agent terminal.
+   * The ancestors of a hook that the agent of the session ran through `sh`. The agent is the
+   * child of the shell of the agent terminal, on Windows below more than one `bash`.
    */
   const agentChain = (sessionId: string) => {
-    const shell = daemon.sessions.agentShellPid(sessionId)!;
-    const agent = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' })
-      .split('\n')
-      .map((line) => line.trim().split(/\s+/).map(Number))
-      .find(([, parent]) => parent === shell)![0]!;
-    return { ancestors: [900, agent, shell], ancestorNames: ['sh', 'node', 'bash'] };
+    const processes =
+      process.platform === 'win32'
+        ? windowsProcesses()
+        : execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' })
+            .split('\n')
+            .map((line) => line.trim().split(/\s+/).map(Number))
+            .map(([pid, ppid]) => ({ pid: pid!, ppid: ppid! }));
+    const chain = [daemon.sessions.agentShellPid(sessionId)!];
+    for (let child; (child = processes.find(({ ppid }) => ppid === chain[0]));)
+      chain.unshift(child.pid);
+    const shells = chain.slice(1).map(() => 'bash');
+    return { ancestors: [900, ...chain], ancestorNames: ['sh', 'node', ...shells] };
   };
 
   /** Starts a session and waits until its agent runs. */
@@ -149,7 +154,7 @@ describe('daemon over its socket', () => {
     writeFileSync(
       paths.config,
       JSON.stringify({
-        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+        agents: { fake: { command: fakeAgentCommand, resume: null } },
         defaultAgent: 'fake',
         hosts: { github: { enabled: false } },
         // The tests of session worktrees turn it on.
@@ -628,8 +633,7 @@ describe('daemon over its socket', () => {
   });
 
   it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
-    const command = join(home, 'codex');
-    symlinkSync(process.execPath, command);
+    const command = fakeCodex(home);
     writeFileSync(join(home, '.bashrc'), 'CODEX_PROFILE=work\n');
     await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
     await setConfig({
@@ -656,8 +660,7 @@ describe('daemon over its socket', () => {
   });
 
   it('discovers the expanded Codex home and leaves permission answers to the terminal', async () => {
-    const command = join(home, 'codex');
-    symlinkSync(process.execPath, command);
+    const command = fakeCodex(home);
     await setConfig({
       agents: {
         work: { command: `CODEX_HOME="$HOME/.work" ${command} ${fakeAgent}`, resume: null },
@@ -705,8 +708,7 @@ describe('daemon over its socket', () => {
   });
 
   it('routes Codex instructions, hooks and MCP reports by session in a shared folder', async () => {
-    const command = join(home, 'codex');
-    symlinkSync(process.execPath, command);
+    const command = fakeCodex(home);
     await setConfig({
       agents: { work: { command: `${command} ${fakeAgent}`, resume: null } },
       defaultAgent: 'work',
@@ -826,8 +828,7 @@ describe('daemon over its socket', () => {
     'preserves Codex launch context with hooks installed: %s',
     async (installed) => {
       await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
-      const command = join(home, 'codex');
-      symlinkSync(process.execPath, command);
+      const command = fakeCodex(home);
       const profile = join(home, 'work profile');
       if (installed) await client.request('install.run', { agent: 'codex', configDir: profile });
       await setConfig({
@@ -887,7 +888,7 @@ describe('daemon over its socket', () => {
     };
     const other = await client.request('sessions.create', { cwd: repo });
     const claude = join(home, 'claude');
-    writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${fakeAgent}'\n`);
+    writeFileSync(claude, `#!/bin/sh\nexec ${fakeAgentCommand}\n`);
     chmodSync(claude, 0o755);
     await useCommand(`${claude} --model opus`);
     const known = await client.request('sessions.create', { cwd: repo });
@@ -1362,7 +1363,7 @@ describe('daemon over its socket', () => {
       externalTerminal: 'sh -c "env > {dir}/external.env"',
       agents: {
         fake: {
-          command: `${process.execPath} ${fakeAgent}`,
+          command: fakeAgentCommand,
           resume: null,
           model: '--model {model}',
         },
@@ -1377,7 +1378,7 @@ describe('daemon over its socket', () => {
     const shell = await client.request('terminals.openShell', { sessionId: session.id });
     await client.request('terminals.write', {
       terminalId: shell.id,
-      data: `env > ${join(home, 'shell.env')}\r`,
+      data: `env > '${slashed(join(home, 'shell.env'))}'\r`,
     });
     const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
     await waitFor(() => read(join(repo, 'external.env')).includes('PATH='));
@@ -1861,8 +1862,8 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         fake: {
-          command: `${process.execPath} ${fakeAgent}`,
-          resume: `${process.execPath} ${fakeAgent} --resume {id} "{id}"`,
+          command: fakeAgentCommand,
+          resume: `${fakeAgentCommand} --resume {id} "{id}"`,
         },
       },
     });
@@ -1883,7 +1884,7 @@ describe('daemon over its socket', () => {
   describe('the model of a session', () => {
     const fakeWithModel = (resume: string | null = null) => ({
       fake: {
-        command: `${process.execPath} ${fakeAgent}`,
+        command: fakeAgentCommand,
         resume,
         model: '--model {model}',
       },
@@ -1933,7 +1934,7 @@ describe('daemon over its socket', () => {
     });
 
     it('keeps the model when the session reopens', async () => {
-      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      await setConfig({ agents: fakeWithModel(`${fakeAgentCommand} --resume {id}`) });
       const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
       await client.request('sessions.stop', { sessionId: session.id });
       daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
@@ -1944,11 +1945,11 @@ describe('daemon over its socket', () => {
     });
 
     it('refuses to reopen a session whose model the agent can no longer take', async () => {
-      await setConfig({ agents: fakeWithModel(`${process.execPath} ${fakeAgent} --resume {id}`) });
+      await setConfig({ agents: fakeWithModel(`${fakeAgentCommand} --resume {id}`) });
       const session = await client.request('sessions.create', { cwd: repo, model: 'opus' });
       await client.request('sessions.stop', { sessionId: session.id });
       await setConfig({
-        agents: { fake: { command: `${process.execPath} ${fakeAgent}`, resume: null } },
+        agents: { fake: { command: fakeAgentCommand, resume: null } },
       });
       const before = await client.request('terminals.list', { sessionId: session.id });
       await expect(
@@ -2325,8 +2326,8 @@ describe('daemon over its socket', () => {
   it('counts an agent that a wrapper script starts as running, and the bare shell not', async () => {
     const wrapper = join(home, 'agent-wrapper.sh');
     // No exec: the script stays in the foreground, and the agent runs below it.
-    writeFileSync(wrapper, `export WIDGETS=1\n${process.execPath} ${fakeAgent} "$@"\n`);
-    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    writeFileSync(wrapper, `export WIDGETS=1\n${fakeAgentCommand} "$@"\n`);
+    await setConfig({ agents: { fake: { command: `/bin/sh ${slashed(wrapper)}`, resume: null } } });
     const { session, terminal } = await startSession();
     expect(daemon.sessions.agentRunning(session.id)).toBe(true);
     await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });
@@ -2339,10 +2340,10 @@ describe('daemon over its socket', () => {
     writeFileSync(
       wrapper,
       `git worktree add -q ${worktree} -b feat/made\n` +
-        `env > ${join(home, 'agent.env')}\n` +
-        `exec ${process.execPath} ${fakeAgent} "$@"\n`,
+        `env > '${slashed(join(home, 'agent.env'))}'\n` +
+        `exec ${fakeAgentCommand} "$@"\n`,
     );
-    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    await setConfig({ agents: { fake: { command: `/bin/sh ${slashed(wrapper)}`, resume: null } } });
     const { session } = await startSession();
     const marker = join(repo, '.git', 'worktrees', 'made-by-agent', 'sessionhub-session');
     await waitFor(() => existsSync(marker));
@@ -2353,7 +2354,7 @@ describe('daemon over its socket', () => {
     const shell = await client.request('terminals.openShell', { sessionId: session.id });
     await client.request('terminals.write', {
       terminalId: shell.id,
-      data: `env > ${join(home, 'shell.env')}\r`,
+      data: `env > '${slashed(join(home, 'shell.env'))}'\r`,
     });
     await waitFor(
       () =>
@@ -2368,10 +2369,9 @@ describe('daemon over its socket', () => {
     const worktree = join(home, 'listed-worktree');
     writeFileSync(
       wrapper,
-      `git worktree add -q ${worktree} -b feat/listed\n` +
-        `exec ${process.execPath} ${fakeAgent} "$@"\n`,
+      `git worktree add -q ${worktree} -b feat/listed\n` + `exec ${fakeAgentCommand} "$@"\n`,
     );
-    await setConfig({ agents: { fake: { command: `/bin/sh ${wrapper}`, resume: null } } });
+    await setConfig({ agents: { fake: { command: `/bin/sh ${slashed(wrapper)}`, resume: null } } });
     const { session } = await startSession();
     const marker = join(repo, '.git', 'worktrees', 'listed-worktree', 'sessionhub-session');
     await waitFor(() => existsSync(marker));
@@ -2496,7 +2496,7 @@ describe('daemon over its socket', () => {
       const shell = await client.request('terminals.openShell', { sessionId: other.id });
       await client.request('terminals.write', {
         terminalId: shell.id,
-        data: `cd '${created.path}'\r`,
+        data: `cd '${slashed(created.path)}'\r`,
       });
       for (let tries = 0; !(await processFolders()).includes(created.path); tries++) {
         if (tries > 200) throw new Error('the shell did not change its folder');
@@ -3213,6 +3213,20 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('opens no terminal while the daemon stops, and leaves the session for the next start', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    const before = daemon.sessions.get(session.id);
+    daemon.sessions.beginStop();
+    for (const open of ['terminals.openShell', 'sessions.reopen'] as const)
+      await expect(client.request(open, { sessionId: session.id })).rejects.toThrow(
+        'sessionhub is stopping',
+      );
+    expect(daemon.sessions.get(session.id)).toEqual(before);
+    const terminals = await client.request('terminals.list', { sessionId: session.id });
+    expect(terminals.filter((terminal) => terminal.alive)).toEqual([]);
+  });
+
   it('sends a message to Codex through its queue, also while the owner has a draft', async () => {
     const codex = join(home, 'codex');
     const log = join(home, 'queue.json');
@@ -3290,13 +3304,13 @@ exec ${process.execPath} ${fakeAgent} "$@"
       // A program named claude that is the fake agent, so that the Claude side is used.
       claude = join(home, 'bin', 'claude');
       mkdirSync(join(home, 'bin'));
-      writeFileSync(claude, `#!/bin/sh\nexec ${process.execPath} ${fakeAgent} "$@"\n`, {
+      writeFileSync(claude, `#!/bin/sh\nexec ${fakeAgentCommand} "$@"\n`, {
         mode: 0o755,
       });
       await setConfig({
         agents: {
           claude: { command: claude, resume: `${claude} --resume {id}`, prompt: '-- {prompt}' },
-          fake: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+          fake: { command: fakeAgentCommand, resume: null },
         },
         agentInstructions: 'Report to the hub.',
       });
@@ -3413,7 +3427,7 @@ exec ${process.execPath} ${fakeAgent} "$@"
   it('puts the prompt after the arguments of the agent prompt template', async () => {
     await setConfig({
       agents: {
-        fake: { command: `${process.execPath} ${fakeAgent}`, resume: null, prompt: '-- {prompt}' },
+        fake: { command: fakeAgentCommand, resume: null, prompt: '-- {prompt}' },
       },
     });
     const session = await client.request('sessions.create', { cwd: repo, prompt: '--version' });
@@ -3851,7 +3865,9 @@ exec ${process.execPath} ${fakeAgent} "$@"
       release();
       await stopped;
       await start;
-      expect(writes.mock.calls.filter(([, data]) => String(data).includes(fakeAgent))).toEqual([]);
+      expect(
+        writes.mock.calls.filter(([, data]) => String(data).includes('fake-agent.mjs')),
+      ).toEqual([]);
     });
 
     it('trusts a new session worktree for its agent when the main checkout is trusted', async () => {
@@ -3866,8 +3882,8 @@ exec ${process.execPath} ${fakeAgent} "$@"
       );
       await setConfig({
         agents: {
-          fake: { command: `${process.execPath} ${fakeAgent}`, resume: null },
-          claude: { command: `${process.execPath} ${fakeAgent}`, resume: null },
+          fake: { command: fakeAgentCommand, resume: null },
+          claude: { command: fakeAgentCommand, resume: null },
         },
       });
       vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
