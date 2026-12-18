@@ -1,7 +1,23 @@
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { accessSync, constants, statSync } from 'node:fs';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
+
+export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
+  const dirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  return (['claude', 'codex'] as const).filter((name) =>
+    dirs.some((dir) => {
+      const file = join(dir, name);
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    }),
+  );
+}
 
 /** Folders and files of sessionhub, following the XDG base directory rules. */
 export interface Paths {

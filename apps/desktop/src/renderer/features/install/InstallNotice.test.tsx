@@ -23,3 +23,26 @@ it('repairs and removes the selected Codex home independently of Claude', async 
   await user.click(screen.getByRole('button', { name: 'Remove Codex' }));
   expect(request).toHaveBeenCalledWith('install.remove', target);
 });
+
+it('suggests only detected agents that need setup and keeps manual installation available', async () => {
+  const user = userEvent.setup();
+  const { request } = installBridge({
+    'install.status': () => [
+      { configDir: '/claude', available: false, hooks: false, mcp: false },
+      {
+        agent: 'codex',
+        configDir: '/codex',
+        available: true,
+        hooks: false,
+        mcp: false,
+        skills: false,
+      },
+    ],
+  });
+  renderWithQueries(<InstallNotice />);
+  expect(await screen.findByText('Codex detected. Install integration?')).toBeVisible();
+  expect(request).not.toHaveBeenCalledWith('install.run', expect.anything());
+  await user.click(screen.getByText('Install integrations'));
+  expect(screen.getByRole('button', { name: 'Install Claude' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Install Codex' })).toBeVisible();
+});

@@ -51,3 +51,10 @@
   gap: var(--space-1);
   flex-wrap: wrap;
 }
+
+.suggestion {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text);
+  font-weight: 600;
+}

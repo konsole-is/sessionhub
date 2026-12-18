@@ -2,9 +2,15 @@ import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
-import type { CliCommand, Paths } from '@sessionhub/protocol/node';
+import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
-import { FEATURES, RpcError, VERSION } from '@sessionhub/protocol';
+import {
+  claudeCommand,
+  FEATURES,
+  RpcError,
+  VERSION,
+  type InstallStatus,
+} from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
@@ -694,7 +700,8 @@ export class Daemon {
         this.notifier.changed('git');
         return this.config;
       },
-      'install.status': ({ configDir, agent }) => {
+      'install.status': ({ configDir, agent, profile }) => {
+        if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
@@ -716,7 +723,12 @@ export class Daemon {
           for (const home of homes)
             statuses.push(codexStatus(home, this.cliCommand, this.env.HOME));
         }
-        return statuses;
+        if (agent !== 'both') return statuses;
+        const found = availableAgents(this.env);
+        return statuses.map((status) => ({
+          ...status,
+          available: found.includes(status.agent ?? 'claude'),
+        }));
       },
       'install.run': ({ configDir, agent }) =>
         agent === 'codex'
@@ -757,13 +769,44 @@ export class Daemon {
     };
   }
 
+  private profileStatus(profile: string): InstallStatus[] {
+    const agents = this.config.agents;
+    if (!Object.hasOwn(agents, profile)) return [];
+    const codex = this.sessions.isCodex(profile);
+    const claude = claudeCommand(agents[profile]!.command);
+    if (!codex && !claude.matches && profile !== 'claude') return [];
+    const agent = codex ? 'codex' : 'claude';
+    const dir = codex
+      ? this.sessions.codexHome(profile)
+      : expandHome(claude.home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
+    if (!dir || !isAbsolute(dir) || /[$`\\]/.test(dir))
+      return [
+        {
+          agent,
+          configDir: '',
+          hooks: false,
+          mcp: false,
+          problem:
+            'This profile chooses its configuration folder at launch. Run sessionhub install --agent ' +
+            agent +
+            ' --config-dir <folder> in a terminal.',
+        },
+      ];
+    return [
+      codex
+        ? codexStatus(dir, this.cliCommand, this.env.HOME)
+        : { ...installStatus(resolve(dir), this.cliCommand), agent: 'claude' },
+    ];
+  }
+
   /**
    * Configuration folders from the settings, and folders that sessions reported. A
    * reported folder counts only when it is absolute and holds a Claude configuration,
    * since any hook caller can report one.
    */
   private knownConfigDirs(): string[] {
-    const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir)));
+    const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir, this.env.HOME)));
+    if (this.env.CLAUDE_CONFIG_DIR) dirs.add(expandHome(this.env.CLAUDE_CONFIG_DIR, this.env.HOME));
     for (const { configDir } of this.store.listSessions())
       if (configDir && isAbsolute(configDir) && holdsClaudeConfig(configDir)) dirs.add(configDir);
     return [...dirs];

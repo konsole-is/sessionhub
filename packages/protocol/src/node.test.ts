@@ -1,5 +1,8 @@
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cliCommandFromEnv, daemonEnv, resolvePaths, shellQuote } from './node.ts';
+import { availableAgents, cliCommandFromEnv, daemonEnv, resolvePaths, shellQuote } from './node.ts';
 
 describe('resolvePaths', () => {
   it('uses each SESSIONHUB_*_DIR folder as it is given', () => {
@@ -119,4 +122,17 @@ describe('shellQuote', () => {
     expect(shellQuote("it's")).toBe("'it'\\''s'");
     expect(shellQuote('')).toBe("''");
   });
+});
+
+it('detects executable agent files on PATH without invoking them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sessionhub-path-'));
+  const other = join(dir, 'claude');
+  mkdirSync(other);
+  writeFileSync(join(dir, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o600 });
+  expect(availableAgents({ PATH: dir })).toEqual([]);
+  chmodSync(join(dir, 'codex'), 0o700);
+  expect(availableAgents({ PATH: dir })).toEqual(['codex']);
+  symlinkSync(join(dir, 'codex'), join(other, 'claude'));
+  expect(availableAgents({ PATH: [dir, other, dir].join(':') })).toEqual(['claude', 'codex']);
+  expect(availableAgents({})).toEqual([]);
 });

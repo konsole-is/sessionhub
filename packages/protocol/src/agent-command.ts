@@ -42,6 +42,14 @@ function splitWords(template: string, escapes: boolean): string[] {
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
 export function codexCommand(command: string) {
+  return agentCommand(command, 'codex', 'CODEX_HOME');
+}
+
+export function claudeCommand(command: string) {
+  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
+}
+
+function agentCommand(command: string, agent: string, variable: string) {
   const words = splitWords(command, true);
   let home: string | undefined;
   let env = false;
@@ -49,18 +57,18 @@ export function codexCommand(command: string) {
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (env && (word === '-u' || word === '--unset')) {
-      if (words[++index] === 'CODEX_HOME') home = '~/.codex';
+      if (words[++index] === variable) home = `~/.${agent}`;
       continue;
     }
     if (
       env &&
-      ['-i', '--ignore-environment', '-', '--unset=CODEX_HOME', '-uCODEX_HOME'].includes(word)
+      ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
-      home = '~/.codex';
-    if (word.startsWith('CODEX_HOME=')) home = word.slice('CODEX_HOME='.length);
+      home = `~/.${agent}`;
+    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);
-    if (program === 'codex') return { matches: true, home, exec };
+    if (program === agent) return { matches: true, home, exec };
     if (program === 'env') {
       env = true;
       continue;

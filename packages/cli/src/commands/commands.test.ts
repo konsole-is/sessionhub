@@ -10,7 +10,8 @@ import {
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import type { RequestFrame } from '@sessionhub/protocol';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -34,7 +35,12 @@ function isolatedEnv(): Record<string, string> {
  */
 async function fakeDaemon(
   env: Record<string, string>,
-  answer: 'result' | 'never' | { error: string } | { result: unknown },
+  answer:
+    | ((frame: RequestFrame) => unknown)
+    | 'result'
+    | 'never'
+    | { error: string }
+    | { result: unknown },
   onAnswer: () => void = () => {},
 ): Promise<Server> {
   const socket = resolvePaths(env).socket;
@@ -46,14 +52,17 @@ async function fakeDaemon(
       pending += chunk;
       let newline;
       while ((newline = pending.indexOf('\n')) !== -1) {
-        const { id } = JSON.parse(pending.slice(0, newline)) as { id: number };
+        const frame = JSON.parse(pending.slice(0, newline)) as RequestFrame;
+        const { id } = frame;
         pending = pending.slice(newline + 1);
         const reply =
-          typeof answer !== 'object'
-            ? { result: null }
-            : 'error' in answer
-              ? { error: { message: 'failed', code: answer.error } }
-              : { result: answer.result };
+          typeof answer === 'function'
+            ? { result: answer(frame) }
+            : typeof answer !== 'object'
+              ? { result: null }
+              : 'error' in answer
+                ? { error: { message: 'failed', code: answer.error } }
+                : { result: answer.result };
         if (answer !== 'never') {
           connection.write(JSON.stringify({ id, ...reply }) + '\n');
           onAnswer();
@@ -444,6 +453,129 @@ describe('sessionhub daemon', () => {
     } finally {
       cli('daemon', 'stop');
     }
+  });
+});
+
+describe('interactive integration setup', () => {
+  const codex = { agent: 'codex', configDir: '/custom', hooks: true, mcp: true, skills: true };
+
+  async function interactive(
+    args: string[],
+    input: string,
+    statuses: unknown[],
+    agents: string[] = [],
+    tty = true,
+  ) {
+    const env = isolatedEnv();
+    env.PATH = env.HOME!;
+    for (const agent of agents) writeFileSync(join(env.HOME!, agent), '', { mode: 0o755 });
+    const requests: RequestFrame[] = [];
+    const server = await fakeDaemon(env, (frame) => {
+      requests.push(frame);
+      if (frame.method === 'install.status') return statuses;
+      if (frame.method === 'sessions.create') return { title: 'test', cwd: env.HOME };
+      return codex;
+    });
+    try {
+      const child = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+        for (const stream of [process.stdin, process.stdout, process.stderr]) stream.isTTY = ${tty};
+        await import(${JSON.stringify(pathToFileURL(bin).href)});
+      `,
+          'sessionhub',
+          ...args,
+        ],
+        { env, timeout: 5000 },
+      );
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.stdin.end(input);
+      const code = await new Promise((resolve) => child.on('close', resolve));
+      return { code, stderr, requests: requests.map(({ method, params }) => ({ method, params })) };
+    } finally {
+      server.close();
+    }
+  }
+
+  it('keeps the Claude default in scripts even if only Codex is detected', async () => {
+    const result = await interactive(['install'], '', [], ['codex'], false);
+    expect(result.code).toBe(0);
+    expect(result.requests).toEqual([
+      { method: 'install.run', params: { configDir: '~/.claude' } },
+    ]);
+  });
+
+  it('opens from a script without a setup check', async () => {
+    const result = await interactive(['open'], '', [], [], false);
+    expect(result.code).toBe(0);
+    expect(result.requests.map((r) => r.method)).toEqual(['sessions.create']);
+  });
+
+  it('offers both detected agents and honors a single choice', async () => {
+    const result = await interactive(['install'], 'codex\n', [codex], ['claude', 'codex']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('both');
+    expect(result.requests).toEqual([
+      { method: 'install.status', params: { agent: 'codex', configDir: '~/.codex' } },
+      { method: 'install.run', params: { agent: 'codex', configDir: '~/.codex' } },
+    ]);
+  });
+
+  it('asks before installing the only available agent', async () => {
+    const result = await interactive(['install'], 'yes\n', [codex], ['codex']);
+    expect(result.code).toBe(0);
+    expect(result.requests.at(-1)).toMatchObject({
+      method: 'install.run',
+      params: { agent: 'codex' },
+    });
+  });
+
+  it.each(['', '\n', 'no\n', 'invalid\n'])('does not install on %j', async (input) => {
+    const result = await interactive(['install'], input, [codex], ['codex']);
+    expect(result.code).toBe(1);
+    expect(result.requests).toEqual([]);
+  });
+
+  it('gives manual instructions when neither agent is available', async () => {
+    const result = await interactive(['install'], 'yes\n', []);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('--agent');
+    expect(result.requests).toEqual([]);
+  });
+
+  it('repairs the selected profile home before opening', async () => {
+    const result = await interactive(['open', '--agent', 'work'], 'install\n', [
+      { ...codex, skills: false },
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.requests).toEqual([
+      { method: 'install.status', params: { profile: 'work' } },
+      { method: 'install.run', params: { agent: 'codex', configDir: codex.configDir } },
+      { method: 'sessions.create', params: { agent: 'work', cwd: process.cwd() } },
+    ]);
+  });
+
+  it('cancels the default session on empty input', async () => {
+    const result = await interactive(['open'], '\n', [{ ...codex, agent: 'claude', hooks: false }]);
+    expect(result.requests).toEqual([{ method: 'install.status', params: { profile: '' } }]);
+  });
+
+  it.each([
+    { statuses: [codex], input: '' },
+    { statuses: [], input: '' },
+    { statuses: [{ configDir: '/old', hooks: false, mcp: false }], input: 'install\n' },
+    { statuses: [{ ...codex, hooks: false }], input: 'skip\n' },
+    { statuses: [{ ...codex, configDir: '', hooks: false }], input: 'skip\n' },
+  ])('opens without writes for $statuses and input $input', async ({ statuses, input }) => {
+    const result = await interactive(['open'], input, statuses);
+    expect(result.code).toBe(0);
+    expect(result.requests.map((r) => r.method)).toEqual(['install.status', 'sessions.create']);
   });
 });
 

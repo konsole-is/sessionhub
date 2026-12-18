@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { RpcClient } from '@sessionhub/protocol';
+import { integrationConfigured, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
+import { chooseInstall, codexReminder, interactive, prepareSession } from './commands/setup.ts';
 import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
 // The hook and MCP commands load their modules on demand: an agent runs the hook on
@@ -17,6 +18,9 @@ Usage:
   sessionhub daemon start|stop|status|run
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
+
+In a terminal, sessionhub install offers setup for detected agents.
+For scripts, use --agent to choose an integration. The default is Claude.
 `;
 
 async function removeClaude(configDir: string): Promise<number> {
@@ -48,12 +52,20 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
   const { values } = parseArgs({
     args,
     options: {
-      agent: { type: 'string', default: 'claude' },
+      agent: { type: 'string' },
       'config-dir': { type: 'string' },
       status: { type: 'boolean' },
     },
   });
-  const selected = values.agent;
+  const selected =
+    command === 'install' &&
+    !values.status &&
+    values.agent === undefined &&
+    values['config-dir'] === undefined &&
+    interactive()
+      ? await chooseInstall()
+      : (values.agent ?? 'claude');
+  if (selected === undefined) return 1;
   if (selected !== 'claude' && selected !== 'codex' && selected !== 'both')
     throw new Error('--agent must be claude, codex or both');
   if (selected === 'both' && values['config-dir'] !== undefined)
@@ -86,7 +98,10 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
       const label = agent === 'codex' ? 'Codex' : 'Claude';
       const action =
         agent === 'claude' && selected !== 'both' && !values.status ? 'Installed into' : label;
-      const skills = agent === 'codex' ? `, skills ${status.skills ? 'yes' : 'no'}` : '';
+      const skills =
+        status.skills !== undefined || agent === 'codex'
+          ? `, skills ${status.skills ? 'yes' : 'no'}`
+          : '';
       process.stdout.write(
         `${action} ${status.configDir}: hooks ${status.hooks ? 'yes' : 'no'}, MCP server ${status.mcp ? 'yes' : 'no'}${skills}.\n`,
       );
@@ -95,9 +110,8 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
         failed = true;
       }
       if (command === 'install') {
-        if (!status.hooks || !status.mcp || status.skills === false) failed = true;
-        if (agent === 'codex' && status.hooks)
-          process.stdout.write('Review SessionHub hooks in Codex with /hooks and restart Codex.\n');
+        if (!integrationConfigured(status)) failed = true;
+        if (agent === 'codex' && status.hooks) process.stdout.write(codexReminder);
       }
     } catch (error) {
       if (selected !== 'both') throw error;
@@ -223,14 +237,16 @@ async function run(argv: string[]): Promise<number> {
           title: { type: 'string' },
         },
       });
-      const session = await withDaemon((client) =>
-        client.request('sessions.create', {
+      const session = await withDaemon(async (client) => {
+        if (interactive() && !(await prepareSession(client, values.agent ?? ''))) return;
+        return client.request('sessions.create', {
           cwd: resolve(positionals[0] ?? process.cwd()),
           ...(values.agent ? { agent: values.agent } : {}),
           ...(values.prompt ? { prompt: values.prompt } : {}),
           ...(values.title ? { title: values.title } : {}),
-        }),
-      );
+        });
+      });
+      if (!session) return 1;
       process.stdout.write(`Started "${session.title}" in ${session.cwd}.\n`);
       return 0;
     }

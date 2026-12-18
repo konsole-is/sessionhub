@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { InstallStatus } from '@sessionhub/protocol';
+import { integrationConfigured, type InstallStatus } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys, useInstallStatus } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
@@ -13,6 +13,13 @@ export function InstallNotice() {
   const [problems, setProblems] = useState<string[]>([]);
   if (!data.length && !error) return null;
 
+  const suggested = [
+    ...new Set(
+      data
+        .filter((status) => status.available && !integrationConfigured(status))
+        .map((status) => (status.agent === 'codex' ? 'Codex' : 'Claude')),
+    ),
+  ];
   const change = async (targets: InstallStatus[], remove = false) => {
     if (busy) return;
     setBusy(true);
@@ -35,7 +42,15 @@ export function InstallNotice() {
 
   return (
     <details className={styles.install}>
-      <summary>Install integrations</summary>
+      <summary>
+        <span>Install integrations</span>
+        {suggested.length > 0 && (
+          <span className={styles.suggestion}>
+            {suggested.join(' and ')} detected. Install{' '}
+            {suggested.length > 1 ? 'integrations' : 'integration'}?
+          </span>
+        )}
+      </summary>
       {data.map((status) => {
         const codex = status.agent === 'codex';
         const label = codex ? 'Codex' : 'Claude';
@@ -43,12 +58,15 @@ export function InstallNotice() {
         return (
           <div key={`${label}:${status.configDir}`} className={styles.row}>
             <span>
-              {label} · <code>{status.configDir}</code>
+              {label}
+              {status.available === false ? ' (not found on PATH)' : ''} ·{' '}
+              <code>{status.configDir}</code>
             </span>
             <span>
               Hooks {status.hooks ? 'configured' : 'missing'} · MCP{' '}
               {status.mcp ? 'configured' : 'missing'}
-              {codex && ` · Skills ${status.skills ? 'installed' : 'missing'}`}
+              {(codex || status.skills !== undefined) &&
+                ` · Skills ${status.skills ? 'installed' : 'missing'}`}
             </span>
             {codex && status.hooks && <span>Review SessionHub in /hooks and restart Codex.</span>}
             {status.problem && <span className={styles.error}>{status.problem}</span>}

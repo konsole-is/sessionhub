@@ -167,7 +167,8 @@ export function installStatus(configDirInput: string, cli: CliCommand): InstallS
   const wanted = [cli.command, ...sessionhubMcpServer(cli).args];
   const actual = [server?.command, ...(Array.isArray(server?.args) ? server.args : [])];
   const mcp = actual.length === wanted.length && actual.every((word, i) => word === wanted[i]);
-  return { configDir, hooks, mcp };
+  const skills = [...SKILLS.keys()].every((name) => existsSync(skillFile(configDir, name)));
+  return { configDir, hooks, mcp, skills };
 }
 
 /** The sessionhub MCP server that the command `cli` runs, as Claude Code takes it. */

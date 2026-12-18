@@ -42,11 +42,31 @@ On macOS, download the `.dmg` file. Use `mac-arm64` for Apple silicon or `mac-x6
 xattr -dr com.apple.quarantine /Applications/sessionhub.app
 ```
 
-Open **Install integrations** in the sidebar. Choose **Install Claude**, **Install Codex** or **Install both**. To start new sessions with Codex, choose `codex` under **Default agent** in Settings.
+### Connect Claude Code and Codex CLI
 
-### Connect Codex
+Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH.
 
-You can also run `sessionhub install --agent codex` from the terminal. On macOS, the CLI is at `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub`. Sessionhub adds its hooks and MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the `sessionhub` and `sessionhub-project` skills in `~/.agents/skills`.
+```sh
+sessionhub install
+```
+
+Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `claude`, `codex` or `both`. If it finds one, type `y` to connect it. Press Enter without typing anything to cancel. Setup installs the hooks, the MCP server and the `sessionhub` and `sessionhub-project` skills for the agents you choose.
+
+You can also open **Install integrations** in the sidebar. It suggests setup for detected agents with missing components. To choose a target directly, use one of these commands. In scripts, plain `sessionhub install` keeps its Claude default.
+
+| Goal                              | Command                                                       |
+| --------------------------------- | ------------------------------------------------------------- |
+| Connect Claude Code               | `sessionhub install --agent claude`                           |
+| Connect Codex                     | `sessionhub install --agent codex`                            |
+| Connect both                      | `sessionhub install --agent both`                             |
+| Check both without changing files | `sessionhub install --agent both --status`                    |
+| Connect a separate Codex home     | `sessionhub install --agent codex --config-dir ~/.codex-work` |
+
+Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If setup is missing or incomplete, you can install or repair it, skip setup for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
+
+### Approve Codex hooks
+
+Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the two skills in `~/.agents/skills`.
 
 1. In Codex, open `/hooks`, review the SessionHub commands and approve them if you trust them. Restart Codex.
 2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the server.

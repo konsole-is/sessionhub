@@ -22,6 +22,12 @@ including missing prerequisites, partial setup, repair and removal. A Codex-only
 install works without Claude. Use the selected Codex home, defaulting to
 CODEX_HOME or ~/.codex, consistently for setup, launch, resume and discovery.
 
+Check PATH for executable files without starting either agent. Suggest the available
+agents in the sidebar and interactive installer. Explicit agent choices still work
+when an executable is outside PATH. Before an interactive launch, check the selected
+profile and offer setup, a one-time skip or cancellation. Never guess a dynamic
+configuration folder. Keep unattended starts free of prompts.
+
 - Install the shared sessionhub and sessionhub-project SKILL.md files under
   ~/.agents/skills. Share them across Codex homes and retain them while another
   managed home uses them. Check both contents and discovery settings.

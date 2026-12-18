@@ -515,6 +515,36 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it('checks the chosen profile before launch without guessing a dynamic home', async () => {
+    const dir = join(home, 'work');
+    await setConfig({
+      defaultAgent: 'work',
+      agents: {
+        work: { command: `env CODEX_HOME="${dir}" codex`, resume: null },
+        dynamic: { command: 'CODEX_HOME="$ROOT/work" codex', resume: null },
+        other: { command: 'custom', resume: null },
+        team: { command: 'CLAUDE_CONFIG_DIR=~/team claude', resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('')).toMatchObject([{ agent: 'codex', configDir: dir, hooks: false }]);
+    expect(existsSync(dir)).toBe(false);
+    await client.request('install.run', { agent: 'codex', configDir: dir });
+    expect(await check('work')).toMatchObject([
+      { agent: 'codex', hooks: true, skills: true, mcp: true },
+    ]);
+    expect(await check('team')).toMatchObject([
+      { agent: 'claude', configDir: join(home, 'team'), skills: false },
+    ]);
+    expect(await check('dynamic')).toMatchObject([
+      { agent: 'codex', configDir: '', problem: expect.any(String) },
+    ]);
+    expect(await check('other')).toEqual([]);
+    expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+      expect.objectContaining({ configDir: dir, available: expect.any(Boolean) }),
+    );
+  });
+
   it('installs, checks and removes Codex without a Claude configuration', async () => {
     const params = { agent: 'codex' as const, configDir: '~/.codex' };
     const installed = await client.request('install.run', params);

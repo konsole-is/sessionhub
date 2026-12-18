@@ -79,7 +79,12 @@ describe('installStatus', () => {
   it('reports hooks as installed only when every event has one', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
     writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks({}, bare)));
-    expect(installStatus(dir, bare)).toEqual({ configDir: dir, hooks: true, mcp: false });
+    expect(installStatus(dir, bare)).toEqual({
+      configDir: dir,
+      hooks: true,
+      mcp: false,
+      skills: false,
+    });
 
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: {} }));
     expect(installStatus(dir, bare).hooks).toBe(false);
@@ -123,6 +128,7 @@ describe('install', () => {
       install(dir, cli('/opt/sessionhub/bin/sessionhub')),
     );
     expect(status.hooks).toBe(true);
+    expect(status.skills).toBe(true);
     expect(readFileSync(skillFile(dir), 'utf8')).toMatch(/^---\nname: sessionhub\n/);
     expect(readFileSync(join(dir, 'skills', 'sessionhub-project', 'SKILL.md'), 'utf8')).toBe(
       PROJECT_SKILL_MARKDOWN,

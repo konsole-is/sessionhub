@@ -369,7 +369,7 @@ export interface Methods {
   'config.get': { params: Record<string, never>; result: Config };
   'config.set': { params: { config: Config }; result: Config };
   'install.status': {
-    params: { configDir?: string; agent?: 'claude' | 'codex' | 'both' };
+    params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
     result: InstallStatus[];
   };
   'install.run': {

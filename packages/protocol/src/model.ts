@@ -849,7 +849,14 @@ export interface RestartStatus {
   needsReopen: Session[];
 }
 
+export function integrationConfigured(status: InstallStatus): boolean {
+  return (
+    !status.problem && status.hooks && status.mcp && (status.skills ?? status.agent !== 'codex')
+  );
+}
+
 export interface InstallStatus {
+  available?: boolean;
   agent?: 'claude' | 'codex';
   skills?: boolean;
   problem?: string;
