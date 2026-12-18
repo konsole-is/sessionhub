@@ -83,14 +83,10 @@ async function fakeDaemon(
 
 /** Runs the hook without blocking this process, so that a server in it can answer. */
 function runHook(env: Record<string, string>, input: string) {
-  const started = Date.now();
   const child = spawn(process.execPath, [bin, 'hook', 'claude', 'Stop'], { env });
   child.stdin.end(input);
-  return new Promise<{ status: number | null; ms: number; exitedAt: number }>((resolve) =>
-    child.on('exit', (status) => {
-      const exitedAt = Date.now();
-      resolve({ status, ms: exitedAt - started, exitedAt });
-    }),
+  return new Promise<{ status: number | null; exitedAt: number }>((resolve) =>
+    child.on('exit', (status) => resolve({ status, exitedAt: Date.now() })),
   );
 }
 
@@ -133,10 +129,13 @@ describe('sessionhub hook', () => {
     const env = isolatedEnv();
     const server = await fakeDaemon(env, 'never');
     try {
-      const { status, ms } = await runHook(env, '{}');
+      let connectedAt = 0;
+      server.on('connection', () => (connectedAt = Date.now()));
+      const { status, exitedAt } = await runHook(env, '{}');
       expect(status).toBe(0);
-      // The `timeout` that withHooks writes for a hook. The hook waits 2.5 s for the answer.
-      expect(ms).toBeLessThan(5000);
+      expect(connectedAt).toBeGreaterThan(0);
+      // The hook waits 2.5 s for the answer. The start of the runtime does not count.
+      expect(exitedAt - connectedAt).toBeLessThan(4000);
     } finally {
       server.close();
     }
@@ -168,14 +167,18 @@ describe('sessionhub hook', () => {
   it('ends in time and spools the event when the daemon accepts but never reads it', async () => {
     const env = isolatedEnv();
     const accepted: Socket[] = [];
+    let connectedAt = 0;
     const server = await listenAsDaemon(resolvePaths(env), (connection) => {
+      connectedAt = Date.now();
       connection.pause();
       accepted.push(connection);
     });
     try {
-      const { status, ms } = await runHook(env, JSON.stringify({ big: 'x'.repeat(2_000_000) }));
+      const big = JSON.stringify({ big: 'x'.repeat(2_000_000) });
+      const { status, exitedAt } = await runHook(env, big);
       expect(status).toBe(0);
-      expect(ms).toBeLessThan(5000);
+      expect(connectedAt).toBeGreaterThan(0);
+      expect(exitedAt - connectedAt).toBeLessThan(4000);
     } finally {
       for (const connection of accepted) connection.destroy();
       server.close();
