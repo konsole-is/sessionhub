@@ -54,6 +54,7 @@ describe('RepositoriesSection', () => {
       expect(group.getByRole('img', { name: provider })).toBeVisible();
       expect(group.getByText('Unsupported provider')).toBeVisible();
     }
+    expect(within(await row('api')).getByRole('img', { name: 'GitHub' })).toBeVisible();
     expect(await screen.findAllByText('Unsupported provider')).toHaveLength(2);
   });
 
