@@ -307,6 +307,15 @@ describe('a config.toml that Codex rewrote', () => {
     expect(read()).toEqual({ tui: others.tui, projects: others.projects, skills });
   });
 
+  it('leaves the file as it is when a change would cut into another value', () => {
+    rewritten(cli, approvals);
+    const note = "servers = '''\n[mcp_servers.sessionhub]\nmine\n[other]\n'''\n";
+    const text = note + readFileSync(config, 'utf8');
+    writeFileSync(config, text);
+    expect(uninstallCodex(home, cli).problem).toContain('Cannot safely merge');
+    expect(readFileSync(config, 'utf8')).toBe(text);
+  });
+
   it('leaves the file as it is when no table holds the server', () => {
     rewritten({ command: 'old', args: [] }, approvals);
     const { mcp_servers, ...rest } = read();

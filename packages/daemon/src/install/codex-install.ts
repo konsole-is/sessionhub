@@ -111,7 +111,7 @@ function splitTools(server: unknown): { core: unknown; tools: unknown } {
 /** The settings without the sessionhub server. */
 function otherSettings({ mcp_servers, ...others }: z.infer<typeof settings>): unknown {
   const { sessionhub: _server, ...servers } = mcp_servers ?? {};
-  return { ...others, servers };
+  return { others, servers };
 }
 
 /** The tool approvals as tables of their own, without the headers of the tables that hold them. */
