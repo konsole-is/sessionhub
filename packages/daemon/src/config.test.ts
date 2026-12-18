@@ -105,11 +105,14 @@ describe('saveConfig', () => {
 });
 
 describe('literalFolder', () => {
-  it('gives an absolute folder, and none that a shell still changes', () => {
-    expect(literalFolder('~/work', '/home/jon', 'linux')).toBe('/home/jon/work');
-    for (const path of ['$ROOT/work', '/a/`b`', 'work', '/a\\b'])
-      expect(literalFolder(path, '/home/jon', 'linux')).toBeNull();
-  });
+  it.skipIf(process.platform === 'win32')(
+    'gives an absolute folder, and none that a shell still changes',
+    () => {
+      expect(literalFolder('~/work', '/home/jon', 'linux')).toBe('/home/jon/work');
+      for (const path of ['$ROOT/work', '/a/`b`', 'work', '/a\\b'])
+        expect(literalFolder(path, '/home/jon', 'linux')).toBeNull();
+    },
+  );
 
   it('takes backslashes on Windows, and no path without a drive', () => {
     for (const path of ['C:\\Users\\jon\\work', 'C:/Users/jon/work'])

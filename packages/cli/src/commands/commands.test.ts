@@ -475,7 +475,9 @@ describe('interactive integration setup', () => {
   ) {
     const env = isolatedEnv();
     env.PATH = env.HOME!;
-    for (const agent of agents) writeFileSync(join(env.HOME!, agent), '', { mode: 0o755 });
+    const extension = process.platform === 'win32' ? '.exe' : '';
+    for (const agent of agents)
+      writeFileSync(join(env.HOME!, agent + extension), '', { mode: 0o755 });
     const requests: RequestFrame[] = [];
     const server = await fakeDaemon(env, (frame) => {
       requests.push(frame);
