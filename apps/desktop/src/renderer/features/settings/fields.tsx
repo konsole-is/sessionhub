@@ -333,7 +333,8 @@ export function SelectSetting<T extends string | number>({
 }: {
   label: string;
   value: T;
-  options: Array<{ value: T; label: string }>;
+  /** An icon of an option shows beside its label, in the list and in the closed field. */
+  options: Array<{ value: T; label: string; icon?: ReactNode }>;
   onSave: (value: T) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
@@ -342,6 +343,8 @@ export function SelectSetting<T extends string | number>({
   children?: ReactNode;
 }) {
   const id = useId();
+  const withIcons = options.some((option) => option.icon);
+  const chosen = options.find((option) => option.value === value);
   const description = useDescription(hint, error);
   return (
     <SettingRow
@@ -355,16 +358,29 @@ export function SelectSetting<T extends string | number>({
       <div className={styles.controlRow}>
         <select
           id={id}
-          className={styles.select}
+          className={withIcons ? `${styles.select} ${styles.selectIcons}` : styles.select}
           value={String(value)}
           aria-describedby={description.describedBy}
           onChange={(event) => {
             const option = options.find((item) => String(item.value) === event.target.value);
             if (option) void onSave(option.value);
           }}
+          onKeyDown={(event) => {
+            // A list with icons sends its keys to the page, from the option that has the focus.
+            // Escape must close only the list, and the browser does that unless it is prevented.
+            if (event.key === 'Escape' && event.target instanceof HTMLOptionElement)
+              event.stopPropagation();
+          }}
         >
+          {withIcons && (
+            <button type="button" aria-hidden="true">
+              {chosen?.icon}
+              {chosen?.label}
+            </button>
+          )}
           {options.map((option) => (
             <option key={String(option.value)} value={String(option.value)}>
+              {option.icon}
               {option.label}
             </option>
           ))}

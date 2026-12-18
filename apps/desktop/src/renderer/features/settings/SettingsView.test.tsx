@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
@@ -220,6 +220,23 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).defaultAgent).toBe('codex');
   });
 
+  it('shows the logo of each agent in the list of agents and in the default agent choices', async () => {
+    const { user } = setup();
+    await openSection(user, 'Agents');
+    const logo = (element: HTMLElement) => element.querySelector('[data-provider]');
+    const choice = screen.getByRole('combobox', { name: 'Default agent' });
+    for (const agent of ['claude', 'codex', 'gemini']) {
+      expect(logo(screen.getByRole('button', { name: agent, expanded: false }))).toHaveAttribute(
+        'data-provider',
+        agent,
+      );
+      expect(logo(within(choice).getByRole('option', { name: agent }))).toHaveAttribute(
+        'data-provider',
+        agent,
+      );
+    }
+  });
+
   it('saves the switches of the Windows and Git tabs', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Windows');
@@ -245,6 +262,18 @@ describe('SettingsView', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays open on an Escape that closes an open list of agents', async () => {
+    const { user, onClose } = setup();
+    await openSection(user, 'Agents');
+    const choice = screen.getByRole('combobox', { name: 'Default agent' });
+    const option = within(choice).getByRole('option', { name: 'codex' });
+    // Prevented, the key does not close the list.
+    expect(fireEvent.keyDown(option, { key: 'Escape' })).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(choice, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('takes back an unsaved edit on Escape before it closes', async () => {

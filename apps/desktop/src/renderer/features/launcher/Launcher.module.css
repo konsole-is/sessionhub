@@ -97,6 +97,13 @@
   font-size: var(--text-xs);
 }
 
+.agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
 .footer strong {
   color: var(--text-soft);
   font-weight: 500;

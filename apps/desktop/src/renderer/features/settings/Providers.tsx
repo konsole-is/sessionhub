@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import type { AgentConfig } from '@sessionhub/protocol';
+import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -142,6 +143,7 @@ function Provider({
         <span className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`} aria-hidden="true">
           <Icon name="chevron" size={12} />
         </span>
+        <AgentIcon agent={agent} command={settings.command} size={16} />
         <span id={nameId} className={styles.agentName}>
           {agent}
         </span>

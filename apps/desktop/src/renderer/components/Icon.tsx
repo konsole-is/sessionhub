@@ -54,6 +54,7 @@ const paths = {
       <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
     </>
   ),
+  terminal: <path d="M3 4.5L6.5 8 3 11.5M8.5 12H13" />,
   gear: (
     <>
       <circle cx="8" cy="8" r="2.2" />
