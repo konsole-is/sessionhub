@@ -287,7 +287,7 @@ export class Daemon {
       programOf: (session) => {
         const { agents } = this.config;
         const command = Object.hasOwn(agents, session.agent) ? agents[session.agent]!.command : '';
-        return programName(command) === 'codex' ? programOf(command) : null;
+        return programName(command) === 'codex' ? expandHome(programOf(command)) : null;
       },
       setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
     });
