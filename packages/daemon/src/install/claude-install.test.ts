@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -20,6 +21,7 @@ import {
   hookCommandLine,
   install,
   installStatus,
+  sessionhubMcpServer,
   skillFile,
   uninstall,
   withHooks,
@@ -28,6 +30,11 @@ import {
 
 const cli = (command: string, ...args: string[]) => ({ command, args });
 const bare = cli('sessionhub');
+/** The command of a packaged app on Windows, in a folder with a space. */
+const onWindows = {
+  ...cli('C:\\My Apps\\sessionhub\\sessionhub.exe', 'C:\\My Apps\\sessionhub\\cli.js'),
+  env: { ELECTRON_RUN_AS_NODE: '1' },
+};
 
 /** Puts a fake `claude` first on PATH for the duration of `work`. */
 async function withFakeClaude<T>(script: string, work: () => Promise<T>): Promise<T> {
@@ -64,6 +71,26 @@ describe('withHooks', () => {
     expect(withHooks(withHooks({}, app), bare).hooks!.Stop).toEqual([
       { hooks: [{ type: 'command', command: 'sessionhub hook claude Stop', timeout: 5 }] },
     ]);
+  });
+
+  it('sets the variables of the command before it, and finds its own hook again', () => {
+    const once = withHooks({}, onWindows);
+    expect(once.hooks!.Stop![0]!.hooks[0]!.command).toBe(
+      "ELECTRON_RUN_AS_NODE=1 'C:\\My Apps\\sessionhub\\sessionhub.exe' " +
+        "'C:\\My Apps\\sessionhub\\cli.js' hook claude Stop",
+    );
+    expect(withHooks(once, onWindows)).toEqual(once);
+    expect(withoutHooks(once)).toEqual({});
+  });
+
+  it('writes a hook line that the shell runs from a folder with a space', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub my apps-'));
+    const script = join(dir, 'sessionhub.js');
+    writeFileSync(script, 'console.log(process.env.SESSIONHUB_TEST, ...process.argv.slice(2));\n');
+    const command = { ...cli(process.execPath, script), env: { SESSIONHUB_TEST: 'a b' } };
+    expect(execFileSync('sh', ['-c', hookCommandLine(command, 'Stop')], { encoding: 'utf8' })).toBe(
+      'a b hook claude Stop\n',
+    );
   });
 
   it('keeps a matcher that has no hooks array', () => {
@@ -164,6 +191,27 @@ describe('install', () => {
     expect(readFileSync(calls, 'utf8')).toContain(
       `${dir} mcp add --scope user sessionhub -- /opt/sessionhub/bin/sessionhub mcp`,
     );
+  });
+
+  it('registers the variables of the command with claude, and reports them when they miss', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-claude-'));
+    const calls = join(dir, 'args.log');
+    await withFakeClaude(`for arg in "$@"; do echo "$arg" >> '${slashed(calls)}'; done`, () =>
+      install(dir, onWindows),
+    );
+    expect(readFileSync(calls, 'utf8')).toContain(
+      ['sessionhub', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', onWindows.command].join('\n'),
+    );
+
+    const register = (server: object) =>
+      writeFileSync(
+        join(dir, '.claude.json'),
+        JSON.stringify({ mcpServers: { sessionhub: server } }),
+      );
+    register(sessionhubMcpServer(onWindows));
+    expect(installStatus(dir, onWindows).mcp).toBe(true);
+    register({ ...sessionhubMcpServer(onWindows), env: {} });
+    expect(installStatus(dir, onWindows).mcp).toBe(false);
   });
 
   it('passes a CLI path with a space to claude as one argument', async () => {

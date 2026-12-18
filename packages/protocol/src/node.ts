@@ -145,6 +145,8 @@ function makePipeKey(file: string, stateDir: string): void {
 export interface CliCommand {
   command: string;
   args: string[];
+  /** Variables that the command needs. A packaged app on Windows runs its CLI with one. */
+  env?: Record<string, string>;
 }
 
 /**
@@ -154,7 +156,10 @@ export interface CliCommand {
 export function cliCommandFromEnv(env: NodeJS.ProcessEnv = process.env): CliCommand | null {
   try {
     const value: unknown = JSON.parse(env.SESSIONHUB_CLI_COMMAND ?? 'null');
-    if (isCliCommand(value)) return { command: value.command, args: value.args };
+    if (isCliCommand(value)) {
+      const { command, args, env: variables } = value;
+      return { command, args, ...(variables ? { env: variables } : {}) };
+    }
   } catch {
     // Not JSON: fall back to the launcher.
   }
@@ -167,7 +172,11 @@ function isCliCommand(value: unknown): value is CliCommand {
     typeof candidate?.command === 'string' &&
     candidate.command.length > 0 &&
     Array.isArray(candidate.args) &&
-    candidate.args.every((arg) => typeof arg === 'string')
+    candidate.args.every((arg) => typeof arg === 'string') &&
+    (candidate.env === undefined ||
+      (typeof candidate.env === 'object' &&
+        candidate.env !== null &&
+        Object.values(candidate.env).every((text) => typeof text === 'string')))
   );
 }
 

@@ -32,6 +32,14 @@ function isolatedEnv(): Record<string, string> {
   };
 }
 
+/** `env` with a CLI command that runs the module code `before`, and then the CLI. */
+function withCli(env: Record<string, string>, before: string): Record<string, string> {
+  const script = join(env.HOME!, 'sessionhub.mjs');
+  writeFileSync(script, `${before}\nawait import(${JSON.stringify(pathToFileURL(bin).href)});\n`);
+  const command = { command: process.execPath, args: [script] };
+  return { ...env, SESSIONHUB_CLI_COMMAND: JSON.stringify(command) };
+}
+
 /**
  * A socket server at the daemon's socket that answers each request with `null`, a given
  * result, an error, or never. It calls `onAnswer` after it writes each answer.
@@ -311,13 +319,17 @@ describe('sessionhub daemon', () => {
     const env = isolatedEnv();
     // A CLI command that ends at once and leaves a daemon starting in the background,
     // as when a second start loses the race to a first one.
-    const script = join(env.HOME!, 'sessionhub');
-    writeFileSync(
-      script,
-      `#!/bin/sh\n(sleep 1; exec "${process.execPath}" "${bin}" "$@") &\nexit 3\n`,
-      { mode: 0o755 },
+    const cliEnv = withCli(
+      env,
+      `import { spawn } from 'node:child_process';
+      if (process.argv[2] !== 'later') {
+        const args = [process.argv[1], 'later', ...process.argv.slice(2)];
+        spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true });
+        process.exit(3);
+      }
+      process.argv.splice(2, 1);
+      await new Promise((resolve) => setTimeout(resolve, 1000));`,
     );
-    const cliEnv = { ...env, SESSIONHUB_CLI: script };
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, [bin, ...args], {
         env: cliEnv,
@@ -334,13 +346,11 @@ describe('sessionhub daemon', () => {
   it('spawns one daemon when several starters race, and ignores a lock of a dead process', async () => {
     const env = isolatedEnv();
     const starts = join(env.HOME!, 'starts.log');
-    const script = join(env.HOME!, 'sessionhub');
-    writeFileSync(
-      script,
-      `#!/bin/sh\necho start >> "${starts}"\nexec "${process.execPath}" "${bin}" "$@"\n`,
-      { mode: 0o755 },
+    const cliEnv = withCli(
+      env,
+      `import { appendFileSync } from 'node:fs';
+      appendFileSync(${JSON.stringify(starts)}, 'start\\n');`,
     );
-    const cliEnv = { ...env, SESSIONHUB_CLI: script };
     const lock = join(resolvePaths(cliEnv).log, '..', 'daemon-start.lock');
     mkdirSync(join(lock, '..'), { recursive: true });
     const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {

@@ -43,7 +43,7 @@ export function workspaceCli(): CliCommand {
 function startDaemon(cli: CliCommand): void {
   const child = spawn(cli.command, [...cli.args, 'daemon', 'start'], {
     cwd: homedir(),
-    env: daemonEnv(),
+    env: { ...daemonEnv(), ...cli.env },
     detached: true,
     windowsHide: true,
     stdio: 'ignore',

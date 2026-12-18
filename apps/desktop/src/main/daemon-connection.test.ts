@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Server, Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolvePaths } from '@sessionhub/protocol/node';
 import { listenAsDaemon } from '../../../../test/fake-daemon.ts';
 import { DaemonConnection } from './daemon-connection.ts';
+
+/** Time for Node.js to start on a busy machine. */
+const SOON = { timeout: 5000 };
 
 let work: string;
 let log: string;
@@ -15,10 +18,14 @@ const saved = { ...process.env };
 
 /** A CLI that records each start of the daemon: the CLAUDECODE it sees and its folder. */
 function fakeCli() {
-  const file = join(work, 'sessionhub');
-  writeFileSync(file, `#!/bin/sh\necho "$* \${CLAUDECODE:-unset} $(pwd)" >> ${log}\n`);
-  chmodSync(file, 0o755);
-  return { command: file, args: [] };
+  const file = join(work, 'sessionhub.mjs');
+  writeFileSync(
+    file,
+    `import { appendFileSync } from 'node:fs';
+    const words = [...process.argv.slice(2), process.env.CLAUDECODE ?? 'unset', process.cwd()];
+    appendFileSync(${JSON.stringify(log)}, words.join(' ') + '\\n');`,
+  );
+  return { command: process.execPath, args: [file] };
 }
 
 function starts(): string[] {
@@ -75,7 +82,7 @@ describe('DaemonConnection', () => {
     expect(starts()).toEqual([]);
 
     ready();
-    await vi.waitFor(() => expect(starts()).toEqual([`daemon start unset ${homedir()}`]));
+    await vi.waitFor(() => expect(starts()).toEqual([`daemon start unset ${homedir()}`]), SOON);
   });
 
   it('closes a connection whose daemon does not answer hello, and starts the daemon', async () => {
@@ -84,7 +91,7 @@ describe('DaemonConnection', () => {
     connection = new DaemonConnection({ cli: fakeCli(), helloTimeoutMs: 200 });
     connection.connect();
 
-    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    await vi.waitFor(() => expect(starts()).toHaveLength(1), SOON);
     await vi.waitFor(() => expect(sockets[0]?.closed).toBe(true));
     expect(connection.state).toBe('connecting');
   });
@@ -92,7 +99,7 @@ describe('DaemonConnection', () => {
   it('starts the daemon again after the daemon that it started stops', async () => {
     connection = new DaemonConnection({ cli: fakeCli(), restartIntervalMs: 0 });
     connection.connect();
-    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    await vi.waitFor(() => expect(starts()).toHaveLength(1), SOON);
 
     const sockets: Socket[] = [];
     server = await fakeDaemon('0.1.0', sockets);

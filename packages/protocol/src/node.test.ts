@@ -194,6 +194,18 @@ describe('cliCommandFromEnv', () => {
     expect(cliCommandFromEnv({ SESSIONHUB_CLI_COMMAND: JSON.stringify(command) })).toEqual(command);
   });
 
+  it('reads the variables of the command, and refuses one that is not a text', () => {
+    const command = { command: 'C:\\app\\sessionhub.exe', args: ['C:\\app\\cli.js'] };
+    const withEnv = (env: unknown) =>
+      cliCommandFromEnv({ SESSIONHUB_CLI_COMMAND: JSON.stringify({ ...command, env }) });
+    expect(withEnv({ ELECTRON_RUN_AS_NODE: '1' })).toEqual({
+      ...command,
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    });
+    expect(withEnv({ ELECTRON_RUN_AS_NODE: 1 })).toBeNull();
+    expect(withEnv(null)).toBeNull();
+  });
+
   it('falls back to the launcher path in SESSIONHUB_CLI', () => {
     expect(
       cliCommandFromEnv({

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GIT_HOOK_NAMES, hookEnv, installGitHooks, MARKER_FILE } from './hooks.ts';
+import { windowsLacks } from '../../../../test/platform.ts';
 
 /** The environment of a git command in a test: no global or system configuration. */
 function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
@@ -90,7 +91,9 @@ describe('installGitHooks', () => {
     const { hooks } = setup();
     installGitHooks(hooks);
     for (const name of GIT_HOOK_NAMES) {
-      expect(statSync(join(hooks, name)).mode & 0o111).not.toBe(0);
+      expect(existsSync(join(hooks, name))).toBe(true);
+      // git on Windows runs a hook without an execute bit.
+      if (!windowsLacks('file modes')) expect(statSync(join(hooks, name)).mode & 0o111).not.toBe(0);
     }
     expect(GIT_HOOK_NAMES).toContain('post-checkout');
     expect(GIT_HOOK_NAMES).not.toContain('push-to-checkout');
@@ -171,6 +174,15 @@ describe('the hooks of the repository', () => {
     const result = agent(['commit', '-q', '-m', 'b'], before);
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('env hook ran');
+  });
+
+  it('run in a linked worktree, where git names their folder by its full path', () => {
+    const { top, dir, agent } = setup();
+    hook(join(dir, '.git', 'hooks'), 'pre-commit', 'echo "own hook ran" >&2');
+    agent(['worktree', 'add', '-q', join(top, 'wt'), '-b', 'feat/b']);
+    const result = agent(['commit', '-q', '--allow-empty', '-m', 'b'], {}, join(top, 'wt'));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('own hook ran');
   });
 
   it('still run when a tool passes on the git variables but drops the variables of sessionhub', () => {
