@@ -17,3 +17,10 @@
   background: var(--accent-tint);
   color: var(--accent);
 }
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--space-2);
+}

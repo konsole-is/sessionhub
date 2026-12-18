@@ -33,6 +33,17 @@ describe('Activity', () => {
     expect(texts()).toHaveLength(3);
   });
 
+  it('moves between the filters with the arrow keys, and stays at the last one', async () => {
+    render(<Activity sessionId="s1" activity={entries} />);
+    const user = userEvent.setup();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'All' })).toHaveFocus();
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'My messages' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(texts()).toEqual(['Fix the restore']);
+  });
+
   it('keeps the filter for the next time', async () => {
     const first = render(<Activity sessionId="s1" activity={entries} />);
     await userEvent.click(screen.getByRole('button', { name: 'My messages' }));

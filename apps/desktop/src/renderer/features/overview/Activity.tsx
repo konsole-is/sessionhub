@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { isFromOwner, type Activity as Entry } from '@sessionhub/protocol';
-import { Chip } from '../../components/Chip.tsx';
+import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { when } from '../../components/format.ts';
 import styles from './Overview.module.css';
 
@@ -73,14 +73,14 @@ export function Activity({
   const shown = filter === 'mine' ? entries.filter(isMine) : entries;
   return (
     <>
-      <div className={styles.chips}>
+      <ChipRow>
         <Chip pressed={filter === 'all'} onClick={() => choose('all')}>
           All
         </Chip>
         <Chip pressed={filter === 'mine'} onClick={() => choose('mine')}>
           My messages
         </Chip>
-      </div>
+      </ChipRow>
       {shown.length === 0 ? (
         <p className={styles.empty}>
           {filter === 'mine'
