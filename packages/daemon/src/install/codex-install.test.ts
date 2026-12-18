@@ -77,6 +77,7 @@ it('keeps skills for another home and leaves edited components alone', () => {
   installCodex(home, cli);
   installCodex(second, cli);
   uninstallCodex(second, cli);
+  expect(codexStatus(second, cli).skills).toBe(false);
   expect(codexStatus(home, cli).skills).toBe(true);
   writeFileSync(skill, 'mine');
   const edited = readFileSync(config, 'utf8').replace('cli.ts', 'custom');
@@ -105,7 +106,9 @@ it('restores a missing event but preserves an edited command', () => {
   const changed = readFileSync(hooks, 'utf8').replace('hook codex Stop', 'my command');
   writeFileSync(hooks, changed);
   expect(uninstallCodex(home, cli).problem).toContain('Stop');
-  expect(readFileSync(hooks, 'utf8')).toBe(changed);
+  expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks).toEqual({
+    Stop: JSON.parse(changed).hooks.Stop,
+  });
 });
 
 it('avoids leaving unmanaged entries when the shared registry cannot be written', () => {

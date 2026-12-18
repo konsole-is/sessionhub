@@ -34,7 +34,17 @@ export function codexCommand(command: string) {
   const words = fillTemplate(command, {});
   let home: string | undefined;
   let env = false;
-  for (const word of words) {
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index]!;
+    if (env && (word === '-u' || word === '--unset')) {
+      if (words[++index] === 'CODEX_HOME') home = '~/.codex';
+      continue;
+    }
+    if (
+      env &&
+      ['-i', '--ignore-environment', '-', '--unset=CODEX_HOME', '-uCODEX_HOME'].includes(word)
+    )
+      home = '~/.codex';
     if (word.startsWith('CODEX_HOME=')) home = word.slice('CODEX_HOME='.length);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const program = word.split('/').at(-1);

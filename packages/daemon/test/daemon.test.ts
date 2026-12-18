@@ -582,6 +582,15 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('uses the default home when env unsets CODEX_HOME', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), CODEX_HOME: join(home, 'other') } });
+    await setConfig({
+      agents: { work: { command: 'env -u CODEX_HOME codex', resume: null } },
+      defaultAgent: 'work',
+    });
+    expect(daemon.sessions.codexHome('work')).toBe(join(home, '.codex'));
+  });
+
   it('uses the profile home for Codex fallback instructions', async () => {
     await client.request('install.run', { agent: 'codex', configDir: join(home, '.codex') });
     const command = join(home, 'codex');

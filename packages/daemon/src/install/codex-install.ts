@@ -97,6 +97,7 @@ function mergeHooks(
   action: Action,
 ) {
   const data = hookSettings.parse(JSON.parse(raw ?? '{}'));
+  const conflicts: string[] = [];
   const commands: Record<string, string> = {};
   let current = true;
   let changed = false;
@@ -114,8 +115,12 @@ function mergeHooks(
         (h) => h.name === name || h.command === command || (old && h.command === old),
       ),
     );
-    if (ours.length > 1 || (ours[0] && (!old || !isDeepStrictEqual(ours[0], entry(old)))))
-      throw new Error(name + ' conflicts or was edited.');
+    if (ours.length > 1 || (ours[0] && (!old || !isDeepStrictEqual(ours[0], entry(old))))) {
+      const problem = name + ' conflicts or was edited.';
+      if (action !== 'remove') throw new Error(problem);
+      conflicts.push(problem);
+      continue;
+    }
     if (!ours[0] || old !== command) current = false;
     if (action === 'status') continue;
     if (ours[0]) {
@@ -134,6 +139,7 @@ function mergeHooks(
     current: action === 'status' ? current : action === 'install',
     text: changed ? JSON.stringify(data, null, 2) + '\n' : undefined,
     commands,
+    conflicts,
   };
 }
 
@@ -226,6 +232,7 @@ function reconcile(
     if (result.text !== undefined) writeComponent(hooks, raw, result.text);
     if (action === 'install') owner.hooks = result.commands;
     if (action === 'remove') delete owner.hooks;
+    problems.push(...result.conflicts);
     if (result.current && options?.features?.hooks === false)
       throw new Error('Codex hooks are disabled.');
     return result.current && options !== undefined;
@@ -253,7 +260,8 @@ function reconcile(
         }
         return false;
       }
-      const present = action === 'install' || raw === markdown;
+      const present =
+        action === 'install' || (raw === markdown && record?.homes.includes(configDir) === true);
       if (
         present &&
         (options?.features?.skip_host_skill_discovery ||
