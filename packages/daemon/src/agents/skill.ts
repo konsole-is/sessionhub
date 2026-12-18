@@ -179,4 +179,9 @@ while a folder of the session has uncommitted files, or while a pull request of 
 session is open or a draft. The refusal names each item. Finish it, or list it under
 \`left_out\` with \`refers_to\` set to the text that the refusal gives. The session then
 shows "Done" with your report until a new prompt starts the next turn.
+
+List an open pull request under \`left_out\` only when the owner told you to leave it open,
+or when another person or session took it over. A pull request that still needs a merge
+is not done. When the owner must merge it or decide, end the turn with "answer" and ask.
+While its checks or an outside review run, end the turn with "external".
 `;
