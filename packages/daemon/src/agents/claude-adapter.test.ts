@@ -401,6 +401,34 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('idle');
   });
 
+  it('ends the request to look at artifacts on a message that the owner sent after it', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    store.setArtifactRequest('hosted', [1], null);
+    const prompt = (text: string, at: number, spooled: boolean) =>
+      adapter.handle(
+        { ...hook('UserPromptSubmit', { prompt: text }, { sessionEnv: 'hosted' }), at },
+        spooled,
+      );
+    const now = Date.now();
+    prompt('<task-notification>', now + 1, false);
+    prompt('Sent before the request', now - 60_000, true);
+    expect(store.artifactRequest('hosted')).not.toBeNull();
+    prompt('Looks good', now + 2, true);
+    expect(store.artifactRequest('hosted')).toBeNull();
+  });
+
+  it('ends the request on a live message, also when the clock moved back since the request', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    store.setArtifactRequest('hosted', [1], null);
+    adapter.handle({
+      ...hook('UserPromptSubmit', { prompt: 'Looks good' }, { sessionEnv: 'hosted' }),
+      at: Date.now() - 60_000,
+    });
+    expect(store.artifactRequest('hosted')).toBeNull();
+  });
+
   it('records the prompts of the owner as messages, and no other prompt', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));

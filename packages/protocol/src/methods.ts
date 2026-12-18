@@ -148,6 +148,11 @@ export interface Methods {
     params: { sessionId: string; text: string; submit: boolean };
     result: boolean;
   };
+  /** Ends a request to look at artifacts. False when it already ended or a new one replaced it. */
+  'artifacts.dismissRequest': {
+    params: { sessionId: string; requestId: number };
+    result: boolean;
+  };
   'terminals.list': { params: { sessionId: string }; result: Terminal[] };
   'terminals.openShell': { params: { sessionId: string }; result: Terminal };
   'terminals.close': { params: { terminalId: string }; result: null };

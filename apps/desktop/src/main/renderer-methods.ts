@@ -20,6 +20,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'sessions.answer',
   'sessions.choose',
   'sessions.sendPrompt',
+  'artifacts.dismissRequest',
   'terminals.list',
   'terminals.openShell',
   'terminals.close',

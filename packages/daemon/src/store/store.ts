@@ -4,6 +4,7 @@ import type {
   ActivityTone,
   Artifact,
   ArtifactKind,
+  ArtifactRequest,
   CreatedWorktree,
   DoneReport,
   LineNote,
@@ -692,6 +693,38 @@ export class Store {
       createdAt: row.created_at as number,
       pr: pullRequestStatus(row.pr),
     }));
+  }
+
+  /** Sets what the agent asks the owner to look at. It replaces the request before it. */
+  setArtifactRequest(sessionId: string, artifactIds: number[], note: string | null): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO artifact_requests (session_id, artifact_ids, note, at) VALUES (?, ?, ?, ?)',
+      )
+      .run(sessionId, JSON.stringify(artifactIds), note, Date.now());
+  }
+
+  artifactRequest(sessionId: string): ArtifactRequest | null {
+    const row = this.db
+      .prepare('SELECT * FROM artifact_requests WHERE session_id = ?')
+      .get(sessionId) as Row | undefined;
+    if (!row) return null;
+    return {
+      id: row.id as number,
+      sessionId,
+      artifactIds: JSON.parse(row.artifact_ids as string) as number[],
+      note: str(row.note),
+      at: row.at as number,
+    };
+  }
+
+  /** False when the request already ended, or a new one replaced it. */
+  endArtifactRequest(sessionId: string, requestId: number): boolean {
+    return (
+      this.db
+        .prepare('DELETE FROM artifact_requests WHERE session_id = ? AND id = ?')
+        .run(sessionId, requestId).changes > 0
+    );
   }
 
   /** Pull request artifacts of sessions that are not archived. */

@@ -238,6 +238,7 @@ describe('sessionhub mcp', () => {
         'report_coverage',
         'report_status',
         'send_to_session',
+        'show_artifacts',
         'spawn_session',
       ]);
       // The agent sees each kind of plan change in the schema of the tool.

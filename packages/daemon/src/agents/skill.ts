@@ -8,7 +8,7 @@ export const SKILL_NAME = 'sessionhub';
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -104,10 +104,14 @@ in one hunk of the diff of the pull request, on the new side. sessionhub names e
 comment that it refuses, and why. If your worktree is not at the head of the pull
 request, it refuses all of them and tells you which commit to check out.
 
-## add_artifact, spawn_session, send_to_session and declare_workspace
+## add_artifact, show_artifacts, spawn_session, send_to_session and declare_workspace
 
 - \`add_artifact\`: call it when you open a pull request or an issue, or write a
   document, plan or report that the owner will read.
+- \`show_artifacts\`: ask the owner to look at artifacts that you added. sessionhub opens
+  the list of artifacts beside your terminal, marks these and shows your note. Call it only
+  when the owner must look at something in this turn, such as a plan to approve or a page to
+  try. Do not call it for each artifact that you add.
 - \`spawn_session\`: start a child session in another repository for work that belongs
   there. Give it a complete first prompt and a short task name.
 - \`send_to_session\`: send a message to your parent session, or to one of your direct

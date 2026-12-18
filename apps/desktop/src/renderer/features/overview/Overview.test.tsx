@@ -431,6 +431,83 @@ describe('Overview', () => {
       expect(await screen.findByText('fix it')).toBeInTheDocument();
     });
 
+    it('opens the artifacts for a request of the agent, and marks their tab on another one', async () => {
+      localStorage.setItem('sessionhub.overviewSideTab', 'activity');
+      installBridge({ 'overview.get': () => ({ ...withLists(), artifactRequest }) });
+      show();
+      expect(await screen.findByRole('status')).toHaveTextContent('Look.');
+      await userEvent.setup().click(screen.getByRole('tab', { name: /Activity/ }));
+      expect(screen.getByRole('img', { name: 'The agent asks you to look' })).toBeInTheDocument();
+      expect(localStorage.getItem('sessionhub.overviewSideTab')).toBe('activity');
+    });
+
+    const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [1], note: 'Look.', at: 1 };
+
+    it('does not open the artifacts again for a request that it opened before', async () => {
+      localStorage.setItem('sessionhub.overviewSideTab', 'activity');
+      installBridge({ 'overview.get': () => ({ ...withLists(), artifactRequest }) });
+      const opened: number[] = [];
+      const view = (openedRequest: number | null) => (
+        <Overview
+          sessionId="s1"
+          onShowSession={vi.fn()}
+          onOpenThreads={vi.fn()}
+          openedRequest={openedRequest}
+          onOpenedRequest={(id) => void opened.push(id)}
+        />
+      );
+      const first = renderWithQueries(view(null));
+      expect(await screen.findByRole('status')).toHaveTextContent('Look.');
+      expect(opened).toEqual([1]);
+      first.unmount();
+      renderWithQueries(view(1));
+      expect(await screen.findByText('fix it')).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'The agent asks you to look' })).toBeInTheDocument();
+    });
+
+    it('keeps the panel that the owner works in when a request comes', async () => {
+      let current: OverviewData = withLists();
+      installBridge({ 'overview.get': () => current });
+      const { client } = show();
+      await userEvent.setup().click(await screen.findByRole('tab', { name: 'Activity 1' }));
+      const filter = screen.getByRole('button', { name: 'My messages' });
+      filter.focus();
+      current = { ...withLists(), artifactRequest };
+      await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+      expect(
+        await screen.findByRole('img', { name: 'The agent asks you to look' }),
+      ).toBeInTheDocument();
+      expect(filter).toHaveFocus();
+    });
+
+    it('does not go back to the artifact of a phase link when a request comes later', async () => {
+      const status: OverviewData['status'] = {
+        summary: 'Working on it.',
+        phases: [
+          {
+            title: 'Release',
+            state: 'doing',
+            links: [{ kind: 'artifact', artifactId: 1 }],
+          },
+        ],
+        diagram: null,
+        at: 1,
+      };
+      let current: OverviewData = { ...withLists(), status };
+      installBridge({ 'overview.get': () => current });
+      const { client } = show();
+      const user = userEvent.setup();
+      const [label] = await screen.findAllByRole('link', { name: 'Fix the restore' });
+      await user.click(label!);
+      expect(document.querySelector('[data-artifact="1"] a')).toHaveFocus();
+      await user.click(screen.getByRole('tab', { name: 'Activity 1' }));
+      act(() => (document.activeElement as HTMLElement).blur());
+      current = { ...current, artifactRequest };
+      await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Look.');
+      expect(document.body).toHaveFocus();
+    });
+
     it('shows the worktrees of the session on their tab, with their number', async () => {
       installBridge({
         'overview.get': () => withLists(),

@@ -387,6 +387,7 @@ export class Daemon {
           : null,
       children: children.map(publicSession),
       artifacts: this.store.artifactsOf([sessionId, ...below]),
+      artifactRequest: this.store.artifactRequest(sessionId),
       activity: this.store.activityShown(sessionId, below),
     };
   }
@@ -545,6 +546,11 @@ export class Daemon {
       'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
+      'artifacts.dismissRequest': ({ sessionId, requestId }) => {
+        const ended = this.store.endArtifactRequest(sessionId, requestId);
+        if (ended) this.notifier.changed('overview', sessionId);
+        return ended;
+      },
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),

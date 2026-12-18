@@ -357,6 +357,17 @@ export interface Artifact {
   pr: PullRequestStatus | null;
 }
 
+/** Artifacts that the agent asks the owner to look at now. A session has at most one request. */
+export interface ArtifactRequest {
+  /** A new request has a new id, also when it names the same artifacts. */
+  id: number;
+  sessionId: string;
+  /** In the order that the agent gave. */
+  artifactIds: number[];
+  note: string | null;
+  at: number;
+}
+
 export interface Overview {
   session: Session;
   status: StatusReport | null;
@@ -364,6 +375,8 @@ export interface Overview {
   lastMessage: string | null;
   children: Session[];
   artifacts: Artifact[];
+  /** Null without a request. An older daemon leaves this out. */
+  artifactRequest?: ArtifactRequest | null;
   activity: Activity[];
 }
 

@@ -231,6 +231,40 @@ describe('McpTools.call', () => {
     ]);
   });
 
+  it('asks the owner to look at artifacts, by their link or path, and keeps the latest request', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: '/work/widgets-api' }));
+    store.insertSession(sessionRecord({ id: 'below', parentId: 'a' }));
+    const url = 'https://example.com/page';
+    await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
+    const [plan] = store.artifactsOf(['a']);
+    const page = store.addArtifact('below', { kind: 'other', title: 'Page', url });
+    await tools.call(caller, 'show_artifacts', {
+      artifacts: [url, 'docs/plan.md', '/work/widgets-api/docs/plan.md'],
+      note: 'Compare them.',
+    });
+    const first = store.artifactRequest('a')!;
+    expect(first).toMatchObject({ artifactIds: [page.id, plan!.id], note: 'Compare them.' });
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    const second = store.artifactRequest('a')!;
+    expect(second).toMatchObject({ artifactIds: [page.id], note: null });
+    expect(second.id).not.toBe(first.id);
+    expect(store.endArtifactRequest('a', first.id)).toBe(false);
+    expect(store.endArtifactRequest('a', second.id)).toBe(true);
+    expect(store.artifactRequest('a')).toBeNull();
+  });
+
+  it('names an artifact that the session does not have, and keeps the request before', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const { id } = store.addArtifact('a', { kind: 'other', title: 'X', url: 'https://x.example/' });
+    store.setArtifactRequest('a', [id], null);
+    await expect(
+      tools.call(caller, 'show_artifacts', { artifacts: ['https://x.example/', 'docs/no.md'] }),
+    ).rejects.toThrow('this session has no artifact docs/no.md');
+    expect(store.artifactRequest('a')).toMatchObject({ artifactIds: [id] });
+  });
+
   it('refuses an artifact link that is not http or https', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

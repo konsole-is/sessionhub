@@ -1,6 +1,13 @@
 /** What the column to the right of the agent terminal holds. */
 export type Side = 'phases' | 'artifacts' | 'activity' | 'shells';
 
+/** What the owner chose, with the request of the agent that the column opened last. */
+export interface SideChoice {
+  side: Side;
+  /** The id of the request, or null when none came yet. */
+  request: number | null;
+}
+
 /** What a session has for the column. */
 export interface SideContent {
   phases: boolean;
