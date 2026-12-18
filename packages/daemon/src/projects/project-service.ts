@@ -426,7 +426,9 @@ export class ProjectService {
     if (pending.requestedBy === null) return;
     // Without a fresh read, the text can reach a shell whose agent just exited.
     await this.sessions.refreshAgents();
-    this.sessions.sendToAgent(pending.requestedBy, changeAnswerMessage(pending, outcome, skipped));
+    this.sessions.sendToAgent(pending.requestedBy, changeAnswerMessage(pending, outcome, skipped), {
+      label: { from: 'owner', purpose: 'the answer to your plan change' },
+    });
   }
 
   /** Marks every session of the project but the asking one as changed. */

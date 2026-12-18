@@ -114,6 +114,7 @@ export class ChangeNotes {
       // The note can wait behind other typed text, during which a turn can start. So it is
       // taken only at the write, and a note that is not typed stays due.
       sessions.sendToAgent(sessionId, PROJECT_CHANGED_NOTE, {
+        label: { from: 'sessionhub', purpose: 'a note that the project changed' },
         ready: () => this.mayType(sessionId) && projects.takeNote(sessionId, Date.now()) !== null,
       });
     }

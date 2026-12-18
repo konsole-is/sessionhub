@@ -18,9 +18,13 @@ function readTail(file: string, bytes: number): string | null {
   return tail.truncated ? text.slice(text.indexOf('\n') + 1) : text;
 }
 
+/** The line that Claude Code puts before a message from another process. */
+const PEER_INTRODUCTION = /^Another Claude session sent a message:\n/;
+
 interface RawEntry {
   type?: string;
   isMeta?: boolean;
+  origin?: { kind?: string };
   timestamp?: string;
   message?: { role?: string; content?: unknown };
 }
@@ -39,8 +43,8 @@ function textOf(content: unknown): string {
 
 /**
  * Lists the text messages of the user and the agent in a Claude Code transcript (JSON
- * lines), in the order of the file, without entries marked `isMeta`. Only the end of the
- * file is read.
+ * lines), in the order of the file, without entries marked `isMeta`, except the messages that
+ * another process sent to the session. Only the end of the file is read.
  */
 export function transcriptEntries(file: string, tailBytes = 512_000): TranscriptEntry[] {
   const raw = readTail(file, tailBytes);
@@ -55,8 +59,11 @@ export function transcriptEntries(file: string, tailBytes = 512_000): Transcript
       continue;
     }
     const role = entry.message?.role;
-    if ((role !== 'user' && role !== 'assistant') || entry.type !== role || entry.isMeta) continue;
-    const text = textOf(entry.message!.content).trim();
+    if ((role !== 'user' && role !== 'assistant') || entry.type !== role) continue;
+    const peer = entry.origin?.kind === 'peer';
+    if (entry.isMeta && !peer) continue;
+    const content = textOf(entry.message!.content);
+    const text = (peer ? content.replace(PEER_INTRODUCTION, '') : content).trim();
     if (!text) continue;
     entries.push({ role, at: entry.timestamp ? Date.parse(entry.timestamp) : 0, text });
   }

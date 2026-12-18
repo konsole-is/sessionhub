@@ -23,6 +23,7 @@ import {
   type RpcClient,
 } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
@@ -1810,7 +1811,11 @@ describe('daemon over its socket', () => {
     });
     // sendToAgent reads the agent state that refreshAgents keeps, as its callers do.
     await daemon.sessions.refreshAgents();
-    expect(daemon.sessions.sendToAgent(session.id, 'queued comment')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'queued comment', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     expect(
       await client.request('sessions.sendPrompt', {
         sessionId: session.id,
@@ -1949,7 +1954,11 @@ describe('daemon over its socket', () => {
     const { session, terminal } = await startSession();
     const marker = join(home, 'prompt-marker');
     await daemon.sessions.refreshAgents();
-    expect(daemon.sessions.sendToAgent(session.id, 'quit')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'quit', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     expect(await daemon.sessions.sendPrompt(session.id, `touch ${marker}`, true)).toBe(false);
     expect(daemon.host.isAlive(terminal.id)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1960,7 +1969,11 @@ describe('daemon over its socket', () => {
     const { session, terminal } = await startSession();
     const refresh = daemon.sessions.refreshAgents.bind(daemon.sessions);
     await refresh();
-    expect(daemon.sessions.sendToAgent(session.id, 'first')).toBe(true);
+    expect(
+      daemon.sessions.sendToAgent(session.id, 'first', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      }),
+    ).toBe(true);
     const sent = daemon.sessions.sendPrompt(session.id, 'second', false);
     // The check before the Enter of the first message finds a new terminal in its place.
     vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
@@ -2881,6 +2894,14 @@ describe('daemon over its socket', () => {
         .find((text) => text.startsWith('args: '))!;
       return JSON.parse(line.slice('args: '.length).trim()) as string[];
     };
+    /** The instructions of the session without the rule about messages, and that rule. */
+    const instructionsOf = (sessionId: string) => {
+      const text = readFileSync(instructionsFile(sessionId), 'utf8').trimEnd();
+      const code = text.match(/Sent through sessionhub, code (\w+)\./)?.[1];
+      const rule = messageRule(code!);
+      expect(text).toContain(rule);
+      return text.replace(rule, '').trim();
+    };
     const setReviews = async (patch: Partial<Config['reviews']>) => {
       const config = await client.request('config.get', {});
       await client.request('config.set', {
@@ -2909,7 +2930,7 @@ describe('daemon over its socket', () => {
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
       const file = instructionsFile(session.id);
       expect(await argsOf(session.id)).toEqual(['--append-system-prompt-file', file]);
-      expect(readFileSync(file, 'utf8')).toBe('Report to the hub.\n');
+      expect(instructionsOf(session.id)).toBe('Report to the hub.');
       expect(statSync(file).mode & 0o777).toBe(0o600);
     });
 
@@ -2944,8 +2965,8 @@ describe('daemon over its socket', () => {
         '--append-system-prompt-file',
         file,
       ]);
-      expect(readFileSync(file, 'utf8')).toBe(
-        'Report to the hub.\n\nNo review loops.\n\nWait for CI.\n',
+      expect(instructionsOf(session.id)).toBe(
+        'Report to the hub.\n\nNo review loops.\n\nWait for CI.',
       );
     });
 
@@ -2956,12 +2977,12 @@ describe('daemon over its socket', () => {
       expect(readFileSync(instructionsFile(session.id), 'utf8')).not.toContain('Wait for CI.');
     });
 
-    it('adds nothing when the instructions are empty', async () => {
+    it('tells Claude only how sessionhub sends messages when the instructions are empty', async () => {
       await setConfig({ agentInstructions: '  ' });
       await setReviews({ autoFix: false, ciResults: false });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'claude' });
-      expect(await argsOf(session.id)).toEqual([]);
-      expect(existsSync(instructionsFile(session.id))).toBe(false);
+      await argsOf(session.id);
+      expect(instructionsOf(session.id)).toBe('');
     });
 
     it('adds nothing for an agent that takes no instructions', async () => {
@@ -2997,7 +3018,7 @@ describe('daemon over its socket', () => {
         projectId,
       });
       await argsOf(session.id);
-      expect(readFileSync(instructionsFile(session.id), 'utf8')).toBe(`${PROJECT_LAUNCH_RULE}\n`);
+      expect(instructionsOf(session.id)).toBe(PROJECT_LAUNCH_RULE);
     });
 
     it('deletes the file when the session is archived', async () => {

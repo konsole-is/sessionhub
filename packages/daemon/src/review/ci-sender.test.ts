@@ -329,7 +329,7 @@ describe('CiSender', () => {
     await settle({ 5: ciRead(passing) });
     store.updateSession('A', { state: 'waiting', attention: 'auto-merge of #5' });
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
-    sessions.sendToAgent('A', 'Other text.');
+    sessions.sendToAgent('A', 'Other text.', { label: { from: 'sessionhub', purpose: 'test' } });
     await sender.run();
     store.updateSession('A', {
       state: 'needs_you',
@@ -337,7 +337,9 @@ describe('CiSender', () => {
       attentionKind: 'permission',
     });
     // It resolves once the text that was queued before it is done.
-    await sessions.typeToAgent('A', 'Later text.');
+    await sessions.deliverToAgent('A', 'Later text.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
     expect(typed()).toContain('Later text.');
     expect(typed()).not.toContain('was merged');
     expect(activity()).not.toContain('Told the agent: #5 was merged');

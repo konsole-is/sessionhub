@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import type { HookEventParams } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { ClaudeInbox } from './claude-inbox.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
@@ -145,6 +146,27 @@ describe('ClaudeAdapter', () => {
     store.insertSession(sessionRecord({ id: 'child', parentId: 'parent' }));
     adapter.handle(hook('Stop', {}, { sessionEnv: 'child' }));
     expect(changed).toHaveBeenCalledWith('overview', 'parent');
+  });
+
+  it('hands over the message socket of the agent only while the session delivers at once', () => {
+    const store = memoryStore();
+    const setInbox = vi.fn();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
+      agentProcessRunning: () => true,
+      agentShellPid: () => null,
+      setInbox,
+    });
+    store.insertSession(sessionRecord({ id: 'S' }));
+    const from = { sessionEnv: 'S', inbox: { address: '/run/a.sock', token: 't' } };
+    adapter.handle(hook('SessionStart', {}, from));
+    expect(setInbox).not.toHaveBeenCalled();
+    adapter.handle(hook('UserPromptSubmit', { permission_mode: 'default' }, from));
+    expect(setInbox).toHaveBeenLastCalledWith('S', expect.any(ClaudeInbox));
+    adapter.handle(hook('Stop', { permission_mode: 'bypassPermissions' }, from));
+    expect(setInbox).toHaveBeenLastCalledWith('S', null);
   });
 
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {

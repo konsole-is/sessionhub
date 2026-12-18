@@ -6,6 +6,7 @@ import type { AgentInstructions } from './launch-instructions.ts';
 export class ClaudeInstructions implements AgentInstructions {
   readonly tracksTurns = true;
   readonly hookNotes = true;
+  readonly labelsMessages = true;
 
   args(file: string): string[] {
     return ['--append-system-prompt-file', file];

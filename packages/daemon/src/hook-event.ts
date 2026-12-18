@@ -11,5 +11,6 @@ export const hookEventSchema: z.ZodType<HookEventParams> = z.object({
   configDir: z.string().nullable(),
   ancestors: z.array(z.number().int()),
   ancestorNames: z.array(z.string().max(256)).optional(),
+  inbox: z.object({ address: z.string().min(1), token: z.string().nullable() }).optional(),
   at: z.number(),
 });

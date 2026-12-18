@@ -350,7 +350,10 @@ export class ThreadService {
     // Recorded before the typing, so that a crash in between sends nothing twice.
     const at = Date.now();
     for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);
-    for (const text of texts) this.sessions.sendToAgent(sessionId, text);
+    for (const text of texts)
+      this.sessions.sendToAgent(sessionId, text, {
+        label: { from: 'sessionhub', purpose: 'new review feedback to handle' },
+      });
     if (sent.size > 0) this.changed(sessionId);
     return sent;
   }
@@ -479,7 +482,8 @@ export class ThreadService {
     });
     const resolved = this.copiesOf(thread).filter((copy) => copy.resolved);
     for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
-    if (!this.sessions.sendToAgent(thread.sessionId, text)) {
+    const label = { from: 'owner', purpose: 'a comment on your work to act on' } as const;
+    if (!this.sessions.sendToAgent(thread.sessionId, text, { label })) {
       throw new RpcError(
         thread.host ? NO_TRACKING_SESSION : 'the session has no running terminal; reopen it first',
         'invalid',

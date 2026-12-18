@@ -27,6 +27,14 @@ import type {
 } from './model.ts';
 
 /** What a hook process sends for each agent hook event. */
+/** Where an agent takes messages without typed input, as its own environment names it. */
+export interface AgentInboxAddress {
+  /** The path of a Unix socket or of a named pipe. */
+  address: string;
+  /** Proves to the agent that the sender belongs to its session. */
+  token: string | null;
+}
+
 export interface HookEventParams {
   /** A random id. The daemon handles an event with an id that it saw once only. */
   id?: string;
@@ -39,6 +47,7 @@ export interface HookEventParams {
   ancestors: number[];
   /** The process name of each of `ancestors`, empty when it could not be read. */
   ancestorNames?: string[];
+  inbox?: AgentInboxAddress;
   at: number;
 }
 

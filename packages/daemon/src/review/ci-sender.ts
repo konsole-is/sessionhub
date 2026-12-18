@@ -217,7 +217,10 @@ export class CiSender {
         overviewChanged(notifier, store, sessionId);
         return true;
       };
-      sessions.sendToAgent(sessionId, text, { ready });
+      sessions.sendToAgent(sessionId, text, {
+        label: { from: 'sessionhub', purpose: 'the end of a pull request' },
+        ready,
+      });
     }
   }
 
@@ -341,7 +344,9 @@ export class CiSender {
     for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
     for (const { key } of sent) this.ready.delete(key);
     for (const text of ciMessages(items, withOpenQuestion(settings.ciInstructions, now)))
-      sessions.sendToAgent(session.id, text);
+      sessions.sendToAgent(session.id, text, {
+        label: { from: 'sessionhub', purpose: 'CI results' },
+      });
     this.noteSent(session.id, sent);
     overviewChanged(notifier, store, session.id);
   }

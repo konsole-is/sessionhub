@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { RpcError, type HookEventParams } from '@sessionhub/protocol';
+import { RpcError, type AgentInboxAddress, type HookEventParams } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { appendToSpool } from '@sessionhub/daemon/spool';
 import { ancestry } from '../process-tree.ts';
@@ -51,6 +51,12 @@ const STOP_ANSWER_MS = 2500;
 /** How long a hook of any other event waits for the daemon's answer. */
 export const HOOK_ANSWER_MS = 1500;
 
+/** The message socket of the Claude Code session that runs this hook, if it has one. */
+function inboxOf(env: NodeJS.ProcessEnv): AgentInboxAddress | undefined {
+  const address = env.CLAUDE_CODE_MESSAGING_SOCKET;
+  return address ? { address, token: env.CLAUDE_CODE_MESSAGING_TOKEN ?? null } : undefined;
+}
+
 /**
  * Forwards one agent hook event to the daemon, and prints what the daemon answers for the
  * agent to read. A hook must never fail the agent, so it always exits 0. When the request
@@ -61,6 +67,7 @@ export async function hookCommand(agent: string, event: string): Promise<number>
   const payload = await readPayload();
   if (!payload) return 0;
   const chain = ancestry();
+  const inbox = inboxOf(process.env);
   const params: HookEventParams = {
     id: randomUUID(),
     agent,
@@ -79,7 +86,10 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : HOOK_ANSWER_MS;
     const client = await connectToDaemon(paths, 800, { timeoutMs });
     try {
-      const answer = await client.request('hooks.event', params);
+      const answer = await client.request('hooks.event', {
+        ...params,
+        ...(inbox ? { inbox } : {}),
+      });
       if (answer?.stdout) process.stdout.write(answer.stdout);
     } finally {
       // A daemon that does not read must not hold the hook until the payload is sent.

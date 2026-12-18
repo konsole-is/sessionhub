@@ -792,6 +792,7 @@ export class McpTools {
       !this.sessions.sendToAgent(
         target.id,
         `[sessionhub message from session ${sessionLabel(session)}]\n${args.text}`,
+        { label: { from: 'session', purpose: 'a message between sessions' } },
       )
     )
       throw new RpcError(`the agent of session ${sessionLabel(target)} does not run`, 'invalid');

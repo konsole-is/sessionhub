@@ -246,14 +246,130 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
       host.unreadable = true;
       expect(sessionService.agentRunning('A')).toBe(false);
       expect(stderr).not.toHaveBeenCalled();
-      expect(sessionService.sendToAgent('A', 'Fix it')).toBe(false);
-      expect(sessionService.sendToAgent('A', 'Fix it')).toBe(false);
+      expect(
+        sessionService.sendToAgent('A', 'Fix it', {
+          label: { from: 'sessionhub', purpose: 'test' },
+        }),
+      ).toBe(false);
+      expect(
+        sessionService.sendToAgent('A', 'Fix it', {
+          label: { from: 'sessionhub', purpose: 'test' },
+        }),
+      ).toBe(false);
       expect(host.written).toEqual([]);
       expect(sessionService.agentProcessRunning('A')).toBe(true);
       expect(stderr).toHaveBeenCalledTimes(1);
     } finally {
       stderr.mockRestore();
     }
+  });
+});
+
+describe('SessionService with a draft or an inbox', () => {
+  const label = { from: 'owner', purpose: 'a comment' } as const;
+
+  /** An inbox that takes messages while `state.open`, and delivers them while `state.works`. */
+  function fakeInbox() {
+    const state = { open: true, works: true, closed: 0, got: [] as string[] };
+    const inbox = {
+      open: async () =>
+        state.open
+          ? {
+              send: async (text: string) => state.works && state.got.push(text) > 0,
+              close: () => void state.closed++,
+            }
+          : null,
+    };
+    return { state, inbox };
+  }
+
+  function running() {
+    const context = setup([{ id: 'A' }], []);
+    context.reopen('A');
+    return context;
+  }
+
+  it('hands a message to the inbox and types nothing, also while the owner has a draft', async () => {
+    const { host, sessionService } = running();
+    const { state, inbox } = fakeInbox();
+    sessionService.setInbox('A', inbox);
+    sessionService.ownerTypes('term-A', 'half a thought');
+    expect(await sessionService.deliverToAgent('A', 'Fix it', { label })).toBe(true);
+    expect(state.got).toHaveLength(1);
+    expect(state.got[0]).toMatch(/^Fix it\n[^]*From: the owner/);
+    expect(host.written).toEqual([['term-A', 'half a thought']]);
+  });
+
+  it('sends nothing through the inbox when the message is no longer due', async () => {
+    const { host, sessionService } = running();
+    const { state, inbox } = fakeInbox();
+    sessionService.setInbox('A', inbox);
+    const sent = sessionService.deliverToAgent('A', 'Fix it', { label, ready: () => false });
+    expect(await sent).toBe(false);
+    expect(state).toMatchObject({ got: [], closed: 1 });
+    expect(host.written).toEqual([]);
+  });
+
+  it.each([
+    ['does not open', { open: false }],
+    ['does not deliver', { works: false }],
+  ])('types the message once when the inbox %s', async (_, broken) => {
+    const { host, sessionService } = running();
+    const { state, inbox } = fakeInbox();
+    Object.assign(state, broken);
+    sessionService.setInbox('A', inbox);
+    const ready = vi.fn(() => true);
+    expect(await sessionService.deliverToAgent('A', 'Fix it', { label, ready })).toBe(true);
+    expect(host.written).toEqual([
+      ['term-A', 'Fix it'],
+      ['term-A', '\r'],
+    ]);
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds typed messages while the owner has a draft, says so once, and keeps their order', async () => {
+    const { host, store, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'half a');
+    const first = sessionService.deliverToAgent('A', 'one', { label });
+    const second = sessionService.deliverToAgent('A', 'two', { label });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(host.written).toEqual([['term-A', 'half a']]);
+    expect(store.activityOf(['A']).filter(({ text }) => /waits until/.test(text))).toHaveLength(1);
+    sessionService.ownerTypes('term-A', ' thought\r');
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(host.written.slice(2).map(([, data]) => data)).toEqual(['one', '\r', 'two', '\r']);
+  });
+
+  it('drops a held message when the agent terminal ends', async () => {
+    const { host, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'half a');
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    host.exit('term-A');
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([['term-A', 'half a']]);
+  });
+
+  it('types a saved prompt of the owner at once, next to the draft', async () => {
+    const { host, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'half a');
+    expect(await sessionService.sendPrompt('A', ' thought', true)).toBe(true);
+    expect(host.written.map(([, data]) => data)).toEqual(['half a', ' thought', '\r']);
+  });
+
+  it('holds a message behind a saved prompt that is not submitted', async () => {
+    const { host, sessionService } = running();
+    await sessionService.sendPrompt('A', 'draft', false);
+    void sessionService.deliverToAgent('A', 'one', { label });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(host.written.map(([, data]) => data)).toEqual(['draft']);
+  });
+
+  it('does not count the key that answers a permission prompt as a draft', async () => {
+    const { host, store, sessionService } = running();
+    store.updateSession('A', { state: 'needs_you', attention: 'ls', attentionKind: 'permission' });
+    sessionService.ownerTypes('term-A', '1');
+    expect(await sessionService.deliverToAgent('A', 'one', { label })).toBe(true);
+    expect(host.written.map(([, data]) => data)).toEqual(['1', 'one', '\r']);
   });
 });
 
@@ -303,8 +419,12 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     try {
       const { reopen, host, sessionService } = setup([{ id: 'A' }], []);
       reopen('A');
-      expect(sessionService.sendToAgent('A', 'one')).toBe(true);
-      expect(sessionService.sendToAgent('A', 'two')).toBe(true);
+      expect(
+        sessionService.sendToAgent('A', 'one', { label: { from: 'sessionhub', purpose: 'test' } }),
+      ).toBe(true);
+      expect(
+        sessionService.sendToAgent('A', 'two', { label: { from: 'sessionhub', purpose: 'test' } }),
+      ).toBe(true);
       expect(host.written).toEqual([['term-A', 'one']]);
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 4);
       expect(host.written).toEqual([
@@ -325,9 +445,14 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       reopen('A');
       let ready = true;
       const checks: string[] = [];
-      expect(sessionService.sendToAgent('A', 'one')).toBe(true);
       expect(
-        sessionService.sendToAgent('A', 'note', { ready: () => (checks.push('note'), ready) }),
+        sessionService.sendToAgent('A', 'one', { label: { from: 'sessionhub', purpose: 'test' } }),
+      ).toBe(true);
+      expect(
+        sessionService.sendToAgent('A', 'note', {
+          label: { from: 'sessionhub', purpose: 'test' },
+          ready: () => (checks.push('note'), ready),
+        }),
       ).toBe(true);
       expect(checks).toEqual([]);
       ready = false;

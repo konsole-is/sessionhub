@@ -310,11 +310,20 @@ export class ReviewPoller {
     await this.sessions.refreshAgents();
     const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, review.head);
     let timer: NodeJS.Timeout | undefined;
+    let expired = false;
     // A typing that hangs counts as not delivered, so that it does not hold the poll.
     const late = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), NEW_HEAD_TYPING_MS);
+      timer = setTimeout(() => {
+        expired = true;
+        resolve(false);
+      }, NEW_HEAD_TYPING_MS);
     });
-    const typed = await Promise.race([this.sessions.typeToAgent(sessionId, message), late]);
+    const delivery = this.sessions.deliverToAgent(sessionId, message, {
+      label: { from: 'sessionhub', purpose: 'a new commit on the pull request' },
+      // A later poll sends the message again, so a late one must not go out too.
+      ready: () => !expired,
+    });
+    const typed = await Promise.race([delivery, late]);
     clearTimeout(timer);
     if (typed) this.store.updateReview(sessionId, { notifiedHead: review.head });
   }

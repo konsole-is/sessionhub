@@ -12,6 +12,8 @@ import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
 import { transcriptEntries } from './transcript.ts';
+import type { AgentInbox } from './agent-inbox.ts';
+import { ClaudeInbox, deliversIn } from './claude-inbox.ts';
 import type { TurnReports } from './turn-reports.ts';
 import { endDoneForPullRequest } from './done-check.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
@@ -31,6 +33,7 @@ const payloadSchema = z
     source: z.string().optional(),
     reason: z.string().optional(),
     tool_use_id: z.string().optional(),
+    permission_mode: z.string().optional(),
   })
   .passthrough();
 
@@ -44,6 +47,8 @@ export interface ClaudeAdapterOptions {
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
   agentShellPid: (sessionId: string) => number | null;
+  /** SessionService.setInbox. */
+  setInbox?: (sessionId: string, inbox: AgentInbox | null) => void;
   /** Follows the turns of the sessions, for the reminder at their end. */
   turns?: TurnReports;
   /** When this daemon started, in milliseconds since the epoch. */
@@ -207,6 +212,7 @@ export class ClaudeAdapter {
   private readonly savedCopiesDir: string;
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
+  private readonly setInbox: (sessionId: string, inbox: AgentInbox | null) => void;
   private readonly turns: TurnReports | undefined;
   private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
@@ -228,6 +234,7 @@ export class ClaudeAdapter {
     this.savedCopiesDir = options.savedCopiesDir;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
+    this.setInbox = options.setInbox ?? (() => {});
     this.turns = options.turns;
     this.startedAt = options.startedAt ?? (() => -Infinity);
   }
@@ -254,6 +261,13 @@ export class ClaudeAdapter {
     if (!accepted) return null;
     // A refused event must not make a spooled event of the agent stale.
     if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
+    // Without a known permission mode, the session can hold a message that the daemon then
+    // counts as delivered.
+    if (!spooled && event.inbox && payload.permission_mode)
+      this.setInbox(
+        session.id,
+        deliversIn(payload.permission_mode) ? new ClaudeInbox(event.inbox, event.configDir) : null,
+      );
     if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {

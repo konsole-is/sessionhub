@@ -45,6 +45,10 @@ import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
 import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import { DraftTracker } from './draft-tracker.ts';
+import { takesInput } from '../review/takes-input.ts';
+import type { AgentInbox } from '../agents/agent-inbox.ts';
+import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
   createSessionWorktree,
   rollBackSessionWorktree,
@@ -177,6 +181,12 @@ export interface InternalCreateOptions {
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
 }
 
+export interface SendOptions {
+  label: MessageLabel;
+  /** Runs once, just before the message goes out. When it returns false, nothing is sent. */
+  ready?: () => boolean;
+}
+
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
@@ -187,6 +197,13 @@ export class SessionService {
   private loggedUnreadableGroups = false;
   /** The message that each agent terminal types now, by terminal id. */
   private readonly typing = new Map<string, Promise<boolean>>();
+  /** The last message that waits to go out to each agent terminal, by terminal id. */
+  private readonly messages = new Map<string, Promise<boolean>>();
+  /** Where the agent in each agent terminal takes messages, by terminal id. */
+  private readonly inboxes = new Map<string, AgentInbox>();
+  private readonly drafts = new DraftTracker();
+  /** The code that the agent of each session knows the messages of sessionhub by. */
+  private readonly messageCodes = new Map<string, string>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -1167,28 +1184,112 @@ export class SessionService {
     return terminal ? this.host.pid(terminal.id) : null;
   }
 
-  /**
-   * Types a message into the agent's input box and submits it. With `submit` false, the text
-   * stays in the input box. The text can wait behind a message that is typed now: `ready`,
-   * when given, runs just before the text is written, and when it returns false, nothing is
-   * typed. Returns false when the agent does not run. Await refreshAgents first, so that no
-   * text reaches a shell whose agent just exited.
-   */
-  sendToAgent(
-    sessionId: string,
-    text: string,
-    { submit = true, ready }: { submit?: boolean; ready?: () => boolean } = {},
-  ): boolean {
-    return this.queueTyping(sessionId, text, submit, ready) !== null;
+  /** Sets where the agent of the session takes messages without typed input, or null for nowhere. */
+  setInbox(sessionId: string, inbox: AgentInbox | null): void {
+    const terminal = this.agentTerminal(sessionId);
+    if (!terminal) return;
+    if (inbox) this.inboxes.set(terminal.id, inbox);
+    else this.inboxes.delete(terminal.id);
+  }
+
+  /** Writes what the owner types in the app into a terminal. */
+  ownerTypes(terminalId: string, data: string): void {
+    const terminal = this.store.getTerminal(terminalId);
+    const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
+    // The keys that answer a dialog of the agent do not go into its input box.
+    if (session && (takesInput(session, 'now') || session.state === 'starting'))
+      this.drafts.typed(terminalId, data);
+    this.host.write(terminalId, data);
   }
 
   /**
-   * Types a message into the agent's input box and submits it, as `sendToAgent` does, and
-   * resolves when the typing ends: true when the text and the Enter reached the agent, false
-   * when the agent does not run or exited before. Await refreshAgents first.
+   * Sends a message to the agent: through its inbox, or else as typed input, which waits
+   * while the input box holds a draft of the owner. The message can also wait behind others:
+   * `ready`, when given, runs once, just before the message goes out, and when it returns
+   * false, nothing is sent. Returns false when the agent does not run. Await refreshAgents
+   * first, so that no text reaches a shell whose agent just exited.
    */
-  typeToAgent(sessionId: string, text: string): Promise<boolean> {
-    return this.queueTyping(sessionId, text, true) ?? Promise.resolve(false);
+  sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
+    return this.queueMessage(sessionId, text, options) !== null;
+  }
+
+  /**
+   * Sends a message as `sendToAgent` does, and resolves when it is out: true when the agent
+   * got it, false when it did not. Await refreshAgents first.
+   */
+  deliverToAgent(sessionId: string, text: string, options: SendOptions): Promise<boolean> {
+    return this.queueMessage(sessionId, text, options) ?? Promise.resolve(false);
+  }
+
+  /** Queues a message behind those that wait, or gives null when the agent does not run. */
+  private queueMessage(
+    sessionId: string,
+    text: string,
+    options: SendOptions,
+  ): Promise<boolean> | null {
+    if (!this.agentRunning(sessionId)) {
+      this.noteUnreadableGroups(sessionId);
+      return null;
+    }
+    const id = this.agentTerminal(sessionId)!.id;
+    const before = this.messages.get(id);
+    if (!before && !this.inboxes.has(id) && !this.drafts.has(id))
+      return this.queueTyping(sessionId, text, true, options.ready);
+    const sent = (before ?? Promise.resolve())
+      .then(() => this.deliver(sessionId, id, text, options))
+      .catch((error: Error) => {
+        process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
+        return false;
+      });
+    this.messages.set(id, sent);
+    void sent.then(() => {
+      if (this.messages.get(id) === sent) this.messages.delete(id);
+    });
+    return sent;
+  }
+
+  private async deliver(
+    sessionId: string,
+    terminalId: string,
+    text: string,
+    { label, ready }: SendOptions,
+  ): Promise<boolean> {
+    let due = ready ?? (() => true);
+    const inbox = await this.inboxes.get(terminalId)?.open();
+    if (inbox) {
+      if (!(await this.stillRuns(sessionId, terminalId)) || !due()) {
+        inbox.close();
+        return false;
+      }
+      if (await inbox.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
+        return true;
+      due = () => true;
+    }
+    let told = false;
+    for (;;) {
+      if (this.drafts.has(terminalId) && !told) {
+        told = true;
+        this.store.addActivity(
+          sessionId,
+          `A message waits until you send or clear your draft: ${label.purpose}`,
+        );
+        this.statusChanged(sessionId);
+      }
+      await this.drafts.cleared(terminalId);
+      if (!(await this.stillRuns(sessionId, terminalId))) return false;
+      let drafted = false;
+      const typed = await this.queueTyping(sessionId, text, true, () => {
+        drafted = this.drafts.has(terminalId);
+        return !drafted && due();
+      });
+      if (!drafted) return typed === true;
+    }
+  }
+
+  /** True when the agent still runs in the same terminal, from a fresh read. */
+  private async stillRuns(sessionId: string, terminalId: string): Promise<boolean> {
+    await this.refreshAgents();
+    return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === terminalId;
   }
 
   /** Queues the typing of `text`, and gives its result, or null when the agent does not run. */
@@ -1207,18 +1308,19 @@ export class SessionService {
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
-    const stillRuns = async () => {
-      await this.refreshAgents();
-      return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
-    };
     const type = async (waited: boolean): Promise<boolean> => {
-      if (waited && !(await stillRuns())) return false;
+      if (waited && !(await this.stillRuns(sessionId, id))) return false;
       if (ready && !ready()) return false;
-      this.host.write(id, toInputText(text));
-      if (!submit) return true;
+      const input = toInputText(text);
+      this.host.write(id, input);
+      if (!submit) {
+        this.drafts.typed(id, input);
+        return true;
+      }
       await pause(SUBMIT_DELAY_MS);
-      if (!(await stillRuns())) return false;
+      if (!(await this.stillRuns(sessionId, id))) return false;
       this.host.write(id, SUBMIT);
+      this.drafts.typed(id, SUBMIT);
       await pause(SUBMIT_DELAY_MS);
       return true;
     };
@@ -1241,7 +1343,7 @@ export class SessionService {
    */
   async sendPrompt(sessionId: string, text: string, submit: boolean): Promise<boolean> {
     await this.refreshAgents();
-    if (!this.sendToAgent(sessionId, text, { submit })) return false;
+    if (!this.queueTyping(sessionId, text, submit)) return false;
     if (submit) {
       this.store.updateSession(sessionId, { state: 'working', attention: null });
       this.notifier.changed('sessions');
@@ -1260,7 +1362,7 @@ export class SessionService {
     const session = this.get(sessionId);
     if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
     const text = session.attentionOptions?.[option];
-    if (text === undefined || !this.sendToAgent(sessionId, text)) return false;
+    if (text === undefined || !this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');
     return true;
@@ -1562,6 +1664,7 @@ export class SessionService {
     try {
       const text = [
         agentInstructionsText(this.config(), { tracksTurns: instructions.tracksTurns }),
+        instructions.labelsMessages ? messageRule(this.newMessageCode(sessionId)) : '',
         this.projects?.projectOf(sessionId) ? PROJECT_LAUNCH_RULE : '',
       ]
         .filter(Boolean)
@@ -1605,6 +1708,12 @@ export class SessionService {
           session.createdWorktree?.untrustedCode &&
           isWithin(realPathOrSame(session.createdWorktree.path), cwd),
       );
+  }
+
+  private newMessageCode(sessionId: string): string {
+    const code = randomUUID().slice(0, 8);
+    this.messageCodes.set(sessionId, code);
+    return code;
   }
 
   private removeInstructions(sessionId: string): void {
@@ -1687,6 +1796,8 @@ export class SessionService {
 
   private onTerminalExit(terminalId: string): void {
     this.histories.delete(terminalId);
+    this.inboxes.delete(terminalId);
+    this.drafts.forget(terminalId);
     let terminal: TerminalRecord;
     try {
       terminal = this.findTerminal(terminalId);

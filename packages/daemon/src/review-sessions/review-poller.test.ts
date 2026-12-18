@@ -18,7 +18,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   beforeEach(async () => {
     env = await reviewDaemon();
     session = await env.start();
-    vi.spyOn(env.daemon.sessions, 'typeToAgent');
+    vi.spyOn(env.daemon.sessions, 'deliverToAgent');
   });
 
   afterEach(() => env.close());
@@ -70,7 +70,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   /** The texts that the daemon typed into the agent of the review session. */
   const sends = () =>
     vi
-      .mocked(env.daemon.sessions.typeToAgent)
+      .mocked(env.daemon.sessions.deliverToAgent)
       .mock.calls.filter(([id]) => id === session.id)
       .map(([, text]) => String(text));
   const draft = (patch: Partial<ReviewCommentRecord> = {}) =>
@@ -469,7 +469,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 
   it('tells the session of a new head at a later poll when its agent did not take the message', async () => {
-    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
+    vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head);
     await env.daemon.reviewPoller.poll();
@@ -481,7 +481,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 
   it('keeps the head that the agent heard of when the queued typing fails later, and sends again', async () => {
-    vi.mocked(env.daemon.sessions.typeToAgent).mockImplementationOnce(
+    vi.mocked(env.daemon.sessions.deliverToAgent).mockImplementationOnce(
       () => new Promise((resolve) => setTimeout(() => resolve(false), 100)),
     );
     const head = push({ 'added.txt': 'new\nmore\n' });
@@ -494,7 +494,7 @@ describe('the review poller', { timeout: 30_000 }, () => {
   });
 
   it('sends no new-head message once the pull request merged', async () => {
-    vi.mocked(env.daemon.sessions.typeToAgent).mockResolvedValueOnce(false);
+    vi.mocked(env.daemon.sessions.deliverToAgent).mockResolvedValueOnce(false);
     const head = push({ 'added.txt': 'new\nmore\n' });
     answer(head);
     await env.daemon.reviewPoller.poll();

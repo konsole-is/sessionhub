@@ -275,6 +275,7 @@ export class Daemon {
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
+      setInbox: (id, inbox) => this.sessions.setInbox(id, inbox),
       startedAt: () => this.startedAt,
     });
     this.launcher = new Launcher(config);
@@ -562,7 +563,10 @@ export class Daemon {
         connection.attached.delete(terminalId),
         null
       ),
-      'terminals.write': ({ terminalId, data }) => (this.host.write(terminalId, data), null),
+      'terminals.write': ({ terminalId, data }) => (
+        this.sessions.ownerTypes(terminalId, data),
+        null
+      ),
       'terminals.resize': ({ terminalId, cols, rows }) => (
         this.host.resize(terminalId, cols, rows),
         null

@@ -14,6 +14,11 @@ export interface AgentInstructions {
   /** The agent's hooks can hand it a note while it works, without typed input. */
   readonly hookNotes: boolean;
   /**
+   * The agent shows a message that reaches its inbox as one of another session, so it needs
+   * the rule of `messageRule` to know the real sender.
+   */
+  readonly labelsMessages: boolean;
+  /**
    * The command-line words that keep the agent from running a command that the files of
    * the folder configure, such as a hook or an MCP server, for a folder of untrusted code.
    * `sessionhub` is the command that runs sessionhub, for its own MCP server.
