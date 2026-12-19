@@ -4,12 +4,12 @@ spec: docs/superpowers/specs/2026-12-19-chat-dictation-design.md
 plan: docs/superpowers/plans/2026-12-19-chat-dictation-plan.md
 tracking_issue: 321
 feature_branch: feat/chat-dictation
-status: foundational-wave
+status: review
 ---
 
 ## Phases
 
-One PR for #321 in ../sessionhub-2ae8aec1. Implementation in progress.
+One PR for #321 in ../sessionhub-2ae8aec1. Implemented, in local review.
 
 ## Resume checklist
 
@@ -17,4 +17,4 @@ Check git status, the plan and #321. Review locally before opening a PR. Request
 
 ## Local review
 
-Pending.
+Review base 2d8f35a014bc03c9a086aa3648a02dfd03b4dac9. Round 1 found a newer quote replacing the fix target and overlapping reports preventing completion. Both have regression tests. No declined findings.

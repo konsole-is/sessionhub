@@ -984,6 +984,26 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(typed()).not.toContain('This answers your question');
   });
 
+  it('finishes the fix even if another report arrives while the completion posts', async () => {
+    const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Rename it.',
+      fix: true,
+    });
+    let release = () => {};
+    github.hold = new Promise((resolve) => (release = resolve));
+    const completion = threads.agentReply('A', thread.id, 'Renamed.', true);
+    const report = threads.agentReply('A', thread.id, 'Tests passed.', false);
+    github.hold = null;
+    release();
+    await Promise.all([completion, report]);
+    expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+  });
+
   it('keeps fix mode for a request that the owner sent while the last answer was posting', async () => {
     const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
     reopen('A');

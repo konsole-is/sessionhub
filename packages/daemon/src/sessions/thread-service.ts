@@ -241,13 +241,19 @@ export class ThreadService {
         : answering
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
-    const send = (target: number) => {
+    const send = (target: number, quote?: { author: string; text: string }) => {
       this.store.openDiscussion(item.key, ref, Date.now());
       if (params.fix) {
         this.store.clearHostQuestion(item.key, ref);
         this.store.updateThread(target, { fix: true, resolved: false });
       }
-      const result = this.addAndSend(target, body, instruction, params.fix ? 'fix' : 'private');
+      const result = this.addAndSend(
+        target,
+        body,
+        instruction,
+        params.fix ? 'fix' : 'private',
+        quote,
+      );
       if (params.fix) this.posting.delete(target);
       this.reviews.touch(item.key);
       return result;
@@ -272,8 +278,11 @@ export class ThreadService {
     const sessionId = this.entrySession(item, params.sessionId);
     return this.store.transaction(() => {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
-      if (kind !== 'conflict')
-        this.refreshQuote(threadId, this.entryText(item, { kind, id: params.entry.id }));
+      if (kind !== 'conflict') {
+        const quote = this.entryText(item, { kind, id: params.entry.id });
+        if (!params.fix && this.get(threadId).fix) return send(threadId, quote);
+        this.refreshQuote(threadId, quote);
+      }
       return send(threadId);
     });
   }
@@ -485,6 +494,7 @@ export class ThreadService {
     body: string,
     instruction?: string,
     mode: 'private' | 'reopen' | 'fix' | 'local' = 'local',
+    privateQuote?: { author: string; text: string },
   ): Thread {
     const thread = this.get(threadId);
     const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
@@ -502,7 +512,7 @@ export class ThreadService {
     const text = formatComment(
       mode === 'private' || mode === 'reopen' ? { ...thread, id: -thread.id } : thread,
       body,
-      unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      privateQuote ?? (unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined),
       instruction,
     );
     this.store.addMessage({
@@ -571,7 +581,7 @@ export class ThreadService {
         .messages.filter((m) => m.author === 'agent')
         .at(-1)!;
       // A request that the owner sends while the answer posts starts a fix of its own.
-      this.posting.set(threadId, reply.id);
+      if (resolve) this.posting.set(threadId, reply.id);
       const newer = () => this.posting.get(threadId) !== reply.id;
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);
@@ -583,9 +593,9 @@ export class ThreadService {
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
-      if (!newer()) {
+      if (resolve && !newer()) {
         this.posting.delete(threadId);
-        if (resolve && key) {
+        if (key) {
           this.reviews.recordFix(
             key,
             entry === 'conflict' ? 'conflict' : host.threadId,

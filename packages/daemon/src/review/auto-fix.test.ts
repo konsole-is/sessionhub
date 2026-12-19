@@ -954,6 +954,25 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
   });
 
+  it('quotes the original fix request after a private question about a later edit', async () => {
+    const { add, threads, code, store, typed } = await setup();
+    const original = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(original);
+    const entry = {
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment' as const, id: original.id },
+    };
+    const thread = await threads.ask({ ...entry, body: '', fix: true });
+    const editedAt = Date.now() - 5_000;
+    await add({ ...original, body: 'Delete it.', editedAt });
+    await threads.ask({ ...entry, body: 'Why delete it?', fix: false });
+    await vi.waitFor(() => expect(typed()).toContain('Delete it.'));
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it.');
+    expect(store.hostItemMarks().get(KEY)?.get(original.id) ?? 0).toBeLessThan(editedAt);
+  });
+
   it('sends an edit only after the agent answered the text that it got before', async () => {
     const { autoFix, settings, add, store, threads, typed } = await setup();
     settings.reviews.autoFix = true;
