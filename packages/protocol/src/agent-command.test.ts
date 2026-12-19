@@ -40,6 +40,8 @@ it.each([
   ['codex "--" --remote', 'codex --new "--" --remote'],
   ["codex '--'; echo", "codex --new '--'; echo"],
   ['codex -->out', 'codex --new -->out'],
+  ['codex \\\n# note', 'codex \\\n --new # note'],
+  ['>log env -- codex; echo', '>log env -- codex --new ; echo'],
   ['codex>codex.log; echo', 'codex>codex.log --new ; echo'],
   ['codex prompt\\>& echo', 'codex prompt\\> --new & echo'],
   ['codex "Explain $(printf "a;b")"; echo', 'codex "Explain $(printf "a;b")" --new ; echo'],
@@ -59,4 +61,8 @@ it.each([
 it('recognizes an agent by its full path on Windows', () => {
   expect(claudeCommand('C:/Users/jon/.local/bin/claude.exe --model opus').matches).toBe(true);
   expect(codexCommand('"C:\\Program Files\\codex.cmd"').matches).toBe(true);
+});
+
+it('keeps redirects when removing exec for the foreground command', () => {
+  expect(codexCommand('exec >log codex').foreground).toBe('>log codex');
 });
