@@ -42,8 +42,9 @@ export class DraftTracker {
     return (this.drafts.get(terminalId)?.text.length ?? 0) > 0;
   }
 
-  /** Follows input that goes to the terminal. */
-  typed(terminalId: string, data: string): void {
+  /** Returns true if Enter submitted input. */
+  typed(terminalId: string, data: string): boolean {
+    let submitted = false;
     const draft = this.drafts.get(terminalId) ?? { text: [], unsure: false, pasting: false };
     this.drafts.set(terminalId, draft);
     for (const [key] of data.matchAll(INPUT)) {
@@ -51,8 +52,10 @@ export class DraftTracker {
       else if (key === PASTE_END) draft.pasting = false;
       else if (draft.pasting) draft.text.push(key);
       else if (SOFT_NEWLINES.has(key)) draft.text.push('\n');
-      else if (key === '\r' || key === KITTY_ENTER) this.enter(draft);
-      else if (CLEARS.has(key)) this.clear(draft);
+      else if (key === '\r' || key === KITTY_ENTER) {
+        this.enter(draft);
+        if (!draft.text.length) submitted = true;
+      } else if (CLEARS.has(key)) this.clear(draft);
       else if (key === CLEAR_LINE) {
         if (!draft.unsure) draft.text.length = draft.text.lastIndexOf('\n') + 1;
       } else if (ERASES.has(key)) {
@@ -60,6 +63,7 @@ export class DraftTracker {
       } else if (key >= ' ') draft.text.push(key);
       else if (!IGNORED.test(key)) draft.unsure = true;
     }
+    return submitted;
   }
 
   /** Forgets a terminal that ended. */

@@ -1325,7 +1325,7 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      this.drafts.typed(terminalId, data);
+      if (this.drafts.typed(terminalId, data)) this.continuations.delete(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -1731,6 +1731,7 @@ export class SessionService {
     if (!terminal) return;
     const pending = this.continuations.get(terminal.id);
     if (!pending) return;
+    if (event.event === 'Notification' && session.state === 'idle') return;
     if (
       session.state !== 'idle' ||
       event.event !== 'SessionStart' ||

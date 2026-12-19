@@ -2289,12 +2289,12 @@ describe('daemon over its socket', () => {
       const terminal = daemon.sessions.agentTerminal(session.id)!;
       const output = () => daemon.host.buffer(terminal.id);
       await waitFor(() => output().includes('fake agent ready'));
-      const hook = (event: string, id: string | undefined) =>
+      const hook = (event: string, id: string | undefined, payload = {}) =>
         client.request(
           'hooks.event',
           hookEvent(
             event,
-            { session_id: id },
+            { session_id: id, ...payload },
             { sessionEnv: session.id, agent: agent ?? 'claude' },
           ),
         );
@@ -2303,7 +2303,9 @@ describe('daemon over its socket', () => {
         await waitFor(() => output().includes('got: marker'));
         return oneLine(output()).match(/got: \[sessionhub restart\]/g) ?? [];
       };
-      return { hook, messages, terminal };
+      const write = (data: string) =>
+        client.request('terminals.write', { terminalId: terminal.id, data });
+      return { hook, messages, write, output };
     };
 
     it.each(['claude', 'codex'] as const)(
@@ -2338,15 +2340,23 @@ describe('daemon over its socket', () => {
     });
 
     it('cancels a queued continuation when the owner submits a draft', async () => {
-      const { hook, messages, terminal } = await recover('working');
-      const write = (data: string) =>
-        client.request('terminals.write', { terminalId: terminal.id, data });
+      const { hook, messages, write, output } = await recover('working');
       await write('my draft');
       await hook('SessionStart', 'original');
-      await hook('UserPromptSubmit', 'original');
       await write('\r');
+      await waitFor(() => output().includes('got: my draft'));
+      await hook('UserPromptSubmit', 'original');
       await hook('Stop', 'original');
       expect(await messages()).toHaveLength(0);
+    });
+
+    it('keeps the message through an idle notice until the owner clears a draft', async () => {
+      const { hook, write, output } = await recover('working');
+      await write('my draft');
+      await hook('SessionStart', 'original');
+      await hook('Notification', 'original', { notification_type: 'idle_prompt' });
+      await write('\x15');
+      await waitFor(() => oneLine(output()).includes('got: [sessionhub restart]'));
     });
 
     it('cancels the message when another turn runs first', async () => {
