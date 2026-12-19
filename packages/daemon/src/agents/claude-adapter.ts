@@ -40,6 +40,18 @@ const payloadSchema = z
 
 type Payload = z.infer<typeof payloadSchema>;
 
+interface SavedHooks {
+  at: number;
+  ids: string[];
+  pending?: (string | null)[];
+}
+
+function savedHooks(value: string | null): SavedHooks | null {
+  if (!value) return null;
+  const saved = JSON.parse(value);
+  return typeof saved === 'number' ? { at: saved, ids: ['UserPromptSubmit'] } : saved;
+}
+
 /** The form of an agent session id. sessionhub puts it into a `--resume` command line. */
 const AGENT_SESSION_ID = /^\w[\w-]*$/;
 
@@ -292,9 +304,18 @@ export class ClaudeAdapter {
     const turnKey = `turnAt:${session.id}`;
     this.recovering =
       recovering && !session.outside && session.state !== 'ended' && session.state !== 'archived';
-    const newest =
-      this.newestSocketAt.get(session.id) ??
-      (this.recovering ? Number(this.store.value(turnKey) ?? -Infinity) : -Infinity);
+    const saved = session.outside ? null : savedHooks(this.store.value(turnKey));
+    const hookId =
+      event.id ??
+      `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
+    if (
+      this.recovering &&
+      saved &&
+      (event.at < saved.at ||
+        (event.at === saved.at && (saved.ids.includes(hookId) || saved.ids.includes(event.event))))
+    )
+      return null;
+    const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
     const turnBoundary = ['UserPromptSubmit', 'SessionEnd', 'SessionStart'].includes(event.event);
     if (codex) {
@@ -332,7 +353,10 @@ export class ClaudeAdapter {
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
-    if (session.attentionKind !== 'permission') this.pendingTools.delete(session.id);
+    if (this.recovering ? session.state !== 'needs_you' : session.attentionKind !== 'permission')
+      this.pendingTools.delete(session.id);
+    else if (this.recovering && saved?.pending)
+      this.pendingTools.set(session.id, new Set(saved.pending));
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
       if (payload.session_id) patch.agentSessionId = payload.session_id;
@@ -343,12 +367,12 @@ export class ClaudeAdapter {
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
-    if (
-      !session.outside &&
-      !this.stale &&
-      ['UserPromptSubmit', 'Stop', 'Interrupt'].includes(event.event)
-    )
-      this.store.setValue(turnKey, String(event.at));
+    const question = askedQuestion(payload.tool_name, payload.tool_input);
+    const toolId = payload.tool_use_id
+      ? `tool:${payload.tool_use_id}`
+      : question
+        ? 'question'
+        : null;
     switch (event.event) {
       case 'SessionStart':
         if (session.state === 'starting' || session.state === 'ended')
@@ -379,15 +403,15 @@ export class ClaudeAdapter {
       }
       case 'PreToolUse': {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
-        const question = askedQuestion(payload.tool_name, payload.tool_input);
-        if (question) this.needsYou(session, question, event.at, null);
-        else if (!this.recovering) this.setState(session, 'working');
+        if (question) {
+          this.trackTool(session.id, toolId);
+          this.needsYou(session, question, event.at, null);
+        } else if (!this.recovering) this.setState(session, 'working');
         break;
       }
       case 'PostToolUse': {
         const pending = this.pendingTools.get(session.id);
-        const resolved =
-          payload.tool_use_id && pending?.delete(payload.tool_use_id) && pending.size === 0;
+        const resolved = toolId && pending?.delete(toolId) && pending.size === 0;
         if (resolved || (!this.recovering && (session.attentionKind !== 'permission' || !pending)))
           this.setState(session, 'working');
         this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
@@ -395,18 +419,14 @@ export class ClaudeAdapter {
         break;
       }
       case 'PermissionRequest': {
-        const question = askedQuestion(payload.tool_name, payload.tool_input);
         if (question) {
+          this.trackTool(session.id, toolId);
           this.needsYou(session, question, event.at, null);
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
-        if (this.recovering || payload.tool_use_id) {
-          const previous = this.recovering ? this.pendingTools.get(session.id) : undefined;
-          const pending = previous ?? new Set<string | null>();
-          pending.add(payload.tool_use_id ?? null);
-          this.pendingTools.set(session.id, pending);
-        } else this.pendingTools.delete(session.id);
+        if (this.recovering || toolId) this.trackTool(session.id, toolId);
+        else this.pendingTools.delete(session.id);
         this.needsYou(
           session,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
@@ -469,9 +489,26 @@ export class ClaudeAdapter {
         this.store.addActivity(session.id, 'Ended', 'done', event.at);
         break;
     }
+    const current = this.store.getSession(session.id);
+    if (!session.outside && !this.stale && (!saved || event.at >= saved.at)) {
+      const ids = saved?.at === event.at ? saved.ids : [];
+      if (!ids.includes(hookId)) ids.push(hookId);
+      const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
+      this.store.setValue(
+        turnKey,
+        JSON.stringify({ at: event.at, ids, pending: tools ? [...tools] : undefined }),
+      );
+    }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
-    return this.stale ? null : this.store.getSession(session.id);
+    return this.stale ? null : current;
+  }
+
+  private trackTool(sessionId: string, toolId: string | null): void {
+    const previous = this.recovering ? this.pendingTools.get(sessionId) : undefined;
+    const pending = previous ?? new Set<string | null>();
+    pending.add(toolId);
+    this.pendingTools.set(sessionId, pending);
   }
 
   private codexAnswersItself(session: SessionRecord, payload: Payload): boolean {

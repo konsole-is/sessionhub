@@ -2276,7 +2276,7 @@ describe('daemon over its socket', () => {
       agent: 'claude' | 'codex' | null = 'claude',
       spooled: (string | { event: string; toolId?: string; at?: number })[] = [],
       payload = {},
-      promptAt?: number,
+      live: { event: string; at: number; toolId?: string }[] = [],
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2287,13 +2287,13 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      if (promptAt !== undefined)
+      for (const { event, at, toolId } of live)
         await client.request(
           'hooks.event',
           hookEvent(
-            'UserPromptSubmit',
-            { session_id: 'original' },
-            { sessionEnv: session.id, at: promptAt },
+            event,
+            { session_id: 'original', tool_use_id: toolId },
+            { sessionEnv: session.id, at },
           ),
         );
       await restartDaemon(
@@ -2565,7 +2565,64 @@ describe('daemon over its socket', () => {
           'claude',
           [{ event: 'Stop', at: at + offset }],
           {},
-          at,
+          [{ event: 'UserPromptSubmit', at }],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it('keeps a saved permission pending when replay duplicates the prompt', async () => {
+      const at = Date.now() - 1000;
+      const prompt = { event: 'UserPromptSubmit', at };
+      const { hook, messages } = await recover('idle', 'claude', [prompt], {}, [
+        prompt,
+        { event: 'PermissionRequest', at, toolId: 'pending' },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('matches a replayed result even when the saved request is a duplicate', async () => {
+      const at = Date.now() - 1000;
+      const request = { event: 'PermissionRequest', at, toolId: 'done' };
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [request, { event: 'PostToolUse', at: at + 1, toolId: 'done' }],
+        {},
+        [request],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it('ignores a replayed request older than the saved tool result', async () => {
+      const at = Date.now() - 1000;
+      const request = { event: 'PermissionRequest', at, toolId: 'done' };
+      const { hook, messages } = await recover('working', 'claude', [request], {}, [
+        request,
+        { event: 'PostToolUse', at: at + 1, toolId: 'done' },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it.each([
+      ['claude', 'AskUserQuestion', 'question', 'question', 1],
+      ['codex', 'request_user_input', undefined, undefined, 1],
+      ['claude', 'AskUserQuestion', 'question', 'other', 0],
+    ] as const)(
+      'matches %s %s request %s against result %s',
+      async (agent, tool_name, question, result, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          agent,
+          [
+            { event: 'PreToolUse', toolId: question },
+            { event: 'PostToolUse', toolId: result },
+          ],
+          { tool_name },
         );
         await hook('SessionStart', 'original');
         expect(await messages()).toHaveLength(count);
