@@ -43,13 +43,18 @@ type Payload = z.infer<typeof payloadSchema>;
 interface SavedHooks {
   at: number;
   ids: string[];
-  pending?: (string | null)[];
+  pending?: [string | null, number][];
 }
 
 function savedHooks(value: string | null): SavedHooks | null {
   if (!value) return null;
   const saved = JSON.parse(value);
-  return typeof saved === 'number' ? { at: saved, ids: ['UserPromptSubmit'] } : saved;
+  if (typeof saved === 'number') return { at: saved, ids: ['UserPromptSubmit'] };
+  if (saved.pending)
+    saved.pending = saved.pending.map((entry: string | null | [string | null, number]) =>
+      Array.isArray(entry) ? entry : [entry, saved.at],
+    );
+  return saved;
 }
 
 /** The form of an agent session id. sessionhub puts it into a `--resume` command line. */
@@ -256,7 +261,7 @@ export class ClaudeAdapter {
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
-  private readonly pendingTools = new Map<string, Set<string | null>>();
+  private readonly pendingTools = new Map<string, Map<string | null, number>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
   private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
@@ -308,11 +313,16 @@ export class ClaudeAdapter {
     const hookId =
       event.id ??
       `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
-    if (
+    const delayed = this.recovering && saved && event.at < saved.at;
+    if (delayed) {
+      if (event.event !== 'PostToolUse' || !payload.tool_use_id || session.state !== 'needs_you')
+        return null;
+      const request = saved.pending?.find(([id]) => id === `tool:${payload.tool_use_id}`);
+      if (!request || event.at < request[1]) return null;
+    } else if (
       this.recovering &&
-      saved &&
-      (event.at < saved.at ||
-        (event.at === saved.at && (saved.ids.includes(hookId) || saved.ids.includes(event.event))))
+      saved?.at === event.at &&
+      (saved.ids.includes(hookId) || saved.ids.includes(event.event))
     )
       return null;
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
@@ -341,6 +351,14 @@ export class ClaudeAdapter {
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (delayed) {
+      const pending = new Map(saved.pending);
+      pending.delete(`tool:${payload.tool_use_id}`);
+      this.pendingTools.set(session.id, pending);
+      this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
+      if (!pending.size) this.setState(session, 'working');
+      return this.store.getSession(session.id);
+    }
     if (codex) {
       if (event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string') {
         this.codexTurns.set(session.id, payload.turn_id);
@@ -358,7 +376,7 @@ export class ClaudeAdapter {
       if (this.recovering ? session.state !== 'needs_you' : session.attentionKind !== 'permission')
         this.pendingTools.delete(session.id);
       else if (this.recovering && saved?.pending)
-        this.pendingTools.set(session.id, new Set(saved.pending));
+        this.pendingTools.set(session.id, new Map(saved.pending));
       if (payload.session_id) patch.agentSessionId = payload.session_id;
       if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
       if (event.configDir) patch.configDir = event.configDir;
@@ -405,7 +423,7 @@ export class ClaudeAdapter {
         if (this.stale) break;
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
-          this.trackTool(session.id, toolId);
+          this.trackTool(session.id, toolId, event.at);
           this.needsYou(session, question, event.at, null);
         } else if (!this.recovering && !this.pendingTools.has(session.id))
           this.setState(session, 'working');
@@ -423,13 +441,13 @@ export class ClaudeAdapter {
       case 'PermissionRequest': {
         if (this.stale) break;
         if (question) {
-          this.trackTool(session.id, toolId);
+          this.trackTool(session.id, toolId, event.at);
           this.needsYou(session, question, event.at, null);
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
         if (this.recovering || toolId || this.pendingTools.has(session.id))
-          this.trackTool(session.id, toolId);
+          this.trackTool(session.id, toolId, event.at);
         this.needsYou(
           session,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
@@ -508,9 +526,9 @@ export class ClaudeAdapter {
     return this.stale ? null : current;
   }
 
-  private trackTool(sessionId: string, toolId: string | null): void {
-    const pending = this.pendingTools.get(sessionId) ?? new Set<string | null>();
-    pending.add(toolId);
+  private trackTool(sessionId: string, toolId: string | null, at: number): void {
+    const pending = this.pendingTools.get(sessionId) ?? new Map<string | null, number>();
+    pending.set(toolId, at);
     this.pendingTools.set(sessionId, pending);
   }
 

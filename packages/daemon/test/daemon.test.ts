@@ -2577,6 +2577,49 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      [1, 'first', 1],
+      [-1, 'first', 0],
+      [1, 'unrelated', 0],
+    ] as const)(
+      'checks a delayed result at offset %i for %s against its own request',
+      async (offset, toolId, count) => {
+        const at = Date.now() - 1000;
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [
+            { event: 'PostToolUse', at: at + offset, toolId },
+            { event: 'PostToolUse', at: at + 3, toolId: 'second' },
+          ],
+          {},
+          [
+            { event: 'PermissionRequest', at, toolId: 'first' },
+            { event: 'PermissionRequest', at: at + 2, toolId: 'second' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it('resumes when a delayed result finishes the last saved request', async () => {
+      const at = Date.now() - 1000;
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [{ event: 'PostToolUse', at: at + 1, toolId: 'first' }],
+        {},
+        [
+          { event: 'PermissionRequest', at, toolId: 'first' },
+          { event: 'PermissionRequest', at: at + 2, toolId: 'second' },
+          { event: 'PostToolUse', at: at + 3, toolId: 'second' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it.each([
       [-1, 1],
       [1, 0],
     ] as const)(
