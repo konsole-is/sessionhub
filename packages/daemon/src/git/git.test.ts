@@ -963,9 +963,9 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
     return { remote, agent, mirrors, fetch };
   }
 
-  it.each([false, true])(
-    'fetches only missing base blobs for partial matches (later removal: %s)',
-    async (removed) => {
+  it.each(['tip', 'merge', 'history'])(
+    'fetches only missing base blobs for partial matches (%s)',
+    async (at) => {
       const { remote, agent, mirrors, fetch } = setupFetch();
       const path = 'lines.txt';
       const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
@@ -975,10 +975,16 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
       agent.git('fetch', '-q', remote.dir, 'main');
       agent.git('switch', '-qc', 'feature', since);
       commit(agent.git, agent.dir, path, partial);
+      if (at === 'history') commit(remote.git, remote.dir, 'feature.txt', 'squash\n');
+      const boundary = remote.git('rev-parse', 'HEAD');
       commit(remote.git, remote.dir, path, partial.replace('seven', 'SEVEN'));
       const merge = remote.git('rev-parse', 'HEAD');
       const blob = remote.git('rev-parse', 'HEAD:lines.txt');
-      if (removed) commit(remote.git, remote.dir, path, original);
+      if (at === 'merge') commit(remote.git, remote.dir, path, original);
+      if (at === 'history') {
+        remote.git('rm', '-q', path);
+        remote.git('commit', '-qm', 'delete after landing');
+      }
       const tip = remote.git('rev-parse', 'HEAD');
       const unrelated = remote.git('rev-parse', 'HEAD:f0.txt');
       expect(await fetch()).toBe('fetched');
@@ -990,8 +996,8 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
           tip,
           [{ path, status: 'modified' }],
           mirror,
-          removed ? merge : since,
-          { committed, afterSquash: removed ? since : null },
+          at === 'merge' ? merge : boundary,
+          { committed, afterSquash: at === 'tip' ? null : since },
         );
       await withGlobalConfig('[core]\n\tsshCommand = false\n', async () => {
         expect(await check(true)).toEqual(new Set());

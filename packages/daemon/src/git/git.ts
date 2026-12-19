@@ -895,7 +895,7 @@ async function treeEntries(
 /**
  * Files with the same mode and content on `ref`, or absent there for deletions. Empty when
  * git cannot read `ref`. With `since`, a state in later first-parent history also counts,
- * as does a text edit that merges into the same path and mode on `ref` without changing it.
+ * including partial text matches for committed edits with the same path and mode.
  * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
  * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
  * Pass the actual merge commit as `since` to check its text too and exclude earlier states.
@@ -1046,44 +1046,54 @@ export async function filesOnRef(
           readEnv,
         )
       : null;
-    const candidates = pending.flatMap((file) => {
-      if (landed.has(file.path) || file.status !== 'modified') return [];
-      if (file.oldPath && file.oldPath !== file.path) return [];
+    const candidates: { file: LandedCandidate; hash: string }[] = [];
+    const historical: typeof candidates = [];
+    for (const file of pending) {
+      if (landed.has(file.path) || file.status !== 'modified') continue;
+      if (file.oldPath && file.oldPath !== file.path) continue;
       const mode = modeHere.get(file.path);
-      if (!mode?.startsWith('100')) return [];
+      if (!mode?.startsWith('100')) continue;
       if (
         tracked?.modes.get(file.path) === mode &&
         tracked.hashes.get(file.path) === working.get(file.path)
       )
-        return [];
+        continue;
       const hashes = new Set<string>();
       for (const tree of [target, atMerge]) {
         if (tree?.modes.get(file.path) !== mode) continue;
         const hash = tree.hashes.get(file.path);
         if (hash) hashes.add(hash);
       }
-      return [...hashes].map((hash) => ({ file, hash }));
-    });
-    if (committed && mirror && readEnv && candidates.length)
-      await fetchMissingBlobs(
-        root,
-        mirror,
-        candidates.map(({ hash }) => hash),
-        readEnv,
-      );
-    for (const { file, hash } of candidates) {
-      if (landed.has(file.path)) continue;
-      if (
-        await holdsChange(
+      for (const hash of hashes) candidates.push({ file, hash });
+      if (!committed) continue;
+      for (const state of history.get(file.path) ?? []) {
+        const [pastMode, hash] = state.split(' ');
+        if (pastMode === mode && hash && !hashes.has(hash)) historical.push({ file, hash });
+      }
+    }
+    for (const batch of [candidates, historical]) {
+      const remaining = batch.filter(({ file }) => !landed.has(file.path));
+      if (committed && mirror && readEnv && remaining.length)
+        await fetchMissingBlobs(
           root,
-          afterSquash ?? since,
-          file.path,
-          hash,
+          mirror,
+          remaining.map(({ hash }) => hash),
           readEnv,
-          committed ? working.get(file.path) : undefined,
+        );
+      for (const { file, hash } of remaining) {
+        if (landed.has(file.path)) continue;
+        if (
+          await holdsChange(
+            root,
+            afterSquash ?? since,
+            file.path,
+            hash,
+            readEnv,
+            committed ? working.get(file.path) : undefined,
+          )
         )
-      )
-        landed.add(file.path);
+          landed.add(file.path);
+      }
     }
   }
   return landed;
