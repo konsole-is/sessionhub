@@ -1,7 +1,19 @@
 diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 --- a/lib/windowsPtyAgent.js
 +++ b/lib/windowsPtyAgent.js
-@@ -199,16 +199,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -61,6 +61,11 @@
+         // to avoid blocking the Node.js event loop in ConnectNamedPipe.
+         // See https://github.com/microsoft/node-pty/issues/763
+         this._conoutSocketWorker = options.conoutConnectionFactory(term.conout, this._useConptyDll);
++        // A shell that exits on its own never calls kill to stop the listening worker.
++        this._outSocket.once('close', function () {
++            _this._conoutSocketWorker.dispose();
++            _this._inSocket.destroy();
++        });
+         // Store pending connection info - we'll complete the connection when worker is ready
+         this._pendingPtyInfo = { pty: this._pty, commandLine: commandLine, cwd: cwd, env: env };
+         // Never call connect() before the worker is ready, as ConnectNamedPipe
+@@ -199,16 +204,9 @@ var WindowsPtyAgent = /** @class */ (function () {
          if (!this._useConptyDll) {
              this._inSocket.readable = false;
              this._outSocket.readable = false;
