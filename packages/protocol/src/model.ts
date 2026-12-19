@@ -105,6 +105,8 @@ export type TerminalKind = 'agent' | 'shell';
 
 /** How to move through the history that an agent keeps itself, and how its messages look. */
 export interface TerminalHistory {
+  /** The keys that go to the top of the conversation when the agent supports it. */
+  toStart?: string;
   /** The keys that go to the bottom of the conversation. */
   toEnd: string;
   /** The keys that go up by less than one screen. */
@@ -115,6 +117,12 @@ export interface TerminalHistory {
   down: string;
   /** What the first row of a message of the owner starts with. */
   messageMark: string;
+  /** The headings and key to page through instructions that sessionhub adds to the first prompt. */
+  launchTask?: { pageDown: string; instructions: string; task: string };
+  /** Whether the input below a horizontal rule uses the same mark as a sent prompt. */
+  draftBelowRule?: boolean;
+  /** Whether the agent also prints prompts to normal terminal scrollback. */
+  scrollback?: boolean;
 }
 
 export interface Terminal {
