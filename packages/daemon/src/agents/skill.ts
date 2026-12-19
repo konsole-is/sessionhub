@@ -21,20 +21,27 @@ person who did not watch you work and who reads many sessions in one sitting.
 
 Call report_status before you start a phase or step of the work, with that phase or
 step as \`doing\`. Do this before the first edit or command of that work, so that the
-overview shows what you work on now and not what you finished a turn ago. If the work
-starts something new, add its phase or step first. Also call report_status when a turn
-ends with progress, and when you stop to wait for the owner. It replaces the summary
+phases show what you work on now. If the work starts something new, add its phase
+or step first. Also call report_status when a turn ends with progress and when you
+stop to wait for the owner. It replaces the summary
 and the phases. So call read_status first: it returns the summary, phases and diagram
 that the owner sees now, in the shape that report_status takes, and the time of that
 report. Change that report. Do not write it again from memory.
 To show the owner that you wait for them, also call end_turn (see below).
 
-- \`summary\`: a short recap of the whole session, for an owner who comes back to it
-  later. In three to six plain sentences, say what the session set out to do, what it
-  did, and what is left, as outcomes: what works now or changed for the owner. Say
-  what waits for the owner. Write it again from the start of the session each time,
-  not about the last turn alone. Do not repeat what the overview shows elsewhere, such
-  as pull request numbers or file names, and do not list every file or command.
+- \`summary\`: explain the whole session to someone who comes back weeks later
+  and reads only this paragraph. Start with the problem the owner saw or what
+  they wanted to do. For each main task, describe the specific behavior and
+  what changed or what you learned. If a question remains open, say what is
+  still unknown. Aim for three to six plain sentences.
+  - “The terminal fix merged” leaves the reader guessing. Write “Codex users
+    could lose sight of earlier messages in the terminal. They can now scroll
+    back through the conversation.” For a setting, say what it controls.
+  - Keep the explanation of earlier tasks when a new one starts. If the old
+    summary is vague, recover the details from the conversation. If only
+    progress changed, reuse a clear summary word for word.
+  - Put test runs, CI, reviews, merge status and links in the phases. Use
+    end_turn for what you are waiting on.
 - \`phases\`: for work with more than two steps. Keep the titles that read_status
   returns, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
   Use \`waiting\` only when the owner must act. Add a phase when new work starts that
