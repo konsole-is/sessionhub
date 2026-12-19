@@ -20,6 +20,10 @@ const IGNORED =
   // eslint-disable-next-line no-control-regex
   /^\x1b(?:$|\[M|\[<|\[[IO]$|\[\??[\d;]*[cnR]$|\[\?[\d;]*u$|\[\?[\d;]*\$y$|[\]P_^])/;
 
+function movesCursor(key: string): boolean {
+  return key.startsWith('\x1b') && /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[1478]~)$/.test(key.slice(1));
+}
+
 interface Draft {
   /** The text as far as the keys tell. */
   text: string[];
@@ -62,7 +66,8 @@ export class DraftTracker {
       } else if (ERASES.has(key)) {
         if (!draft.unsure) draft.text.pop();
       } else if (key >= ' ') draft.text.push(key);
-      else if (!IGNORED.test(key)) draft.unsure = true;
+      else if (!IGNORED.test(key) && (draft.text.length > 0 || !movesCursor(key)))
+        draft.unsure = true;
     }
     return submitted;
   }

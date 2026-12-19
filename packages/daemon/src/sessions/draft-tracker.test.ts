@@ -56,4 +56,18 @@ describe('DraftTracker', () => {
     drafts.forget('t');
     expect(drafts.has('t')).toBe(false);
   });
+
+  it.each(['\x1b[D', '\x1bOC', '\x1b[1;5D', '\x1b[H', '\x1b[F'])(
+    'does not count cursor movement %j on an empty line as a submission',
+    (key) => {
+      const drafts = new DraftTracker();
+      drafts.typed('t', key);
+      expect(drafts.typed('t', '\r')).toBe(false);
+    },
+  );
+
+  it('still counts Enter after a history recall followed by Left Arrow', () => {
+    const drafts = new DraftTracker();
+    expect(drafts.typed('t', '\x1b[A\x1b[D\r')).toBe(true);
+  });
 });

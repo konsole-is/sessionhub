@@ -2481,6 +2481,29 @@ describe('daemon over its socket', () => {
         expect(await messages()).toHaveLength(0);
       },
     );
+
+    it('keeps the message after Left Arrow and Enter on an empty line', async () => {
+      const { hook, messages, write } = await recover('working');
+      await write('\x1b[D\r');
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it('refreshes a stale foreground group before accepting a Claude start', async () => {
+      const { hook, messages, session } = await recover('working');
+      const job = vi.spyOn(daemon.host, 'runsJob').mockReturnValue(false);
+      const refresh = vi.spyOn(daemon.host, 'refreshForeground').mockImplementation(async () => {
+        job.mockReturnValue(true);
+      });
+      try {
+        await hook('SessionStart', 'original');
+        expect(daemon.sessions.get(session.id).state).toBe('idle');
+        expect(await messages()).toHaveLength(1);
+      } finally {
+        refresh.mockRestore();
+        job.mockRestore();
+      }
+    });
   });
 
   it('resumes a live session on its own after a restart, and does not end it', async () => {

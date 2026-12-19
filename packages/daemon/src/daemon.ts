@@ -446,8 +446,7 @@ export class Daemon {
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const event = params as HookEventParams;
-    if (event?.agent === 'codex' && event.event === 'SessionStart')
-      await this.sessions.refreshAgents();
+    if (event?.event === 'SessionStart') await this.sessions.refreshAgents();
     const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
