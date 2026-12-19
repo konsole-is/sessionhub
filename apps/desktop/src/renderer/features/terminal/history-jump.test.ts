@@ -943,4 +943,73 @@ describe('message markers', () => {
     );
     expect(last).toBe('end');
   });
+
+  function pagedCodex(lines: string[], height: number, step: number) {
+    const bottom = lines.length - height;
+    let top = bottom;
+    return {
+      top: () => top,
+      send: async (key: string) => {
+        if (key === 'end') top = bottom;
+        if (key === 'page') top = Math.max(0, top - step);
+        if (key === 'up') top = Math.max(0, top - 1);
+        if (key === 'down') top = Math.min(bottom, top + 1);
+        return lines.slice(top, top + height).map(plain);
+      },
+    };
+  }
+
+  it.each([3, 4])('tracks each duplicate across four-row pages moving by %i', async (step) => {
+    const lines = [
+      'Start',
+      'More',
+      '',
+      ...Array.from({ length: 4 }, (_, i) => ['› ok', '', 'Answer ' + i]).flat(),
+      'extra',
+    ];
+    for (let newer = 0; newer <= 4; newer++) {
+      const screen = pagedCodex(lines, 4, step);
+      const state = await jumpToMessage(screen, codex, 'ok', newer, new AbortController().signal);
+      expect(state).toBe(newer === 4 ? 'missing' : 'found');
+      if (newer < 4) expect([0, 1, 2, 3]).toContain(12 - 3 * newer - screen.top());
+    }
+  });
+
+  it('positions an already verified cross-page prompt near the top while it is still clipped', async () => {
+    const lines = [
+      'One',
+      'Two',
+      'Three',
+      'Four',
+      'Five',
+      '› Repair',
+      '  the',
+      '  retry',
+      '  queue',
+      '  without',
+      '  losing',
+      '  work',
+    ];
+    const screen = pagedCodex(lines, 6, 6);
+    expect(
+      await jumpToMessage(
+        screen,
+        codex,
+        'Repair the retry queue without losing work',
+        0,
+        new AbortController().signal,
+      ),
+    ).toBe('found');
+    expect([0, 1, 2, 3]).toContain(5 - screen.top());
+  });
+
+  it('does not count two visible duplicates again when the answer between them changes', async () => {
+    const screen = {
+      send: async (key: string) =>
+        ['› ok', '', key === 'end' ? 'Answer' : 'Updated', '› ok', ''].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 2, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
 });

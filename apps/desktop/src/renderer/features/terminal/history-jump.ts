@@ -336,7 +336,8 @@ export async function jumpToMessage(
       await screen.send(history.toEnd);
       return 'missing';
     }
-    let keys = history.pageUp;
+    // Keep an overlap while the skipped prompt is visible, even when a page would replace every row.
+    let keys = launch && passed !== null && !still ? history.up : history.pageUp;
     if (insideLaunch && launch) {
       const content = codexContent(rows);
       const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
@@ -439,6 +440,23 @@ async function readLaunchTask(
   return 'missing';
 }
 
+function stillMatches(
+  rows: ScreenRow[],
+  row: number,
+  history: TerminalHistory,
+  wanted: Wanted,
+  first: string,
+) {
+  if (!history.launchTask) return matches(rows, history, wanted).includes(row);
+  if (rows[row]?.text !== first) return false;
+  const message = messageAt(rows, row, history.messageMark);
+  if (fits(message.text, wanted)) return true;
+  if (!wanted.start.startsWith(message.text)) return false;
+  // A verified prompt can still extend below the viewport while moving toward the top.
+  const content = codexContent(rows);
+  return message.end >= content.rows.length - Number(content.spacer);
+}
+
 async function moveNearTop(
   screen: HistoryScreen,
   history: TerminalHistory,
@@ -456,7 +474,9 @@ async function moveNearTop(
     const task = taskEnd(rows, row, history) >= 0;
     if (
       now <= 0 ||
-      (task ? taskEnd(next, now, history) < 0 : !matches(next, history, wanted).includes(now))
+      (task
+        ? taskEnd(next, now, history) < 0
+        : !stillMatches(next, now, history, wanted, rows[row]!.text))
     ) {
       if (signal.aborted) return 'stopped';
       const restored = conversation(await screen.send(history.up), history);
