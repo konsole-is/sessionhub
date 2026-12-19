@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { defaultConfig } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import { session } from '../../stories/fixtures.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
@@ -28,6 +30,7 @@ const handlers: StoryHandlers = {
 type Action = 'launch' | 'delete' | null;
 
 function Preview({ initial }: { initial: Action }) {
+  const client = useQueryClient();
   const [action, setAction] = useState(initial);
   const [sessions, setSessions] = useState(storySessions);
   const [deleted, setDeleted] = useState(false);
@@ -37,6 +40,16 @@ function Preview({ initial }: { initial: Action }) {
   const launch = () => setAction('launch');
   const remove = () => setAction('delete');
   const close = () => setAction(null);
+
+  useEffect(() => {
+    client.setQueryData(keys.projects, deleted ? [] : [project]);
+    if (deleted) client.removeQueries({ queryKey: keys.project(project.id) });
+    else
+      client.setQueryData(keys.project(project.id), {
+        ...storyProject,
+        sessionIds: sessions.filter((row) => row.projectId === project.id).map((row) => row.id),
+      });
+  }, [client, deleted, sessions]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
