@@ -46,35 +46,35 @@ function templateWords(template: string): string[] {
 }
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
-export function codexCommand(command: string) {
-  return agentCommand(command, 'codex', 'CODEX_HOME');
+export function codexCommand(command: string, shell = 'bash') {
+  return agentCommand(command, 'codex', 'CODEX_HOME', shell);
 }
 
 /** Codex arguments before a shell separator, comment or `--`, or null for another program. */
-export function codexArguments(command: string): string[] | null {
-  const start = codexCommand(command).argumentsAt;
+export function codexArguments(command: string, shell = 'bash'): string[] | null {
+  const start = codexCommand(command, shell).argumentsAt;
   if (start === undefined) return null;
-  return shellWords(command, start).words;
+  return shellWords(command, shell, start).words;
 }
 
-export function claudeCommand(command: string) {
-  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
+export function claudeCommand(command: string, shell = 'bash') {
+  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
 }
 
 /**
  * Adds the shell words `words`, which start with a space, to the arguments of the agent that
  * `command` starts: before a comment, another command or a `--` that follows them.
  */
-export function addAgentArguments(command: string, words: string): string {
-  const codex = codexCommand(command);
-  const start = (codex.matches ? codex : claudeCommand(command)).argumentsAt;
-  const end = start === undefined ? command.length : shellWords(command, start).end;
+export function addAgentArguments(command: string, words: string, shell = 'bash'): string {
+  const codex = codexCommand(command, shell);
+  const start = (codex.matches ? codex : claudeCommand(command, shell)).argumentsAt;
+  const end = start === undefined ? command.length : shellWords(command, shell, start).end;
   if (!words || end === command.length) return command + words;
   return `${command.slice(0, end).replace(/[ \t]+$/, '')}${words} ${command.slice(end)}`;
 }
 
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
-function shellWord(line: string, start: number) {
+function shellWord(line: string, start: number, shell: string) {
   const closers: string[] = [];
   let word = '';
   let i = start;
@@ -88,6 +88,11 @@ function shellWord(line: string, start: number) {
       i++;
       continue;
     }
+    if (shell === 'fish' && close === "'" && c === '\\' && (next === "'" || next === '\\')) {
+      word += next;
+      i++;
+      continue;
+    }
     if (c === close) {
       closers.pop();
       if (!closers.length && (c === '"' || c === "'")) continue;
@@ -98,7 +103,7 @@ function shellWord(line: string, start: number) {
         i++;
         continue;
       }
-      if (c === '`') closers.push(c);
+      if (c === '`' && shell !== 'fish') closers.push(c);
       else if (close !== '"') {
         if (c === '"' || c === "'") {
           closers.push(c);
@@ -112,7 +117,7 @@ function shellWord(line: string, start: number) {
 }
 
 /** Shell words without redirects. After the executable, `--` ends the options. */
-function shellWords(command: string, argumentsAt?: number) {
+function shellWords(command: string, shell: string, argumentsAt?: number) {
   const words: string[] = [];
   const spans: Span[] = [];
   let target = false;
@@ -138,7 +143,7 @@ function shellWords(command: string, argumentsAt?: number) {
       continue;
     }
     const start = i;
-    const { word, end } = shellWord(command, start);
+    const { word, end } = shellWord(command, start, shell);
     i = end;
     const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
     if (!target && !descriptor) {
@@ -153,8 +158,8 @@ function shellWords(command: string, argumentsAt?: number) {
   return { words, spans, end: i };
 }
 
-function agentCommand(command: string, agent: string, variable: string) {
-  const { words, spans } = shellWords(command);
+function agentCommand(command: string, agent: string, variable: string, shell: string) {
+  const { words, spans } = shellWords(command, shell);
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;

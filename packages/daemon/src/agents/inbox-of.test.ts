@@ -111,3 +111,13 @@ it.each([
 ])('adds missing scrollback and session flags to %s', (command, args) => {
   expect(codexLaunchArgs(command)).toEqual(args);
 });
+
+it('sees existing options after an escaped apostrophe in Fish', () => {
+  expect(codexLaunchArgs("codex 'it\\'s a prompt' --no-alt-screen", 'fish')).toEqual([
+    '--no-daemon',
+  ]);
+});
+
+it('keeps a backslash literal at the end of a single-quoted Bash argument', () => {
+  expect(codexLaunchArgs("codex 'a\\' --remote=unix:///x", 'bash')).toEqual(['--no-alt-screen']);
+});

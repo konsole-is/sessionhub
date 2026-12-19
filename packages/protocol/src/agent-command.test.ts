@@ -68,3 +68,14 @@ it('recognizes an agent by its full path on Windows', () => {
 it('keeps redirects when removing exec for the foreground command', () => {
   expect(codexCommand('exec >log codex').foreground).toBe('>log codex');
 });
+
+it('keeps the following command separate after an escaped Fish apostrophe', () => {
+  const command = "codex 'it\\'s a prompt' --remote=unix:///x";
+  expect(addAgentArguments(command + '; echo', ' --new', 'fish')).toBe(command + ' --new ; echo');
+});
+
+it('recognizes Fish options after a literal backtick', () => {
+  expect(addAgentArguments('codex test`word -- prompt', ' --new', 'fish')).toBe(
+    'codex test`word --new -- prompt',
+  );
+});

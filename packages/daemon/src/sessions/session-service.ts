@@ -1903,13 +1903,19 @@ export class SessionService {
     const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
+    const shell = process.platform === 'win32' ? 'bash' : basename(this.ownShell());
     const assembled = addAgentArguments(
       command,
       model + instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('') + prompt,
+      shell,
     );
-    const flags = codexLaunchArgs(assembled);
+    const flags = codexLaunchArgs(assembled, shell);
     if (!flags.length) return assembled;
-    return addAgentArguments(assembled, flags.map((word) => ` ${shellQuote(word)}`).join(''));
+    return addAgentArguments(
+      assembled,
+      flags.map((word) => ` ${shellQuote(word)}`).join(''),
+      shell,
+    );
   }
 
   private requireIsolatedLaunch(
@@ -2033,7 +2039,7 @@ export class SessionService {
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
-    const { foreground } = codexCommand(command);
+    const { foreground } = codexCommand(command, basename(shell.shell));
     if (foreground) {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
