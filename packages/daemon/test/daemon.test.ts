@@ -2452,6 +2452,44 @@ describe('daemon over its socket', () => {
     expect(activity).not.toContain('Ended');
   });
 
+  it.each(['idle', 'starting', 'working'] as const)(
+    'keeps a completed %s session in Done without relaunching it after a restart',
+    async (state) => {
+      const { session } = await startSession();
+      const done = {
+        delivered: [],
+        leftOut: [],
+        summary: 'Finished.',
+        at: Date.now(),
+        clearedAt: null,
+      };
+      daemon.store.updateSession(session.id, { state, done, agentSessionId: 'original' });
+      await restartDaemon();
+      expect(daemon.sessions.get(session.id)).toMatchObject({
+        state: 'ended',
+        needsReopen: false,
+        done,
+      });
+      expect(daemon.sessions.agentRunning(session.id)).toBe(false);
+      await client.request('sessions.reopen', { sessionId: session.id });
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
+    },
+  );
+
+  it('ignores a stale reopen flag on an ended session after a restart', async () => {
+    const { session } = await startSession();
+    await daemon.sessions.stop(session.id);
+    const { endedAt } = daemon.sessions.get(session.id);
+    daemon.store.updateSession(session.id, { needsReopen: true });
+    await restartDaemon();
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'ended',
+      endedAt,
+      needsReopen: false,
+    });
+    expect(await daemon.sessions.reopenAll()).toBe(0);
+  });
+
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
     await client.request('sessions.stop', { sessionId: session.id });

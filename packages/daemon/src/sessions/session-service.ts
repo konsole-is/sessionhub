@@ -1722,13 +1722,25 @@ export class SessionService {
   }
 
   /**
-   * Runs once when the daemon starts. Terminals do not survive the daemon, so every
-   * hosted session that was live must be reopened.
+   * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
+   * A completed session keeps its report until the owner starts another turn.
    */
   recoverAfterStart(): Map<string, string> {
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
-      if (session.outside || session.state === 'ended' || session.state === 'archived') continue;
+      if (session.outside || session.state === 'ended' || session.state === 'archived') {
+        if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
+        continue;
+      }
+      if (session.done) {
+        this.store.updateSession(session.id, {
+          state: 'ended',
+          endedAt: session.done.at,
+          needsReopen: false,
+          attention: null,
+        });
+        continue;
+      }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });

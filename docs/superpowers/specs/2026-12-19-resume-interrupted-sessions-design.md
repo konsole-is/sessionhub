@@ -6,10 +6,14 @@ hosted session that was working when the daemon stopped.
 
 ## Which sessions get a message
 
-After the daemon reads queued hook events, remember the sessions in
-`working` and their agent conversation IDs before recovery sets them to idle.
-Leave all other states alone. In particular, a session waiting for CI has
-ended its turn, and a session asking for permission still needs the owner.
+After the daemon reads queued hook events, keep ended sessions closed.
+If a hosted session has a completion report, keep the report and leave the
+agent stopped. This also restores sessions that an earlier restart left
+in Starting. The owner can still reopen them.
+
+Remember unfinished sessions in `working` and their agent conversation IDs
+before recovery sets them to idle. A session waiting for CI or asking for
+permission gets no continuation message.
 
 When automatic recovery reopens the same conversation and the agent is
 ready, send one message through the existing agent message queue.
