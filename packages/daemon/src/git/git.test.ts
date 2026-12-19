@@ -195,6 +195,43 @@ describe('resolveBase', () => {
 });
 
 describe('filesOnRef', () => {
+  it.each([false, true])(
+    'recognizes part of an edit present at squash time (mirror: %s)',
+    async (mirrored) => {
+      const { dir, git } = repo();
+      const path = 'lines.txt';
+      const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+      commit(git, dir, path, original);
+      git('switch', '-qc', 'feature');
+      commit(git, dir, 'feature.txt', 'feature\n');
+      const afterSquash = git('rev-parse', 'HEAD');
+      const upstream = mirrored ? repo() : { dir, git };
+      if (mirrored) {
+        upstream.git('fetch', '-q', dir, 'main', 'feature');
+        upstream.git('switch', '-qc', 'base', git('rev-parse', 'main'));
+      } else git('switch', '-q', 'main');
+      const partial = original.replace('one', 'ONE');
+      commit(upstream.git, upstream.dir, path, partial.replace('seven', 'SEVEN'));
+      upstream.git('merge', '--squash', '-q', afterSquash);
+      upstream.git('commit', '-qm', 'squash');
+      const merge = upstream.git('rev-parse', 'HEAD');
+      git('switch', '-q', 'feature');
+      const check = () =>
+        filesOnRef(
+          dir,
+          merge,
+          [{ path, status: 'modified' }],
+          mirrored ? join(upstream.dir, '.git') : null,
+          merge,
+          { committed: true, afterSquash },
+        );
+      commit(git, dir, path, partial);
+      expect(await check()).toEqual(new Set([path]));
+      commit(git, dir, path, partial.replace('four', 'FOUR'));
+      expect(await check()).toEqual(new Set());
+    },
+  );
+
   it('finds the files that a squash merge already put on the base branch', async () => {
     const { dir, git } = repo();
     git('switch', '-q', '-c', 'feat/b');
