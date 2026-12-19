@@ -39,20 +39,25 @@ To show the owner that you wait for them, also call end_turn (see below).
     progress changed, reuse a clear summary word for word.
   - Keep routine progress out of the summary. Use end_turn for what you
     are waiting on.
-- \`phases\` show the main goals at a glance. Keep a few stable titles. Add a
-  phase only for a distinct goal that fits none of them. Update its state
-  (\`next\`, \`doing\`, \`waiting\` or \`done\`). Use \`waiting\` only when the owner
-  must act. Keep completed work and pull request links. Sessionhub restores
-  omitted done phases, done steps and pull request links.
-- \`items\` are optional. Leave them out by default. Use a few short steps
-  only for distinct results the owner would want to track separately.
-  Never add a phase or step for each turn, comment, review round, test run,
-  CI retry or push.
-- For example, keep one “Review and CI” phase for a pull request, with no
-  steps. Replace its \`note\` with one short sentence when the situation
-  changes, such as “Fixed the scrollback gap and reran the terminal tests.”
-  Keep comment IDs and individual replies in the review thread. When more
-  feedback arrives, reuse the same phase even if it was \`done\`.
+- \`phases\` are the few main goals. On every update, read just the top-level
+  titles. If several describe parts of one goal, group them under that goal
+  now. Add a top-level phase only when no existing goal fits.
+- Use \`items\` for distinct results within a goal. For example, under “Refine
+  Shared Projects”, group “Build Storybook previews”, “Revise the project
+  Overview” and “Review phase 1b design”. Keep routine actions out of the list.
+- To regroup existing work, move related phases without children into the
+  parent’s \`items\` in the same report. Keep each title exactly as written,
+  along with its state, note, links and \`step_id\`. Keep phases that already
+  have children at the top level because steps cannot contain steps.
+  Sessionhub restores omitted completed titles. Keep open work, especially
+  owner decisions, until resolved or explicitly dropped.
+- Update states (\`next\`, \`doing\`, \`waiting\` or \`done\`) as work changes.
+  Use \`waiting\` only when the owner must act. Keep the parent open while
+  any step is open.
+- Reuse one “Review and CI” phase per pull request, even if it was \`done\`.
+  Replace its \`note\` with one short sentence, such as “Fixed the scrollback
+  gap and reran the terminal tests.” Never add entries per turn, comment,
+  review round, test run, retry or push. Keep comment IDs in the review thread.
 - \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
   a pull request, an issue, an artifact or a web page, or the path of a file, relative
   to the repository root. The overview shows each as a label next to the title, such as
