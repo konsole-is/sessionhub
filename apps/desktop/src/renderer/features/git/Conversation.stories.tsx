@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useId, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type {
@@ -316,14 +316,17 @@ function Row({
   const messages = thread?.comments ?? (entry.kind === 'comment' ? [entry.comment] : []);
   const last = messages.at(-1);
   const auto = entry.autoFixed;
-  const privateChat = panel === 'chat';
+  const [channel, setChannel] = useState<'chat' | 'reply'>('chat');
+  const privateChat = channel === 'chat';
+  const prefix = useId();
   const [original] = useState(entry);
   const note = original?.question ?? (original?.autoFixed ? last?.body : null);
   const decide = (action: 'accept' | 'reopen' | 'read' | 'resolve') => {
     const next = { ...item };
     if (action === 'accept' || action === 'reopen')
       next.autoFixed = item.autoFixed.filter((f) => f !== auto);
-    if (action === 'read') next.waiting = item.waiting.filter((w) => w.id !== entry.waitingId);
+    if (action === 'read' || (action === 'resolve' && !thread?.resolved && !entry.question))
+      next.waiting = item.waiting.filter((w) => w.id !== entry.waitingId);
     if (action === 'reopen' && thread && last)
       next.waiting = [
         ...item.waiting,
@@ -358,7 +361,7 @@ function Row({
       : waiting
         ? 'Review thread'
         : '';
-  const channel = privateChat ? 'chat' : 'reply';
+
   const count = messages.length + replies.length;
   return (
     <article
@@ -371,7 +374,8 @@ function Row({
         data-part
         aria-expanded={expanded}
         onClick={() => {
-          setPanel(entry.question || chat.length ? 'chat' : '');
+          setPanel('');
+          setChannel('chat');
           onOpen();
         }}
       >
@@ -405,15 +409,15 @@ function Row({
         <div className={styles.detail}>
           {thread && (
             <div className={styles.meta}>
-              <button onClick={() => toggle('changes')}>Open in Changes ↗</button>
               <code>
                 {path}
                 {thread.line &&
                   ' · ' + (thread.startLine ? thread.startLine + '–' : '') + thread.line}
               </code>
-              <span>
+              <button onClick={() => toggle('changes')}>Open in Changes ↗</button>
+              <span className={styles.resolution}>
+                {thread.outdated && 'Outdated · '}
                 {thread.resolved ? 'Resolved' : 'Unresolved'} on GitHub
-                {thread.outdated && ' · Outdated'}
               </span>
             </div>
           )}
@@ -440,7 +444,7 @@ function Row({
           {auto && (
             <p className={styles.prompt}>Codex marked this fixed. Does the change look right?</p>
           )}
-          {panel !== 'reopen' && panel !== 'resolve' && (
+          {panel !== 'reopen' && (auto || thread || waiting) && (
             <footer>
               {auto && (
                 <>
@@ -452,34 +456,17 @@ function Row({
                   </Button>
                 </>
               )}
-              {waiting && !entry.question && (
-                <Button variant="primary" onClick={() => decide('read')}>
-                  Mark as read
-                </Button>
-              )}
-              <Button
-                variant={entry.question ? 'primary' : 'default'}
-                onClick={() => toggle('chat')}
-                aria-expanded={privateChat}
-              >
-                <Icon name="comment" size={14} />
-                {entry.question ? 'Answer Codex privately' : 'Chat with Codex'}
-                {(note || chat.length > 0) && ' (' + (Number(!!note) + chat.length) + ')'}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => toggle('reply')}
-                aria-expanded={panel === 'reply'}
-              >
-                Reply on GitHub
-              </Button>
               {thread && (
                 <Button
-                  variant="ghost"
-                  onClick={() => toggle('more')}
-                  aria-expanded={panel === 'more'}
+                  variant={thread.resolved ? 'ghost' : 'primary'}
+                  onClick={() => decide('resolve')}
                 >
-                  More actions <Icon name="down" size={12} />
+                  {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub
+                </Button>
+              )}
+              {waiting && !entry.question && (
+                <Button variant="ghost" onClick={() => decide('read')}>
+                  Mark read in Sessionhub
                 </Button>
               )}
             </footer>
@@ -488,91 +475,108 @@ function Row({
             <aside>
               <p>
                 {thread?.resolved
-                  ? 'Reopen this thread on GitHub and move it to Waits for me?'
-                  : 'Move this open thread from Auto-fixed to Waits for me?'}
+                  ? 'Reopen this thread on GitHub and move it to Needs you?'
+                  : 'Move this open thread from Auto-fixed to Needs you?'}
               </p>
               <Button onClick={() => decide('reopen')}>
-                {thread?.resolved ? 'Reopen and move' : 'Move to Waits for me'}
+                {thread?.resolved ? 'Reopen and move' : 'Move to Needs you'}
               </Button>
               <Button variant="ghost" onClick={() => setPanel('')}>
                 Cancel
               </Button>
             </aside>
           )}
-          {panel === 'more' && (
-            <div className={styles.more}>
-              {thread && (
-                <button onClick={() => toggle('resolve')}>
-                  {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only…
-                </button>
-              )}
-            </div>
-          )}
-          {panel === 'resolve' && thread && (
-            <aside>
-              <p>
-                This changes the public thread on GitHub.
-                {auto && ' The fix will stay in Auto-fixed.'}
-              </p>
-              <Button onClick={() => decide('resolve')}>
-                {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only
-              </Button>
-              <Button variant="ghost" onClick={() => setPanel('')}>
-                Cancel
-              </Button>
-            </aside>
-          )}
-          {(privateChat || panel === 'reply') && (
-            <aside>
-              {privateChat && (
-                <>
-                  <b>Private chat with Codex</b>
-                  {!entry.question && ' · Nothing to answer'}
-                  {original.autoFixed && (
-                    <p>Auto-fix sent this to Codex · {when(entry.at + 60000)}</p>
-                  )}
-                  {note && <p>Codex · {note}</p>}
-                  {chat.map((text, i) => (
-                    <p key={i}>You · {text}</p>
-                  ))}
-                </>
-              )}
-              <form
-                key={panel}
-                onSubmit={(event) => {
+          <div className={styles.tabs} role="tablist" aria-label="Reply destination">
+            {(['chat', 'reply'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={prefix + id}
+                aria-selected={channel === id}
+                aria-controls={prefix + '-composer'}
+                tabIndex={channel === id ? 0 : -1}
+                onClick={() => setChannel(id)}
+                onKeyDown={(event) => {
+                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                   event.preventDefault();
-                  const text = String(new FormData(event.currentTarget).get('message')).trim();
-                  if (!text) return;
-                  if (privateChat) {
-                    setChat([...chat, text]);
-                    if (entry.question) decide('read');
-                  } else {
-                    setReplies([...replies, text]);
-                    setPanel('');
-                  }
-                  setDraft({ ...draft, [channel]: '' });
+                  const next =
+                    event.key === 'Home'
+                      ? 'chat'
+                      : event.key === 'End'
+                        ? 'reply'
+                        : privateChat
+                          ? 'reply'
+                          : 'chat';
+                  setChannel(next);
+                  document.getElementById(prefix + next)?.focus();
                 }}
               >
-                <label>
+                <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
+                {id === 'chat' ? 'Codex · Private' : 'GitHub · Public'}
+              </button>
+            ))}
+          </div>
+          <div
+            role="tabpanel"
+            id={prefix + '-composer'}
+            aria-labelledby={prefix + channel}
+            className={styles.composer}
+          >
+            {privateChat && (
+              <>
+                {original.autoFixed && (
+                  <small>Auto-fix sent this to Codex · {when(entry.at + 60000)}</small>
+                )}
+                {note && (
+                  <p>
+                    <b>Codex</b> · {note}
+                  </p>
+                )}
+                {chat.map((text, i) => (
+                  <p key={i}>
+                    <b>You</b> · {text}
+                  </p>
+                ))}
+              </>
+            )}
+            <form
+              key={channel}
+              onSubmit={(event) => {
+                event.preventDefault();
+                const text = String(new FormData(event.currentTarget).get('message')).trim();
+                if (!text) return;
+                if (privateChat) {
+                  setChat([...chat, text]);
+                  if (entry.question) decide('read');
+                } else {
+                  setReplies([...replies, text]);
+                  setPanel('');
+                }
+                setDraft({ ...draft, [channel]: '' });
+              }}
+            >
+              <textarea
+                name="message"
+                rows={2}
+                required
+                aria-label={privateChat ? 'Private message to Codex' : 'Public GitHub reply'}
+                placeholder={privateChat ? 'Message Codex privately…' : 'Reply publicly on GitHub…'}
+                value={draft[channel]}
+                onChange={(event) => setDraft({ ...draft, [channel]: event.target.value })}
+              />
+              <div className={styles.send}>
+                <small>
                   {privateChat
-                    ? 'Message Codex privately'
-                    : 'Public reply visible to everyone on the pull request'}
-                  <textarea
-                    name="message"
-                    required
-                    value={draft[channel]}
-                    onChange={(e) => setDraft({ ...draft, [channel]: e.target.value })}
-                  />
-                </label>
-                <Button type="submit">
+                    ? 'Only you and Codex can see this.'
+                    : 'Everyone on the pull request can see this.'}
+                </small>
+                <Button type="submit" disabled={!draft[channel].trim()} variant="primary">
                   {privateChat ? 'Send privately' : 'Reply on GitHub'} · Preview
                 </Button>
-                <Button variant="ghost" onClick={() => setPanel('')}>
-                  Close
-                </Button>
-              </form>
-            </aside>
-          )}
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </article>

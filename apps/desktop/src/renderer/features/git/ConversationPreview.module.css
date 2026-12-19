@@ -40,7 +40,7 @@
 }
 .row,
 .meta button,
-.more button {
+.tabs button {
   background: none;
   text-align: left;
   color: inherit;
@@ -56,7 +56,7 @@
   color: var(--text-muted);
 }
 .row:hover,
-.more button:hover {
+.tabs button:hover {
   background: var(--surface-hover);
 }
 .row[aria-expanded='true'] {
@@ -105,8 +105,7 @@
   background: color-mix(in srgb, var(--tone) 11%, transparent);
 }
 .detail {
-  padding: 8px 14px 18px 8px;
-  max-width: 860px;
+  padding: 8px 8px 18px;
 }
 .meta,
 .preview footer {
@@ -124,6 +123,7 @@
   font-size: var(--text-xs);
 }
 .preview section {
+  max-width: 96ch;
   margin: 14px 0;
 }
 .preview b {
@@ -151,14 +151,37 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
 }
-.more {
-  display: grid;
-  justify-items: start;
-  margin-top: 8px;
+.resolution {
+  margin-left: auto;
+  text-align: right;
 }
-.more button {
-  color: var(--text-soft);
-  padding: 7px 10px;
+.tabs,
+.tabs button,
+.send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tabs {
+  margin: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  padding: 8px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  border-bottom: 2px solid transparent;
+}
+.tabs button[aria-selected='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.composer p {
+  max-width: 96ch;
+}
+.send {
+  justify-content: space-between;
 }
 @container (max-width:680px) {
   .row {
