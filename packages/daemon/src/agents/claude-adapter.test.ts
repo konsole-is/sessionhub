@@ -578,6 +578,111 @@ describe('ClaudeAdapter', () => {
     ]);
   });
 
+  it.each([
+    [undefined, undefined, 15],
+    [undefined, 'answer', 15],
+    ['question', undefined, 15],
+    ['question', undefined, 25],
+  ] as const)(
+    'matches a replayed question request %s with answer %s at %i',
+    (request, answer, at) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      const question = { tool_name: 'AskUserQuestion' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      adapter.handle(hook('PreToolUse', { ...question, tool_use_id: request }, { ...env, at: 10 }));
+      adapter.handle(hook('PermissionRequest', { tool_use_id: 'p' }, { ...env, at: 20 }));
+      adapter.handle(
+        hook('PostToolUse', { ...question, tool_use_id: answer }, { ...env, at }),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.attentionKind).toBe('permission');
+      adapter.handle(hook('PostToolUse', { tool_use_id: 'p' }, { ...env, at: 30 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('does not guess which of two pending questions an anonymous result answered', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    for (const id of ['one', 'two'])
+      adapter.handle(hook('PreToolUse', { ...question, tool_use_id: id }, env));
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 1100 }), true, true);
+    adapter.handle(
+      hook('PostToolUse', { ...question, tool_use_id: 'two' }, { ...env, at: 1200 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it('links a delayed PR while resolving only its own pending tool', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'pr' }, { ...env, at: 10 }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'other' }, { ...env, at: 30 }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_use_id: 'pr',
+          tool_input: { command: 'gh pr create --fill' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+        },
+        { ...env, at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ kind: 'pr', title: 'app #7' }]);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, { ...env, at: 40 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('keeps delayed PR links and documents without reopening a completed turn', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 30 }));
+    const done = { delivered: [], leftOut: [], summary: 'Complete', at: 31, clearedAt: null };
+    store.updateSession('hosted', { done });
+    const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
+    writeFileSync(file, '# Plan');
+    const pr = hook(
+      'PostToolUse',
+      {
+        tool_name: 'Bash',
+        tool_input: { command: 'gh pr create --fill' },
+        tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+      },
+      { ...env, at: 10 },
+    );
+    adapter.handle(pr, true, true);
+    adapter.handle(pr, true, true);
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: file } },
+        { ...env, at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(
+      store
+        .artifactsOf(['hosted'])
+        .map((a) => a.title)
+        .sort(),
+    ).toEqual(['app #7', 'plan.md']);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
+  });
+
   it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));

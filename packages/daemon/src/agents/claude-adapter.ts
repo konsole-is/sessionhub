@@ -324,12 +324,8 @@ export class ClaudeAdapter {
       event.id ??
       `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
     const delayed = this.recovering && saved && event.at < saved.at;
-    if (delayed) {
-      if (event.event !== 'PostToolUse' || !payload.tool_use_id || session.state !== 'needs_you')
-        return null;
-      const request = saved.pending?.find(([id]) => id === `tool:${payload.tool_use_id}`);
-      if (!request || event.at < request[1].at) return null;
-    } else if (
+    if (delayed && event.event !== 'PostToolUse') return null;
+    if (
       this.recovering &&
       saved?.at === event.at &&
       (saved.ids.includes(hookId) || saved.ids.includes(event.event))
@@ -361,11 +357,20 @@ export class ClaudeAdapter {
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    const question = askedQuestion(payload.tool_name, payload.tool_input);
+    const toolId = payload.tool_use_id
+      ? `tool:${payload.tool_use_id}`
+      : question
+        ? 'question'
+        : null;
     if (delayed) {
-      const pending = new Map(saved.pending);
-      this.pendingTools.set(session.id, pending);
-      this.finishTool(session, `tool:${payload.tool_use_id}`);
-      this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
+      if (session.state === 'needs_you' && saved.pending?.length) {
+        const pending = new Map(saved.pending);
+        this.pendingTools.set(session.id, pending);
+        this.finishTool(session, toolId, !!question, event.at);
+        this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
+      }
+      this.collectArtifacts(session, payload, event.at);
       return this.store.getSession(session.id);
     }
     if (codex) {
@@ -393,12 +398,6 @@ export class ClaudeAdapter {
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
-    const question = askedQuestion(payload.tool_name, payload.tool_input);
-    const toolId = payload.tool_use_id
-      ? `tool:${payload.tool_use_id}`
-      : question
-        ? 'question'
-        : null;
     switch (event.event) {
       case 'SessionStart':
         if (session.state === 'starting' || session.state === 'ended')
@@ -436,9 +435,8 @@ export class ClaudeAdapter {
         break;
       }
       case 'PostToolUse': {
-        if (!this.stale) this.finishTool(session, toolId, !!question);
-        this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
-        this.collectArtifacts(session, payload);
+        if (!this.stale) this.finishTool(session, toolId, !!question, event.at);
+        this.collectArtifacts(session, payload, event.at);
         break;
       }
       case 'PermissionRequest': {
@@ -547,15 +545,30 @@ export class ClaudeAdapter {
     return !this.recovering && (!pending || (pending.size === 1 && pending.has(null)));
   }
 
-  private finishTool(session: SessionRecord, toolId: string | null, question = false): void {
+  private finishTool(
+    session: SessionRecord,
+    toolId: string | null,
+    question: boolean,
+    at: number,
+  ): void {
     const pending = this.pendingTools.get(session.id);
     if (!pending || (!question && this.canResumeOnActivity(session.id))) {
       if (!this.recovering) this.setState(session, 'working');
       return;
     }
-    if (!toolId || !pending.delete(toolId)) {
-      if (!question || !pending.delete('question')) return;
+    if (question && toolId === 'question') {
+      const questions = [...pending].filter(
+        ([id, tool]) => id === 'question' || tool.attentionKind === null,
+      );
+      if (questions.length !== 1) return;
+      toolId = questions[0]![0];
+    } else if (question && !pending.has(toolId)) {
+      toolId = 'question';
     }
+    if (!toolId) return;
+    const request = pending.get(toolId);
+    if (!request || (this.recovering && at < request.at)) return;
+    pending.delete(toolId);
     if (!pending.size) {
       this.pendingTools.delete(session.id);
       this.setState(session, 'working');
@@ -752,7 +765,8 @@ export class ClaudeAdapter {
    * request that the call opened. sessionhub tracks only the pull requests that the
    * session opened; the agent adds others with add_artifact.
    */
-  private collectArtifacts(session: SessionRecord, payload: Payload): void {
+  private collectArtifacts(session: SessionRecord, payload: Payload, at: number): void {
+    this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const output = flattenToText(payload.tool_response);
     const opened = openedPullRequest(payload);
     const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
@@ -777,8 +791,9 @@ export class ClaudeAdapter {
       }
     }
     // A new pull request that the done report does not name ends the done state.
-    for (const url of added)
-      endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
+    if (!this.recovering || !session.done || at > session.done.at)
+      for (const url of added)
+        endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }
 
