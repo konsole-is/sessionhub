@@ -157,12 +157,15 @@ describe('The search of Settings', () => {
     }
   });
 
-  it('saves a text that was typed before the search started', async () => {
-    const { user, saved } = await openSettings('general');
+  it('keeps command edits pending when focus moves to search', async () => {
+    const { user, saved, bridge } = await openSettings('general');
     const editor = screen.getByRole('textbox', { name: 'Editor command' });
     await user.clear(editor);
     await user.type(editor, 'zed {{file}');
     await user.click(searchBox());
+    expect(bridge.saveConfig).not.toHaveBeenCalled();
+    expect(editor).toHaveValue('zed {file}');
+    await user.click(screen.getByRole('button', { name: 'Save Editor command' }));
     expect(saved().editor).toBe('zed {file}');
   });
 });

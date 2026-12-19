@@ -90,7 +90,7 @@ export function SettingRow({
 }
 
 /**
- * A text field that saves on Enter and when it loses the focus. Escape takes back an edit that
+ * A text field saves on Enter and either on blur or with a Save button. Escape undoes an edit that
  * is not saved yet, and then stops there. A save that the owner cancels puts the saved value
  * back. A refused value stays in the field, next to the reason.
  */
@@ -103,6 +103,7 @@ export function TextSetting({
   type = 'text',
   placeholder,
   readOnly,
+  explicitSave = false,
   faded,
 }: {
   label: string;
@@ -113,6 +114,7 @@ export function TextSetting({
   type?: 'text' | 'number';
   placeholder?: string;
   readOnly?: boolean;
+  explicitSave?: boolean;
   faded?: boolean;
 }) {
   const id = useId();
@@ -143,26 +145,38 @@ export function TextSetting({
       faded={faded}
       {...description}
     >
-      <input
-        readOnly={readOnly}
-        id={id}
-        className={type === 'number' ? `${styles.input} ${styles.number}` : styles.input}
-        type={type}
-        value={draft}
-        placeholder={placeholder}
-        spellCheck={false}
-        aria-describedby={description.describedBy}
-        aria-invalid={error ? true : undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') commit();
-          else if (event.key === 'Escape' && draft !== value) {
-            event.preventDefault();
-            setDraft(value);
-          }
-        }}
-      />
+      <div className={explicitSave ? styles.textField : undefined}>
+        <input
+          readOnly={readOnly}
+          id={id}
+          className={type === 'number' ? `${styles.input} ${styles.number}` : styles.input}
+          type={type}
+          value={draft}
+          placeholder={placeholder}
+          spellCheck={false}
+          aria-describedby={description.describedBy}
+          aria-invalid={error ? true : undefined}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={explicitSave ? undefined : commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commit();
+            else if (event.key === 'Escape' && draft !== value) {
+              event.preventDefault();
+              setDraft(value);
+            }
+          }}
+        />
+        {explicitSave && (
+          <Button
+            variant="primary"
+            aria-label={`Save ${label}`}
+            disabled={draft === value}
+            onClick={commit}
+          >
+            Save
+          </Button>
+        )}
+      </div>
     </SettingRow>
   );
 }
