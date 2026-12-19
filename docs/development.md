@@ -30,7 +30,7 @@ make electron    # download the Electron binary when it is missing (make dev and
 make punctuation-model # download the punctuation model that the app ships (make dev, make start and make dist run it)
 ```
 
-A pull request that changes the packaging, the launcher or the bundled CLI also runs `.github/workflows/package.yml`, which packages the app for Linux and runs the smoke test.
+A pull request that changes the packaging, the launcher or the bundled CLI also runs `.github/workflows/package.yml`, which packages the app for Linux and Windows and tests the packages.
 
 Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
 
@@ -62,7 +62,9 @@ The end-to-end tests run a whole flow across processes, at two levels. Neither s
 
 `make e2e-app` builds the app and runs the Playwright specs in `apps/desktop/e2e`. `launchApp` in `apps/desktop/e2e/app.ts` starts the built app with the environment of a test daemon, so the app connects to that daemon, and with a profile folder of its own. On Linux the app needs a display: run `xvfb-run make e2e-app`, as CI does. Without a display, the window draws off screen. When a spec fails, its Playwright trace goes to `test-results/app`. To open a trace, run `pnpm --filter @sessionhub/desktop exec playwright show-trace <trace.zip>`.
 
-CI runs the flows on Ubuntu and macOS, and the app specs on Ubuntu.
+CI runs the flows on Ubuntu, macOS and Windows, and the app specs on Ubuntu and Windows. After each app spec it keeps a picture of the window, in the artifact `e2e-app-<system>` of the run.
+
+On Windows, run the `make` targets in Git Bash. A test that needs something that Windows does not have, such as file modes, skips there with `it.skipIf(windowsLacks(...))` from `test/platform.ts`.
 
 ## Storybook
 
@@ -89,11 +91,11 @@ SESSIONHUB_RUNTIME_DIR=/tmp/sh-run SESSIONHUB_STATE_DIR=/tmp/sh-state SESSIONHUB
   node packages/cli/bin/sessionhub.js daemon run
 ```
 
-Each variable names the folder itself: the daemon puts its socket at `$SESSIONHUB_RUNTIME_DIR/daemon.sock` and reads `$SESSIONHUB_CONFIG_DIR/config.json`. The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
+Each variable names the folder itself: the daemon puts its socket at `$SESSIONHUB_RUNTIME_DIR/daemon.sock` (on Windows it uses a named pipe) and reads `$SESSIONHUB_CONFIG_DIR/config.json`. The command line tool and the app read the same variables, so set them for every program that must reach that daemon. Press Ctrl+C to stop it.
 
 ## Release
 
-A release packages the app for Linux and macOS and publishes the packages on GitHub.
+A release packages the app for Linux, macOS and Windows and publishes the packages on GitHub.
 
 1. Set the new version in `apps/desktop/package.json` and in `packages/protocol/src/version.ts`, and merge that change.
 2. Tag the merge commit and push the tag:
@@ -103,9 +105,9 @@ A release packages the app for Linux and macOS and publishes the packages on Git
    git push origin v0.2.0
    ```
 
-The tag starts `.github/workflows/release.yml`. It checks that the tag matches both version files, runs `make dist` on Linux and macOS, runs `scripts/smoke-test-package.sh` against each package (the x64 macOS app under Rosetta 2, because the macOS runner is arm64), and publishes a release with the `.deb`, the two `.dmg` files and a `SHA256SUMS` file. To package and test the app on both systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
+The tag starts `.github/workflows/release.yml`. It checks that the tag matches both version files, runs `make dist` on Linux, macOS and Windows, runs `scripts/smoke-test-package.sh` against each package (the x64 macOS app under Rosetta 2, because the macOS runner is arm64) and `scripts/test-windows-installer.sh` against the installer, and publishes a release with the `.deb`, the two `.dmg` files, the `.exe` installer and a `SHA256SUMS` file. To package and test the app on all systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
 
-The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The README tells users how to open them.
+The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The Windows installer has no signature. The README tells users how to open them.
 
 ## Add an agent
 

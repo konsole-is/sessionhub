@@ -26,7 +26,7 @@ sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (test
 
 ## Installation
 
-sessionhub runs on Linux (x64) and macOS 12 or later. You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed.
+sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Windows support is a preview: its tests run on a Windows machine, but with a script in place of Claude Code. sessionhub does not connect to Codex CLI on Windows yet.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -42,9 +42,11 @@ On macOS, download the `.dmg` file. Use `mac-arm64` for Apple silicon or `mac-x6
 xattr -dr com.apple.quarantine /Applications/sessionhub.app
 ```
 
+On Windows, first install [Git for Windows](https://git-scm.com/downloads/win), because sessionhub runs each session in its Git Bash. Then download the `.exe` file and open it. It installs sessionhub for your user and needs no administrator rights. The installer has no signature, so Windows can show the message "Windows protected your PC". To continue, click More info and then Run anyway. If sessionhub runs while you install a new version, the installer asks before it stops sessionhub and its agents. After the update, the installer starts sessionhub again. You can then reopen each session, and its agent picks up where it left off.
+
 ### Connect Claude Code and Codex CLI
 
-Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH.
+Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, connect Claude Code in the app instead: click **Connect** on its card in the sidebar, or open **Settings** > **Agents** > **Integrations**.
 
 ```sh
 sessionhub install

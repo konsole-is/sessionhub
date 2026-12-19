@@ -59,7 +59,7 @@ On Windows, a terminal runs `bin\bash.exe` of Git for Windows. sessionhub finds 
 
 ### Whether an agent runs
 
-On Windows, sessionhub starts Git Bash with a startup file of its own (`--rcfile`). This file first loads `~/.bashrc` of the owner. It then makes the shell write its state to a file in the runtime folder of sessionhub: `busy` before each command, through `PS0`, and `idle` before each prompt, through `PROMPT_COMMAND`. It keeps the values that the owner gave these two variables.
+On Windows, sessionhub starts Git Bash with a startup file of its own (`--rcfile`). This file first loads what a Git Bash window of the owner loads: `/etc/profile`, and the first login file of the owner or else `~/.bashrc`. It then makes the shell write its state to a file in the runtime folder of sessionhub: `busy` before each command, through `PS0`, and `idle` before each prompt, through `PROMPT_COMMAND`. It keeps the values that the owner gave these two variables.
 
 `TerminalHost.runsJob` reads this file on Windows. `busy` means that a job runs, and `idle` means that none runs. If the file is missing or has other content, the answer is unknown. With an unknown answer, sessionhub does not type, as it does today when it cannot read the process groups. A reopen then treats the agent as running, so that it never ends a live agent.
 
@@ -95,7 +95,7 @@ The restart check looks for commands that an agent started in the background. Wi
 
 ### Folders in use
 
-Before sessionhub removes a worktree, it looks for programs that run inside it. Windows does not show the current folder of another program. It does refuse to rename a folder that a program uses, so sessionhub renames the worktree folder and renames it back. If the rename fails, the folder is in use and nothing is removed. sessionhub does this only as a part of a removal, not to show the state of a worktree.
+Before sessionhub removes a worktree, it looks for programs that run inside it. Windows has no call that gives the current folder of another program, so sessionhub reads it from the memory of each process of the owner. A test rename of the folder would also move it away from a running agent for a moment.
 
 ### Paths
 
@@ -111,7 +111,7 @@ The hook script stays as it is. Git for Windows runs it with its own shell. Two 
 
 ### Hooks and MCP of Claude Code
 
-The hook command stays a shell command, because Claude Code runs it with Git Bash. The launcher `resources/bin/sessionhub` gets a branch that finds `sessionhub.exe`. Claude Code starts an MCP server without a shell, so on Windows its registration names `sessionhub.exe` with the path of the command line tool as argument and `ELECTRON_RUN_AS_NODE` in its environment. The type `CliCommand` gets an optional environment for this.
+The hook command stays a shell command, because Claude Code runs it with Git Bash. The command names `sessionhub.exe` with the path of the command line tool and sets `ELECTRON_RUN_AS_NODE`. The launcher `resources/bin/sessionhub` also finds `sessionhub.exe`, for the owner in Git Bash. Claude Code starts an MCP server without a shell, so on Windows its registration names `sessionhub.exe` with the path of the command line tool as argument and `ELECTRON_RUN_AS_NODE` in its environment. The type `CliCommand` gets an optional environment for this.
 
 A file `sessionhub.cmd` beside the launcher lets the owner run `sessionhub` from PowerShell.
 
