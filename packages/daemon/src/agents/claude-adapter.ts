@@ -42,6 +42,8 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  toolName?: string;
+  ambiguous?: boolean;
   attention?: string;
   attentionKind?: 'permission' | null;
 }
@@ -367,7 +369,7 @@ export class ClaudeAdapter {
       if (session.state === 'needs_you' && saved.pending?.length) {
         const pending = new Map(saved.pending);
         this.pendingTools.set(session.id, pending);
-        this.finishTool(session, toolId, !!question, event.at);
+        this.finishTool(session, toolId, payload.tool_name, event.at);
         this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
       }
       this.collectArtifacts(session, payload, event.at);
@@ -435,8 +437,8 @@ export class ClaudeAdapter {
         break;
       }
       case 'PostToolUse': {
-        if (!this.stale) this.finishTool(session, toolId, !!question, event.at);
-        this.collectArtifacts(session, payload, event.at);
+        if (!this.stale) this.finishTool(session, toolId, payload.tool_name, event.at);
+        this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
       }
       case 'PermissionRequest': {
@@ -452,6 +454,7 @@ export class ClaudeAdapter {
           event.at,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
           'permission',
+          payload.tool_name,
         );
         break;
       }
@@ -533,9 +536,11 @@ export class ClaudeAdapter {
     at: number,
     attention: string,
     attentionKind: 'permission' | null,
+    toolName?: string,
   ): void {
     const pending = this.pendingTools.get(session.id) ?? new Map<string | null, PendingTool>();
-    pending.set(toolId, { at, attention, attentionKind });
+    const ambiguous = toolId === null && pending.has(null);
+    pending.set(toolId, { at, attention, attentionKind, toolName, ambiguous });
     this.pendingTools.set(session.id, pending);
     this.needsYou(session, attention, at, attentionKind);
   }
@@ -548,9 +553,10 @@ export class ClaudeAdapter {
   private finishTool(
     session: SessionRecord,
     toolId: string | null,
-    question: boolean,
+    toolName: string | undefined,
     at: number,
   ): void {
+    const question = toolName === 'AskUserQuestion';
     const pending = this.pendingTools.get(session.id);
     if (!pending || (!question && this.canResumeOnActivity(session.id))) {
       if (!this.recovering) this.setState(session, 'working');
@@ -565,9 +571,13 @@ export class ClaudeAdapter {
     } else if (question && !pending.has(toolId)) {
       toolId = 'question';
     }
-    if (!toolId) return;
     const request = pending.get(toolId);
     if (!request || (this.recovering && at < request.at)) return;
+    if (
+      toolId === null &&
+      (request.ambiguous || request.toolName !== toolName || pending.size !== 1)
+    )
+      return;
     pending.delete(toolId);
     if (!pending.size) {
       this.pendingTools.delete(session.id);
@@ -765,7 +775,7 @@ export class ClaudeAdapter {
    * request that the call opened. sessionhub tracks only the pull requests that the
    * session opened; the agent adds others with add_artifact.
    */
-  private collectArtifacts(session: SessionRecord, payload: Payload, at: number): void {
+  private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
     this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const output = flattenToText(payload.tool_response);
     const opened = openedPullRequest(payload);
@@ -790,7 +800,10 @@ export class ClaudeAdapter {
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
-    if (addedPullRequest && (!this.recovering || !session.done || at > session.done.at))
+    if (
+      addedPullRequest &&
+      (replayedAt === undefined || !session.done || replayedAt > session.done.at)
+    )
       endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }

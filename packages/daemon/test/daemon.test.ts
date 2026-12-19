@@ -2657,6 +2657,41 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      ['Bash', 'Bash', 1],
+      [undefined, undefined, 1],
+      ['Bash', 'Write', 0],
+    ] as const)(
+      'matches a saved anonymous %s permission with a replayed %s result',
+      async (request, result, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          ['PostToolUse'],
+          { tool_name: result },
+          [{ event: 'PermissionRequest', at: Date.now() - 1000, toolName: request }],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it('does not resume when an anonymous result could match two permissions', async () => {
+      const at = Date.now() - 1000;
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        ['PostToolUse'],
+        { tool_name: 'Bash' },
+        [
+          { event: 'PermissionRequest', at, toolName: 'Bash' },
+          { event: 'PermissionRequest', at: at + 1, toolName: 'Bash' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it.each([
       [-1, 1],
       [1, 0],
     ] as const)(

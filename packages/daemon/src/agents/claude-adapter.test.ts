@@ -645,6 +645,28 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it('keeps an ended session’s newer completion report when startup discovers an old PR', () => {
+    const { store, adapter, agent } = setup();
+    agent.running = false;
+    const done = { delivered: [], leftOut: [], summary: 'Complete', at: 30, clearedAt: null };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'ended', endedAt: 40, done }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr create --fill' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+        },
+        { sessionEnv: 'hosted', at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ kind: 'pr', title: 'app #7' }]);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'ended', done });
+  });
+
   it('keeps delayed PR links and documents without reopening a completed turn', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
