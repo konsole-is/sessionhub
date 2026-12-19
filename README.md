@@ -46,7 +46,7 @@ On Windows, first install [Git for Windows](https://git-scm.com/downloads/win), 
 
 ### Connect Claude Code and Codex CLI
 
-Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, open **Install integrations** in the sidebar of the app instead.
+Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, connect Claude Code in the app instead: click **Connect** on its card in the sidebar, or open **Settings** > **Agents** > **Integrations**.
 
 ```sh
 sessionhub install
