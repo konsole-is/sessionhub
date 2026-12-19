@@ -409,6 +409,22 @@ describe('filesOnRef', () => {
     },
   );
 
+  it('uses the indexed symlink type and the current target when symlinks are disabled', async () => {
+    const { dir, git } = repo();
+    git('config', 'core.symlinks', 'false');
+    writeFileSync(join(dir, 'link'), 'base.txt');
+    const blob = git('hash-object', '-w', 'link');
+    git('update-index', '--add', '--cacheinfo', '120000', blob, 'link');
+    git('commit', '-qm', 'link');
+    const files = [{ path: 'link', status: 'added' }];
+    expect(await filesOnRef(dir, 'main', files)).toEqual(new Set(['link']));
+    writeFileSync(join(dir, 'link'), 'other.txt');
+    expect(await filesOnRef(dir, 'main', files)).toEqual(new Set());
+    writeFileSync(join(dir, 'link'), 'base.txt');
+    git('config', 'core.symlinks', 'true');
+    expect(await filesOnRef(dir, 'main', files)).toEqual(new Set());
+  });
+
   it('uses the index mode when Git ignores filesystem modes', async () => {
     const { dir, git } = repo();
     git('config', 'core.filemode', 'false');

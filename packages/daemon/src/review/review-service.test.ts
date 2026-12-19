@@ -1223,10 +1223,43 @@ describe('ReviewService.pullRequestStates', () => {
     expect(host.reads).toHaveLength(polls);
   });
 
+  it.each([null, undefined])(
+    'keeps a recovered merge ID for later offline checks (missing: %s)',
+    async (missing) => {
+      const { host, store, reviews } = await statesSetup([5]);
+      const artifact = store.artifactsOf(['s'])[0]!;
+      store.setPullRequest(artifact.id, artifact.title, {
+        ...artifact.pr!,
+        state: 'merged',
+        mergeCommitOid: missing,
+      });
+      const read = vi
+        .spyOn(host, 'pullRequestStates')
+        .mockResolvedValueOnce(
+          new Map([
+            [
+              'github:acme/widgets#5',
+              { state: 'merged', headRefOid: 'c3', mergeCommitOid: 'landed' },
+            ],
+          ]),
+        );
+      await reviews.pullRequestStates('s');
+      expect(store.trackedPullRequests()[0]!.pr?.mergeCommitOid).toBe('landed');
+      host.fail = new Error('offline');
+      expect(await reviews.pullRequestStates('s')).toEqual(new Map());
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('asks the host nothing about a pull request that already merged', async () => {
-    const { host, reviews } = await statesSetup([5]);
+    const { host, reviews, store } = await statesSetup([5]);
     host.answer = () => prRead({ state: 'MERGED' });
     await reviews.poll(true);
+    const artifact = store.artifactsOf(['s'])[0]!;
+    store.setPullRequest(artifact.id, artifact.title, {
+      ...artifact.pr!,
+      mergeCommitOid: 'landed',
+    });
     expect(await reviews.pullRequestStates('s')).toEqual(new Map());
     expect(host.stateReads).toEqual([]);
   });

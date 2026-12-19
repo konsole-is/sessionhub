@@ -173,7 +173,7 @@ export class ReviewService {
 
   /**
    * The state that the code host gives now for each pull request of the session `sessionId`
-   * that the last poll did not find merged, by URL. A pull request whose host cannot
+   * without a confirmed merge ID, by URL. A pull request whose host cannot
    * be read gives no entry. A rate limit of the host holds for this read and for the polls. When
    * a state is new, a poll of the session starts in the background.
    */
@@ -183,7 +183,7 @@ export class ReviewService {
     const open = this.store.trackedPullRequests().flatMap((tracked) => {
       const ref = tracked.sessionId === sessionId ? this.hosts.parseUrl(tracked.url) : null;
       const last = tracked.pr?.state ?? null;
-      return ref && (last !== 'merged' || tracked.pr?.mergeCommitOid === undefined)
+      return ref && (last !== 'merged' || !tracked.pr?.mergeCommitOid)
         ? [{ url: tracked.url, ref, last }]
         : [];
     });
@@ -212,6 +212,19 @@ export class ReviewService {
       }
     });
     await Promise.all(reads);
+    for (const artifact of this.store.artifactsOf([sessionId])) {
+      const pr = artifact.pr;
+      if (pr?.state !== 'merged' || pr.mergeCommitOid || !artifact.url) continue;
+      const fresh = states.get(artifact.url);
+      if (fresh?.state !== 'merged' || !fresh.mergeCommitOid || !fresh.headRefOid) continue;
+      this.store.setPullRequest(artifact.id, artifact.title, {
+        ...pr,
+        headRefOid: fresh.headRefOid,
+        mergeCommitOid: fresh.mergeCommitOid,
+        headRefName: fresh.headRefName ?? pr.headRefName,
+        baseRefName: fresh.baseRefName ?? pr.baseRefName,
+      });
+    }
     // The poll stores the states, because it reports a merge when the stored state changes.
     if (changed) void this.pollAfterCurrent(sessionId);
     return states;

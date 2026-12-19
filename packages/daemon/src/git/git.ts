@@ -911,7 +911,11 @@ export async function filesOnRef(
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
-  if (regular.length && (await tryGit(root, ['config', '--bool', 'core.filemode'])) === 'false') {
+  const indexModes =
+    regular.length && (await tryGit(root, ['config', '--bool', 'core.filemode'])) === 'false';
+  const indexLinks =
+    regular.length && (await tryGit(root, ['config', '--bool', 'core.symlinks'])) === 'false';
+  if (indexModes || indexLinks) {
     for (let index = 0; index < regular.length; index += 500) {
       const entries = await gitRecords(
         root,
@@ -927,18 +931,26 @@ export async function filesOnRef(
       );
       for (const entry of entries) {
         const mode = entry.slice(0, 6);
-        if (mode === '100644' || mode === '100755')
+        if (
+          (indexModes && (mode === '100644' || mode === '100755')) ||
+          (indexLinks && mode === '120000')
+        )
           modeHere.set(entry.slice(entry.indexOf('\t') + 1), mode);
       }
     }
   }
   const env = committed || regular.length > 0 ? await withoutRepoFilters(root) : undefined;
-  for (let index = 0; index < regular.length; index += 500) {
-    const chunk = regular.slice(index, index + 500);
-    const hashes = (await git(root, ['hash-object', '--', ...chunk], undefined, env))
-      .trim()
-      .split('\n');
-    chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+  for (const [mode, paths] of Map.groupBy(regular, (path) =>
+    modeHere.get(path) === '120000' ? 'link' : 'file',
+  )) {
+    const filters = mode === 'link' ? ['--no-filters'] : [];
+    for (let index = 0; index < paths.length; index += 500) {
+      const chunk = paths.slice(index, index + 500);
+      const hashes = (await git(root, ['hash-object', ...filters, '--', ...chunk], undefined, env))
+        .trim()
+        .split('\n');
+      chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+    }
   }
   const pending: LandedCandidate[] = [];
   for (const file of files) {
