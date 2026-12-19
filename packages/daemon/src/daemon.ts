@@ -747,8 +747,6 @@ export class Daemon {
             resolve(expandHome(configDir || this.env.CODEX_HOME || '~/.codex', this.env.HOME)),
           ]);
           if (!configDir) {
-            for (const dir of this.config.codexConfigDirs)
-              homes.add(resolve(expandHome(dir, this.env.HOME)));
             for (const home of managedCodexHomes(this.env.HOME)) homes.add(resolve(home));
             for (const name of Object.keys(this.config.agents)) {
               const home = this.sessions.codexHome(name);
@@ -759,6 +757,8 @@ export class Daemon {
               if (dir && isAbsolute(dir) && this.sessions.isCodexSession(session))
                 homes.add(resolve(dir));
             }
+            for (const dir of this.config.codexConfigDirs)
+              homes.add(resolve(expandHome(dir, this.env.HOME)));
           }
           const seen = new Set<string>();
           for (const home of homes) {
