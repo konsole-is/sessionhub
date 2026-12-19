@@ -1,7 +1,4 @@
 .preview {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 12px clamp(14px, 4vw, 36px);
   overflow-wrap: anywhere;
 }
 .preview nav,
@@ -37,7 +34,7 @@
 }
 .preview article {
   border-top: 1px solid var(--border);
-  padding: 22px 0;
+  padding: 16px 0;
 }
 .preview header {
   justify-content: space-between;
@@ -72,7 +69,7 @@
   margin-left: 6px;
 }
 .preview section {
-  margin: 16px 0;
+  margin: 12px 0;
 }
 .preview b {
   font-weight: 600;
@@ -100,4 +97,19 @@
   border: 1px solid var(--border-strong);
   padding: 8px;
   border-radius: var(--radius);
+}
+.status[data-waiting='true'] {
+  color: var(--attention);
+}
+.preview .question {
+  color: var(--attention);
+}
+.preview footer {
+  margin-top: 10px;
+}
+.preview article:focus-visible {
+  outline: none;
+  box-shadow: -2px 0 var(--accent);
+  margin-left: -10px;
+  padding-left: 10px;
 }

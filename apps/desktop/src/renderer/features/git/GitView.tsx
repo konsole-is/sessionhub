@@ -5,6 +5,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
+import { Conversation } from './Conversation.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { GitTarget } from './target.ts';
 import { useParts } from '../../keys/useParts.ts';
@@ -35,11 +36,13 @@ const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
  * item names its session.
  */
 export function GitView({
+  conversationPanel = Conversation,
   sessionId,
   onOpenInChanges,
   onShowSession,
   target = null,
 }: {
+  conversationPanel?: typeof Conversation;
   sessionId: string;
   /** Opens the session that an item comes from. */
   onShowSession?: (sessionId: string) => void;
@@ -241,6 +244,7 @@ export function GitView({
       >
         {selected ? (
           <GitItem
+            conversationPanel={conversationPanel}
             key={selected.key}
             item={selected}
             items={items}

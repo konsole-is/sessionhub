@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
-import { Conversation } from './Conversation.tsx';
+import type { Conversation } from './Conversation.tsx';
 import { CountBadge } from './CountBadge.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
 import type { ConversationFilter } from './conversation.ts';
@@ -28,6 +28,7 @@ import styles from './Git.module.css';
 
 /** One pull request or issue: a banner, its header, and its tabs. */
 export function GitItem({
+  conversationPanel: Panel,
   item,
   items,
   onOpenItem,
@@ -38,6 +39,7 @@ export function GitItem({
   threads,
   target,
 }: {
+  conversationPanel: typeof Conversation;
   item: HostItem;
   /** The session that the item comes from, when it is not the session of the tab. */
   source?: { id: string; title: string } | null;
@@ -192,7 +194,7 @@ export function GitItem({
       >
         {tab === 'summary' && <Summary item={item} onTab={openTab} />}
         {tab === 'conversation' && (
-          <Conversation
+          <Panel
             item={item}
             filter={conversationFilter}
             sessionId={sessionId}
