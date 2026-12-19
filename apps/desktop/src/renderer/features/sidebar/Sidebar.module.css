@@ -314,7 +314,6 @@ button.section {
   color: var(--text);
 }
 
-/* A project row: the name opens the project, and the chevron on the right folds its sessions. */
 .projectMenu {
   margin: 0;
   padding: var(--space-1);
@@ -335,6 +334,7 @@ button.section {
   background: var(--accent-tint);
 }
 
+/* A project row: the name opens the project, and the chevron on the right folds its sessions. */
 .projectRow {
   display: flex;
   align-items: center;

@@ -9,7 +9,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import styles from './ProjectDialogs.module.css';
 
 /** A project request whose error, from a daemon of a release before projects, says how to restart it. */
-function useProjectAction(): Action {
+function useProjectAction(unsupported = 'This daemon does not know projects yet.'): Action {
   const action = useAction();
   const hint = useRestartHint();
   const [older, setOlder] = useState(false);
@@ -26,10 +26,7 @@ function useProjectAction(): Action {
     },
     [runAction],
   );
-  const error =
-    older && action.error
-      ? `This daemon does not know projects yet. ${hint} Then try again.`
-      : action.error;
+  const error = older && action.error ? `${unsupported} ${hint} Then try again.` : action.error;
   return { busy: action.busy, error, run };
 }
 
@@ -44,7 +41,7 @@ export function DeleteProjectDialog({
   onClose: () => void;
   onDeleted: () => void;
 }) {
-  const remove = useProjectAction();
+  const remove = useProjectAction('This daemon cannot delete projects yet.');
   const description = useId();
   const title = `Delete “${project.name}”?`;
   return (
