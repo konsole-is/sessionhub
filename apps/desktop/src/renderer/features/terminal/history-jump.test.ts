@@ -853,4 +853,30 @@ describe('message markers', () => {
     expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
     expect(pages).toBe(2);
   });
+
+  it.each([1, 12])(
+    'does not recount a skipped prompt when scrolling also redraws %i answer lines',
+    async (count) => {
+      const answer = (name: string) => Array.from({ length: count }, (_, i) => name + i);
+      const screen = {
+        send: async (key: string) =>
+          (key === 'end'
+            ? ['› ok', '', ...answer('Answer'), 'More', 'Done']
+            : ['Earlier', '', '› ok', '', ...answer('Updated')]
+          ).map(plain),
+      };
+      expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe(
+        'missing',
+      );
+    },
+  );
+
+  it('finds an older duplicate when the same answer lines stay at the top', async () => {
+    const common = ['› ok', '', 'Answer', 'More', 'Done', ''];
+    const screen = {
+      send: async (key: string) =>
+        [...common, ...(key === 'end' ? ['Extra', ''] : ['› ok', ''])].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
+  });
 });

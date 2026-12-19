@@ -205,6 +205,20 @@ function overlapSize(older: ScreenRow[], newer: ScreenRow[]): number {
   return 0;
 }
 
+function skippedPromptShift(before: ScreenRow[], after: ScreenRow[], passed: number, mark: string) {
+  // The answer can redraw during the scroll. Compare only through the skipped prompt.
+  const { end } = messageAt(before, passed, mark);
+  const prefix = before.slice(0, end);
+  for (let shift = 1; shift + end <= after.length; shift++) {
+    if (
+      after[passed + shift]?.text === before[passed]?.text &&
+      startsWithRows(after.slice(shift), prefix)
+    )
+      return shift;
+  }
+  return 0;
+}
+
 async function newPromptRows(
   screen: HistoryScreen,
   history: TerminalHistory,
@@ -214,8 +228,6 @@ async function newPromptRows(
   signal: AbortSignal,
 ): Promise<ScreenRow[]> {
   const page = spacer ? next.slice(0, -1) : next;
-  const overlap = overlapSize(page, previous);
-  if (overlap) return page.slice(0, -overlap);
   const first = previous[0];
   const last = page.at(-1);
   if (
@@ -322,19 +334,27 @@ export async function jumpToMessage(
       const before = codexContent(rows).rows;
       const { rows: after, spacer } = codexContent(next);
       if (before.length !== after.length || !startsWithRows(before, after)) {
-        // An answer can move while the prompt above it stays put.
-        const shift = stationary || passed !== null ? movedDown(before, after, history) : 0;
-        const promptStayed =
+        const visible = spacer ? after.slice(0, -1) : after;
+        const overlap = overlapSize(visible, before);
+        let shift = overlap ? visible.length - overlap : 0;
+        if (!shift && passed !== null && before[passed])
+          shift = skippedPromptShift(before, visible, passed, history.messageMark);
+        if (!shift && stationary) shift = movedDown(before, visible, history);
+        const displaced: boolean =
           passed !== null &&
-          startsWithRows(after, before.slice(0, passed + 1)) &&
-          (!shift || after[passed + shift]?.text !== before[passed]?.text);
-        stationary = promptStayed || (stationary && !shift);
+          shift > 0 &&
+          visible[passed + shift]?.text === before[passed]?.text &&
+          before[passed + shift]?.text !== before[passed]?.text;
+        const promptStayed = passed !== null && startsWithRows(after, before.slice(0, passed + 1));
+        stationary = !displaced && (promptStayed || (stationary && !shift));
         if (stationary) {
           promptRows = after;
         } else {
-          const fresh = await newPromptRows(screen, history, after, before, spacer, signal);
+          const fresh = overlap
+            ? visible.slice(0, shift)
+            : await newPromptRows(screen, history, after, before, spacer, signal);
           promptRows = appendContinuation(fresh, promptRows, history.messageMark);
-          passed = null;
+          passed = displaced && passed !== null ? passed + shift : null;
         }
       }
     } else {
