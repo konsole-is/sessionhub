@@ -115,11 +115,11 @@ describe('literalFolder', () => {
   );
 
   it('takes backslashes on Windows, and no path without a drive', () => {
-    for (const path of ['C:\\Users\\jon\\work', 'C:/Users/jon/work'])
+    for (const path of ['C:\\Users\\jon\\work', 'C:/Users/jon/work', '/c/Users/jon/work'])
       expect(literalFolder(path, 'C:\\Users\\jon', 'win32')).toBe('C:\\Users\\jon\\work');
     for (const path of ['\\\\server\\share\\work', '//server/share/work'])
       expect(literalFolder(path, 'C:\\Users\\jon', 'win32')).toBe('\\\\server\\share\\work');
-    for (const path of ['/c/Users/jon', 'C:work', 'work', 'C:\\$ROOT'])
+    for (const path of ['/tmp/work', '/c/$ROOT', 'C:work', 'work', 'C:\\$ROOT'])
       expect(literalFolder(path, 'C:\\Users\\jon', 'win32')).toBeNull();
   });
 });

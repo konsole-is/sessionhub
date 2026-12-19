@@ -1,4 +1,5 @@
 import { execFile, type ExecFileException } from 'node:child_process';
+import { commandFor } from '../processes/command.ts';
 import type { AgentInbox, OpenInbox } from './agent-inbox.ts';
 
 const QUEUE_MS = 10_000;
@@ -33,8 +34,12 @@ export class CodexInbox implements AgentInbox {
     const args = ['queue', `--thread=${threadId}`, `--message=${text}`];
     return new Promise<void>((resolve, reject) => {
       // It throws for some errors, such as a message that is too long for a command line.
-      execFile(program, args, { cwd, env, timeout: QUEUE_MS }, (error) =>
-        error ? reject(error) : resolve(),
+      const start = commandFor(program, args, { cwd, env });
+      execFile(
+        start.command,
+        start.args,
+        { cwd, env, timeout: QUEUE_MS, ...start.options },
+        (error) => (error ? reject(error) : resolve()),
       );
     }).then(
       () => true,

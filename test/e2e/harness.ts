@@ -207,12 +207,19 @@ export interface AgentScript {
 }
 
 /** Calls a tool as the agent of `sessionId` does: through a `sessionhub mcp` process with SESSIONHUB_SESSION set. */
-export async function agentScript(daemon: TestDaemon, sessionId: string): Promise<AgentScript> {
-  const env = { ...daemon.env, SESSIONHUB_SESSION: sessionId };
-  const transport = new StdioClientTransport({
+export async function agentScript(
+  daemon: TestDaemon,
+  sessionId: string,
+  server: { command: string; args: string[]; env?: Record<string, string> } = {
     command: process.execPath,
     args: [cliBin, 'mcp'],
-    env,
+  },
+): Promise<AgentScript> {
+  const env = { ...daemon.env, SESSIONHUB_SESSION: sessionId };
+  const transport = new StdioClientTransport({
+    command: server.command,
+    args: server.args,
+    env: { ...env, ...server.env },
     cwd: daemon.home,
     stderr: 'pipe',
   });
