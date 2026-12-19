@@ -771,6 +771,14 @@ describe('McpTools read_status', () => {
   });
 });
 
+it('explains private replies even to agents without the installed skill', () => {
+  for (const instructions of [serverInstructions, SKILL_MARKDOWN]) {
+    expect(instructions).toMatch(/negative comment id means a private discussion/i);
+    expect(instructions).toContain('Keep the minus sign');
+    expect(instructions).toContain('Do not change code');
+  }
+});
+
 describe('guidance on session worktrees', () => {
   /** The parts of text, cut at each separator, that name the placeholder branch prefix. */
   const ruleOf = (text: string, separator: string) =>

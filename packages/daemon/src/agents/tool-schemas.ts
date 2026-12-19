@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
+import { PRIVATE_COMMENT_RULE } from './skill.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 
 /**
@@ -450,7 +451,7 @@ export const serverInstructions = [
   '- When a turn ends with progress, call read_status, then report_status with the phases updated. Keep a clear summary from read_status unless the goals, findings or outcomes changed. Preserve the concrete problem and outcome of each main task, including earlier ones. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
-  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
+  `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.`,
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
