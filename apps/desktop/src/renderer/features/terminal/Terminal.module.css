@@ -215,6 +215,9 @@
 /* The fit addon sizes the terminal to the element that holds it, padding included, so
    the padding stays on the pane around it. */
 .host {
+  /* Let wide glyphs use the padding, but keep a row at its old size out of the next pane. */
+  overflow: clip;
+  overflow-clip-margin: var(--space-2);
   height: 100%;
 }
 
