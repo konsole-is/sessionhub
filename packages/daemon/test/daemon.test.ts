@@ -2284,7 +2284,7 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      await restartDaemon();
+      await restartDaemon(undefined, { spoolDrainMs: 100 });
       await waitFor(() => daemon.sessions.agentRunning(session.id));
       const terminal = daemon.sessions.agentTerminal(session.id)!;
       const output = () => daemon.host.buffer(terminal.id);
@@ -2391,6 +2391,19 @@ describe('daemon over its socket', () => {
       await hook('UserPromptSubmit', 'original');
       await hook('Stop', 'original');
       await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('cancels the message when a spooled turn starts and ends behind a draft', async () => {
+      const { hook, messages, write, session } = await recover('working');
+      await write('my draft');
+      await hook('SessionStart', 'original');
+      const events = ['UserPromptSubmit', 'Stop'].map((event) =>
+        JSON.stringify(hookEvent(event, { session_id: 'original' }, { sessionEnv: session.id })),
+      );
+      writeFileSync(paths.spool, events.join('\n') + '\n');
+      await waitFor(() => !existsSync(paths.spool));
+      await write('\x15');
       expect(await messages()).toHaveLength(0);
     });
   });

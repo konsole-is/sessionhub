@@ -447,10 +447,6 @@ export class Daemon {
     if (event?.agent === 'codex' && event.event === 'SessionStart')
       await this.sessions.refreshAgents();
     const session = this.handleHook(params);
-    if (session)
-      void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
-        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
-      });
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);
@@ -564,7 +560,12 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    return this.claude.handle(event, spooled);
+    const session = this.claude.handle(event, spooled);
+    if (session && (!spooled || session.state === 'working'))
+      void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
+        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
+      });
+    return session;
   }
 
   private async openInEditor(
