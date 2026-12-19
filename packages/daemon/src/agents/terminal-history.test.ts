@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { codexLaunchPrompt, codexTask } from './codex-events.ts';
 import { terminalHistoryOf } from './terminal-history.ts';
 
 it.each(['codex', 'env -u OPENAI_API_KEY /bin/codex resume abc'])(
@@ -20,3 +21,9 @@ it.each(['codex', 'env -u OPENAI_API_KEY /bin/codex resume abc'])(
     });
   },
 );
+
+it('keeps task examples in launch instructions out of the Codex activity prompt', () => {
+  const example = 'Example:\n\nSessionHub task:\nExample only';
+  const prompt = 'Fix it\n\nSessionHub task:\nKeep this quote';
+  expect(codexTask(codexLaunchPrompt(example, prompt))).toBe(prompt);
+});

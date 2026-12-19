@@ -955,6 +955,7 @@ describe('message markers', () => {
       send: async (key: string) => {
         if (key === 'end') top = bottom;
         if (key === 'page') top = Math.max(0, top - step);
+        if (key === 'pageDown') top = Math.min(bottom, top + step);
         if (key === 'up') top = Math.max(0, top - 1);
         if (key === 'down') top = Math.min(bottom, top + 1);
         return lines.slice(top, top + height).map(plain);
@@ -1122,5 +1123,100 @@ describe('message markers', () => {
     expect(await jumpToMessage(screen, codex, 'ok do it', 0, new AbortController().signal)).toBe(
       'found',
     );
+  });
+
+  const instructionsWithExample = [
+    '› SessionHub instructions:',
+    '  Example:',
+    '  SessionHub task:',
+    '  Example only',
+    '  More rules',
+    '',
+    '  SessionHub',
+    '  task:',
+    '  Fix it',
+    '',
+    'Answer',
+    'Done',
+  ];
+
+  it('uses the separated launch heading in scrollback even after an instruction example', () => {
+    const rows = instructionsWithExample.map(plain);
+    expect(scrollbackLine(rows, codex, 'Fix it', 0)).toBe(3);
+    expect(scrollbackLine(rows, codex, 'Example only More rules', 0)).toBeUndefined();
+  });
+
+  it.each([4, 6, 12])(
+    'skips an instruction example in a %i-row full-screen pane',
+    async (height) => {
+      const screen = pagedCodex(instructionsWithExample, height, height);
+      expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+        'found',
+      );
+      expect(instructionsWithExample.slice(screen.top(), screen.top() + height)).toContain(
+        '  Fix it',
+      );
+      expect(
+        await jumpToMessage(
+          screen,
+          codex,
+          'Example only More rules',
+          0,
+          new AbortController().signal,
+        ),
+      ).toBe('missing');
+    },
+  );
+
+  it('skips an example at the top of the next page when the preceding line is an instruction', async () => {
+    const lines = [
+      ...instructionsWithExample.slice(0, 2),
+      '  Example follows',
+      '  Read this:',
+      ...instructionsWithExample.slice(2),
+    ];
+    const screen = pagedCodex(lines, 4, 4);
+    expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(screen.top(), screen.top() + 4)).toContain('  Fix it');
+  });
+
+  it('skips examples when a reconnect notice leaves two rows for the wrapped heading', async () => {
+    const lines = [
+      '› SessionHub',
+      '  instructions:',
+      '  Example:',
+      '  SessionHub',
+      '  task:',
+      '  Example only',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Fix it',
+      '  now',
+      '',
+    ];
+    const pane = pagedCodex(lines, 2, 1);
+    const screen = {
+      send: async (key: string) => [
+        ...(await pane.send(key)).map((row) => ({ ...row, background: 'grey' })),
+        ...[
+          '',
+          '• Reconnecting.…',
+          '  └ Connection',
+          '    failed:',
+          '    error…',
+          '',
+          ' ↓ Bottom · esc',
+          '────',
+          '› draft',
+        ].map(plain),
+      ],
+    };
+    expect(await jumpToMessage(screen, codex, 'Fix it now', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(pane.top(), pane.top() + 2)).toContain('  Fix it');
   });
 });

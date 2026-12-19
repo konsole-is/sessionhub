@@ -15,7 +15,14 @@ export const CODEX_TASK_HEADING = 'SessionHub task:';
 const task = `\n\n${CODEX_TASK_HEADING}\n`;
 
 export function codexLaunchPrompt(context: string, prompt: string): string {
-  return instructions + context + task + prompt;
+  // Indent example headings so only the launch boundary separates instructions from the task.
+  const body = context
+    .split('\n')
+    .map((line, i, lines) =>
+      line.trimEnd() === CODEX_TASK_HEADING && i > 0 && !lines[i - 1]!.trim() ? ' ' + line : line,
+    )
+    .join('\n');
+  return instructions + body + task + prompt;
 }
 
 export function codexTask(prompt: string): string {

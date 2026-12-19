@@ -107,6 +107,19 @@ function taskEnd(rows: ScreenRow[], y: number, history: TerminalHistory): number
   return headingEnd(rows, y, history, launch.task);
 }
 
+const separated = (rows: ScreenRow[], y: number) => y > 0 && !rows[y - 1]!.text.trim();
+
+function scrollbackTask(rows: ScreenRow[], start: number, history: TerminalHistory) {
+  let fallback = -1;
+  for (let y = start + 1; y < rows.length; y++) {
+    if (rows[y]!.text.startsWith(history.messageMark)) break;
+    if (taskEnd(rows, y, history) < 0) continue;
+    if (separated(rows, y)) return y;
+    if (fallback < 0) fallback = y;
+  }
+  return fallback;
+}
+
 function launchMessageAt(rows: ScreenRow[], y: number, history: TerminalHistory) {
   const end = taskEnd(rows, y, history);
   return end < 0 ? undefined : messageAt(rows, end, history.messageMark, rows[end]!.text);
@@ -117,7 +130,18 @@ function conversation(rows: ScreenRow[], history: TerminalHistory): ScreenRow[] 
   const draft = rows.findIndex(
     (row, y) => row.text.startsWith(history.messageMark) && /^─+$/.test(rows[y - 1]?.text ?? ''),
   );
-  return draft < 0 ? rows : rows.slice(0, draft - 1);
+  if (draft < 0) return rows;
+  const content = rows.slice(0, draft - 1);
+  if (content.at(-1)?.text.trimStart().startsWith('↓ Bottom')) {
+    const notice = content.findLastIndex((row) => /^[•◦] Reconnecting/.test(row.text));
+    if (
+      notice > 0 &&
+      !content[notice - 1]!.text.trim() &&
+      content[notice + 1]?.text.trimStart().startsWith('└')
+    )
+      return content.slice(0, notice - 1);
+  }
+  return content;
 }
 
 /** The rows, from the top, where a message that matches starts. */
@@ -128,16 +152,14 @@ function matches(
   includeLaunch = false,
 ): number[] {
   const found: number[] = [];
-  let awaitingTask = false;
   for (const [y, row] of rows.entries()) {
-    if (row.text.startsWith(history.messageMark)) {
-      awaitingTask = includeLaunch && startsLaunch(rows, y, history);
-      if (fits(messageAt(rows, y, history.messageMark).text, wanted)) found.push(y);
-    } else if (awaitingTask) {
-      const task = launchMessageAt(rows, y, history);
-      if (!task) continue;
-      awaitingTask = false;
-      if (fits(task.text, wanted)) found.push(y);
+    if (!row.text.startsWith(history.messageMark)) continue;
+    if (fits(messageAt(rows, y, history.messageMark).text, wanted)) found.push(y);
+    if (includeLaunch && startsLaunch(rows, y, history)) {
+      const heading = scrollbackTask(rows, y, history);
+      if (heading < 0) continue;
+      const task = launchMessageAt(rows, heading, history);
+      if (task && fits(task.text, wanted)) found.push(heading);
     }
   }
   return found;
@@ -294,6 +316,8 @@ export async function jumpToMessage(
   let promptRows = rows;
   let toPass = newer;
   let sawTask = false;
+  let hasSeparator = false;
+  let blankAbove = false;
   let insideLaunch = false;
   // The row of the message that the search passed last, while it is on the screen.
   let passed: number | null = null;
@@ -319,9 +343,12 @@ export async function jumpToMessage(
       for (let y = promptRows.length - 1; y >= 0; y--) {
         const line = promptRows[y]!.text.trimEnd();
         const task = launchMessageAt(promptRows, y, history);
-        if (task) sawTask = fits(task.text, wanted) || wanted.start.startsWith(task.text);
+        if (task && (!hasSeparator || separated(promptRows, y))) {
+          hasSeparator = separated(promptRows, y);
+          sawTask = fits(task.text, wanted) || wanted.start.startsWith(task.text);
+        }
         if (!line.startsWith(history.messageMark)) continue;
-        if (sawTask && startsLaunch(promptRows, y, history)) {
+        if ((sawTask || hasSeparator) && startsLaunch(promptRows, y, history)) {
           launchStart = y;
           insideLaunch = true;
           still = 0;
@@ -329,10 +356,16 @@ export async function jumpToMessage(
           break;
         }
         sawTask = false;
+        hasSeparator = false;
       }
     }
     if (insideLaunch) {
-      const heading = rows.findIndex((_, y) => y > launchStart && taskEnd(rows, y, history) >= 0);
+      const heading = rows.findIndex(
+        (_, y) =>
+          y > launchStart &&
+          (!hasSeparator || (y === 0 ? blankAbove : separated(rows, y))) &&
+          taskEnd(rows, y, history) >= 0,
+      );
       if (heading >= 0) return readLaunchTask(screen, history, wanted, heading, rows, signal);
     }
     if (still >= STILL || page >= MAX_PAGES) {
@@ -395,6 +428,12 @@ export async function jumpToMessage(
         }
       }
     } else {
+      if (insideLaunch && !stationary) {
+        const content = codexContent(rows);
+        const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+        const overlap = overlapSize(visible, next);
+        blankAbove = !visible.at(-1 - overlap)?.text.trim();
+      }
       promptRows = next;
       if (passed !== null) {
         passed += movedDown(rows, next, history);
@@ -418,6 +457,7 @@ async function readLaunchTask(
   const above: ScreenRow[] = [];
   let still = 0;
   let found = false;
+  const headingRows = taskEnd(rows, heading, history) - heading + 1;
   let row = heading;
   let previousEnd: number | undefined;
   for (let step = 0; step < MAX_PAGES; step++) {
@@ -436,6 +476,8 @@ async function readLaunchTask(
       if (!found && (ended || !wanted.start.startsWith(task.text))) break;
       if (found) still = 0;
     }
+    // When the heading fills the pane, leave the first line of the verified task visible.
+    if (found && rows.length <= headingRows && row === -headingRows) return 'found';
     if (found && row >= 0) {
       if (taskEnd(rows, row, history) < 0) break;
       return moveNearTop(screen, history, wanted, row, rows, signal);
