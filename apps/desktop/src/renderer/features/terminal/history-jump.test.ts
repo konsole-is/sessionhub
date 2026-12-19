@@ -221,10 +221,10 @@ describe('message markers', () => {
     draftBelowRule: true,
     taskMark: '  SessionHub task:',
   };
-  const search = (lines: string[], text: string) => {
+  const search = (lines: string[], text: string, draft = ['› ' + text]) => {
     const rows = [
       ...lines.map((line) => ({ text: line, background: 'grey' })),
-      ...['', '─────────', '› ' + text, '─────────', '  status'].map(plain),
+      ...['', '─────────', ...draft, '─────────', '  status'].map(plain),
     ];
     return jumpToMessage({ send: async () => rows }, codex, text, 0, new AbortController().signal);
   };
@@ -251,5 +251,17 @@ describe('message markers', () => {
     const text =
       'Repeat this prompt until the restore works on every supported platform and operating system';
     expect(await search([''], text)).toBe('missing');
+  });
+
+  it('ignores a task heading pasted into a multiline draft', async () => {
+    const text = 'a'.repeat(70);
+    const draft = [
+      '› SessionHub instructions:',
+      '  Example',
+      '',
+      '  SessionHub task:',
+      '  ' + text,
+    ];
+    expect(await search([''], text, draft)).toBe('missing');
   });
 });

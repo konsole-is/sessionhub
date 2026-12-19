@@ -64,12 +64,17 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
 /** The rows, from the top, where a message that matches starts. */
 function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): number[] {
   const found: number[] = [];
-  rows.forEach((row, y) => {
-    if (history.draftBelowRule && /^─+$/.test(rows[y - 1]?.text ?? '')) return;
+  for (const [y, row] of rows.entries()) {
+    if (
+      history.draftBelowRule &&
+      row.text.startsWith(history.messageMark) &&
+      /^─+$/.test(rows[y - 1]?.text ?? '')
+    )
+      break;
     const mark = row.text.trimEnd() === history.taskMark ? history.taskMark : history.messageMark;
-    if (!row.text.startsWith(mark)) return;
+    if (!row.text.startsWith(mark)) continue;
     if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
-  });
+  }
   return found;
 }
 
