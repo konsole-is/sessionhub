@@ -62,9 +62,11 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
 }
 
 /** The rows, from the top, where a message that matches starts. */
-function matches(rows: ScreenRow[], mark: string, wanted: Wanted): number[] {
+function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): number[] {
   const found: number[] = [];
   rows.forEach((row, y) => {
+    if (history.draftBelowRule && /^─+$/.test(rows[y - 1]?.text ?? '')) return;
+    const mark = row.text.trimEnd() === history.taskMark ? history.taskMark : history.messageMark;
     if (!row.text.startsWith(mark)) return;
     if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
   });
@@ -119,7 +121,7 @@ export async function jumpToMessage(
     const atTop = still >= STILL || page >= MAX_PAGES;
     // The agent can keep a copy of a message on the top row, which is not the message.
     const firstRow = atTop ? 0 : 1;
-    for (const row of matches(rows, history.messageMark, wanted).reverse()) {
+    for (const row of matches(rows, history, wanted).reverse()) {
       if (row < firstRow || (passed !== null && row >= passed)) continue;
       if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
       toPass--;
@@ -153,7 +155,7 @@ async function moveNearTop(
     const next = await screen.send(history.down);
     // Another message with the same text can be on the screen, so follow the rows.
     const now = row - movedDown(next, rows);
-    if (now <= 0 || !matches(next, history.messageMark, wanted).includes(now)) {
+    if (now <= 0 || !matches(next, history, wanted).includes(now)) {
       if (!signal.aborted) await screen.send(history.up);
       break;
     }

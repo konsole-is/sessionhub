@@ -10,7 +10,8 @@ export const CODEX_HOOK_EVENTS = [
 ] as const;
 
 const instructions = 'SessionHub instructions:\n';
-const task = '\n\nSessionHub task:\n';
+export const CODEX_TASK_HEADING = 'SessionHub task:';
+const task = `\n\n${CODEX_TASK_HEADING}\n`;
 
 export function codexLaunchPrompt(context: string, prompt: string): string {
   return instructions + context + task + prompt;

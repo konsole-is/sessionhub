@@ -213,3 +213,43 @@ describe('looksSame', () => {
     expect(looksSame('a'.repeat(70), `${'a'.repeat(60)}b`)).toBe(true);
   });
 });
+
+describe('message markers', () => {
+  const codex = {
+    ...history,
+    messageMark: '› ',
+    draftBelowRule: true,
+    taskMark: '  SessionHub task:',
+  };
+  const search = (lines: string[], text: string) => {
+    const rows = [
+      ...lines.map((line) => ({ text: line, background: 'grey' })),
+      ...['', '─────────', '› ' + text, '─────────', '  status'].map(plain),
+    ];
+    return jumpToMessage({ send: async () => rows }, codex, text, 0, new AbortController().signal);
+  };
+
+  it('keeps a Claude message after a horizontal rule searchable', async () => {
+    const rows = ['─────────', '❯ Fix the restore', ''].map(plain);
+    const screen = { send: async () => rows };
+    expect(
+      await jumpToMessage(screen, history, 'Fix the restore', 0, new AbortController().signal),
+    ).toBe('found');
+  });
+
+  it('finds a wrapped prompt', async () => {
+    expect(await search(['', '› Fix the', '  restore'], 'Fix the restore')).toBe('found');
+  });
+
+  it('finds the launch task when the instructions have scrolled off the screen', async () => {
+    expect(await search(['', '  SessionHub task:', '  Fix the restore'], 'Fix the restore')).toBe(
+      'found',
+    );
+  });
+
+  it('ignores the composer even when a long draft matches', async () => {
+    const text =
+      'Repeat this prompt until the restore works on every supported platform and operating system';
+    expect(await search([''], text)).toBe('missing');
+  });
+});
