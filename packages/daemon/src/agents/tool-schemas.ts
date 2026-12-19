@@ -135,7 +135,7 @@ export const toolSchemas = {
       .max(30)
       .optional()
       .describe(
-        'Keep a few top-level goals. On each update, move related phases without children into one parent’s items. Preserve exact titles, states, notes, links and step_id. Sessionhub restores omitted completed titles.',
+        'Give each top-level goal a distinct, stable title. On each update, move related phases without children into one parent’s items. Preserve exact titles, states, notes, links and step_id. Sessionhub restores omitted completed titles.',
       ),
     diagram: z
       .string()

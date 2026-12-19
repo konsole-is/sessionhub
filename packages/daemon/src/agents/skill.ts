@@ -54,10 +54,11 @@ To show the owner that you wait for them, also call end_turn (see below).
 - Update states (\`next\`, \`doing\`, \`waiting\` or \`done\`) as work changes.
   Use \`waiting\` only when the owner must act. Keep the parent open while
   any step is open.
-- Reuse one “Review and CI” phase per pull request, even if it was \`done\`.
-  Replace its \`note\` with one short sentence, such as “Fixed the scrollback
-  gap and reran the terminal tests.” Never add entries per turn, comment,
-  review round, test run, retry or push. Keep comment IDs in the review thread.
+- Reuse the same review phase for a pull request, even if it was \`done\`.
+  Sessionhub matches by title. Give each new phase a distinct, stable title
+  such as “Review inbox alerts”. Replace its \`note\` with one short sentence.
+  Never add entries per turn, comment, review round, test run, retry or push.
+  Keep comment IDs in the review thread.
 - \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
   a pull request, an issue, an artifact or a web page, or the path of a file, relative
   to the repository root. The overview shows each as a label next to the title, such as
