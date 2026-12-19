@@ -17,6 +17,7 @@ export type GroupId =
   | 'launcher'
   | 'apps'
   | 'claude'
+  | 'codex'
   | 'providers'
   | 'integrations'
   | 'new-sessions'
@@ -101,6 +102,12 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'claude',
         title: 'Claude Code',
         description: 'Where sessionhub finds the sessions of Claude Code.',
+      },
+      {
+        id: 'codex',
+        title: 'Codex',
+        description:
+          'sessionhub finds the default Codex folder and folders used by profiles and sessions.',
       },
       {
         id: 'integrations',

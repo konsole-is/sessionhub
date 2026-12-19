@@ -487,6 +487,17 @@ function Agents(props: SectionProps) {
           }
         />
       </SettingsGroup>
+      <SettingsGroup id="codex">
+        <FolderList
+          label="Extra Codex configuration folders"
+          hint="Add folders such as ~/.codex-work to check them in Integrations. Removing a folder here leaves its integration in place."
+          folders={config.codexConfigDirs}
+          error={errors.codexConfigDirs}
+          onSave={(codexConfigDirs) =>
+            save('codexConfigDirs', (current) => ({ ...current, codexConfigDirs }))
+          }
+        />
+      </SettingsGroup>
       <IntegrationsSection />
       <SettingsGroup id="new-sessions">
         <SelectSetting

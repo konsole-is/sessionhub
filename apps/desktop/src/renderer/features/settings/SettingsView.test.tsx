@@ -39,6 +39,17 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude', '~/work-claude']);
   });
 
+  it('adds and removes extra Codex folders independently of Claude folders', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    const codex = within(screen.getByRole('group', { name: 'Extra Codex configuration folders' }));
+    await user.type(codex.getByRole('textbox', { name: 'New folder' }), '~/.codex-work{Enter}');
+    expect(savedConfig(saveConfig).codexConfigDirs).toEqual(['~/.codex-work']);
+    expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude']);
+    await user.click(await codex.findByRole('button', { name: 'Remove ~/.codex-work' }));
+    expect(savedConfig(saveConfig).codexConfigDirs).toEqual([]);
+  });
+
   it('puts the focus on its heading when it opens', async () => {
     setup();
     expect(await screen.findByRole('heading', { name: 'Settings' })).toHaveFocus();

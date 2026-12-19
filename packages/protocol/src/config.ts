@@ -188,6 +188,8 @@ export const configSchema = z.preprocess(
     externalTerminal: z.string().default(defaultExternalTerminal),
     /** Claude configuration folders whose sessions sessionhub reads. */
     claudeConfigDirs: z.array(z.string()).default(['~/.claude']),
+    /** Extra Codex folders to check alongside those that sessionhub finds automatically. */
+    codexConfigDirs: z.array(z.string().trim().min(1)).default([]),
     /** The code hosts whose pull requests the daemon polls, by host id. */
     hosts: z
       .object({ github: hostPollSchema })
