@@ -1370,6 +1370,20 @@ describe('Codex hooks', () => {
     return { send, store };
   }
 
+  it.each(['PowerShell', 'pwsh'])('accepts a fresh %s process for each Codex hook', (shell) => {
+    const { send } = managed();
+    const from = (pid: number, agent = 800) => ({
+      ancestors: [pid, agent, SHELL],
+      ancestorNames: [shell, 'codex', 'bash'],
+    });
+    send('SessionStart', {}, from(900));
+    expect(send('UserPromptSubmit', { prompt: 'Continue' }, from(901))).toMatchObject({
+      state: 'working',
+    });
+    expect(send('Stop', {}, from(902, 801))).toBeNull();
+    expect(send('Stop', {}, from(903))).not.toBeNull();
+  });
+
   it('recovers a spooled Codex start only before the replacement shell exists', () => {
     const store = memoryStore();
     let shell: number | null = null;
