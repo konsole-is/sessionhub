@@ -226,8 +226,8 @@
    in part. Rows still clip at the top and the bottom, so a tall glyph does not cover the next
    row. The space to the right is the scrollbar's and the pane's padding. */
 .host :global(.xterm-rows > div) {
-  overflow: visible !important;
-  clip-path: inset(0 -100% 0 0);
+  /* A clip-path would put selected letters behind xterm's highlight. */
+  overflow: visible clip !important;
 }
 
 .host[data-full-screen] :global(.xterm .scrollbar) {

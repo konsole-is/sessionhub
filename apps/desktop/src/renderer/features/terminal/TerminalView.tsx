@@ -444,6 +444,11 @@ export function TerminalView({
     );
   }
 
+  const usesCodex =
+    session.usesCodex ??
+    (session.agent === 'codex' ||
+      codexCommand(config?.agents[session.agent]?.command ?? '').matches);
+
   return (
     <div ref={layout} className={styles.layout}>
       <section
@@ -454,13 +459,9 @@ export function TerminalView({
         <header ref={agentBar} className={styles.bar}>
           <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
           <span>{session.agent}</span>
-          {agent &&
-            !session.hooksSeen &&
-            (session.usesCodex ??
-              (session.agent === 'codex' ||
-                codexCommand(config?.agents[session.agent]?.command ?? '').matches)) && (
-              <span role="status">No hook events yet. Check /hooks.</span>
-            )}
+          {agent && !session.hooksSeen && usesCodex && (
+            <span role="status">No hook events yet. Check /hooks.</span>
+          )}
           <span className={styles.cwd}>{session.cwd}</span>
           <span className={styles.tools}>
             {agent && onPrompts && (
@@ -475,6 +476,7 @@ export function TerminalView({
               key={agent.id}
               ref={agentPane}
               terminalId={agent.id}
+              alignBottom={usesCodex}
               zone={{ kind: 'agent' }}
               autoFocus
               {...settings}

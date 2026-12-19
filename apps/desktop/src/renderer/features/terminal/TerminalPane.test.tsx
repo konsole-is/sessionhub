@@ -71,11 +71,17 @@ class FakeTerminal {
   get rows() {
     return this.lines.length;
   }
-  onWriteParsed() {
+  parsed = () => {};
+  onWriteParsed(listener: () => void) {
+    this.parsed = listener;
     return { dispose() {} };
   }
   loadAddon() {}
-  open() {}
+  screen = document.createElement('div');
+  open(element: HTMLElement) {
+    this.screen.className = 'xterm-screen';
+    element.append(this.screen);
+  }
   paste(text: string) {
     this.pasted.push(text);
   }
@@ -115,6 +121,41 @@ describe('TerminalPane', () => {
       observe() {}
       disconnect() {}
     } as unknown as typeof ResizeObserver;
+  });
+
+  it('keeps the Codex footer below the cursor at the bottom until the screen fills', () => {
+    installBridge({
+      'terminals.attach': () => new Promise(() => {}),
+      'terminals.detach': () => null,
+    });
+    render(
+      <TerminalPane
+        terminalId="t1"
+        fontSize={13}
+        scrollback={100}
+        rightClick="paste"
+        connectionEpoch={1}
+        alignBottom
+      />,
+    );
+    const term = terminals.at(-1)!;
+    term.lines = ['prompt', 'footer', '', ''];
+    term.parsed();
+    expect(term.screen.style.translate).toBe('0px 50%');
+    term.buffer.active.cursorY = 2;
+    term.parsed();
+    expect(term.screen.style.translate).toBe('0px 25%');
+    term.lines[3] = 'more';
+    term.parsed();
+    expect(term.screen.style.translate).toBe('');
+    term.lines[3] = '';
+    term.switchScreen('alternate');
+    term.parsed();
+    expect(term.screen.style.translate).toBe('');
+    term.switchScreen('normal');
+    term.buffer.active.baseY = 10;
+    term.parsed();
+    expect(term.screen.style.translate).toBe('');
   });
 
   it('writes nothing into a terminal that closed before its scrollback arrived', async () => {
