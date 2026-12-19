@@ -949,8 +949,7 @@ export async function filesOnRef(
         : working.has(file.path) &&
           modeHere.get(file.path) === modeOnRef.get(file.path) &&
           working.get(file.path) === onRef.get(file.path);
-    // A stale base can still have the pre-merge content of a file reverted after a squash.
-    if (same && !afterSquash) landed.add(file.path);
+    if (same) landed.add(file.path);
     else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
   }
   if (since && pending.length > 0) {

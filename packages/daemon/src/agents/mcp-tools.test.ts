@@ -1271,6 +1271,32 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  it('accepts a matching file from main once main includes the tracked squash merge', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'b.txt'), 'from main\n');
+    git(dir, 'add', 'b.txt');
+    git(dir, 'commit', '-qm', 'add b');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'feat/a');
+    git(dir, 'checkout', 'main', '--', 'b.txt');
+    git(dir, 'commit', '-qm', 'adopt b');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    git(dir, 'branch', '-f', 'main', 'main^');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', mergeCommitOid);
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('ignores a revert target seen only before the PR was squash merged', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();
