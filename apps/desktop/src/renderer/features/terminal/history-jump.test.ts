@@ -455,4 +455,87 @@ describe('message markers', () => {
       'found',
     );
   });
+
+  function shortTerminal(onDown = () => {}, stopEarly = false) {
+    const lines = [
+      '› SessionHub',
+      '  instructions:',
+      '  Example',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Please fix',
+      '  the restore',
+      '  when the',
+      '  queue has',
+      stopEarly ? '› Next question' : '  a duplicate',
+      '  message in',
+      '  the middle',
+      '',
+      '› Next prompt',
+      '  Another line',
+      '',
+      '  Done',
+    ];
+    const bottom = lines.length - 4;
+    let top = bottom;
+    return {
+      top: () => top,
+      bottom,
+      send: async (key: string) => {
+        if (key === 'end') top = bottom;
+        if (key === 'page') top = Math.max(0, top - 4);
+        if (key === 'pageDown') top = Math.min(bottom, top + 4);
+        if (key === 'up') top = Math.max(0, top - 1);
+        if (key === 'down') {
+          top = Math.min(bottom, top + 1);
+          onDown();
+        }
+        return lines.slice(top, top + 4).map(plain);
+      },
+    };
+  }
+
+  const longTask = 'Please fix the restore when the queue has a duplicate message in the middle';
+
+  it('reads a task across short screens and returns to the wrapped heading', async () => {
+    const screen = shortTerminal();
+    expect(await jumpToMessage(screen, codex, longTask, 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(screen.top()).toBe(4);
+  });
+
+  it('rejects a task that differs after the heading has scrolled away', async () => {
+    const screen = shortTerminal();
+    expect(
+      await jumpToMessage(
+        screen,
+        codex,
+        longTask.replace('duplicate', 'missing'),
+        0,
+        new AbortController().signal,
+      ),
+    ).toBe('missing');
+    expect(screen.top()).toBe(screen.bottom);
+  });
+
+  it('leaves the viewport alone when stopped while reading a clipped task', async () => {
+    const stop = new AbortController();
+    const screen = shortTerminal(() => stop.abort());
+    expect(await jumpToMessage(screen, codex, longTask, 0, stop.signal)).toBe('stopped');
+    expect(screen.top()).toBe(5);
+  });
+
+  it('stops collecting when the next prompt reaches the top', async () => {
+    let down = 0;
+    const screen = shortTerminal(() => {
+      down++;
+    }, true);
+    expect(await jumpToMessage(screen, codex, longTask, 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+    expect(down).toBeLessThanOrEqual(6);
+    expect(screen.top()).toBe(screen.bottom);
+  });
 });

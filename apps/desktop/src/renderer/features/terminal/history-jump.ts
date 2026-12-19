@@ -46,6 +46,14 @@ export function looksSame(other: string, wanted: string): boolean {
   return fits(squash(other), wantedOf(wanted));
 }
 
+function continuesMessage(row: ScreenRow, background: string | null, messageMark: string): boolean {
+  return (
+    row.background === background &&
+    !row.text.startsWith(messageMark) &&
+    (background !== null || row.text.trim() !== '')
+  );
+}
+
 /**
  * The text of the message that starts on row y. The agent draws all rows of a message, also the
  * blank ones, on one background. Without colors, the message ends at its first blank row.
@@ -60,8 +68,7 @@ function messageAt(
   let message = text.slice(prefix.length);
   for (let i = y + 1; i < rows.length; i++) {
     const next = rows[i]!;
-    if (next.text.startsWith(messageMark) || next.background !== background) break;
-    if (background === null && next.text.trim() === '') break;
+    if (!continuesMessage(next, background, messageMark)) break;
     message += next.text;
   }
   return squash(message);
@@ -226,24 +233,14 @@ export async function jumpToMessage(
         sawTask = false;
       }
     }
-    const visibleTask = insideLaunch && heading >= 0 ? taskText(rows, heading, history) : undefined;
-    const taskMismatch = visibleTask !== undefined && !wanted.start.startsWith(visibleTask);
-    if (still >= STILL || page >= MAX_PAGES || (insideLaunch && heading === 0) || taskMismatch) {
+    if (insideLaunch && heading >= 0)
+      return readLaunchTask(screen, history, wanted, heading, rows, signal);
+    if (still >= STILL || page >= MAX_PAGES) {
       await screen.send(history.toEnd);
       return 'missing';
     }
-    let keys = history.pageUp;
-    if (insideLaunch) keys = heading < 0 && launch ? launch.pageDown : history.down;
+    const keys = insideLaunch && launch ? launch.pageDown : history.pageUp;
     const next = conversation(await screen.send(keys), history);
-    if (insideLaunch && launch && heading >= 0) {
-      // A later heading may be part of the task itself.
-      const now = heading - movedDown(next, rows, history);
-      if (taskEnd(next, now, history) < 0) {
-        if (signal.aborted) return 'stopped';
-        await screen.send(history.toEnd);
-        return 'missing';
-      }
-    }
     still = sameTop(rows, next) ? still + 1 : 0;
     if (passed !== null) {
       passed += movedDown(rows, next, history);
@@ -251,6 +248,51 @@ export async function jumpToMessage(
     }
     rows = next;
   }
+}
+
+async function readLaunchTask(
+  screen: HistoryScreen,
+  history: TerminalHistory,
+  wanted: Wanted,
+  heading: number,
+  rows: ScreenRow[],
+  signal: AbortSignal,
+): Promise<JumpResult> {
+  // Keep only rows that left the screen. The next draw supplies the overlap and any new text.
+  const above: ScreenRow[] = [];
+  const background = rows[heading]!.background;
+  let still = 0;
+  let found = false;
+  for (let step = 0; step < MAX_PAGES && still < STILL; step++) {
+    if (signal.aborted) return 'stopped';
+    if (!found) {
+      const text = taskText([...above, ...rows], heading, history);
+      if (text === undefined) break;
+      found = fits(text, wanted);
+      if (!found && !wanted.start.startsWith(text)) break;
+      if (
+        !found &&
+        above.length > heading &&
+        rows[0] &&
+        !continuesMessage(rows[0], background, history.messageMark)
+      )
+        break;
+    }
+    if (found && above.length <= heading) {
+      const row = heading - above.length;
+      if (taskEnd(rows, row, history) < 0) break;
+      return moveNearTop(screen, history, wanted, row, rows, signal);
+    }
+    const next = conversation(await screen.send(found ? history.up : history.down), history);
+    const shift = found ? movedDown(rows, next, history) : movedDown(next, rows, history);
+    if (found) above.length = Math.max(0, above.length - shift);
+    else above.push(...rows.slice(0, shift));
+    still = shift === 0 ? still + 1 : 0;
+    rows = next;
+  }
+  if (signal.aborted) return 'stopped';
+  await screen.send(history.toEnd);
+  return 'missing';
 }
 
 async function moveNearTop(
