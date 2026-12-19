@@ -81,7 +81,14 @@ function windowsEnv(home: string): Record<string, string> {
     TMP: home,
     GIT_CONFIG_NOSYSTEM: '1',
   };
-  for (const name of ['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'ProgramFiles']) {
+  for (const name of [
+    'SystemRoot',
+    'windir',
+    'SystemDrive',
+    'ComSpec',
+    'PATHEXT',
+    'ProgramFiles',
+  ]) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }
