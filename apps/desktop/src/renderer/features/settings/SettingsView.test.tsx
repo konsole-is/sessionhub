@@ -39,6 +39,15 @@ describe('SettingsView', () => {
     expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude', '~/work-claude']);
   });
 
+  it('keeps Agents usable when an older daemon omits Codex folders', async () => {
+    const older = config();
+    Reflect.deleteProperty(older, 'codexConfigDirs');
+    const { user } = setup(older);
+    await openSection(user, 'Agents');
+    expect(screen.getByRole('group', { name: 'Claude configuration folders' })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Extra Codex configuration folders' })).toBeNull();
+  });
+
   it('adds and removes extra Codex folders independently of Claude folders', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
