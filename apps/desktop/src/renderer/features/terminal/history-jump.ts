@@ -328,6 +328,7 @@ export async function jumpToMessage(
   let sawTask = false;
   let hasSeparator = false;
   let blankAbove = false;
+  let launchStart = -1;
   let phase: 'prompts' | 'instructions' | 'task' = 'prompts';
   let oldestLaunchHasSeparator: boolean | undefined;
   // The row of the message that the search passed last, while it is on the screen.
@@ -349,7 +350,6 @@ export async function jumpToMessage(
     // Only the launch prompt owns the task heading. Page up to verify its start before
     // scrolling back down through instructions that span more than one screen.
     const launch = history.launchTask;
-    let launchStart = -1;
     if (
       launch &&
       phase === 'prompts' &&
@@ -387,20 +387,27 @@ export async function jumpToMessage(
       }
     }
     if (phase === 'task') {
-      const heading = rows.findIndex(
-        (_, y) =>
-          y > launchStart &&
-          (!hasSeparator || (y === 0 ? blankAbove : separated(rows, y))) &&
-          taskEnd(rows, y, history) >= 0,
-      );
-      if (heading >= 0) return readLaunchTask(screen, history, wanted, heading, rows, signal);
+      for (let y = launchStart + 1; y < rows.length; y++) {
+        if (rows[y]!.text.startsWith(history.messageMark)) {
+          await screen.send(history.toEnd);
+          return 'missing';
+        }
+        if (hasSeparator && !(y === 0 ? blankAbove : separated(rows, y))) continue;
+        if (taskEnd(rows, y, history) >= 0)
+          return readLaunchTask(screen, history, wanted, y, rows, signal);
+      }
     }
     if (still >= STILL || page >= MAX_PAGES) {
       await screen.send(history.toEnd);
       return 'missing';
     }
     // Keep an overlap while the skipped prompt is visible, even when a page would replace every row.
-    let keys = launch && passed !== null && !still ? history.up : history.pageUp;
+    // A repeated page can look stationary. A wheel step breaks the alignment.
+    const wheel =
+      passed !== null
+        ? !still
+        : still === 1 && !rows.some((_, y) => startsLaunch(rows, y, history));
+    let keys = launch && wheel ? history.up : history.pageUp;
 
     if (phase !== 'prompts' && launch) {
       const target =
@@ -411,7 +418,7 @@ export async function jumpToMessage(
         (_, y) =>
           y > launchStart && headingEnd(visible, y, history, target, true) === visible.length,
       );
-      keys = split ? history.down : launch.pageDown;
+      keys = split || still === 1 ? history.down : launch.pageDown;
     }
     let next = conversation(await screen.send(keys), history);
     let stationary = sameTop(rows, next);
@@ -462,6 +469,7 @@ export async function jumpToMessage(
         const content = codexContent(rows);
         const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
         const overlap = overlapSize(visible, next);
+        launchStart = Math.max(-1, launchStart - (visible.length - overlap));
         blankAbove = !visible.at(-1 - overlap)?.text.trim();
       }
       promptRows = next;
@@ -515,16 +523,19 @@ async function readLaunchTask(
       if (found) still = 0;
     }
     // When the heading fills the pane, leave the first line of the verified task visible.
-    if (found && rows.length <= headingRows && row === -headingRows) return 'found';
-    if (found && row >= 0) {
+    const showText = found && rows.length <= headingRows;
+    const target = showText ? row + headingRows : row;
+    if (showText && target >= 0 && target < rows.length) return 'found';
+    if (found && !showText && row >= 0) {
       if (taskEnd(rows, row, history) < 0) break;
       return moveNearTop(screen, history, wanted, row, rows, signal);
     }
     if (still >= STILL) break;
-    const next = conversation(await screen.send(found ? history.up : history.down), history);
-    const shift = found ? launchShift(next, rows, history) : launchShift(rows, next, history);
+    const up = found && target < 0;
+    const next = conversation(await screen.send(up ? history.up : history.down), history);
+    const shift = up ? launchShift(next, rows, history) : launchShift(rows, next, history);
     if (!found) above.push(...rows.slice(0, shift));
-    row += found ? shift : -shift;
+    row += up ? shift : -shift;
     still = shift === 0 ? still + 1 : 0;
     rows = next;
   }

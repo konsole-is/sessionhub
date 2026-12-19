@@ -1323,4 +1323,72 @@ describe('message markers', () => {
       'found',
     );
   });
+
+  it('does not cross into a later wrapper when the original has no blank separator', async () => {
+    const lines = withQuotedWrapper.filter((_, y) => y !== 2);
+    const screen = pagedCodex(lines, 4, 4);
+    expect(scrollbackLine(lines.map(plain), codex, 'Quoted', 0)).toBeUndefined();
+    expect(await jumpToMessage(screen, codex, 'Quoted', 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it.each(['Build', '› Retry'])(
+    'finds an older prompt when full pages repeat %s',
+    async (first) => {
+      const lines = ['› Find me', '', ...Array(8).fill([first, 'Test', 'Done', '']).flat()];
+      const screen = pagedCodex(lines, 4, 4);
+      expect(await jumpToMessage(screen, codex, 'Find me', 0, new AbortController().signal)).toBe(
+        'found',
+      );
+      expect(screen.top()).toBe(0);
+    },
+  );
+
+  it('pages back through repeating launch instructions to the task', async () => {
+    const lines = [
+      '› SessionHub instructions:',
+      '  Example',
+      ...Array(8).fill(['  Build', '  Test', '  Done', '']).flat(),
+      '  SessionHub task:',
+      '  Original',
+      '',
+      'Answer',
+    ];
+    const screen = pagedCodex(lines, 4, 4);
+    expect(await jumpToMessage(screen, codex, 'Original', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(screen.top(), screen.top() + 4)).toContain('  Original');
+  });
+
+  it('keeps task text visible if a reconnect shrinks the pane while restoring the heading', async () => {
+    const lines = [
+      '› SessionHub instructions:',
+      '  Example',
+      '  More',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Fix it',
+      '  now',
+      '',
+      'Answer',
+      'More',
+      'Done',
+    ];
+    const pane = pagedCodex(lines, 4, 4);
+    let height = 4;
+    const screen = {
+      send: async (key: string) => {
+        const visible = await pane.send(key);
+        if (key === 'up' && pane.top() === 4) height = 2;
+        return visible.slice(0, height);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'Fix it now', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(pane.top(), pane.top() + height)).toContain('  Fix it');
+  });
 });
