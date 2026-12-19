@@ -266,8 +266,10 @@ export function App() {
   // nothing to focus, such as a header without buttons, is passed over in the same direction.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
-      if (!plain && claimMove(from, move)) return true;
       let zone = zones.zoneOf(from);
+      const verticalShellMove =
+        (zone?.kind === 'shell' || zone?.kind === 'shellBar') && (move === 'up' || move === 'down');
+      if (!plain && !verticalShellMove && claimMove(from, move)) return true;
       // With the focus on no control, a move starts from the page or the open tab.
       if (!zone) {
         if (from !== document.body || plain) return false;

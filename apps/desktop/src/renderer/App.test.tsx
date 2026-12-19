@@ -1673,17 +1673,21 @@ describe('App focus zones', () => {
     expect(screen.getByRole('separator', { name: 'Shell row 1 height' })).toHaveFocus();
   });
 
-  it('reaches the header of a shell with Shift Up, and goes back with Shift Down', async () => {
-    setup(twoSessions, liveTerminals(1));
-    const row = await screen.findByRole('region', { name: 'Shell' });
-    const shell = await waitForTextarea(row);
-    act(() => shell.focus());
-    const user = userEvent.setup();
-    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
-    expect(within(row).getByRole('button', { name: 'Close shell' })).toHaveFocus();
-    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
-    expect(shell).toHaveFocus();
-  });
+  it.each(['Terminal', 'Overview'])(
+    'reaches the header of a shell with Shift Up in %s, and goes back with Shift Down',
+    async (tab) => {
+      setup(twoSessions, { ...liveTerminals(1), 'overview.get': () => overviewOf() });
+      await userEvent.click(await screen.findByRole('tab', { name: tab }));
+      const row = await screen.findByRole('region', { name: 'Shell' });
+      const shell = await waitForTextarea(row);
+      act(() => shell.focus());
+      const user = userEvent.setup();
+      await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+      expect(within(row).getByRole('button', { name: 'Close shell' })).toHaveFocus();
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+      expect(shell).toHaveFocus();
+    },
+  );
 
   it('moves the focus to the agent terminal on Ctrl+Shift+P from a shell header', async () => {
     setup([session({ state: 'idle' })], {
@@ -2158,6 +2162,7 @@ describe('App requests of the agent', () => {
     };
     setup([session({ id: 's1' })], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
       'changes.get': () =>
         changesView({
           workspaces: [
@@ -2171,7 +2176,7 @@ describe('App requests of the agent', () => {
     await user.click(await screen.findByRole('tab', { name: tab }));
     await user.click(await screen.findByRole('link', { name: 'Design' }));
     expect(external).not.toHaveBeenCalled();
-    expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /Changes/, selected: true })).toBeInTheDocument();
     expect(
       await screen.findByRole('button', { name: /design\.md/, current: true }),
     ).toBeInTheDocument();
@@ -2197,6 +2202,7 @@ describe('App requests of the agent', () => {
             workspace({ root: '/work/child', sessionId: 'child', changes: [] }),
           ],
         }),
+      'files.locate': () => [{ root: '/work/child', path: 'README' }],
       'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents' }),
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
@@ -2206,20 +2212,22 @@ describe('App requests of the agent', () => {
     expect(external).not.toHaveBeenCalled();
   });
 
-  it('opens a file in a similarly named folder outside the session externally', async () => {
-    localStorage.setItem('sessionhub.lastSession', 's1');
-    const path = '/work/widgets-api-other/design.md';
-    const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
-    setup([session({ id: 's1' })], {
-      'changes.get': () => changesView(),
-      'overview.get': () => overviewOf({ artifacts: [file] }),
-    });
-    const external = vi.spyOn(window.sessionhub!, 'openPath');
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    await user.click(await screen.findByRole('link', { name: 'Design' }));
-    await waitFor(() => expect(external).toHaveBeenCalledWith(path));
-  });
+  it.each(['/work/widgets-api-other/design.md', '/work/widgets-api/reports/external.md'])(
+    'opens %s externally when its target is outside the session',
+    async (path) => {
+      localStorage.setItem('sessionhub.lastSession', 's1');
+      const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
+      setup([session({ id: 's1' })], {
+        'files.locate': () => [null],
+        'overview.get': () => overviewOf({ artifacts: [file] }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+      await user.click(await screen.findByRole('link', { name: 'Design' }));
+      await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+    },
+  );
 
   it('opens the artifacts of the Overview once, also after a switch to another tab', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');

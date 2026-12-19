@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
-import { changesQuery } from '../../api/queries.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -117,13 +116,17 @@ export function Artifacts({
     if (url) return bridge().openUrl(url);
     if (!path) return;
     if (session && !session.review && !savedCopy && onOpenFile) {
-      const contains = (root: string) => pathBelow(root, path) !== null;
-      if ([session.cwd, ...session.workspaces].some(contains)) return onOpenFile(path);
-      const view = await changesQuery(session.id)
-        .queryFn()
-        .catch(() => null);
+      const result = await request('files.locate', { sessionId: session.id, paths: [path] }).catch(
+        () => undefined,
+      );
       if (click !== pending.current) return;
-      if (view?.workspaces.some(({ root }) => contains(root))) return onOpenFile(path);
+      const location = result?.[0];
+      if (location) return onOpenFile(`${location.root}/${location.path}`);
+      if (
+        !result &&
+        [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
+      )
+        return onOpenFile(path);
     }
     return bridge().openPath(path);
   }
