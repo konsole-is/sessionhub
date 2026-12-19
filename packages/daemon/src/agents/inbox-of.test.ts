@@ -94,6 +94,7 @@ it.each([
   ['codex "--" --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
   ['codex --no-alt-screen --no-daemon', []],
   ['>codex claude', []],
+  ['PROFILE=$(<profile.txt) codex', ['--no-daemon', '--no-alt-screen']],
   ['2>claude codex', ['--no-daemon', '--no-alt-screen']],
   ['PROFILE=$(cat profile 2>/dev/null) codex', ['--no-daemon', '--no-alt-screen']],
   ['codex > \\\n  --no-alt-screen', ['--no-daemon', '--no-alt-screen']],

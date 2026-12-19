@@ -116,14 +116,16 @@ function shellWords(command: string, argumentsAt?: number) {
   const words: string[] = [];
   const spans: Span[] = [];
   let target = false;
+  let continuation: number | undefined;
   let i = argumentsAt ?? 0;
   while (i < command.length) {
     const char = command[i]!;
     if (char === '\\' && command[i + 1] === '\n') {
+      continuation ??= i;
       i += 2;
       continue;
     }
-    if (char === '#' || endsCommand(command, i)) break;
+    if (char === '#' || endsCommand(command, i)) return { words, spans, end: continuation ?? i };
     if (/\s/.test(char)) {
       i++;
       continue;
@@ -131,6 +133,7 @@ function shellWords(command: string, argumentsAt?: number) {
     if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
       const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
       i += redirect[0].length;
+      continuation = undefined;
       target = true;
       continue;
     }
@@ -139,10 +142,12 @@ function shellWords(command: string, argumentsAt?: number) {
     i = end;
     const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
     if (!target && !descriptor) {
-      if (argumentsAt !== undefined && word === '--') return { words, spans, end: start };
+      if (argumentsAt !== undefined && word === '--')
+        return { words, spans, end: continuation ?? start };
       spans.push({ start, end });
       words.push(word);
     }
+    continuation = undefined;
     target = false;
   }
   return { words, spans, end: i };
