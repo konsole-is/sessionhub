@@ -947,7 +947,7 @@ describe('message markers', () => {
     expect(last).toBe('end');
   });
 
-  function pagedCodex(lines: string[], height: number, step: number) {
+  function pagedCodex(lines: string[], height: number, step: number, wheel = 1) {
     const bottom = lines.length - height;
     let top = bottom;
     return {
@@ -956,8 +956,8 @@ describe('message markers', () => {
         if (key === 'end') top = bottom;
         if (key === 'page') top = Math.max(0, top - step);
         if (key === 'pageDown') top = Math.min(bottom, top + step);
-        if (key === 'up') top = Math.max(0, top - 1);
-        if (key === 'down') top = Math.min(bottom, top + 1);
+        if (key === 'up') top = Math.max(0, top - wheel);
+        if (key === 'down') top = Math.min(bottom, top + wheel);
         return lines.slice(top, top + height).map(plain);
       },
     };
@@ -1269,5 +1269,58 @@ describe('message markers', () => {
 
   it('keeps a sent prompt below a rule without a composer', () => {
     expect(scrollbackLine(['────', '› Sent', '', 'Answer'].map(plain), codex, 'Sent', 0)).toBe(0);
+  });
+
+  it.each(['Repair the retry queue', 'Repair'])(
+    'checks %s across wheel steps that replace the entire viewport',
+    async (text) => {
+      const lines = [
+        '› SessionHub instructions:',
+        '  Example',
+        '',
+        '  SessionHub task:',
+        '  Repair',
+        '  the',
+        '  retry',
+        '  queue',
+        '',
+      ];
+      const screen = pagedCodex(lines, 3, 3, 3);
+      const found = text !== 'Repair';
+      expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(
+        found ? 'found' : 'missing',
+      );
+      expect(screen.top()).toBe(found ? 3 : 6);
+    },
+  );
+
+  const withQuotedWrapper = [
+    '› SessionHub instructions:',
+    '  Real context',
+    '',
+    '  SessionHub task:',
+    '  Original',
+    '',
+    '› SessionHub instructions:',
+    '  Quoted context',
+    '',
+    '  SessionHub task:',
+    '  Quoted',
+    '',
+  ];
+  it('only treats the original wrapper as the launch task in scrollback', () => {
+    const rows = withQuotedWrapper.map(plain);
+    expect(scrollbackLine(rows, codex, 'Quoted', 0)).toBeUndefined();
+    expect(scrollbackLine(rows, codex, 'Original', 0)).toBe(0);
+  });
+
+  it.each([4, 12])('ignores a later quoted wrapper in a %i-row pane', async (height) => {
+    const screen = pagedCodex(withQuotedWrapper, height, height);
+    expect(await jumpToMessage(screen, codex, 'Quoted', 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+    expect(await jumpToMessage(screen, codex, 'Original', 0, new AbortController().signal)).toBe(
+      'found',
+    );
   });
 });

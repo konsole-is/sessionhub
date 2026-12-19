@@ -167,6 +167,7 @@ function matches(
     if (includeLaunch && startsLaunch(rows, y, history)) {
       const heading = scrollbackTask(rows, y, history);
       if (heading < 0) continue;
+      includeLaunch = false;
       const task = launchMessageAt(rows, heading, history);
       if (task && fits(task.text, wanted)) found.push(heading);
     }
@@ -327,7 +328,8 @@ export async function jumpToMessage(
   let sawTask = false;
   let hasSeparator = false;
   let blankAbove = false;
-  let insideLaunch = false;
+  let phase: 'prompts' | 'instructions' | 'task' = 'prompts';
+  let oldestLaunchHasSeparator: boolean | undefined;
   // The row of the message that the search passed last, while it is on the screen.
   let passed: number | null = null;
   let still = 0;
@@ -337,7 +339,7 @@ export async function jumpToMessage(
     // The agent can keep a copy of a message on the top row, which is not the message.
     const firstRow = atTop || history.launchTask ? 0 : 1;
     // The launch task is the oldest prompt. Only try it after skipping newer messages.
-    const prompts = insideLaunch ? [] : matches(promptRows, history, wanted);
+    const prompts = phase === 'prompts' ? matches(promptRows, history, wanted) : [];
     for (const row of prompts.reverse()) {
       if (row < firstRow || (passed !== null && row >= passed)) continue;
       if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
@@ -348,7 +350,12 @@ export async function jumpToMessage(
     // scrolling back down through instructions that span more than one screen.
     const launch = history.launchTask;
     let launchStart = -1;
-    if (launch && !insideLaunch && toPass === 0) {
+    if (
+      launch &&
+      phase === 'prompts' &&
+      toPass === 0 &&
+      (!still || oldestLaunchHasSeparator === undefined)
+    ) {
       for (let y = promptRows.length - 1; y >= 0; y--) {
         const line = promptRows[y]!.text.trimEnd();
         const task = launchMessageAt(promptRows, y, history);
@@ -358,17 +365,28 @@ export async function jumpToMessage(
         }
         if (!line.startsWith(history.messageMark)) continue;
         if ((sawTask || hasSeparator) && startsLaunch(promptRows, y, history)) {
-          launchStart = y;
-          insideLaunch = true;
-          still = 0;
-          passed = null;
-          break;
+          oldestLaunchHasSeparator = hasSeparator;
         }
         sawTask = false;
         hasSeparator = false;
       }
     }
-    if (insideLaunch) {
+    // A later message can quote both headings. Only the oldest wrapper starts the session.
+    if (launch && oldestLaunchHasSeparator !== undefined && phase === 'prompts' && atTop) {
+      phase = 'instructions';
+      hasSeparator = oldestLaunchHasSeparator;
+      still = 0;
+      passed = null;
+    }
+    if (phase === 'instructions') {
+      launchStart = rows.findIndex((_, y) => startsLaunch(rows, y, history));
+      if (launchStart < 0)
+        launchStart = promptRows.findIndex((_, y) => startsLaunch(promptRows, y, history));
+      if (launchStart >= 0) {
+        phase = 'task';
+      }
+    }
+    if (phase === 'task') {
       const heading = rows.findIndex(
         (_, y) =>
           y > launchStart &&
@@ -383,18 +401,21 @@ export async function jumpToMessage(
     }
     // Keep an overlap while the skipped prompt is visible, even when a page would replace every row.
     let keys = launch && passed !== null && !still ? history.up : history.pageUp;
-    if (insideLaunch && launch) {
+
+    if (phase !== 'prompts' && launch) {
+      const target =
+        phase === 'instructions' ? history.messageMark + launch.instructions : launch.task;
       const content = codexContent(rows);
       const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
       const split = visible.some(
         (_, y) =>
-          y > launchStart && headingEnd(visible, y, history, launch.task, true) === visible.length,
+          y > launchStart && headingEnd(visible, y, history, target, true) === visible.length,
       );
       keys = split ? history.down : launch.pageDown;
     }
     let next = conversation(await screen.send(keys), history);
     let stationary = sameTop(rows, next);
-    if (launch && !insideLaunch) {
+    if (launch && phase === 'prompts') {
       const before = codexContent(rows).rows;
       const { rows: after, spacer } = codexContent(next);
       if (before.length !== after.length || !startsWithRows(before, after)) {
@@ -437,7 +458,7 @@ export async function jumpToMessage(
         }
       }
     } else {
-      if (insideLaunch && !stationary) {
+      if (phase === 'task' && !stationary) {
         const content = codexContent(rows);
         const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
         const overlap = overlapSize(visible, next);
@@ -452,6 +473,14 @@ export async function jumpToMessage(
     still = stationary ? still + 1 : 0;
     rows = next;
   }
+}
+
+function launchShift(older: ScreenRow[], newer: ScreenRow[], history: TerminalHistory) {
+  const shift = movedDown(newer, older, history);
+  if (shift || sameTop(older, newer)) return shift;
+  const content = codexContent(older);
+  const page = content.spacer ? content.rows.slice(0, -1) : content.rows;
+  return page.length - overlapSize(page, newer);
 }
 
 async function readLaunchTask(
@@ -493,7 +522,7 @@ async function readLaunchTask(
     }
     if (still >= STILL) break;
     const next = conversation(await screen.send(found ? history.up : history.down), history);
-    const shift = found ? movedDown(rows, next, history) : movedDown(next, rows, history);
+    const shift = found ? launchShift(next, rows, history) : launchShift(rows, next, history);
     if (!found) above.push(...rows.slice(0, shift));
     row += found ? shift : -shift;
     still = shift === 0 ? still + 1 : 0;
