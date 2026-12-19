@@ -453,7 +453,7 @@ export class ClaudeAdapter {
     }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
-    return this.store.getSession(session.id);
+    return this.stale ? null : this.store.getSession(session.id);
   }
 
   private codexAnswersItself(session: SessionRecord, payload: Payload): boolean {

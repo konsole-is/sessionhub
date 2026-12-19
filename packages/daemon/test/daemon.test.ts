@@ -2394,18 +2394,41 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
-    it('cancels the message when a spooled turn starts and ends behind a draft', async () => {
-      const { hook, messages, write, session } = await recover('working');
+    it('ignores a spooled interrupt older than the live start', async () => {
+      const { hook, write, session, output } = await recover('working');
       await write('my draft');
+      const at = Date.now();
+      await waitFor(() => Date.now() > at);
       await hook('SessionStart', 'original');
-      const events = ['UserPromptSubmit', 'Stop'].map((event) =>
-        JSON.stringify(hookEvent(event, { session_id: 'original' }, { sessionEnv: session.id })),
+      const event = hookEvent(
+        'Interrupt',
+        { session_id: 'original' },
+        { sessionEnv: session.id, at },
       );
-      writeFileSync(paths.spool, events.join('\n') + '\n');
+      writeFileSync(paths.spool, JSON.stringify(event) + '\n');
       await waitFor(() => !existsSync(paths.spool));
       await write('\x15');
-      expect(await messages()).toHaveLength(0);
+      await waitFor(() => oneLine(output()).includes('got: [sessionhub restart]'));
     });
+
+    it.each([
+      ['a turn', ['UserPromptSubmit', 'Stop']],
+      ['an interrupt', ['Interrupt']],
+    ] as const)(
+      'cancels the message when the daemon replays %s behind a draft',
+      async (_, names) => {
+        const { hook, messages, write, session } = await recover('working');
+        await write('my draft');
+        await hook('SessionStart', 'original');
+        const events = names.map((event) =>
+          JSON.stringify(hookEvent(event, { session_id: 'original' }, { sessionEnv: session.id })),
+        );
+        writeFileSync(paths.spool, events.join('\n') + '\n');
+        await waitFor(() => !existsSync(paths.spool));
+        await write('\x15');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
   });
 
   it('resumes a live session on its own after a restart, and does not end it', async () => {

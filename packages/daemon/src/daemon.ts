@@ -561,7 +561,7 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled);
-    if (session && (!spooled || session.state === 'working'))
+    if (session && (!spooled || (event.at >= this.startedAt && event.event !== 'SessionStart')))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
       });
