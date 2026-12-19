@@ -1,0 +1,80 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import type { Overview as OverviewData } from '@sessionhub/protocol';
+import { activity, artifacts, session } from '../../stories/fixtures.ts';
+import type { StoryHandlers } from '../../stories/storyBridge.ts';
+import { Overview } from './Overview.tsx';
+
+const progress: OverviewData = {
+  session: session({ state: 'working' }),
+  status: {
+    at: Date.now(),
+    summary:
+      'Restores now retry up to three times after a timeout. Each attempt waits longer than the last. A full disk still stops the restore immediately. The session is checking cancellation during a retry and updating the settings page.',
+    phases: [
+      { title: 'Reproduce the timeout', state: 'done' },
+      {
+        title: 'Retry failed restores',
+        state: 'doing',
+        links: [{ kind: 'pr', url: 'https://github.com/acme/widgets-api/pull/120', number: 120 }],
+        items: [
+          { title: 'Add a retry limit', state: 'done' },
+          { title: 'Check cancellation during a retry', state: 'doing' },
+        ],
+      },
+      { title: 'Review the settings page', state: 'waiting' },
+      { title: 'Update the restore guide', state: 'next' },
+    ],
+    diagram: 'flowchart LR\n Restore --> Timeout --> Wait --> Retry',
+  },
+  lastMessage: null,
+  children: [
+    session({ id: 's2', title: 'Show retries in Settings', state: 'working' }),
+    session({ id: 's3', title: 'Check disk space errors' }),
+  ],
+  artifacts,
+  activity,
+};
+
+function preview(data: OverviewData) {
+  const handlers: StoryHandlers = {
+    'overview.get': () => data,
+    'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    'worktrees.list': () => [],
+    'sessions.choose': () => true,
+  };
+  return { bridge: { handlers } };
+}
+
+const meta = {
+  title: 'Overview/Session',
+  component: Overview,
+  args: { sessionId: 's1', onShowSession: () => {}, onOpenThreads: () => {} },
+} satisfies Meta<typeof Overview>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Working: Story = { parameters: preview(progress) };
+
+export const NeedsYou: Story = {
+  parameters: preview({
+    ...progress,
+    session: session({
+      state: 'needs_you',
+      attention: 'Should the settings page show each retry?',
+      attentionKind: 'question',
+      attentionOptions: ['Show each retry', 'Only show failures'],
+    }),
+  }),
+};
+
+export const Starting: Story = {
+  parameters: preview({
+    session: session({ state: 'working' }),
+    status: null,
+    lastMessage: null,
+    children: [],
+    artifacts: [],
+    activity: [],
+  }),
+};
