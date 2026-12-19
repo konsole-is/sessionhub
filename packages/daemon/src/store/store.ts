@@ -1409,9 +1409,14 @@ export class Store {
     const result = this.db
       .prepare(
         `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (thread_id, host_id) DO UPDATE
+           SET body = excluded.body, author_name = excluded.author_name
+           WHERE messages.author = 'host' AND excluded.author = 'host'
+             AND (messages.body <> excluded.body OR messages.author_name <> excluded.author_name)
+         RETURNING id`,
       )
-      .run(
+      .get(
         input.threadId,
         input.author,
         input.authorName,
@@ -1422,7 +1427,7 @@ export class Store {
         input.hostId ?? null,
         input.quoteId ?? null,
       );
-    return result.changes ? Number(result.lastInsertRowid) : 0;
+    return Number(result?.id ?? 0);
   }
 
   /**
