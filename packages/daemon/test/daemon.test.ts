@@ -35,19 +35,8 @@ import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
+import { waitFor } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
-
-function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const tick = () => {
-      if (check()) return resolve();
-      if (Date.now() - started > timeoutMs) return reject(new Error('timed out'));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
 
 /** Waits while the daemon reads the files of the session at the start of a turn. */
 const snapshotTime = () =>
@@ -3752,8 +3741,10 @@ exec ${process.execPath} ${fakeAgent} "$@"
         { cwd: repo, prompt: 'Build the page.', parentId: parent.id },
         'agent',
       );
+      // The start can fail before the archive ends.
+      const refused = expect(child).rejects.toThrow(/archived/);
       await daemon.sessions.archive(parent.id, 'archive');
-      await expect(child).rejects.toThrow(/archived/);
+      await refused;
       expect(daemon.store.childrenOf(parent.id)).toEqual([]);
       expect(
         execFileSync('git', ['branch', '--list', 'session/*'], { cwd: repo, encoding: 'utf8' }),

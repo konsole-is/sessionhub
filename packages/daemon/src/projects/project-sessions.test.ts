@@ -7,18 +7,7 @@ import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/p
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
 import { fakeAgentCommand } from '../../test/helpers.ts';
-
-function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const tick = () => {
-      if (check()) return resolve();
-      if (Date.now() - started > timeoutMs) return reject(new Error('timed out'));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
+import { waitFor } from '../../test/review-daemon.ts';
 
 function gitRepo(dir: string): void {
   mkdirSync(dir, { recursive: true });

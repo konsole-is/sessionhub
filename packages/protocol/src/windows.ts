@@ -167,21 +167,25 @@ const PROCESS_CONSOLE_HOST = 49;
 const NEVER_RAN_AGE = 10_000_000n;
 
 /**
- * The age of the process of `handle` when it did not run yet, and null when it did or when it
- * is older than `since`. A program that starts while its terminal closes can stay like this
- * forever, and locks its folder.
+ * Whether a process started late enough to be a program of the terminal whose console host
+ * started at `hostStart`. Windows names the parent of a program without a console as its console
+ * host. That parent can be gone, and the console host can have its id now: without this check,
+ * a closed terminal ended winlogon, and Windows went down.
  */
-function ageBeforeFirstRun(
-  times: ReturnType<typeof load>['times'],
-  handle: number,
-  since: bigint,
-): bigint | null {
+export function startedInTerminal(start: bigint | null, hostStart: bigint): boolean {
+  return start !== null && start >= hostStart;
+}
+
+/**
+ * The age of the process of `handle` when it did not run yet, and null when it did. A program
+ * that starts while its terminal closes can stay like this forever, and locks its folder.
+ */
+function ageBeforeFirstRun(times: ReturnType<typeof load>['times'], handle: number): bigint | null {
   const [start, exit, kernel, user] = [8, 8, 8, 8].map((size) => Buffer.alloc(size));
   if (!times(handle, start, exit, kernel, user)) return null;
   if (kernel!.readBigUInt64LE() + user!.readBigUInt64LE() > 0n) return null;
-  const started = start!.readBigUInt64LE();
   // Windows counts from the year 1601.
-  return started < since ? null : BigInt(Date.now() + 11_644_473_600_000) * 10_000n - started;
+  return BigInt(Date.now() + 11_644_473_600_000) * 10_000n - start!.readBigUInt64LE();
 }
 
 /**
@@ -231,12 +235,15 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
       const handle = open(access, false, pid) as number;
       if (handle === 0) continue;
       const bytes = Buffer.alloc(8);
-      if (query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0) {
+      if (
+        startedInTerminal(startTime(times, handle), hostStart) &&
+        query(handle, PROCESS_CONSOLE_HOST, bytes, bytes.length, null) === 0
+      ) {
         // The two low bits are flags.
         const host = Number(bytes.readBigUInt64LE() & ~3n);
         let age: bigint | null = null;
         if (host === ppid && !(pids.has(ppid) && isParent(ppid, handle)))
-          age = ageBeforeFirstRun(times, handle, hostStart);
+          age = ageBeforeFirstRun(times, handle);
         if (age !== null && !windowsProcessEnvironment(pid)?.includes(variable)) age = null;
         if (host === hostPid || age !== null) found++;
         if (host === hostPid || (age !== null && age > NEVER_RAN_AGE)) use(handle);

@@ -134,8 +134,8 @@ describe('sessionhub hook', () => {
       const { status, exitedAt } = await runHook(env, '{}');
       expect(status).toBe(0);
       expect(connectedAt).toBeGreaterThan(0);
-      // The hook waits 2.5 s for the answer. The start of the runtime does not count.
-      expect(exitedAt - connectedAt).toBeLessThan(4000);
+      // Claude Code ends a hook after 5 s. The start of the runtime does not count here.
+      expect(exitedAt - connectedAt).toBeLessThan(5000);
     } finally {
       server.close();
     }
@@ -178,7 +178,7 @@ describe('sessionhub hook', () => {
       const { status, exitedAt } = await runHook(env, big);
       expect(status).toBe(0);
       expect(connectedAt).toBeGreaterThan(0);
-      expect(exitedAt - connectedAt).toBeLessThan(4000);
+      expect(exitedAt - connectedAt).toBeLessThan(5000);
     } finally {
       for (const connection of accepted) connection.destroy();
       server.close();
