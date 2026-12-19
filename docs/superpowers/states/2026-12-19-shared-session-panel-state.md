@@ -1,0 +1,15 @@
+---
+feature: shared-session-panel
+spec: docs/superpowers/specs/2026-12-19-shared-session-panel-design.md
+plan: docs/superpowers/plans/2026-12-19-shared-session-panel-plan.md
+tracking_issue: 319
+status: foundational-wave
+---
+
+## Phases
+
+One change for #319 on feat/shared-session-panel. File navigation verified. Shared layout in progress.
+
+## Resume checklist
+
+Review the branch diff and the plan. Run local review before opening the PR. Request Copilot until clean and wait for green checks on the latest commit.
