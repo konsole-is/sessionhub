@@ -433,13 +433,7 @@ export class Daemon {
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
   private drainSpool(stopped?: Set<string>): void {
     try {
-      drainSpool(this.paths.spool, (event) => {
-        const session = this.handleHook(event, true);
-        if (!stopped || !session || session.outside) return;
-        if (event.event === 'UserPromptSubmit') stopped.delete(session.id);
-        else if (['Stop', 'Interrupt', 'PermissionRequest'].includes(event.event))
-          stopped.add(session.id);
-      });
+      drainSpool(this.paths.spool, (event) => this.handleHook(event, true, stopped));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
     }
@@ -550,7 +544,11 @@ export class Daemon {
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
-  private handleHook(params: unknown, spooled = false): SessionRecord | null {
+  private handleHook(
+    params: unknown,
+    spooled = false,
+    stopped?: Set<string>,
+  ): SessionRecord | null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -568,7 +566,7 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    const session = this.claude.handle(event, spooled);
+    const session = this.claude.handle(event, spooled, stopped);
     if (session && (!spooled || (event.at >= this.startedAt && event.event !== 'SessionStart')))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);

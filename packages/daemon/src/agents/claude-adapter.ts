@@ -274,7 +274,7 @@ export class ClaudeAdapter {
    * ignored the event, such as one whose payload does not have the expected types, or one
    * of another Claude in the session. `spooled` is true for an event read from the spool.
    */
-  handle(event: HookEventParams, spooled = false): SessionRecord | null {
+  handle(event: HookEventParams, spooled = false, stopped?: Set<string>): SessionRecord | null {
     const codex = event.agent === 'codex';
     if (codex && !codexEvents.has(event.event)) return null;
     const parsed = (codex ? codexPayloadSchema : payloadSchema).safeParse(event.payload);
@@ -337,12 +337,17 @@ export class ClaudeAdapter {
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
+    const needsYou = (attention: string, kind: 'permission' | null = 'permission') => {
+      stopped?.add(session.id);
+      this.needsYou(session, attention, event.at, kind);
+    };
     switch (event.event) {
       case 'SessionStart':
         if (session.state === 'starting' || session.state === 'ended')
           this.setState(session, 'idle');
         break;
       case 'UserPromptSubmit': {
+        stopped?.delete(session.id);
         this.setState(session, 'working');
         // A new turn ends the done state: the report was about the turn before. A replayed
         // prompt from before the report does not.
@@ -368,7 +373,7 @@ export class ClaudeAdapter {
       case 'PreToolUse': {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         const question = askedQuestion(payload.tool_name, payload.tool_input);
-        if (question) this.needsYou(session, question, event.at, null);
+        if (question) needsYou(question, null);
         else this.setState(session, 'working');
         break;
       }
@@ -383,17 +388,13 @@ export class ClaudeAdapter {
       case 'PermissionRequest': {
         const question = askedQuestion(payload.tool_name, payload.tool_input);
         if (question) {
-          this.needsYou(session, question, event.at, null);
+          needsYou(question, null);
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
         if (payload.tool_use_id) this.pendingTools.set(session.id, payload.tool_use_id);
         else this.pendingTools.delete(session.id);
-        this.needsYou(
-          session,
-          `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
-          event.at,
-        );
+        needsYou(`Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`);
         break;
       }
       case 'Notification':
@@ -401,7 +402,7 @@ export class ClaudeAdapter {
           payload.notification_type === 'permission_prompt' ||
           /permission/i.test(payload.message ?? '')
         ) {
-          this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
+          needsYou(truncate(payload.message ?? 'Asks for permission', 160));
         } else if (payload.notification_type === 'idle_prompt') {
           // What the agent said with end_turn stands: a question still waits for the owner,
           // and a wait on outside work goes on. Claude Code also sends this notice after the
@@ -414,10 +415,11 @@ export class ClaudeAdapter {
             this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
-          this.needsYou(session, truncate(payload.message, 160), event.at, null);
+          needsYou(truncate(payload.message, 160), null);
         }
         break;
       case 'Stop': {
+        stopped?.add(session.id);
         const said = this.turns?.turnEnd(session.id);
         if (said?.waitingFor === 'answer' && said.question)
           this.needsYou(session, truncate(said.question, 160), event.at, 'question', said.options);
@@ -432,6 +434,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'Interrupt':
+        stopped?.add(session.id);
         this.turns?.forget(session.id);
         this.turnComments.delete(session.id);
         this.pendingTools.delete(session.id);

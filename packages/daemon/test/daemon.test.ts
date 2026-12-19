@@ -2275,6 +2275,7 @@ describe('daemon over its socket', () => {
       state: 'idle' | 'working' | 'waiting' | 'needs_you',
       agent: 'claude' | 'codex' | null = 'claude',
       spooled: string[] = [],
+      payload = {},
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2290,7 +2291,11 @@ describe('daemon over its socket', () => {
           if (!spooled.length) return;
           const events = spooled.map((event) =>
             JSON.stringify(
-              hookEvent(event, { session_id: 'original' }, { sessionEnv: session.id }),
+              hookEvent(
+                event,
+                { session_id: 'original', ...payload },
+                { sessionEnv: session.id, agent: agent ?? 'claude' },
+              ),
             ),
           );
           writeFileSync(paths.spool, events.join('\n') + '\n');
@@ -2463,6 +2468,19 @@ describe('daemon over its socket', () => {
       await hook('SessionStart', 'original');
       expect(await messages()).toHaveLength(1);
     });
+
+    it.each([
+      ['claude', 'Notification', { notification_type: 'permission_prompt' }],
+      ['claude', 'PreToolUse', { tool_name: 'AskUserQuestion' }],
+      ['codex', 'PreToolUse', { tool_name: 'request_user_input' }],
+    ] as const)(
+      'leaves a pending %s decision alone on startup (%s)',
+      async (agent, event, payload) => {
+        const { hook, messages } = await recover('working', agent, [event], payload);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
   });
 
   it('resumes a live session on its own after a restart, and does not end it', async () => {
