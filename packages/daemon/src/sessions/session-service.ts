@@ -423,9 +423,11 @@ export class SessionService {
           ? new RpcError('sessionhub is stopping', 'unavailable')
           : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
             ? new RpcError('the parent session is archived', 'invalid')
-            : !existsSync(placed.cwd)
-              ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
-              : null;
+            : params.projectId !== undefined && !this.store.project(params.projectId)
+              ? new RpcError(`no project ${params.projectId}`, 'not_found')
+              : !existsSync(placed.cwd)
+                ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
+                : null;
         if (refusal) {
           if (placed.createdWorktree)
             await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);

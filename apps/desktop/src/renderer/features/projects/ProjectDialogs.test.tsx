@@ -5,7 +5,7 @@ import { RpcError, type Project, type RestartStatus } from '@sessionhub/protocol
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { AddToProjectDialog, NewProjectDialog } from './ProjectDialogs.tsx';
+import { AddToProjectDialog, DeleteProjectDialog, NewProjectDialog } from './ProjectDialogs.tsx';
 
 const unknown = () => {
   throw new RpcError('unknown method projects.create', 'unknown_method');
@@ -65,6 +65,22 @@ describe('project dialogs on a daemon without projects', () => {
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'This daemon does not know projects yet. Restart the daemon with the restart button',
+    );
+  });
+
+  it('names the unsupported delete action when the daemon already has projects', async () => {
+    installBridge({
+      'projects.delete': () => {
+        throw new RpcError('unknown method projects.delete', 'unknown_method');
+      },
+      'restart.status': () => restart,
+    });
+    renderWithQueries(
+      <DeleteProjectDialog project={project} count={1} onClose={vi.fn()} onDeleted={vi.fn()} />,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Delete project' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This daemon cannot delete projects yet. Restart the daemon',
     );
   });
 

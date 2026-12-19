@@ -129,6 +129,54 @@ test('confirm a stopped change and see the step leave the plan', async () => {
   );
 });
 
+test('launches into a project and deletes the project without losing its session', async () => {
+  const { client } = daemon;
+  const repo = gitRepo(daemon, 'widgets');
+  const config = await client.request('config.get', {});
+  await client.request('config.set', { config: { ...config, pinned: [repo] } });
+  const project = await client.request('projects.create', { name: 'Export' });
+  app = await launchApp(daemon);
+  const { window } = app;
+  const view = await openProject(window, 'Export');
+  await window.keyboard.press('Control+Space');
+  const picker = window.getByRole('dialog', { name: 'Open a repo' });
+  await expect(picker.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+  await expect(picker.getByRole('combobox', { name: 'Repo name or path' })).toBeFocused();
+  await picker
+    .getByRole('option', { name: /widgets/ })
+    .first()
+    .click();
+  await expect
+    .poll(async () => (await client.request('sessions.list', {}))[0]?.projectId)
+    .toBe(project.id);
+  const [session] = await client.request('sessions.list', {});
+  await expect(view).toBeHidden();
+  await window.keyboard.press('Control+Space');
+  await expect(picker.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
+  await window.keyboard.press('Escape');
+  await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
+  await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeVisible();
+  await window.keyboard.press('Control+Space');
+  await expect(picker).toBeVisible();
+  await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeHidden();
+  await window.keyboard.press('Escape');
+  await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: 'Delete project' }).click();
+  const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await openProject(window, 'Export');
+  await view.getByRole('button', { name: 'More' }).click();
+  await view.getByRole('menuitem', { name: 'Delete project' }).click();
+  await dialog.getByRole('button', { name: 'Delete project' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(view).toBeHidden();
+  await expect(window.getByRole('group', { name: 'Export' })).toHaveCount(0);
+  expect(await client.request('projects.list', {})).toEqual([]);
+  expect(await client.request('sessions.list', {})).toMatchObject([
+    { id: session!.id, projectId: null },
+  ]);
+});
+
 test('offers Codex setup before opening the first session', async () => {
   test.skip(
     process.platform === 'win32',

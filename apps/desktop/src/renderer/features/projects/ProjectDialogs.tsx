@@ -9,7 +9,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import styles from './ProjectDialogs.module.css';
 
 /** A project request whose error, from a daemon of a release before projects, says how to restart it. */
-function useProjectAction(): Action {
+function useProjectAction(unsupported = 'This daemon does not know projects yet.'): Action {
   const action = useAction();
   const hint = useRestartHint();
   const [older, setOlder] = useState(false);
@@ -26,11 +26,67 @@ function useProjectAction(): Action {
     },
     [runAction],
   );
-  const error =
-    older && action.error
-      ? `This daemon does not know projects yet. ${hint} Then try again.`
-      : action.error;
+  const error = older && action.error ? `${unsupported} ${hint} Then try again.` : action.error;
   return { busy: action.busy, error, run };
+}
+
+export function DeleteProjectDialog({
+  project,
+  count,
+  onClose,
+  onDeleted,
+}: {
+  project: Project;
+  count: number;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const remove = useProjectAction('This daemon cannot delete projects yet.');
+  const description = useId();
+  const title = `Delete “${project.name}”?`;
+  return (
+    <Dialog
+      label={title}
+      describedBy={description}
+      onClose={onClose}
+      busy={remove.busy}
+      width={480}
+    >
+      <div className={styles.body}>
+        <h2 className={styles.title}>{title}</h2>
+        <div id={description}>
+          <p>
+            This permanently deletes the project, its plan and its history. You cannot undo this.
+          </p>
+          {count > 0 && (
+            <p>
+              {count === 1 ? '1 session will' : `${count} sessions will`} move out of the project.
+              Running sessions will keep running.
+            </p>
+          )}
+        </div>
+        <ErrorText error={remove.error} />
+        <div className={styles.actions}>
+          <Button disabled={remove.busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={remove.busy}
+            onClick={() => {
+              void remove
+                .run(() => request('projects.delete', { projectId: project.id }))
+                .then((ok) => {
+                  if (ok) onDeleted();
+                });
+            }}
+          >
+            Delete project
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
 }
 
 /** Puts a session that is in no project into the project that the owner picks. */

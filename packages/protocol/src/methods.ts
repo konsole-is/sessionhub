@@ -394,6 +394,7 @@ export interface Methods {
     result: PlanChangeResult;
   };
   'projects.dropChange': { params: { changeId: string }; result: null };
+  'projects.delete': { params: { projectId: string }; result: null };
   'projects.addSession': { params: { projectId: string; sessionId: string }; result: null };
   'projects.removeSession': { params: { sessionId: string }; result: null };
   'restart.status': { params: Record<string, never>; result: RestartStatus };

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import type { Project, Session } from '@sessionhub/protocol';
 import { useProject } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -7,6 +7,7 @@ import { ClampedMarkdown } from '../overview/ClampedMarkdown.tsx';
 import overview from '../overview/Overview.module.css';
 import { PendingChanges, PlanChangeAnswers } from './PendingChanges.tsx';
 import { usePlanChange } from './planChange.ts';
+import { MoreMenu } from '../session/MoreMenu.tsx';
 import { ProjectPlan } from './ProjectPlan.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
@@ -17,6 +18,7 @@ interface ProjectViewProps {
   projectId: string;
   /** Every session that the app knows. The view shows those of the project. */
   sessions: Session[];
+  onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
 }
 
@@ -27,7 +29,13 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
  * owner. The owner edits the plan here. A change that touches a step of another session opens
  * the stop dialog before it lands.
  */
-export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewProps) {
+export function ProjectView({
+  projectId,
+  sessions,
+  onOpenSession,
+  onDeleteProject,
+}: ProjectViewProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const { data: view, error } = useProject(projectId);
   const flow = usePlanChange(projectId);
   const planRef = useRef<HTMLElement>(null);
@@ -46,7 +54,23 @@ export function ProjectView({ projectId, sessions, onOpenSession }: ProjectViewP
     <section ref={page} className={styles.view} aria-label={project.name}>
       <header className={styles.header}>
         <span className={styles.kicker}>Project</span>
-        <h1 className={styles.name}>{project.name}</h1>
+        <div className={styles.headingRow}>
+          <h1 className={styles.name}>{project.name}</h1>
+          {onDeleteProject && (
+            <MoreMenu
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+              items={[
+                {
+                  id: 'delete',
+                  label: 'Delete project',
+                  keys: '',
+                  onSelect: () => onDeleteProject(project),
+                },
+              ]}
+            />
+          )}
+        </div>
         <span className={styles.meta}>
           {count(repositories.length, 'repository', 'repositories')} ·{' '}
           {count(view.sessionIds.length, 'session', 'sessions')}

@@ -160,6 +160,28 @@ describe('Launcher', () => {
     });
   });
 
+  it('keeps Alt+J available when the last project disappears before launch', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [] });
+    const onStart = vi.fn();
+    render(
+      <QueryClientProvider client={client()}>
+        <Launcher initialProjectId="gone" onClose={vi.fn()} onStart={onStart} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('widgets-api');
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}{Alt>}j{/Alt}');
+    expect(onStart).not.toHaveBeenCalled();
+    const field = screen.getByRole('combobox', { name: 'Project' });
+    expect(field).toHaveFocus();
+    await user.selectOptions(field, 'No project');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(onStart).toHaveBeenCalledWith({ cwd: '/work/widgets-api', name: 'widgets-api' }),
+    );
+  });
+
   it('shows no Project field when there is no project', async () => {
     installBridge({ 'launcher.search': () => entries, 'projects.list': () => [] });
     show(client());

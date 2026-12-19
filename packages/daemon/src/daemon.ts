@@ -712,6 +712,10 @@ export class Daemon {
         await this.projects.dropChange(changeId),
         null
       ),
+      'projects.delete': async ({ projectId }) => (
+        await this.projects.deleteProject(projectId),
+        null
+      ),
       'projects.addSession': ({ projectId, sessionId }) => (
         this.projects.addSession(projectId, sessionId),
         null

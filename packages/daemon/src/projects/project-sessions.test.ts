@@ -90,6 +90,14 @@ describe('sessions in a project', () => {
     expect(await client.request('sessions.list', {})).toEqual([]);
   });
 
+  it('stores no session when the project is deleted during startup', async () => {
+    const project = daemon.projects.create({ name: 'Export' });
+    const starting = daemon.sessions.create({ cwd: repo, projectId: project.id });
+    await daemon.projects.deleteProject(project.id);
+    await expect(starting).rejects.toMatchObject({ code: 'not_found' });
+    expect(await client.request('sessions.list', {})).toEqual([]);
+  });
+
   it('puts a child that a project session starts with spawn_session into the same project', async () => {
     const project = await client.request('projects.create', { name: 'Export' });
     const parent = await client.request('sessions.create', { cwd: repo, projectId: project.id });

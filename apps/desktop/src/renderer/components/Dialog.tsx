@@ -59,7 +59,9 @@ export function Dialog({
     const controls = () =>
       [...dialog.querySelectorAll<HTMLElement>(focusable)].filter((control) => !skipped(control));
     const previous = document.activeElement as HTMLElement | null;
-    const first = controls().find((control) => !control.hasAttribute('data-dialog-close'));
+    const first =
+      controls().find((control) => control.hasAttribute('data-dialog-focus')) ??
+      controls().find((control) => !control.hasAttribute('data-dialog-close'));
     (first ?? dialog).focus();
 
     const onKeyDown = (event: KeyboardEvent) => {

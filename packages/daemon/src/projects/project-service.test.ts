@@ -55,6 +55,35 @@ describe('ProjectService', () => {
     return { projectId, stepId: service.get(projectId).steps[0]!.id };
   }
 
+  it('deletes the log and pending changes while keeping the sessions and other projects', async () => {
+    store.insertSession(sessionRecord({ id: 'b' }));
+    const { projectId, stepId } = projectWithHeldStep();
+    const other = service.create({ name: 'Other' });
+    const result = service.changePlan({ projectId, changes: [{ kind: 'remove', stepId }] });
+    expect(result.applied).toBe(false);
+    topics.length = 0;
+    await service.deleteProject(projectId);
+    expect(store.getSession('b')).toMatchObject({ id: 'b', projectId: null });
+    expect(service.list()).toEqual([other]);
+    expect(store.projectEvents(projectId)).toEqual([]);
+    expect(store.pendingChanges(projectId)).toEqual([]);
+    expect(service.changedSessions()).toEqual([]);
+    expect(topics).toEqual(['projects', 'sessions']);
+    await expect(service.deleteProject(projectId)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('keeps the project when another member tries to delete it', async () => {
+    const { projectId } = projectWithHeldStep();
+    const other = new ProjectService({
+      store,
+      identity: { ...identity, memberId: 'other' },
+      sessions: {} as SessionService,
+      notify: () => {},
+    });
+    await expect(other.deleteProject(projectId)).rejects.toMatchObject({ code: 'not_owner' });
+    expect(service.get(projectId).sessionIds).toEqual(['a', 'b']);
+  });
+
   const app = { sessionId: null, confirmed: [] };
 
   it('creates a project owned by the member of this daemon, with project.made as seq 1', () => {

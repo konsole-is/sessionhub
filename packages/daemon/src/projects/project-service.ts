@@ -43,7 +43,7 @@ export interface ProjectServiceOptions {
 }
 
 /**
- * The projects of this daemon. Each project is a log of events. Every change goes through
+ * The projects of this daemon. Each project is a log of events. Each edit goes through
  * `request`, which tests it with `decide` and appends its event. A method that is not built
  * yet fails with the code `unavailable`.
  */
@@ -186,6 +186,22 @@ export class ProjectService {
         this.notify('sessions');
     }
     return decision;
+  }
+
+  /** Only the owner can erase a project. Its sessions keep their own history and running agents. */
+  async deleteProject(projectId: string): Promise<void> {
+    const { project, sessionIds } = this.loadState(projectId);
+    if (project.ownerId !== this.identity.memberId)
+      throw new RpcError('Only the owner can delete this project.', 'not_owner');
+    const pending = this.store.pendingChanges(projectId);
+    this.store.deleteProject(projectId);
+    for (const id of sessionIds) {
+      this.changed.delete(id);
+      this.noteAt.delete(id);
+    }
+    this.notify('projects');
+    this.notify('sessions');
+    await this.tellDropped(pending);
   }
 
   /** Builds the tables of a project again from its log. The pending changes stay. */

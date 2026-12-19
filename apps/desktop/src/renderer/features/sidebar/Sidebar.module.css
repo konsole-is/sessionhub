@@ -314,6 +314,26 @@ button.section {
   color: var(--text);
 }
 
+.projectMenu {
+  margin: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.projectMenu button {
+  padding: 6px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  cursor: pointer;
+}
+.projectMenu button:hover {
+  background: var(--accent-tint);
+}
+
 /* A project row: the name opens the project, and the chevron on the right folds its sessions. */
 .projectRow {
   display: flex;
