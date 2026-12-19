@@ -882,7 +882,8 @@ async function treeEntries(
     if (entries === null) throw new Error('Cannot read the tree of ' + revision);
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
-      const [mode, , hash] = entry.slice(0, tab).split(' ');
+      const [mode, type, hash] = entry.slice(0, tab).split(' ');
+      if (type === 'tree') continue;
       if (tab > 0 && hash) hashes.set(entry.slice(tab + 1), hash);
       if (tab > 0 && mode) modes.set(entry.slice(tab + 1), mode);
     }

@@ -1426,6 +1426,49 @@ describe('end_turn done', () => {
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
   });
 
+  it('checks the deletion and child separately when main creates a directory before the squash', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    git(dir, 'switch', '-qc', 'feat/a');
+    writeFileSync(join(dir, 'feature.txt'), 'feature\n');
+    git(dir, 'add', 'feature.txt');
+    git(dir, 'commit', '-qm', 'feature');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'rm', '-q', 'base.txt');
+    mkdirSync(join(dir, 'base.txt'));
+    writeFileSync(join(dir, 'base.txt', 'child'), 'landed\n');
+    git(dir, 'add', 'base.txt');
+    git(dir, 'commit', '-qm', 'replace file with directory');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    git(dir, 'switch', '-q', 'feat/a');
+    git(dir, 'rm', '-q', 'base.txt');
+    git(dir, 'commit', '-qm', 'adopt deletion');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'revert', '--no-edit', 'HEAD^');
+    git(dir, 'switch', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    mkdirSync(join(dir, 'base.txt'));
+    writeFileSync(join(dir, 'base.txt', 'child'), 'unlanded\n');
+    git(dir, 'add', 'base.txt');
+    git(dir, 'commit', '-qm', 'add child');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    writeFileSync(join(dir, 'base.txt', 'child'), 'landed\n');
+    git(dir, 'commit', '-qam', 'match main');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('requires the symlink replacement even if main deleted and restored the file', async () => {
     const { store, tools } = setup();
     const { dir, git } = testRepo();
