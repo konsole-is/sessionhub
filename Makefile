@@ -46,6 +46,10 @@ typecheck: ## Type-check every package and the end-to-end tests.
 test: ## Run the tests of every package.
 	$(PNPM) exec vitest run
 
+.PHONY: test-concurrent-exits
+test-concurrent-exits: ## Close 20,000 terminals in groups of ten on Windows.
+	node packages/daemon/test/concurrent-exits.mjs
+
 .PHONY: e2e
 e2e: ## Run the end-to-end flows against a real daemon process.
 	$(PNPM) test:e2e

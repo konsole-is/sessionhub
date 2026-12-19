@@ -39,7 +39,10 @@ it('relocates the CLI once and preserves foreign hooks, settings and comments', 
     {
       hooks: [
         expect.objectContaining({
-          command: "'/dev path/node' cli.ts hook codex Stop",
+          command:
+            process.platform === 'win32'
+              ? "& '/dev path/node' 'cli.ts' hook codex Stop"
+              : "'/dev path/node' cli.ts hook codex Stop",
         }),
       ],
     },
@@ -57,6 +60,29 @@ it('relocates the CLI once and preserves foreign hooks, settings and comments', 
   uninstallCodex(home, cli);
   expect(readFileSync(config, 'utf8')).toBe(initial);
   expect(JSON.parse(readFileSync(hooks, 'utf8')).hooks.Stop).toEqual([other]);
+});
+
+it('runs the packaged CLI as Node for both Codex hooks and MCP across repairs', () => {
+  const app = {
+    command: "C:\\O'Connor\\sessionhub.exe",
+    args: ['C:\\Program Files\\cli.js'],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  installCodex(home, cli);
+  installCodex(home, app);
+  expect(codexStatus(home, app)).toMatchObject({ hooks: true, mcp: true });
+  expect(parse(readFileSync(config, 'utf8'))).toMatchObject({
+    mcp_servers: { sessionhub: { ...app, args: [...app.args, 'mcp'] } },
+  });
+  const command = JSON.parse(readFileSync(hooks, 'utf8')).hooks.Stop[0].hooks[0].command;
+  expect(command).toContain('ELECTRON_RUN_AS_NODE');
+  if (process.platform === 'win32')
+    expect(command).toBe(
+      "$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\O''Connor\\sessionhub.exe' 'C:\\Program Files\\cli.js' hook codex Stop",
+    );
+  expect(codexStatus(home, { ...app, env: {} }).mcp).toBe(false);
+  uninstallCodex(home, app);
+  expect(readFileSync(config, 'utf8')).toBe('');
 });
 
 it('reports independent failures and repairs missing components after conflicts clear', () => {

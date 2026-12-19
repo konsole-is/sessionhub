@@ -90,8 +90,9 @@ function windowsEnv(home: string): Record<string, string> {
 
 /** A real daemon process on a temporary state folder, and a client on its socket. */
 export async function startTestDaemon(): Promise<TestDaemon> {
-  // The daemon stores real paths, and tmpdir is a symlink on macOS.
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'e2e-')));
+  // Match the daemon's path, including Windows short names and macOS symlinks.
+  const folder = mkdtempSync(join(tmpdir(), 'e2e-'));
+  const home = process.platform === 'win32' ? realpathSync.native(folder) : realpathSync(folder);
   const env = isolatedEnv(home);
   const paths = resolvePaths(env);
   // The name of a pipe comes from a key in the state folder, where the database is too.
@@ -207,12 +208,19 @@ export interface AgentScript {
 }
 
 /** Calls a tool as the agent of `sessionId` does: through a `sessionhub mcp` process with SESSIONHUB_SESSION set. */
-export async function agentScript(daemon: TestDaemon, sessionId: string): Promise<AgentScript> {
-  const env = { ...daemon.env, SESSIONHUB_SESSION: sessionId };
-  const transport = new StdioClientTransport({
+export async function agentScript(
+  daemon: TestDaemon,
+  sessionId: string,
+  server: { command: string; args: string[]; env?: Record<string, string> } = {
     command: process.execPath,
     args: [cliBin, 'mcp'],
-    env,
+  },
+): Promise<AgentScript> {
+  const env = { ...daemon.env, SESSIONHUB_SESSION: sessionId };
+  const transport = new StdioClientTransport({
+    command: server.command,
+    args: server.args,
+    env: { ...env, ...server.env },
     cwd: daemon.home,
     stderr: 'pipe',
   });

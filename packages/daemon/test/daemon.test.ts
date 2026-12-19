@@ -3236,54 +3236,39 @@ describe('daemon over its socket', () => {
     expect(terminals.filter((terminal) => terminal.alive)).toEqual([]);
   });
 
-  // Codex on Windows has an issue of its own, #289.
-  it.skipIf(process.platform === 'win32')(
-    'sends a message to Codex through its queue, also while the owner has a draft',
-    async () => {
-      const codex = join(home, 'codex');
-      const log = join(home, 'queue.json');
-      const queue = join(home, 'queue.mjs');
-      writeFileSync(
-        queue,
-        `import { writeFileSync } from 'node:fs';
-      writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));`,
-      );
-      writeFileSync(
-        codex,
-        `#!/bin/sh
-case "$1" in queue) exec ${process.execPath} ${queue} "$@";; esac
-exec ${process.execPath} ${fakeAgent} "$@"
-`,
-        { mode: 0o755 },
-      );
-      await setConfig({ agents: { codex: { command: codex, resume: null } } });
-      const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
-      const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
+  it('sends a message to Codex through its queue, also while the owner has a draft', async () => {
+    const codex = fakeCodex(home);
+    const log = join(home, 'queue.json');
+    writeFileSync(
+      join(repo, 'queue'),
+      `require('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+    await setConfig({ agents: { codex: { command: `${codex} ${fakeAgent}`, resume: null } } });
+    const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
+    const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
 
-      const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
-      await client.request('hooks.event', {
-        agent: 'codex',
-        event: 'SessionStart',
-        payload: { session_id: threadId },
-        sessionEnv: session.id,
-        configDir: null,
-        ancestors: [],
-        searchPath: process.env.PATH!,
-        at: Date.now(),
-      });
-      await client.request('terminals.write', { terminalId: terminal!.id, data: 'half a thought' });
-      await daemon.sessions.refreshAgents();
-      const label = { from: 'sessionhub', purpose: 'test' } as const;
-      expect(await daemon.sessions.deliverToAgent(session.id, '-- Fix it', { label })).toBe(true);
-      expect(JSON.parse(readFileSync(log, 'utf8'))).toEqual([
-        'queue',
-        `--thread=${threadId}`,
-        expect.stringMatching(/^--message=-- Fix it\n/),
-      ]);
-      expect(daemon.host.buffer(terminal!.id)).not.toContain('Fix it');
-    },
-  );
+    const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
+    await client.request('hooks.event', {
+      agent: 'codex',
+      event: 'SessionStart',
+      payload: { session_id: threadId },
+      sessionEnv: session.id,
+      configDir: null,
+      ancestors: [],
+      searchPath: process.env.PATH!,
+      at: Date.now(),
+    });
+    await client.request('terminals.write', { terminalId: terminal!.id, data: 'half a thought' });
+    await daemon.sessions.refreshAgents();
+    const label = { from: 'sessionhub', purpose: 'test' } as const;
+    expect(await daemon.sessions.deliverToAgent(session.id, '-- Fix it', { label })).toBe(true);
+    expect(JSON.parse(readFileSync(log, 'utf8'))).toEqual([
+      `--thread=${threadId}`,
+      expect.stringMatching(/^--message=-- Fix it\n/),
+    ]);
+    expect(daemon.host.buffer(terminal!.id)).not.toContain('Fix it');
+  });
 
   describe('agent instructions', () => {
     let claude: string;
