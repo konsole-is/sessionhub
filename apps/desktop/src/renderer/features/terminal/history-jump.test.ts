@@ -538,4 +538,80 @@ describe('message markers', () => {
     expect(down).toBeLessThanOrEqual(6);
     expect(screen.top()).toBe(screen.bottom);
   });
+
+  it('does not reuse the launch task when the older duplicate is missing', async () => {
+    const rows = ['› SessionHub instructions:', '', '  SessionHub task:', '  ok', ''].map(plain);
+    const screen = { send: async () => rows };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it('can select the launch task after skipping a newer ordinary prompt', async () => {
+    const rows = [
+      '› SessionHub instructions:',
+      '',
+      '  SessionHub task:',
+      '  ok',
+      '',
+      '› ok',
+      '',
+    ].map(plain);
+    const screen = { send: async () => rows };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
+  });
+
+  it.each([false, true])(
+    'checks for more lines before accepting an exact launch task (footer %s)',
+    async (footer) => {
+      const lines = [
+        '› SessionHub instructions:',
+        '',
+        '  SessionHub task:',
+        '  Repair',
+        '  the queue',
+      ];
+      let top = 1;
+      const screen = {
+        send: async (key: string) => {
+          top = key === 'page' ? 0 : 1;
+          const rows = lines.slice(top, top + 4).map(plain);
+          return footer ? [...rows, plain(''), plain('Working')] : rows;
+        },
+      };
+      expect(await jumpToMessage(screen, codex, 'Repair', 0, new AbortController().signal)).toBe(
+        'missing',
+      );
+      expect(top).toBe(1);
+    },
+  );
+
+  it('restores the task when scrolling up moves farther than the last scroll down', async () => {
+    const lines = [
+      '› SessionHub instructions:',
+      '  Example',
+      '',
+      '  More',
+      '  SessionHub task:',
+      '  Repair',
+      '  the',
+      '  retry',
+      '  queue',
+    ];
+    let top = 5;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'end') top = 5;
+        if (key === 'page') top = Math.max(0, top - 4);
+        if (key === 'pageDown') top = 4;
+        if (key === 'down') top = Math.min(5, top + 2);
+        if (key === 'up') top = Math.max(0, top - 2);
+        return lines.slice(top, top + 4).map(plain);
+      },
+    };
+    expect(
+      await jumpToMessage(screen, codex, 'Repair the retry queue', 0, new AbortController().signal),
+    ).toBe('found');
+    expect(top).toBe(3);
+  });
 });

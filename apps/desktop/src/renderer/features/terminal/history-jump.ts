@@ -58,20 +58,15 @@ function continuesMessage(row: ScreenRow, background: string | null, messageMark
  * The text of the message that starts on row y. The agent draws all rows of a message, also the
  * blank ones, on one background. Without colors, the message ends at its first blank row.
  */
-function messageAt(
-  rows: ScreenRow[],
-  y: number,
-  messageMark: string,
-  prefix = messageMark,
-): string {
+function messageAt(rows: ScreenRow[], y: number, messageMark: string, prefix = messageMark) {
   const { text, background } = rows[y]!;
   let message = text.slice(prefix.length);
   for (let i = y + 1; i < rows.length; i++) {
     const next = rows[i]!;
-    if (!continuesMessage(next, background, messageMark)) break;
+    if (!continuesMessage(next, background, messageMark)) return { text: squash(message), end: i };
     message += next.text;
   }
-  return squash(message);
+  return { text: squash(message), end: rows.length };
 }
 
 function headingEnd(
@@ -110,7 +105,7 @@ function taskEnd(rows: ScreenRow[], y: number, history: TerminalHistory): number
   return headingEnd(rows, y, history, launch.task);
 }
 
-function taskText(rows: ScreenRow[], y: number, history: TerminalHistory): string | undefined {
+function launchMessageAt(rows: ScreenRow[], y: number, history: TerminalHistory) {
   const end = taskEnd(rows, y, history);
   return end < 0 ? undefined : messageAt(rows, end, history.messageMark, rows[end]!.text);
 }
@@ -128,19 +123,19 @@ function matches(
   rows: ScreenRow[],
   history: TerminalHistory,
   wanted: Wanted,
-  insideLaunch = false,
+  includeLaunch = false,
 ): number[] {
   const found: number[] = [];
-  let awaitingTask = insideLaunch;
+  let awaitingTask = false;
   for (const [y, row] of rows.entries()) {
     if (row.text.startsWith(history.messageMark)) {
-      awaitingTask = startsLaunch(rows, y, history);
-      if (fits(messageAt(rows, y, history.messageMark), wanted)) found.push(y);
+      awaitingTask = includeLaunch && startsLaunch(rows, y, history);
+      if (fits(messageAt(rows, y, history.messageMark).text, wanted)) found.push(y);
     } else if (awaitingTask) {
-      const text = taskText(rows, y, history);
-      if (text === undefined) continue;
+      const task = launchMessageAt(rows, y, history);
+      if (!task) continue;
       awaitingTask = false;
-      if (fits(text, wanted)) found.push(y);
+      if (fits(task.text, wanted)) found.push(y);
     }
   }
   return found;
@@ -153,7 +148,7 @@ export function scrollbackLine(
   text: string,
   newer: number,
 ): number | undefined {
-  const row = matches(conversation(rows, history), history, wantedOf(text)).at(-1 - newer);
+  const row = matches(conversation(rows, history), history, wantedOf(text), true).at(-1 - newer);
   return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
 }
 
@@ -207,8 +202,9 @@ export async function jumpToMessage(
     const atTop = still >= STILL || page >= MAX_PAGES;
     // The agent can keep a copy of a message on the top row, which is not the message.
     const firstRow = atTop || history.launchTask ? 0 : 1;
-    for (const row of matches(rows, history, wanted, insideLaunch).reverse()) {
-      if (insideLaunch && taskEnd(rows, row, history) < 0) continue;
+    // The launch task is the oldest prompt. Only try it after skipping newer messages.
+    const prompts = insideLaunch ? [] : matches(rows, history, wanted);
+    for (const row of prompts.reverse()) {
       if (row < firstRow || (passed !== null && row >= passed)) continue;
       if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
       toPass--;
@@ -221,8 +217,8 @@ export async function jumpToMessage(
     if (launch && !insideLaunch && toPass === 0) {
       for (let y = rows.length - 1; y >= 0; y--) {
         const line = rows[y]!.text.trimEnd();
-        const text = taskText(rows, y, history);
-        if (text !== undefined) sawTask ||= fits(text, wanted) || wanted.start.startsWith(text);
+        const task = launchMessageAt(rows, y, history);
+        if (task) sawTask ||= fits(task.text, wanted) || wanted.start.startsWith(task.text);
         if (!line.startsWith(history.messageMark)) continue;
         if (sawTask && startsLaunch(rows, y, history)) {
           insideLaunch = true;
@@ -260,33 +256,35 @@ async function readLaunchTask(
 ): Promise<JumpResult> {
   // Keep only rows that left the screen. The next draw supplies the overlap and any new text.
   const above: ScreenRow[] = [];
-  const background = rows[heading]!.background;
   let still = 0;
   let found = false;
-  for (let step = 0; step < MAX_PAGES && still < STILL; step++) {
+  let row = heading;
+  let previousEnd: number | undefined;
+  for (let step = 0; step < MAX_PAGES; step++) {
     if (signal.aborted) return 'stopped';
     if (!found) {
-      const text = taskText([...above, ...rows], heading, history);
-      if (text === undefined) break;
-      found = fits(text, wanted);
-      if (!found && !wanted.start.startsWith(text)) break;
-      if (
-        !found &&
-        above.length > heading &&
-        rows[0] &&
-        !continuesMessage(rows[0], background, history.messageMark)
-      )
-        break;
+      const collected = [...above, ...rows];
+      const task = launchMessageAt(collected, heading, history);
+      if (!task) break;
+      // A fixed footer can hide more lines. A real boundary moves with the task.
+      const ended =
+        still >= STILL ||
+        task.end <= above.length ||
+        (task.end < collected.length && task.end === previousEnd && still === 0);
+      previousEnd = task.end < collected.length ? task.end : undefined;
+      found = fits(task.text, wanted) && (!wanted.whole || ended);
+      if (!found && (ended || !wanted.start.startsWith(task.text))) break;
+      if (found) still = 0;
     }
-    if (found && above.length <= heading) {
-      const row = heading - above.length;
+    if (found && row >= 0) {
       if (taskEnd(rows, row, history) < 0) break;
       return moveNearTop(screen, history, wanted, row, rows, signal);
     }
+    if (still >= STILL) break;
     const next = conversation(await screen.send(found ? history.up : history.down), history);
     const shift = found ? movedDown(rows, next, history) : movedDown(next, rows, history);
-    if (found) above.length = Math.max(0, above.length - shift);
-    else above.push(...rows.slice(0, shift));
+    if (!found) above.push(...rows.slice(0, shift));
+    row += found ? shift : -shift;
     still = shift === 0 ? still + 1 : 0;
     rows = next;
   }
@@ -310,7 +308,10 @@ async function moveNearTop(
     // Another message with the same text can be on the screen, so follow the rows.
     const now = row - movedDown(next, rows, history);
     const task = taskEnd(rows, row, history) >= 0;
-    if (now <= 0 || !matches(next, history, wanted, task).includes(now)) {
+    if (
+      now <= 0 ||
+      (task ? taskEnd(next, now, history) < 0 : !matches(next, history, wanted).includes(now))
+    ) {
       if (!signal.aborted) await screen.send(history.up);
       break;
     }
