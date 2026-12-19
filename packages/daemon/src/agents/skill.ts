@@ -178,7 +178,9 @@ each item that you did not deliver, with the \`reason\`, such as "dropped on the
 call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.
 sessionhub refuses "done" while a phase or step of your last report_status is not done,
 while a folder of the session has uncommitted files or committed changes that have not landed,
-or until every pull request of the session has merged. For phases, steps and folders,
+or until every pull request of the session has merged. If sessionhub cannot identify a
+base for committed work, restore the base or confirm the merged head before retrying.
+For work that the refusal gives a key for,
 finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
 The session shows "Done" with your report until a new prompt starts the next turn.
 

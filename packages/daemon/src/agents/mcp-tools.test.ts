@@ -1197,6 +1197,42 @@ describe('end_turn done', () => {
     return { dir, git };
   }
 
+  it.each([false, true])(
+    'blocks Done without a base for committed work (dirty: %s)',
+    async (dirty) => {
+      const { store, tools } = setup();
+      const { dir, git } = committedWork();
+      git(dir, 'branch', '-m', 'main', 'trunk');
+      store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+      if (dirty) writeFileSync(join(dir, 'scratch.txt'), 'scratch');
+      const left_out = [{ item: 'Folder', reason: 'Later', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        `could not identify a base branch for ${dir}`,
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    },
+  );
+
+  it('accepts a confirmed merged head without a local base branch', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'branch', '-m', 'main', 'trunk');
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a new repository before its first commit', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('refuses done for committed changes until they land on the base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();

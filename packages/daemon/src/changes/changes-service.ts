@@ -420,12 +420,13 @@ export class ChangesService {
     return start.bytes.toString('utf8');
   }
 
-  /** For a clean checkout, whether Changes has work outside the session's pull request. */
-  async hasOutstandingChanges(
+  /** A dirty checkout still needs a base, but its edits are reported separately. */
+  async committedWork(
     sessionId: string,
     root: string,
     current: ReadonlyMap<string, PullRequestHead>,
-  ): Promise<boolean> {
+    dirty: boolean,
+  ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'dirty'> {
     const found = await folderPullRequest(this.store, sessionId, root);
     const fresh = found && current.get(found.url);
     const latest = fresh?.state === 'merged' ? fresh : found?.pr;
@@ -433,17 +434,27 @@ export class ChangesService {
     let baseline: string | null = null;
     if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {
       const head = await headCommit(root);
-      if (tracked === head) return false;
+      if (tracked === head) return 'clear';
       if (head && (await mergeBase(root, tracked, head)) === tracked) baseline = tracked;
     }
-    const { files, landed } = await this.comparison(
+    if (dirty) {
+      if (baseline) return 'dirty';
+      const base = await resolveBase(
+        root,
+        found?.pr.baseRefName,
+        found && this.mirrors ? { mirrors: this.mirrors, slug: found.slug } : null,
+      );
+      return !base.ref && base.commit ? 'unknown-base' : 'dirty';
+    }
+    const { base, files, landed } = await this.comparison(
       root,
       found,
       true,
       baseline,
       latest?.mergeCommitOid,
     );
-    return files.some((file) => !landed.has(file.path));
+    if (!base.ref && base.commit && !baseline) return 'unknown-base';
+    return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
   }
 
   private async comparison(

@@ -17,8 +17,8 @@ const UNTITLED = '(untitled)';
 
 /** Open work that keeps a session from saying with end_turn that its work is done. */
 export interface DoneBlocker {
-  requiresMerge?: boolean;
-  /** The key for this work. Only items that need no merge can be left out. */
+  requiredAction?: string;
+  /** The key for this work. Items with a required action cannot be left out. */
   key: string;
   /** What is open, in one sentence. */
   why: string;
@@ -57,12 +57,11 @@ export async function findDoneBlockers(
   const results = await inBatches(folders, async (root) => {
     try {
       const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
-      const outstanding =
-        files.length === 0 &&
+      const committed =
         roots.has(root) &&
         !session.review &&
-        (await changes.hasOutstandingChanges(session.id, root, await states));
-      return { files, outstanding };
+        (await changes.committedWork(session.id, root, await states, files.length > 0));
+      return { files, committed };
     } catch {
       return null;
     }
@@ -80,7 +79,15 @@ export async function findDoneBlockers(
         why: `sessionhub could not read the git status of ${root}.`,
         open: true,
       });
-    else if (result.outstanding)
+    else if (result.committed === 'unknown-base')
+      items.push({
+        key: root,
+        why: `sessionhub could not identify a base branch for ${root} to check its commits.`,
+        requiredAction:
+          'Fetch the base branch and its history or configure origin/HEAD, then retry.',
+        open: true,
+      });
+    else if (result.committed === 'outstanding')
       items.push({
         key: root,
         why: `${root} has committed changes that have not landed.`,
@@ -108,7 +115,7 @@ export async function findDoneBlockers(
         why: state
           ? `The pull request ${pr.url} is ${state}.`
           : `sessionhub did not read the state of the pull request ${pr.url} yet.`,
-        requiresMerge: true,
+        requiredAction: 'It must merge before the session can be done.',
         open: true,
       });
   }
@@ -116,7 +123,7 @@ export async function findDoneBlockers(
   // of two items with one title finishes.
   return numbered(items)
     .filter((item) => item.open)
-    .map(({ key, why, requiresMerge }) => ({ key, why, requiresMerge }));
+    .map(({ key, why, requiredAction }) => ({ key, why, requiredAction }));
 }
 
 type Item = DoneBlocker & { open: boolean };
@@ -225,9 +232,9 @@ export function endDoneForPullRequest(
   return true;
 }
 
-/** Pull requests always block Done. Other keys ignore case and outer spaces. */
+/** Required actions always block Done. Other keys ignore case and outer spaces. */
 export function unexcused(blockers: DoneBlocker[], refersTo: string[]): DoneBlocker[] {
   const plain = (text: string) => text.trim().toLowerCase();
   const named = new Set(refersTo.map(plain));
-  return blockers.filter((blocker) => blocker.requiresMerge || !named.has(plain(blocker.key)));
+  return blockers.filter((blocker) => blocker.requiredAction || !named.has(plain(blocker.key)));
 }

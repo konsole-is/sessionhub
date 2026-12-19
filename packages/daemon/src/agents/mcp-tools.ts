@@ -362,8 +362,8 @@ export class McpTools {
         [
           'The work is not done:',
           ...open.map((blocker) =>
-            blocker.requiresMerge
-              ? `- ${blocker.why} It must merge before the session can be done.`
+            blocker.requiredAction
+              ? `- ${blocker.why} ${blocker.requiredAction}`
               : `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
           ),
         ].join('\n'),
