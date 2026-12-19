@@ -92,11 +92,63 @@ it('gives no Codex inbox before the event tells the session id and the PATH', ()
 });
 
 it.each([
-  ['codex', ['--no-daemon']],
-  ['codex resume x', ['--no-daemon']],
-  ['codex --no-daemon', []],
-  ['codex --remote=unix:///x', []],
+  ['codex', ['--no-daemon', '--no-alt-screen']],
+  ['\n  \n codex --no-alt-screen', ['--no-daemon']],
+  ['>output\ncodex', []],
+  ['codex resume x', ['--no-daemon', '--no-alt-screen']],
+  ['codex --no-daemon', ['--no-alt-screen']],
+  ['codex --no-alt-screen', ['--no-daemon']],
+  ['codex "--no-alt-screen"', ['--no-daemon']],
+  ['codex --no-alt-screen&& echo done', ['--no-daemon']],
+  ['codex # --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex --no-alt-screen>log', ['--no-daemon']],
+  ['codex 2> --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex --profile $(echo --no-alt-screen | cat)', ['--no-daemon', '--no-alt-screen']],
+  ['codex "--" --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex --no-alt-screen --no-daemon', []],
+  ['>codex claude', []],
+  ['PROFILE=$(<profile.txt) codex', ['--no-daemon', '--no-alt-screen']],
+  ['2>claude codex', ['--no-daemon', '--no-alt-screen']],
+  ['PROFILE=$(cat profile 2>/dev/null) codex', ['--no-daemon', '--no-alt-screen']],
+  ['codex > \\\n  --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex \\\n# ignore --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex>codex.log', ['--no-daemon', '--no-alt-screen']],
+  ['codex "Explain $(printf "text --no-alt-screen text")"', ['--no-daemon', '--no-alt-screen']],
+  ['codex ${PROMPT:-explain --no-alt-screen here}', ['--no-daemon', '--no-alt-screen']],
+  ['codex --remote=$(cat endpoint)', ['--no-alt-screen']],
+  ['codex --re\\\nmote=unix:///x', ['--no-alt-screen']],
+  ['codex "--no-alt-\\\nscreen"', ['--no-daemon']],
+  ['codex prompt\\>& echo --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex --remote=unix:///x', ['--no-alt-screen']],
+  ["codex $'--remote' unix:///x", ['--no-alt-screen']],
+  ["codex $'--re\\x6dote'=unix:///x", ['--no-alt-screen']],
+  ["codex $'--' --no-alt-screen", ['--no-daemon', '--no-alt-screen']],
+  ['codex $(case x in x) echo --remote;; esac) --no-alt-screen', ['--no-daemon']],
   ['claude', []],
-])('starts %s apart from the shared Codex server when it can', (command, args) => {
+])('adds missing scrollback and session flags to %s', (command, args) => {
   expect(codexLaunchArgs(command)).toEqual(args);
+});
+
+it('sees existing options after an escaped apostrophe in Fish', () => {
+  expect(codexLaunchArgs("codex 'it\\'s a prompt' --no-alt-screen", 'fish')).toEqual([
+    '--no-daemon',
+  ]);
+});
+
+it('keeps a backslash literal at the end of a single-quoted Bash argument', () => {
+  expect(codexLaunchArgs("codex 'a\\' --remote=unix:///x", 'bash')).toEqual(['--no-alt-screen']);
+});
+
+it('ignores flags on the receiving side of a Fish stderr pipe', () => {
+  expect(codexLaunchArgs('codex "a | pipe" 2>| sink --no-alt-screen', 'fish')).toEqual([
+    '--no-daemon',
+    '--no-alt-screen',
+  ]);
+});
+
+it('creates the Codex inbox for a Fish profile containing a literal backtick', () => {
+  const launch = { command: 'PROFILE=a`b codex', shell: 'fish', hasMessageRule: false };
+  expect(
+    inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), launch, event('codex'), { session_id: 'T' }, {}),
+  ).toBeInstanceOf(CodexInbox);
 });

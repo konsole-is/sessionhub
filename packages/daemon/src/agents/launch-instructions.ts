@@ -39,8 +39,8 @@ export function programName(command: string): string {
 }
 
 /** How the agent that `command` starts takes instructions, or null when it takes none. */
-export function instructionsFor(command: string): AgentInstructions | null {
-  const name = claudeCommand(command).matches ? 'claude' : programName(command);
+export function instructionsFor(command: string, shell = 'bash'): AgentInstructions | null {
+  const name = claudeCommand(command, shell).matches ? 'claude' : programName(command);
   return BY_PROGRAM.get(name) ?? null;
 }
 

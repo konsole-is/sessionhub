@@ -15,6 +15,7 @@ export interface InboxFields {
 /** How the agent of a session was started. */
 export interface AgentLaunch {
   command: string;
+  shell?: string;
   /** The system prompt of the agent has the text of `messageRule`. */
   hasMessageRule: boolean;
 }
@@ -32,7 +33,7 @@ export function inboxOf(
   env: NodeJS.ProcessEnv,
 ): AgentInbox | null | undefined {
   if (event.agent === 'codex') {
-    const { program } = codexCommand(launch.command);
+    const { program } = codexCommand(launch.command, launch.shell);
     if (!program || !hook.session_id || !event.searchPath) return undefined;
     const home = event.configDir ?? session.configDir;
     return new CodexInbox({
@@ -47,7 +48,8 @@ export function inboxOf(
     });
   }
   // A Claude that another agent started has the session id of that agent in its environment.
-  if (!claudeCommand(launch.command).matches || !hook.permission_mode) return undefined;
+  if (!claudeCommand(launch.command, launch.shell).matches || !hook.permission_mode)
+    return undefined;
   const delivers = deliversIn(hook.permission_mode) && settingsAccept(event.configDir ?? undefined);
   if (!delivers || !launch.hasMessageRule) return null;
   return event.inbox && new ClaudeInbox(event.inbox, event.configDir);

@@ -821,7 +821,7 @@ export class Daemon {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
     const codex = this.sessions.isCodex(profile);
-    const claude = claudeCommand(agents[profile]!.command);
+    const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
     const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
@@ -853,7 +853,7 @@ export class Daemon {
   private knownConfigDirs(): string[] {
     const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir, this.env.HOME)));
     for (const { command } of Object.values(this.config.agents)) {
-      const claude = claudeCommand(command);
+      const claude = claudeCommand(command, this.sessions.shellName());
       if (!claude.matches || (!this.env.CLAUDE_CONFIG_DIR && claude.home === undefined)) continue;
       const dir = this.claudeHome(claude.home);
       if (dir) dirs.add(dir);

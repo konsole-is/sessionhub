@@ -36,7 +36,30 @@ it('ignores agent names in option values before the executable', () => {
 
 it.each([
   ['codex', 'codex --new'],
+  ['codex hello\u00a0#world', 'codex hello\u00a0#world --new'],
+  ["codex $'\\x2d\\055' --remote", "codex --new $'\\x2d\\055' --remote"],
+  ['codex $(echo hi # )\n); echo', 'codex $(echo hi # )\n) --new ; echo'],
+  ['codex $(echo hi\\ #word); echo', 'codex $(echo hi\\ #word) --new ; echo'],
+  ['codex $(echo $(echo hi)#tag); echo next', 'codex $(echo $(echo hi)#tag) --new ; echo next'],
+  ['codex $(echo $(echo hi) # )\n); echo', 'codex $(echo $(echo hi) # )\n) --new ; echo'],
+  ['codex $(case x in x) echo ok;; esac)', 'codex $(case x in x) echo ok;; esac) --new'],
+  ['\n  \n codex --profile work; echo', '\n  \n codex --profile work --new ; echo'],
+  ['codex word\\ ; echo', 'codex word\\  --new ; echo'],
+  ['codex word\\  # note', 'codex word\\  --new # note'],
+  ['codex 2>log\\ ; echo', 'codex 2>log\\  --new ; echo'],
+  ['codex 2>log\\  -- prompt', 'codex 2>log\\  --new -- prompt'],
   ['exec codex --profile "a # b" # work', 'exec codex --profile "a # b" --new # work'],
+  ['codex "--" --remote', 'codex --new "--" --remote'],
+  ["codex '--'; echo", "codex --new '--'; echo"],
+  ['codex -->out', 'codex --new -->out'],
+  ['codex \\\n# note', 'codex --new \\\n# note'],
+  ['codex \\\n  \\\n  -- prompt', 'codex --new \\\n  \\\n  -- prompt'],
+  ['codex > \\\n --no-alt-screen # note', 'codex > \\\n --no-alt-screen --new # note'],
+  ['>log env -- codex; echo', '>log env -- codex --new ; echo'],
+  ['codex>codex.log; echo', 'codex>codex.log --new ; echo'],
+  ['codex prompt\\>& echo', 'codex prompt\\> --new & echo'],
+  ['codex "Explain $(printf "a;b")"; echo', 'codex "Explain $(printf "a;b")" --new ; echo'],
+  ['codex "${x:-$(printf "a;b")}" | cat', 'codex "${x:-$(printf "a;b")}" --new | cat'],
   ['codex -- fix', 'codex --new -- fix'],
   ['codex --profile a#b 2>&1 | tee log', 'codex --profile a#b 2>&1 --new | tee log'],
   ['claude --model $(cat m | head -1); echo', 'claude --model $(cat m | head -1) --new ; echo'],
@@ -52,4 +75,32 @@ it.each([
 it('recognizes an agent by its full path on Windows', () => {
   expect(claudeCommand('C:/Users/jon/.local/bin/claude.exe --model opus').matches).toBe(true);
   expect(codexCommand('"C:\\Program Files\\codex.cmd"').matches).toBe(true);
+});
+
+it('keeps redirects when removing exec for the foreground command', () => {
+  expect(codexCommand('exec >log codex').foreground).toBe('>log codex');
+});
+
+it('keeps the following command separate after an escaped Fish apostrophe', () => {
+  const command = "codex 'it\\'s a prompt' --remote=unix:///x";
+  expect(addAgentArguments(command + '; echo', ' --new', 'fish')).toBe(command + ' --new ; echo');
+});
+
+it('recognizes Fish options after a literal backtick', () => {
+  expect(addAgentArguments('codex test`word -- prompt', ' --new', 'fish')).toBe(
+    'codex test`word --new -- prompt',
+  );
+});
+
+it.each(['|', '&|', '>|', '1>|', '2>|'])('inserts options before the Fish pipe %s', (pipe) => {
+  const command = `codex word\\  ${pipe} sink --no-alt-screen`;
+  expect(addAgentArguments(command, ' --new', 'fish')).toBe(
+    `codex word\\  --new ${pipe} sink --no-alt-screen`,
+  );
+});
+
+it('keeps a Bash overwrite redirect attached to its target', () => {
+  expect(addAgentArguments('codex 2>| log; echo', ' --new', 'bash')).toBe(
+    'codex 2>| log --new ; echo',
+  );
 });

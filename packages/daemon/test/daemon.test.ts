@@ -565,6 +565,22 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'checks the same quoted Claude folder that Fish launches',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/fish' } });
+      const configDir = join(home, "team's folder");
+      const command = `CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "\\'")}' claude>log`;
+      await setConfig({ agents: { team: { command, resume: null } } });
+      expect(await client.request('install.status', { profile: 'team' })).toMatchObject([
+        { agent: 'claude', configDir },
+      ]);
+      expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+        expect.objectContaining({ configDir }),
+      );
+    },
+  );
+
   it('checks the chosen profile before launch without guessing a dynamic home', async () => {
     const dir = join(home, 'work');
     await setConfig({
@@ -634,6 +650,12 @@ describe('daemon over its socket', () => {
     expect(existsSync(join(home, '.claude'))).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32')('recognizes a custom Codex profile in Fish', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/fish' } });
+    await setConfig({ agents: { work: { command: 'PROFILE=a`b codex', resume: null } } });
+    expect(daemon.sessions.isCodex('work')).toBe(true);
+  });
+
   it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
     const command = fakeCodex(home);
     writeFileSync(join(home, '.bashrc'), 'CODEX_PROFILE=work\n');
@@ -649,7 +671,9 @@ describe('daemon over its socket', () => {
     });
     const { session, terminal } = await startSession();
     await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
+    expect(daemon.host.buffer(terminal.id)).toContain(
+      'args: ["--profile","work","--no-daemon","--no-alt-screen"]',
+    );
     await client.request(
       'hooks.event',
       hookEvent(
@@ -1905,6 +1929,48 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
       return daemon.host.buffer(terminal!.id);
     };
+
+    it('keeps one scrollback flag from the Codex model on start and resume', async () => {
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: {
+          codex: {
+            command,
+            resume: `${command} resume {id}`,
+            model: '--no-alt-screen --model {model}',
+          },
+        },
+      });
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'codex',
+        model: 'test',
+      });
+      expect(await agentArgs(session.id)).toContain(
+        'args: ["--no-alt-screen","--model","test","--no-daemon"]',
+      );
+      await client.request('sessions.stop', { sessionId: session.id });
+      daemon.store.updateSession(session.id, { agentSessionId: 'native' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      expect(oneLine(await agentArgs(session.id))).toContain(
+        'args: ["resume","native","--no-alt-screen","--model","test","--no-daemon"]',
+      );
+    });
+
+    it('keeps one scrollback flag from the Codex prompt before the quoted separator', async () => {
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: { codex: { command, resume: null, prompt: '--no-alt-screen "--" {prompt}' } },
+      });
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'codex',
+        prompt: 'Hello there.',
+      });
+      const output = oneLine(await agentArgs(session.id));
+      expect(output).toContain('args: ["--no-alt-screen","--no-daemon","--","');
+      expect(output).toContain('Hello there."]');
+    });
 
     it('starts the child of spawn_session with the model that the parent chose', async () => {
       await setConfig({ agents: fakeWithModel() });
@@ -3246,7 +3312,9 @@ describe('daemon over its socket', () => {
     await setConfig({ agents: { codex: { command: `${codex} ${fakeAgent}`, resume: null } } });
     const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
+    await waitFor(() =>
+      daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon","--no-alt-screen"]'),
+    );
 
     const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
     await client.request('hooks.event', {

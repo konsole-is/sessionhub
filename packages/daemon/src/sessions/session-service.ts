@@ -387,7 +387,7 @@ export class SessionService {
         model ? template : undefined,
         params.prompt ? agentConfig.prompt : undefined,
       );
-    const usesCodex = agent === 'codex' || codexCommand(agentConfig.command).matches;
+    const usesCodex = agent === 'codex' || this.isCodexCommand(agentConfig.command);
     let prompt = params.prompt;
     if (prompt && usesCodex) {
       // Codex can leave installed hooks pending approval until after the first prompt.
@@ -473,11 +473,11 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const command = addAgentArguments(
+      const command = this.launchCommand(
+        record.id,
         agentConfig.command,
-        (model !== null && template !== undefined ? modelArgs(template) : '') +
-          this.launchArgs(record.id, agentConfig.command) +
-          (prompt ? ` ${promptArgs}` : ''),
+        model !== null && template !== undefined ? modelArgs(template) : '',
+        prompt ? ` ${promptArgs}` : '',
       );
       await this.startAgentTerminal(now, command, {
         ...(prompt ? this.promptEnv(prompt) : {}),
@@ -1002,7 +1002,7 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
-    const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
+    const codex = this.isCodex(session.agent) || this.isCodexCommand(resume);
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
@@ -1042,10 +1042,10 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        addAgentArguments(
+        this.launchCommand(
+          sessionId,
           resume,
-          (model !== null && template !== undefined ? modelArgs(template) : '') +
-            this.launchArgs(sessionId, resume),
+          model !== null && template !== undefined ? modelArgs(template) : '',
         ),
         {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
@@ -1226,13 +1226,13 @@ export class SessionService {
   }
 
   isCodex(agent: string): boolean {
-    return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
+    return agent === 'codex' || this.isCodexCommand(this.agentConfig(agent)?.command ?? '');
   }
 
   /** A dynamic shell expression cannot safely name a trust record. */
   codexHome(agent: string): string | null {
     if (!this.isCodex(agent)) return null;
-    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '', this.shellName());
     if (home === null) return null;
     return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
@@ -1242,7 +1242,7 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
     if (session && this.isCodexSession(session)) return session.hooksSeen;
-    return !!command && (instructionsFor(command)?.tracksTurns ?? false);
+    return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
   }
 
   /** True when the hooks of the session's agent can hand it a note while it works. */
@@ -1250,7 +1250,7 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
     if (session && this.isCodexSession(session)) return session.hooksSeen;
-    return !!command && (instructionsFor(command)?.hookNotes ?? false);
+    return !!command && (instructionsFor(command, this.shellName())?.hookNotes ?? false);
   }
 
   /** Logs once that typed text was refused because the process groups cannot be read. */
@@ -1874,7 +1874,7 @@ export class SessionService {
    */
   private instructionArgs(sessionId: string, command: string): string {
     this.messageCodes.delete(sessionId);
-    const instructions = instructionsFor(command);
+    const instructions = instructionsFor(command, this.shellName());
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
@@ -1898,19 +1898,24 @@ export class SessionService {
     return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
   }
 
-  /**
-   * The words, with a space before them, that the start or resume command `command` of the
-   * session gets: its instructions, the words that let its hooks tell their session, and for a
-   * worktree of untrusted code the words that keep its agent from running a command that the
-   * code configures.
-   */
-  private launchArgs(sessionId: string, command: string): string {
+  private launchCommand(sessionId: string, command: string, model: string, prompt = ''): string {
     const instructions = this.instructionArgs(sessionId, command);
     const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
-      ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
+      ? (instructionsFor(command, this.shellName())?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
-    const words = [...untrusted, ...codexLaunchArgs(command)];
-    return instructions + words.map((word) => ` ${shellQuote(word)}`).join('');
+    const shell = this.shellName();
+    const assembled = addAgentArguments(
+      command,
+      model + instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('') + prompt,
+      shell,
+    );
+    const flags = codexLaunchArgs(assembled, shell);
+    if (!flags.length) return assembled;
+    return addAgentArguments(
+      assembled,
+      flags.map((word) => ` ${shellQuote(word)}`).join(''),
+      shell,
+    );
   }
 
   private requireIsolatedLaunch(
@@ -1925,7 +1930,7 @@ export class SessionService {
     const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
     if (
       this.isCodex(agent) ||
-      !instructionsFor(command) ||
+      !instructionsFor(command, this.shellName()) ||
       !program ||
       !isDirectClaude(program) ||
       (args.length > 0 && !resume) ||
@@ -1976,6 +1981,14 @@ export class SessionService {
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
+  shellName(): string {
+    return process.platform === 'win32' ? 'bash' : basename(this.ownShell());
+  }
+
+  private isCodexCommand(command: string): boolean {
+    return codexCommand(command, this.shellName()).matches;
+  }
+
   private ownShell(): string {
     return this.env.SHELL || '/bin/bash';
   }
@@ -2021,7 +2034,11 @@ export class SessionService {
     };
     const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
-    this.launches.set(record.id, { command, hasMessageRule: this.messageCodes.has(session.id) });
+    this.launches.set(record.id, {
+      command,
+      shell: this.shellName(),
+      hasMessageRule: this.messageCodes.has(session.id),
+    });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({
@@ -2034,7 +2051,7 @@ export class SessionService {
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
-    const { foreground } = codexCommand(command);
+    const { foreground } = codexCommand(command, basename(shell.shell));
     if (foreground) {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
