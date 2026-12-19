@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Artifact, ArtifactRequest } from '@sessionhub/protocol';
+import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -24,11 +24,6 @@ const kindLabel: Record<Artifact['kind'], string> = {
   file: 'File',
   other: 'Link',
 };
-
-function open(artifact: Artifact): void {
-  if (artifact.url) void bridge().openUrl(artifact.url);
-  else if (artifact.path) void bridge().openPath(artifact.path);
-}
 
 /** A request to show an artifact, with a new nonce for each request. */
 export interface ArtifactFocus {
@@ -88,6 +83,8 @@ function RequestNote({
  */
 export function Artifacts({
   artifacts,
+  session,
+  onOpenFile,
   onOpenThreads,
   focus = null,
   onFocused,
@@ -95,6 +92,8 @@ export function Artifacts({
   visible = true,
 }: {
   artifacts: Artifact[];
+  session?: Session;
+  onOpenFile?: ((path: string) => void) | undefined;
   onOpenThreads: (prUrl: string) => void;
   /** An artifact to show and focus, such as one that a phase links to. */
   focus?: ArtifactFocus | null;
@@ -105,6 +104,22 @@ export function Artifacts({
   /** False while the list is mounted in a part of the window that does not show. */
   visible?: boolean;
 }) {
+  function open({ url, path, savedCopy }: Artifact) {
+    if (url) return void bridge().openUrl(url);
+    if (!path) return;
+    if (
+      session &&
+      !session.review &&
+      !savedCopy &&
+      onOpenFile &&
+      [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
+    ) {
+      onOpenFile(path);
+    } else {
+      void bridge().openPath(path);
+    }
+  }
+
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
     setFilter(next);

@@ -112,6 +112,8 @@ export function SideColumn({
             />
           ) : side === 'artifacts' ? (
             <Artifacts
+              session={session}
+              onOpenFile={links.onOpenFile}
               artifacts={artifacts}
               onOpenThreads={onOpenThreads}
               asked={asked}

@@ -18,7 +18,7 @@ import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
-import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
+import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
@@ -43,7 +43,7 @@ import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
-import { spawnDetached } from './sessions/child-process.ts';
+import { launchEditor } from './sessions/editor.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
@@ -571,13 +571,7 @@ export class Daemon {
   ): Promise<void> {
     await this.sessions.withFolderInUse(root, async () => {
       const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
-      const [command, ...args] = fillTemplate(this.config.editor, {
-        file,
-        line: String(line),
-        dir: root,
-      });
-      if (!command) throw new RpcError('the editor command is empty', 'invalid');
-      await spawnDetached(command, args, root, this.env);
+      await launchEditor(this.config.editor, file, line, root, this.env);
     });
   }
 

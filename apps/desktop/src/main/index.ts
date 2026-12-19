@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -23,6 +23,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
+import { launchEditor } from '@sessionhub/daemon/editor';
 import { openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
@@ -315,10 +316,17 @@ function registerIpc(connection: DaemonConnection): void {
   });
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
-  handle(channels.openPath, async (_event, path: string) => {
+  handle(channels.openPath, async (event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
     const target = openTarget(path);
-    if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    if (target?.action === 'edit') {
+      try {
+        const { editor } = await connection.request('config.get', {}, event.sender.id);
+        await launchEditor(editor, target.path, 1, dirname(target.path), process.env);
+      } catch (error) {
+        dialog.showErrorBox('Could not open the editor', String(error));
+      }
+    } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
   handle(channels.openPanel, () => {

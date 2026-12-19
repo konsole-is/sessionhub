@@ -131,7 +131,8 @@ function readSideTab(): SideTab {
  * worktrees of the session, one at a time, in a list that scrolls on its own.
  */
 function SidePanel({
-  sessionId,
+  session,
+  onOpenFile,
   artifacts,
   activity,
   onOpenThreads,
@@ -141,7 +142,8 @@ function SidePanel({
   openedRequest,
   onOpenedRequest,
 }: {
-  sessionId: string;
+  session: Session;
+  onOpenFile: OverviewProps['onOpenFile'];
   artifacts: Artifact[];
   activity: ActivityEntry[];
   onOpenThreads: (prUrl: string) => void;
@@ -151,6 +153,7 @@ function SidePanel({
   openedRequest: number | null;
   onOpenedRequest: ((requestId: number) => void) | undefined;
 }) {
+  const sessionId = session.id;
   const { data: worktrees, error: worktreesError } = useWorktrees(sessionId);
   const [tab, setTab] = useState<SideTab>(readSideTab);
   // An artifact that a phase links to shows its tab, without a change of the stored choice.
@@ -226,6 +229,8 @@ function SidePanel({
       >
         {tab === 'artifacts' ? (
           <Artifacts
+            session={session}
+            onOpenFile={onOpenFile}
             artifacts={artifacts}
             onOpenThreads={onOpenThreads}
             focus={artifactFocus}
@@ -372,7 +377,8 @@ export function Overview({
       }
       side={
         <SidePanel
-          sessionId={sessionId}
+          session={session}
+          onOpenFile={onOpenFile}
           artifacts={artifacts}
           activity={activity}
           onOpenThreads={onOpenThreads}

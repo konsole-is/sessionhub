@@ -94,7 +94,7 @@ export interface Bridge {
     hasOnlyImage(): Promise<boolean>;
   };
   openUrl(url: string): Promise<void>;
-  /** Opens a plain document, data file or folder with its default app. Any other path is shown in its folder. */
+  /** Opens text in the configured editor, uses the desktop viewer for media and reveals unknown files. */
   openPath(path: string): Promise<void>;
   openPanel(): Promise<void>;
   /** Brings the main window forward, and opens it when it is closed. */

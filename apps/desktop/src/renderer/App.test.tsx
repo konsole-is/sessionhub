@@ -2074,6 +2074,51 @@ describe('App review alerts', () => {
 });
 
 describe('App requests of the agent', () => {
+  it.each(['Terminal', 'Overview'])('opens a worktree artifact from %s in Changes', async (tab) => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      title: 'Design',
+      path: '/work/widgets-api/design.md',
+      url: null,
+      pr: null,
+    };
+    setup([session({ id: 's1' })], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({ changes: [change([changeFile(), changeFile({ path: 'design.md' })])] }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: tab }));
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    expect(external).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /design\.md/, current: true }),
+    ).toBeInTheDocument();
+  });
+
+  it('opens a file in a similarly named folder outside the session externally', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const path = '/work/widgets-api-other/design.md';
+    const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
+    setup([session({ id: 's1' })], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    expect(external).toHaveBeenCalledWith(path);
+  });
+
   it('opens the artifacts of the Overview once, also after a switch to another tab', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [pr.id], note: 'Look.', at: 1 };
