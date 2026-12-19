@@ -14,6 +14,7 @@ const SOFT_NEWLINES = new Set(['\x1b\r', '\x1b[13;2u', '\n']);
 /** Ctrl+C clears the input box, and Ctrl+S puts its text aside. */
 const CLEARS = new Set(['\x03', '\x13']);
 const CLEAR_LINE = '\x15';
+const HISTORY = new Set(['\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB', '\x10', '\x0e']);
 const ERASES = new Set(['\x7f', '\b']);
 /** Keys that change no text and move no cursor: Escape, mouse reports, focus and query answers. */
 const IGNORED =
@@ -27,6 +28,7 @@ function movesCursor(key: string): boolean {
 interface Draft {
   /** The text as far as the keys tell. */
   text: string[];
+  recalled: boolean;
   /** A key moved the cursor or changed the text in a way that is not followed. */
   unsure: boolean;
   pasting: boolean;
@@ -43,13 +45,18 @@ export class DraftTracker {
   /** True when the input box of the terminal holds a draft. */
   has(terminalId: string): boolean {
     const draft = this.drafts.get(terminalId);
-    return !!draft && (draft.unsure || draft.text.length > 0);
+    return !!draft && (draft.recalled || draft.unsure || draft.text.length > 0);
   }
 
   /** Returns true if Enter submitted input. */
   typed(terminalId: string, data: string): boolean {
     let submitted = false;
-    const draft = this.drafts.get(terminalId) ?? { text: [], unsure: false, pasting: false };
+    const draft = this.drafts.get(terminalId) ?? {
+      text: [],
+      recalled: false,
+      unsure: false,
+      pasting: false,
+    };
     this.drafts.set(terminalId, draft);
     for (const [key] of data.matchAll(INPUT)) {
       if (key === PASTE_START) draft.pasting = true;
@@ -57,16 +64,20 @@ export class DraftTracker {
       else if (draft.pasting) draft.text.push(key);
       else if (SOFT_NEWLINES.has(key)) draft.text.push('\n');
       else if (key === '\r' || key === KITTY_ENTER) {
-        const hadInput = draft.text.length > 0 || draft.unsure;
+        const hadInput = this.has(terminalId);
         this.enter(draft);
         if (hadInput && !draft.text.length) submitted = true;
       } else if (CLEARS.has(key)) this.clear(draft);
       else if (key === CLEAR_LINE) {
-        if (!draft.unsure) draft.text.length = draft.text.lastIndexOf('\n') + 1;
+        if (!draft.unsure) {
+          draft.text.length = draft.text.lastIndexOf('\n') + 1;
+          if (!draft.text.length) draft.recalled = false;
+        }
       } else if (ERASES.has(key)) {
         if (!draft.unsure) draft.text.pop();
       } else if (key >= ' ') draft.text.push(key);
-      else if (!IGNORED.test(key) && (draft.text.length > 0 || !movesCursor(key)))
+      else if (HISTORY.has(key) && !draft.text.length) draft.recalled = true;
+      else if (!IGNORED.test(key) && (this.has(terminalId) || !movesCursor(key)))
         draft.unsure = true;
     }
     return submitted;
@@ -86,6 +97,7 @@ export class DraftTracker {
 
   private clear(draft: Draft): void {
     draft.text = [];
+    draft.recalled = false;
     draft.unsure = false;
   }
 }

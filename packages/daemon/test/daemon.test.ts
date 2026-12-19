@@ -2493,7 +2493,10 @@ describe('daemon over its socket', () => {
       },
     );
 
-    it('waits for the owner to submit a recalled prompt and cancels the continuation', async () => {
+    it.each([
+      ['submits', '\r', 0],
+      ['clears with Ctrl+U', '\x15', 1],
+    ] as const)('waits until the owner %s a recalled prompt', async (_, key, count) => {
       const { hook, messages, write, session, output } = await recover('working');
       await write('\x1b[A');
       await hook('SessionStart', 'original');
@@ -2505,8 +2508,8 @@ describe('daemon over its socket', () => {
             .some((entry) => entry.text.includes('draft: resume interrupted work')),
       );
       expect(output()).not.toContain('[sessionhub restart]');
-      await write('\r');
-      expect(await messages()).toHaveLength(0);
+      await write(key);
+      expect(await messages()).toHaveLength(count);
     });
 
     it('keeps the message after Left Arrow and Enter on an empty line', async () => {
