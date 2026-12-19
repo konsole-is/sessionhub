@@ -2394,6 +2394,13 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
+    it('keeps the message through an authentication notice before startup', async () => {
+      const { hook, messages } = await recover('working');
+      await hook('Notification', 'original', { notification_type: 'auth_success' });
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('ignores a spooled interrupt older than the live start', async () => {
       const { hook, write, session, output } = await recover('working');
       await write('my draft');

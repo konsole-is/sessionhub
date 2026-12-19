@@ -1743,7 +1743,11 @@ export class SessionService {
     if (!terminal) return;
     const pending = this.continuations.get(terminal.id);
     if (!pending) return;
-    if (event.event === 'Notification' && session.state === 'idle') return;
+    if (
+      event.event === 'Notification' &&
+      (session.state === 'idle' || session.state === 'starting')
+    )
+      return;
     if (
       session.state !== 'idle' ||
       event.event !== 'SessionStart' ||
