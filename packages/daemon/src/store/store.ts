@@ -391,6 +391,7 @@ function toMessage(row: Row): Message {
     body: row.body as string,
     at: row.at as number,
     postedToHost: row.posted === 1,
+    ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -1403,11 +1404,12 @@ export class Store {
     posted?: boolean;
     fromTranscript?: boolean;
     hostId?: string | null;
-  }): void {
-    this.db
+    quoteId?: number | undefined;
+  }): number {
+    const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       )
       .run(
         input.threadId,
@@ -1418,7 +1420,9 @@ export class Store {
         input.posted ? 1 : 0,
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
+        input.quoteId ?? null,
       );
+    return result.changes ? Number(result.lastInsertRowid) : 0;
   }
 
   /**

@@ -1324,7 +1324,10 @@ export class ReviewService {
       if (thread.host.entry) {
         // A comment or a review text cannot hold replies, so the answer is a new comment
         // that quotes it.
-        const answered = lastHostText(thread.messages, messageId);
+        const answered =
+          message.quoteId === undefined
+            ? lastHostText(thread.messages, messageId)
+            : thread.messages.find((m) => m.id === message.quoteId);
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
         posted = await host.addComment(
           ref,

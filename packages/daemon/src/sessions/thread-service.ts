@@ -241,19 +241,13 @@ export class ThreadService {
         : answering
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
-    const send = (target: number, quote?: { author: string; text: string }) => {
+    const send = (target: number) => {
       this.store.openDiscussion(item.key, ref, Date.now());
       if (params.fix) {
         this.store.clearHostQuestion(item.key, ref);
         this.store.updateThread(target, { fix: true, resolved: false });
       }
-      const result = this.addAndSend(
-        target,
-        body,
-        instruction,
-        params.fix ? 'fix' : 'private',
-        quote,
-      );
+      const result = this.addAndSend(target, body, instruction, params.fix ? 'fix' : 'private');
       if (params.fix) this.posting.delete(target);
       this.reviews.touch(item.key);
       return result;
@@ -280,7 +274,6 @@ export class ThreadService {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
       if (kind !== 'conflict') {
         const quote = this.entryText(item, { kind, id: params.entry.id });
-        if (!params.fix && this.get(threadId).fix) return send(threadId, quote);
         this.refreshQuote(threadId, quote);
       }
       return send(threadId);
@@ -408,13 +401,26 @@ export class ThreadService {
     });
   }
 
+  /** Negative ids name private messages. Positive ids name threads. */
+  private replyContext(commentId: number) {
+    const message = commentId < 0 ? this.store.getMessage(-commentId) : null;
+    if (commentId < 0 && message?.author !== 'you')
+      throw new RpcError(`no private message ${commentId}`, 'not_found');
+    const thread = this.get(message?.threadId ?? commentId);
+    const request = thread.messages.findLast((m) => m.author === 'you' && m.quoteId === undefined);
+    const quote = message
+      ? thread.messages.find((m) => m.id === message.quoteId)
+      : lastHostText(thread.messages, request?.id);
+    return { thread, quote };
+  }
+
   /**
-   * The session hands the entry of its thread `threadId` back to the owner with `question`,
+   * The session hands the entry for `commentId` back to the owner with `question`,
    * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
   askOwner(sessionId: string, commentId: number, question: string): void {
-    const threadId = Math.abs(commentId);
-    const thread = this.get(threadId);
+    const { thread, quote } = this.replyContext(commentId);
+    const threadId = thread.id;
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const key = thread.host ? this.reviews.keyOf(thread.host.prUrl) : null;
@@ -427,7 +433,13 @@ export class ThreadService {
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     this.store.transaction(() => {
-      this.store.addMessage({ threadId, author: 'agent', authorName: name, body: question });
+      this.store.addMessage({
+        threadId,
+        author: 'agent',
+        authorName: name,
+        body: question,
+        quoteId: quote?.id,
+      });
       const at = Date.now();
       this.store.openDiscussion(key, ref, at);
       this.store.setHostQuestion(key, ref, question, at);
@@ -497,7 +509,6 @@ export class ThreadService {
     body: string,
     instruction?: string,
     mode: 'private' | 'reopen' | 'fix' | 'local' = 'local',
-    privateQuote?: { author: string; text: string },
   ): Thread {
     const thread = this.get(threadId);
     const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
@@ -511,19 +522,20 @@ export class ThreadService {
       reviewer &&
       !thread.messages.some((message) => message.author === 'you' && message.id > reviewer.id);
     this.checkReply(thread, body);
-    // Signed references keep late private replies private across restarts and concurrent fixes.
-    const text = formatComment(
-      mode === 'private' || mode === 'reopen' ? { ...thread, id: -thread.id } : thread,
-      body,
-      privateQuote ?? (unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined),
-      instruction,
-    );
-    this.store.addMessage({
+    const privateReply = mode === 'private' || mode === 'reopen';
+    const messageId = this.store.addMessage({
       threadId,
       author: 'you',
       authorName: 'You',
       body: body.trim() || 'Look at this review comment.',
+      quoteId: privateReply ? reviewer?.id : undefined,
     });
+    const text = formatComment(
+      privateReply ? { ...thread, id: -messageId } : thread,
+      body,
+      unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      instruction,
+    );
     const resolved =
       mode === 'private' ? [] : this.copiesOf(thread).filter((copy) => copy.resolved);
     for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
@@ -553,13 +565,19 @@ export class ThreadService {
     text: string,
     resolve: boolean,
   ): Promise<string> {
-    const threadId = Math.abs(commentId);
-    const thread = this.get(threadId);
+    const { thread, quote } = this.replyContext(commentId);
+    const threadId = thread.id;
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
-    this.store.addMessage({ threadId, author: 'agent', authorName: name, body: text });
+    const replyId = this.store.addMessage({
+      threadId,
+      author: 'agent',
+      authorName: name,
+      body: text,
+      quoteId: quote?.id,
+    });
     const host = thread.host;
     const entry = host?.entry;
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
@@ -576,18 +594,15 @@ export class ThreadService {
       if (!discussing) this.store.clearHostQuestion(key, ref!);
       // An edit after the text that the agent got still waits.
       if (entry === 'comment' || entry === 'review')
-        this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
+        this.reviews.markRead(key, [host!.threadId], quote?.at);
       else this.reviews.touch(key);
     }
     if (thread.fix && host) {
-      const reply = this.get(threadId)
-        .messages.filter((m) => m.author === 'agent')
-        .at(-1)!;
       // A request that the owner sends while the answer posts starts a fix of its own.
-      if (resolve && !this.posting.has(threadId)) this.posting.set(threadId, reply.id);
-      const newer = () => this.posting.get(threadId) !== reply.id;
+      if (resolve && !this.posting.has(threadId)) this.posting.set(threadId, replyId);
+      const newer = () => this.posting.get(threadId) !== replyId;
       try {
-        if (entry !== 'conflict') await this.reviews.postReply(reply.id);
+        if (entry !== 'conflict') await this.reviews.postReply(replyId);
         if (resolve && !entry && !newer()) {
           await this.resolve(threadId, true);
           // A request that came while the thread resolved found it open, so it opens again.
@@ -603,7 +618,7 @@ export class ThreadService {
             key,
             entry === 'conflict' ? 'conflict' : host.threadId,
             entry ? null : host.threadId,
-            entry === 'comment' ? lastHostText(thread.messages)?.at : undefined,
+            entry === 'comment' ? quote?.at : undefined,
           );
           this.store.updateThread(threadId, { fix: false });
         }

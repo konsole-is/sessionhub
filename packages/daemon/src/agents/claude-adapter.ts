@@ -739,10 +739,11 @@ export function collectTranscriptReplies(
   if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
   let answers = 0;
   for (const thread of waiting) {
-    const commentId = reached.has(-thread.id) ? -thread.id : thread.id;
+    const lastMessage = thread.messages.at(-1)!;
+    const commentId = reached.has(-lastMessage.id) ? -lastMessage.id : thread.id;
     if (thread.resolved && commentId > 0) continue;
     const comment = reached.get(commentId);
-    const asked = thread.messages.at(-1)!.at;
+    const asked = lastMessage.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
@@ -763,6 +764,7 @@ export function collectTranscriptReplies(
       body: answer.text,
       at: answer.at,
       fromTranscript: true,
+      quoteId: lastMessage.quoteId,
     });
     answers += 1;
   }

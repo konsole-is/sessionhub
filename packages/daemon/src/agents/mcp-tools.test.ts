@@ -316,9 +316,15 @@ describe('McpTools.call', () => {
       },
     });
     store.updateThread(threadId, { fix: true });
+    const messageId = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Why?',
+    });
     expect(
       await tools.call(caller, 'reply_to_comment', {
-        comment_id: -threadId,
+        comment_id: -messageId,
         text: 'Just an explanation.',
         resolved: true,
       }),
@@ -326,7 +332,7 @@ describe('McpTools.call', () => {
     expect(store.getThread(threadId)).toMatchObject({
       resolved: false,
       fix: true,
-      messages: [{ body: 'Just an explanation.', postedToHost: false }],
+      messages: [{ body: 'Why?' }, { body: 'Just an explanation.', postedToHost: false }],
     });
   });
 

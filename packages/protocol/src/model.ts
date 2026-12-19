@@ -804,6 +804,8 @@ export interface Message {
   at: number;
   /** The owner's message is posted on the code host too. */
   postedToHost: boolean;
+  /** The host revision that a private question or an agent reply refers to. */
+  quoteId?: number;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
 }

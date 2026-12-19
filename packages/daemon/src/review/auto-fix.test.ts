@@ -971,6 +971,15 @@ describe('AutoFix', () => {
     await threads.agentReply('A', thread.id, 'Renamed.', true);
     expect(code.writes.at(-1)).toContain('> @erin: Rename it.');
     expect(store.hostItemMarks().get(KEY)?.get(original.id) ?? 0).toBeLessThan(editedAt);
+    const ref = Number([...typed().matchAll(/sessionhub comment (-?\d+)/g)].at(-1)![1]);
+    await threads.agentReply('A', ref, 'The edit proposes removal.', true);
+    expect(code.writes).toHaveLength(1);
+    const explanation = store
+      .getThread(thread.id)!
+      .messages.find((m) => m.body === 'The edit proposes removal.')!;
+    const post = vi.spyOn(code, 'addComment').mockResolvedValue('IC_explanation');
+    await threads.postToHost(explanation.id);
+    expect(post.mock.calls[0]![1]).toContain('> @erin: Delete it.');
   });
 
   it('sends an edit only after the agent answered the text that it got before', async () => {

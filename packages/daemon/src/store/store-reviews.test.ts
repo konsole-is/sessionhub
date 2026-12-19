@@ -216,7 +216,7 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE activity DROP COLUMN kind;
         ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
-        DROP TABLE host_discussions;
+        ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         PRAGMA user_version = ${version - 8};`,
       );
       store.db.close();
@@ -239,7 +239,9 @@ it('keeps only pending questions as open discussions across an upgrade and resta
     const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
       user_version: number;
     };
-    old.db.exec(`DROP TABLE host_discussions; PRAGMA user_version = ${version - 1};`);
+    old.db.exec(
+      `ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 1};`,
+    );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
       .run('pr', JSON.stringify({ threads: [{ id: 'thread', comments: [{ id: 'last' }] }] }));
