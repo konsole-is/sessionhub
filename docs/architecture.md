@@ -21,7 +21,7 @@ flowchart LR
   daemon -- "PTY: types comments, reads output" --> claude
   daemon --- db
   daemon -- "polls pull requests" --> gh
-  app <-- "JSON-RPC over a Unix socket" --> daemon
+  app <-- "JSON-RPC over a local socket" --> daemon
 ```
 
 ## The daemon
@@ -170,7 +170,7 @@ When `git worktree add` checks out a new worktree, the `post-checkout` script al
 
 Each worktree gets the first state that applies:
 
-1. In use: a process works in it (from `/proc` on Linux, or from `lsof`), or git locked it.
+1. In use: a process works in it (from `/proc` on Linux, from the memory of each process on Windows, or from `lsof`), or git locked it.
 2. Unsaved work: it has uncommitted files, or commits that no remote branch holds and that are not the last commit of its pull request.
 3. Pull request open: its pull request is open or a draft.
 4. Safe to remove: its pull request is merged or closed.
@@ -271,11 +271,21 @@ The owner can speak a prompt. The text goes into the agent terminal as typed inp
 
 `node scripts/speech-benchmark.ts --model <id> <wav>...` downloads a model and prints the decode time of each 16 kHz mono WAV file.
 
+## Windows
+
+sessionhub runs natively on Windows and needs Git for Windows. These parts differ from Linux and macOS:
+
+- Connection: the daemon listens on a named pipe (the Windows form of a local socket). All users of a computer can list the pipe names and listen on a free one, so a client first makes sure that the server belongs to the owner. It sends a random challenge, and sends requests only after the answer shows that the server knows the key in `pipe-key` (`packages/protocol/src/server-proof.ts`). Otherwise it closes the connection. The key is in the state folder, in the profile of the owner, which Windows closes to other users who are not administrators. The pipe name is a hash of that key.
+- Terminal: a session starts in Git Bash (`packages/daemon/src/pty/git-bash.ts`). Windows does not show which program runs in the foreground of it, so the shell writes `busy` or `idle` to a state file before each command and each prompt (`packages/daemon/src/pty/shell-state.ts`). sessionhub types only when the file says `idle`.
+- Processes: the process list and the current folder of a process come from the Windows API, through the library koffi (`packages/protocol/src/windows.ts`). The daemon starts programs by their full path, because Windows looks in the current folder first, and starts batch files such as `claude.cmd` through `cmd.exe` (`packages/daemon/src/processes/command.ts`).
+- Paths: one module resolves and compares folders, because Windows has several names for one folder (`packages/daemon/src/fs/folders.ts`). Absolute paths have `\`. Paths inside a repository have `/`, as git writes them.
+
 ## Packaged app
 
-electron-builder (`apps/desktop/electron-builder.yml`) packages the app as a `.deb` for Linux and a `.dmg` for macOS. A packaged app needs no Node.js on the system:
+electron-builder (`apps/desktop/electron-builder.yml`) packages the app as a `.deb` for Linux, a `.dmg` for macOS and an installer for the current user on Windows. A packaged app needs no Node.js on the system:
 
 - electron-vite builds a second bundle beside the main process, `out/main/cli.js`, with the command line tool and the daemon. Only node-pty stays outside the bundle. It uses Node-API, so the same native binary loads in Node.js and in Electron.
 - `sherpa-onnx-node` also stays outside the bundles. It loads its native binary from a package for each system and CPU, such as `sherpa-onnx-linux-x64`. The macOS release builds an arm64 app and an x64 app on one Mac, so `supportedArchitectures` in `pnpm-workspace.yaml` installs the packages of both CPUs.
-- The launcher `resources/bin/sessionhub` (`apps/desktop/build/bin/sessionhub`) runs that bundle with the app's own executable and `ELECTRON_RUN_AS_NODE=1`. It sets `SESSIONHUB_CLI` to its own path, so that the hooks and the MCP registration call the launcher.
-- The main process starts the daemon through the launcher. An app that starts from the Dock or a desktop menu has a short `PATH`, so it first reads the `PATH` of the login shell, which the daemon needs to find `claude`, `git` and `gh`.
+- The launcher `resources/bin/sessionhub` (`apps/desktop/build/bin/sessionhub`) runs that bundle with the app's own executable and `ELECTRON_RUN_AS_NODE=1`. It sets `SESSIONHUB_CLI` to its own path, so that the hooks and the MCP registration call the launcher. On Windows both call `sessionhub.exe` with that variable. Claude Code starts an MCP server without a shell there, and Windows cannot start a shell script, so one command serves both. There, `sessionhub.cmd` is the launcher for PowerShell and `cmd.exe`.
+- The main process starts the daemon through the launcher. An app that starts from the Dock or a desktop menu has a short `PATH`, so it first reads the `PATH` of the login shell, which the daemon needs to find `claude`, `git` and `gh`. A Windows app has the full `PATH` already.
+- The Windows installer (`apps/desktop/build/installer.nsh`) stops a running daemon before it replaces the files, because Windows cannot replace files in use. It asks first, because the agents end with the daemon.
