@@ -4,11 +4,24 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  startedInTerminal,
   windowsJob,
   windowsProcessEnvironment,
   windowsProcesses,
   windowsProcessFolder,
 } from './windows.ts';
+
+describe('startedInTerminal', () => {
+  it('takes no program that is older than the terminal, such as winlogon', () => {
+    expect(startedInTerminal(99n, 100n)).toBe(false);
+    expect(startedInTerminal(100n, 100n)).toBe(true);
+    expect(startedInTerminal(101n, 100n)).toBe(true);
+  });
+
+  it('takes no program whose start Windows does not tell', () => {
+    expect(startedInTerminal(null, 100n)).toBe(false);
+  });
+});
 
 describe.runIf(process.platform === 'win32')('the processes on Windows', () => {
   it('lists this process with its parent and its name', () => {
