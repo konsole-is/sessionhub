@@ -18,6 +18,7 @@ import type { Conversation } from './Conversation.tsx';
 import {
   conversation,
   conversationFilterLabels,
+  entryHeading,
   filterConversation,
   type ConversationEntry,
   type ConversationFilter,
@@ -140,6 +141,15 @@ const item = prItem(221, {
     threads,
     comments,
     commentCount: comments.length,
+    reviews: [
+      {
+        id: 'approval',
+        author: { login: 'sam', bot: false },
+        state: 'approved',
+        submittedAt: at(6),
+        body: 'The merge checks look good. I verified the empty commit case locally.',
+      },
+    ],
     headRefName: 'fix/session-completion',
     updatedAt: at(18),
     body: 'Check for unmerged changes before moving a session to Done.',
@@ -211,7 +221,8 @@ function FlatPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof 
           >
             {filters.map((id) => (
               <option key={id} value={id}>
-                {conversationFilterLabels[id]} ({filterConversation(entries, id).length})
+                {id === 'waiting' ? 'Needs you' : conversationFilterLabels[id]} (
+                {filterConversation(entries, id).length})
               </option>
             ))}
           </select>
@@ -295,7 +306,8 @@ function Row({
     setPanel('');
   };
   const path = thread?.path ?? '';
-  const first = messages[0];
+  const review = entry.kind === 'review' ? entry.review : null;
+  const first = review ?? messages[0];
   const waiting = !!entry.waitingId;
   const action = auto
     ? 'Review fix'
@@ -310,7 +322,6 @@ function Row({
     <article
       hidden={!visible}
       data-entry={entry.id}
-
       data-tone={auto ? 'fix' : waiting ? 'wait' : 'plain'}
     >
       <button
@@ -322,16 +333,15 @@ function Row({
           onOpen();
         }}
       >
-        <span className={styles.symbol}>
-          <Icon
-            name={auto ? 'check' : entry.question ? 'terminal' : thread ? 'file' : 'comment'}
-            size={17}
-          />
+        <span className={styles.kind}>
+          <Icon name={review ? 'pullRequest' : thread ? 'file' : 'comment'} size={15} />
+          {review ? 'Review' : thread ? 'Code thread' : 'Comment'}
         </span>
         <span className={styles.subject}>
           <span>{topics[entry.id] ?? first?.body}</span>
           <small>
-            {thread ? path.split('/').at(-1) : first?.author.login} · {when(entry.at)}
+            {thread ? path.split('/').at(-1) : review ? entryHeading(entry) : first?.author.login} ·{' '}
+            {when(entry.at)}
             {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
             {!thread &&
               replies.length > 0 &&
@@ -339,7 +349,11 @@ function Row({
           </small>
         </span>
         <span className={styles.action}>
-          {expanded ? 'Close' : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
+          {auto && <b>Auto-fixed</b>}
+          {waiting && <b>Needs you</b>}
+          {expanded
+            ? 'Collapse'
+            : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
         </span>
         <Icon name={expanded ? 'up' : 'chevron'} size={14} />
       </button>
