@@ -512,7 +512,7 @@ export class ThreadService {
       ? undefined
       : edits
         ? lastHostText(thread.messages)
-        : thread.messages.find((message) => message.author === 'host');
+        : thread.messages.findLast((message) => message.author === 'host');
     this.checkReply(thread, body);
     const privateReply = mode === 'private' || mode === 'reopen';
     const messageId = this.store.addMessage({

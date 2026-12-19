@@ -856,6 +856,31 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
   });
 
+  it('includes the latest reviewer feedback when approving a thread with several comments', async () => {
+    const { threads, reopen, typed, store, copyOf } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const threadId = copyOf['A']!;
+    store.addMessage({
+      threadId,
+      author: 'host',
+      authorName: 'bob',
+      body: 'Keep the name and add a test.',
+      at: 2,
+      posted: true,
+      hostId: 'C2',
+    });
+    threads.askOwner('A', threadId, 'Add a test?');
+    await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: 'Go ahead.',
+      fix: true,
+    });
+    expect(typed()).toContain('Keep the name and add a test.');
+    expect(typed()).toContain('Add a test?');
+  });
+
   it('keeps the session answer to a question private until the owner posts it', async () => {
     const { threads, reopen, operations } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
