@@ -362,15 +362,24 @@ export async function jumpToMessage(
         if (!shift && passed !== null && before[passed])
           shift = skippedPromptShift(before, visible, passed, history.messageMark);
         if (!shift && stationary) shift = movedDown(before, visible, history);
+        // With identical prompts, require a change at both ends of the overlap to rule out a redraw.
+        const movedBlock =
+          overlap > 0 &&
+          !startsWithRows(visible, before.slice(0, overlap)) &&
+          !startsWithRows(before.slice(shift), visible.slice(shift));
         const displaced: boolean =
           passed !== null &&
           shift > 0 &&
           visible[passed + shift]?.text === before[passed]?.text &&
-          before[passed + shift]?.text !== before[passed]?.text;
+          (movedBlock || before[passed + shift]?.text !== before[passed]?.text);
         const promptStayed = passed !== null && startsWithRows(after, before.slice(0, passed + 1));
         stationary = !displaced && (promptStayed || (stationary && !shift));
         if (stationary) {
-          promptRows = after;
+          // On colored prompts, blank rows can continue a message without revealing a shift.
+          promptRows =
+            !shift && visible.at(-1)?.background != null
+              ? appendContinuation(visible, promptRows, history.messageMark)
+              : after;
         } else {
           const { fresh, restored } = overlap
             ? { fresh: visible.slice(0, shift) }

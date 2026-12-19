@@ -1072,4 +1072,55 @@ describe('message markers', () => {
     expect(lines.slice(screen.top(), screen.top() + 4)).toContain('  retry');
     expect(lines.slice(screen.top(), screen.top() + 4)).toContain('› Repair');
   });
+
+  it('counts the oldest duplicate when a three-row wheel step moves one ok onto another', async () => {
+    const lines = ['› ok', '', 'First', '› ok', '', 'Second', '› ok', '', 'Third'];
+    let top = 3;
+    const screen = {
+      send: async (key: string) => {
+        top = key === 'end' ? 3 : 0;
+        return lines.slice(top, top + 6).map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 2, new AbortController().signal)).toBe('found');
+    expect(top).toBe(0);
+  });
+
+  it.each([
+    ['ok\n\n\n\ndo it', 'found'],
+    ['ok', 'missing'],
+  ])('keeps the colored continuation below unchanged blank rows for %s', async (text, expected) => {
+    const screen = {
+      send: async (key: string) =>
+        ['', '', key === 'end' ? '  do it' : '› ok', ''].map((text) => ({
+          text,
+          background: 'grey',
+        })),
+    };
+    expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(
+      expected,
+    );
+  });
+
+  it('does not infer a scroll when only the lower answer changes to match the upper one', async () => {
+    const screen = {
+      send: async (key: string) =>
+        ['› ok', '', 'Same', '› ok', '', key === 'end' ? 'Other' : 'Same'].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 2, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it('keeps a colored continuation only once when it overlaps the refreshed page', async () => {
+    const screen = {
+      send: async (key: string) =>
+        (key === 'end' ? ['', '', '  do it', '', '', ''] : ['', '', '› ok', '', '', '  do it']).map(
+          (text) => ({ text, background: 'grey' }),
+        ),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok do it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+  });
 });
