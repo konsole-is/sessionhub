@@ -1004,6 +1004,37 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
   });
 
+  it('keeps newer auto-fix feedback open while the previous report posts', async () => {
+    const { threads, reopen, github, store, reviews, copyOf, operations } = withItem(
+      [{ id: 'A' }],
+      ['A'],
+    );
+    reopen('A');
+    const item = reviews.gitView('A').items[0]!;
+    const threadId = copyOf['A']!;
+    const send = (id: string) =>
+      threads.sendAutoFix(
+        'A',
+        [{ item, entries: [{ kind: 'thread', id, threadId: 'T1', author: null, at: Date.now() }] }],
+        '',
+      );
+    send('C1');
+    const gate = Promise.withResolvers<void>();
+    github.hold = gate.promise;
+    const completion = threads.agentReply('A', threadId, 'Renamed.', true);
+    item.pullRequest!.threads[0]!.comments.push({
+      ...item.pullRequest!.threads[0]!.comments[0]!,
+      id: 'C2',
+      body: 'Also rename the test.',
+    });
+    send('C2');
+    github.hold = null;
+    gate.resolve();
+    await completion;
+    expect(operations()).toEqual(['addPullRequestReviewThreadReply']);
+    expect(store.getThread(threadId)).toMatchObject({ fix: true, resolved: false });
+  });
+
   it('keeps fix mode for a request that the owner sent while the last answer was posting', async () => {
     const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
     reopen('A');

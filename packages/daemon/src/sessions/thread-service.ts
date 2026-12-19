@@ -343,6 +343,7 @@ export class ThreadService {
     if (!this.sessions.agentRunning(sessionId))
       throw new RpcError('the session has no running terminal', 'invalid');
     const agent = agentName(this.sessions.get(sessionId).agent);
+    const superseded = new Set<number>();
     const { texts, sent } = this.store.transaction(() => {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
@@ -358,6 +359,7 @@ export class ThreadService {
           // count for this edit too. The edit waits until then.
           if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
             continue;
+          if (this.posting.has(threadId)) superseded.add(threadId);
           this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
           if (entry.kind === 'comment' || entry.kind === 'review')
@@ -376,6 +378,7 @@ export class ThreadService {
       }
       return { texts: autoFixMessages(items, instructions), sent };
     });
+    for (const id of superseded) this.posting.delete(id);
     // Recorded before the typing, so that a crash in between sends nothing twice.
     const at = Date.now();
     for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);

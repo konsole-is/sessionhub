@@ -17,4 +17,4 @@ Check git status, the plan and #321. Review locally before opening a PR. Request
 
 ## Local review
 
-Review base 2d8f35a014bc03c9a086aa3648a02dfd03b4dac9. Round 1 found a newer quote replacing the fix target and overlapping reports preventing completion. Both have regression tests. Round 2 found duplicate completion reports reopening the host and a stale recorder cancelling a new run. Both have regression tests. No declined findings.
+Review base 2d8f35a014bc03c9a086aa3648a02dfd03b4dac9. Round 1 found a newer quote replacing the fix target and overlapping reports preventing completion. Both have regression tests. Round 2 found duplicate completion reports reopening the host and a stale recorder cancelling a new run. Both have regression tests. Round 3 found a new auto-fix could be closed by an earlier report. Added a regression test and invalidated the earlier report on dispatch. No declined findings.
