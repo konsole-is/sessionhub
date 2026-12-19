@@ -1242,7 +1242,7 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
     if (session && this.isCodexSession(session)) return session.hooksSeen;
-    return !!command && (instructionsFor(command)?.tracksTurns ?? false);
+    return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
   }
 
   /** True when the hooks of the session's agent can hand it a note while it works. */
@@ -1250,7 +1250,7 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
     if (session && this.isCodexSession(session)) return session.hooksSeen;
-    return !!command && (instructionsFor(command)?.hookNotes ?? false);
+    return !!command && (instructionsFor(command, this.shellName())?.hookNotes ?? false);
   }
 
   /** Logs once that typed text was refused because the process groups cannot be read. */
@@ -1874,7 +1874,7 @@ export class SessionService {
    */
   private instructionArgs(sessionId: string, command: string): string {
     this.messageCodes.delete(sessionId);
-    const instructions = instructionsFor(command);
+    const instructions = instructionsFor(command, this.shellName());
     if (!this.instructionsDir || !instructions) return '';
     const file = join(this.instructionsDir, `${sessionId}.md`);
     try {
@@ -1901,7 +1901,7 @@ export class SessionService {
   private launchCommand(sessionId: string, command: string, model: string, prompt = ''): string {
     const instructions = this.instructionArgs(sessionId, command);
     const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
-      ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
+      ? (instructionsFor(command, this.shellName())?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
     const shell = this.shellName();
     const assembled = addAgentArguments(
@@ -1930,7 +1930,7 @@ export class SessionService {
     const resume = args.length === 2 && args[0] === '--resume' && /^\w[\w-]*$/.test(args[1]!);
     if (
       this.isCodex(agent) ||
-      !instructionsFor(command) ||
+      !instructionsFor(command, this.shellName()) ||
       !program ||
       !isDirectClaude(program) ||
       (args.length > 0 && !resume) ||
