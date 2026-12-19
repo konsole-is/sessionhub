@@ -84,3 +84,16 @@ it('recognizes Fish options after a literal backtick', () => {
     'codex test`word --new -- prompt',
   );
 });
+
+it.each(['|', '&|', '>|', '1>|', '2>|'])('inserts options before the Fish pipe %s', (pipe) => {
+  const command = `codex word\\  ${pipe} sink --no-alt-screen`;
+  expect(addAgentArguments(command, ' --new', 'fish')).toBe(
+    `codex word\\  --new ${pipe} sink --no-alt-screen`,
+  );
+});
+
+it('keeps a Bash overwrite redirect attached to its target', () => {
+  expect(addAgentArguments('codex 2>| log; echo', ' --new', 'bash')).toBe(
+    'codex 2>| log --new ; echo',
+  );
+});

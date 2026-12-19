@@ -123,3 +123,10 @@ it('sees existing options after an escaped apostrophe in Fish', () => {
 it('keeps a backslash literal at the end of a single-quoted Bash argument', () => {
   expect(codexLaunchArgs("codex 'a\\' --remote=unix:///x", 'bash')).toEqual(['--no-alt-screen']);
 });
+
+it('ignores flags on the receiving side of a Fish stderr pipe', () => {
+  expect(codexLaunchArgs('codex "a | pipe" 2>| sink --no-alt-screen', 'fish')).toEqual([
+    '--no-daemon',
+    '--no-alt-screen',
+  ]);
+});

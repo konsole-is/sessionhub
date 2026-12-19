@@ -135,6 +135,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
       i++;
       continue;
     }
+    if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
     if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
       const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
       i += redirect[0].length;
