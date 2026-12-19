@@ -407,7 +407,8 @@ export class ClaudeAdapter {
         if (question) {
           this.trackTool(session.id, toolId);
           this.needsYou(session, question, event.at, null);
-        } else if (!this.recovering) this.setState(session, 'working');
+        } else if (!this.recovering && !this.pendingTools.has(session.id))
+          this.setState(session, 'working');
         break;
       }
       case 'PostToolUse': {
@@ -427,8 +428,8 @@ export class ClaudeAdapter {
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
-        if (this.recovering || toolId) this.trackTool(session.id, toolId);
-        else this.pendingTools.delete(session.id);
+        if (this.recovering || toolId || this.pendingTools.has(session.id))
+          this.trackTool(session.id, toolId);
         this.needsYou(
           session,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
@@ -508,8 +509,7 @@ export class ClaudeAdapter {
   }
 
   private trackTool(sessionId: string, toolId: string | null): void {
-    const previous = this.recovering ? this.pendingTools.get(sessionId) : undefined;
-    const pending = previous ?? new Set<string | null>();
+    const pending = this.pendingTools.get(sessionId) ?? new Set<string | null>();
     pending.add(toolId);
     this.pendingTools.set(sessionId, pending);
   }

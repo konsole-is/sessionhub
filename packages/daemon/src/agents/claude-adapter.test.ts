@@ -352,6 +352,21 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'working', attentionKind: null });
   });
 
+  it('keeps an earlier live permission pending while another tool starts and finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const first = { tool_use_id: 'first' };
+    const second = { tool_use_id: 'second' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', first, env));
+    adapter.handle(hook('PreToolUse', second, env));
+    adapter.handle(hook('PermissionRequest', second, env));
+    adapter.handle(hook('PostToolUse', second, env));
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PostToolUse', first, env));
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

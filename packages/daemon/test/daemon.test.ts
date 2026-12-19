@@ -2554,6 +2554,29 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      [['second'], 0],
+      [['first'], 0],
+      [['second', 'first'], 1],
+    ] as const)(
+      'waits for all live permissions when startup replays results for %j',
+      async (ids, count) => {
+        const at = Date.now() - 1000;
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          ids.map((toolId) => ({ event: 'PostToolUse', toolId })),
+          {},
+          [
+            { event: 'PermissionRequest', at, toolId: 'first' },
+            { event: 'PermissionRequest', at: at + 1, toolId: 'second' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       [-1, 1],
       [1, 0],
     ] as const)(
