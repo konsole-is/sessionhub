@@ -338,11 +338,8 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
-    // Before the terminals reopen, hooks cannot change the state of a hosted session.
-    const stopped = new Set<string>();
-    this.drainSpool(stopped);
+    this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
-    for (const id of stopped) interrupted.delete(id);
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
@@ -431,9 +428,9 @@ export class Daemon {
   }
 
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
-  private drainSpool(stopped?: Set<string>): void {
+  private drainSpool(recovering = false): void {
     try {
-      drainSpool(this.paths.spool, (event) => this.handleHook(event, true, stopped));
+      drainSpool(this.paths.spool, (event) => this.handleHook(event, true, recovering));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
     }
@@ -543,11 +540,7 @@ export class Daemon {
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
-  private handleHook(
-    params: unknown,
-    spooled = false,
-    stopped?: Set<string>,
-  ): SessionRecord | null {
+  private handleHook(params: unknown, spooled = false, recovering = false): SessionRecord | null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -565,7 +558,7 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    const session = this.claude.handle(event, spooled, stopped);
+    const session = this.claude.handle(event, spooled, recovering);
     if (session && (!spooled || (event.at >= this.startedAt && event.event !== 'SessionStart')))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);

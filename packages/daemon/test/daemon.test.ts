@@ -2274,8 +2274,9 @@ describe('daemon over its socket', () => {
     const recover = async (
       state: 'idle' | 'working' | 'waiting' | 'needs_you',
       agent: 'claude' | 'codex' | null = 'claude',
-      spooled: string[] = [],
+      spooled: (string | { event: string; toolId?: string; at?: number })[] = [],
       payload = {},
+      promptAt?: number,
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2286,18 +2287,28 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
+      if (promptAt !== undefined)
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'UserPromptSubmit',
+            { session_id: 'original' },
+            { sessionEnv: session.id, at: promptAt },
+          ),
+        );
       await restartDaemon(
         () => {
           if (!spooled.length) return;
-          const events = spooled.map((event) =>
-            JSON.stringify(
+          const events = spooled.map((entry) => {
+            const { event, toolId, at } = typeof entry === 'string' ? { event: entry } : entry;
+            return JSON.stringify(
               hookEvent(
                 event,
-                { session_id: 'original', ...payload },
-                { sessionEnv: session.id, agent: agent ?? 'claude' },
+                { session_id: 'original', tool_use_id: toolId, ...payload },
+                { sessionEnv: session.id, agent: agent ?? 'claude', at: at ?? Date.now() },
               ),
-            ),
-          );
+            );
+          });
           writeFileSync(paths.spool, events.join('\n') + '\n');
         },
         { spoolDrainMs: 100 },
@@ -2504,6 +2515,46 @@ describe('daemon over its socket', () => {
         job.mockRestore();
       }
     });
+
+    it('recovers a saved idle session when startup replays a new prompt', async () => {
+      const { hook, messages } = await recover('idle', 'claude', ['UserPromptSubmit']);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it.each([
+      ['requested', 1],
+      ['unrelated', 0],
+    ] as const)(
+      'reconciles a replayed permission with the %s tool result',
+      async (toolId, count) => {
+        const { hook, messages } = await recover('working', 'claude', [
+          { event: 'PermissionRequest', toolId: 'requested' },
+          { event: 'PostToolUse', toolId },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
+      [-1, 1],
+      [1, 0],
+    ] as const)(
+      'orders a saved stop at offset %i against the persisted prompt',
+      async (offset, count) => {
+        const at = Date.now() - 1000;
+        const { hook, messages } = await recover(
+          'idle',
+          'claude',
+          [{ event: 'Stop', at: at + offset }],
+          {},
+          at,
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
   });
 
   it('resumes a live session on its own after a restart, and does not end it', async () => {
