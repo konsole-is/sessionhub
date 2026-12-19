@@ -50,7 +50,13 @@ const registry = z.strictObject({
     z.string(),
     z.strictObject({
       hooks: z.record(z.string(), z.string()).optional(),
-      mcp: z.strictObject({ command: z.string(), args: z.array(z.string()) }).optional(),
+      mcp: z
+        .strictObject({
+          command: z.string(),
+          args: z.array(z.string()),
+          env: z.record(z.string(), z.string()).optional(),
+        })
+        .optional(),
     }),
   ),
   skills: z.record(z.string(), z.strictObject({ hash: z.string(), homes: z.array(z.string()) })),
@@ -95,7 +101,10 @@ function serverBlock(cli: CliCommand) {
     ],
     tool_timeout_sec: 120,
   });
-  return '\n# SessionHub\n[mcp_servers.sessionhub]\n' + options + '\n# End SessionHub\n';
+  const environment = cli.env ? '\n\n[mcp_servers.sessionhub.env]\n' + stringify(cli.env) : '';
+  return (
+    '\n# SessionHub\n[mcp_servers.sessionhub]\n' + options + environment + '\n# End SessionHub\n'
+  );
 }
 
 const SERVER_TABLE = '[mcp_servers.sessionhub]';
@@ -166,6 +175,21 @@ function aroundServer(text: string): { before: string; after: string } | null {
   };
 }
 
+function hookCommand(cli: CliCommand, event: string): string {
+  const variables = Object.entries(cli.env ?? {});
+  if (variables.some(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))
+    throw new Error('Invalid CLI environment variable name.');
+  const words = [cli.command, ...cli.args];
+  if (process.platform === 'win32') {
+    // Codex runs the hook in PowerShell even when Git Bash started Codex.
+    const quote = (word: string) => "'" + word.replace(/['‘’‚‛]/g, '$&$&') + "'";
+    const setup = variables.map(([name, value]) => `$env:${name}=${quote(value)}; `).join('');
+    return `${setup}& ${words.map(quote).join(' ')} hook codex ${event}`;
+  }
+  const setup = variables.map(([name, value]) => `${name}=${shellQuote(value)}`);
+  return [...setup, ...words.map(shellQuote), 'hook', 'codex', event].join(' ');
+}
+
 function mergeHooks(
   raw: string | undefined,
   cli: CliCommand,
@@ -180,7 +204,7 @@ function mergeHooks(
   for (const event of CODEX_HOOK_EVENTS) {
     const groups = data.hooks[event] ?? [];
     const name = 'SessionHub ' + event;
-    const command = [cli.command, ...cli.args, 'hook', 'codex', event].map(shellQuote).join(' ');
+    const command = hookCommand(cli, event);
     const entry = (line: string) => ({
       hooks: [{ name, type: 'command', command: line, timeout: 5 }],
     });
@@ -339,7 +363,7 @@ function reconcile(
     )
       throw new Error(UNSAFE_MERGE);
     writeComponent(config, raw, next);
-    if (action === 'install') owner.mcp = { command: cli.command, args: cli.args };
+    if (action === 'install') owner.mcp = cli;
     else delete owner.mcp;
     return action === 'install';
   });

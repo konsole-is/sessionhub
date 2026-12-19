@@ -49,6 +49,7 @@ async function removeClaude(configDir: string): Promise<number> {
 }
 
 async function setup(command: 'install' | 'uninstall', args: string[]): Promise<number> {
+  if (command === 'install' && args[0] === 'codex') args = ['--agent', ...args];
   const { values } = parseArgs({
     args,
     options: {

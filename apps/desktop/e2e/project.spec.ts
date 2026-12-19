@@ -9,6 +9,7 @@ import {
   startTestDaemon,
   type TestDaemon,
 } from '../../../test/e2e/harness.ts';
+import { slashed } from '../../../test/platform.ts';
 import { launchApp, type TestApp } from './app.ts';
 
 let daemon: TestDaemon;
@@ -178,13 +179,9 @@ test('launches into a project and deletes the project without losing its session
 });
 
 test('offers Codex setup before opening the first session', async () => {
-  test.skip(
-    process.platform === 'win32',
-    'sessionhub does not connect Codex on Windows yet (#289)',
-  );
   const { client, home } = daemon;
   const repo = gitRepo(daemon, 'widgets');
-  const command = join(home, 'codex');
+  const command = slashed(join(home, 'codex'));
   writeFileSync(
     command,
     [

@@ -163,7 +163,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  node-pty@1.1.0: 9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283
+  node-pty@1.2.0-beta.19: a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc
 
 importers:
 
@@ -193,6 +193,9 @@ importers:
       prettier:
         specifier: 3.10.2
         version: 3.10.2
+      smol-toml:
+        specifier: 1.4.2
+        version: 1.4.2
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -209,8 +212,8 @@ importers:
         specifier: 3.4.1
         version: 3.4.1
       node-pty:
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283)
+        specifier: 1.2.0-beta.19
+        version: 1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc)
       sherpa-onnx-node:
         specifier: 2.0.4
         version: 2.0.4
@@ -321,8 +324,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
       node-pty:
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283)
+        specifier: 1.2.0-beta.19
+        version: 1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc)
       smol-toml:
         specifier: 1.4.2
         version: 1.4.2
@@ -3407,8 +3410,8 @@ packages:
   node-int64@0.4.0:
     resolution: {integrity: sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw==}
 
-  node-pty@1.1.0:
-    resolution: {integrity: sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==}
+  node-pty@1.2.0-beta.19:
+    resolution: {integrity: sha512-0+5A9oLX4GYEaPTNAxhVKe8AF4yCnJWdR7V5l4LO9crYafPtJyU73pLDxNxpYvXVuT+4JxxRXZmq4fPTI6630A==}
 
   node-releases@2.0.69:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
@@ -7635,7 +7638,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.1.0(patch_hash=9c87ec3964764c3af5b4ac64d9cd8815c60186ddc24624989cb0bca0cbbd5283):
+  node-pty@1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc):
     dependencies:
       node-addon-api: 7.1.1
 

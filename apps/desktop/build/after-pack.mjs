@@ -1,5 +1,5 @@
 // electron-builder runs this after it copies the app and before it signs it.
-// node-pty 1.1.0 ships its macOS spawn-helper without the execute bit, and every
+// If packaging drops the execute bit of the macOS spawn-helper of node-pty, every
 // terminal then fails with "posix_spawnp failed" (see packages/daemon/src/pty/spawn-helper.ts).
 import { chmodSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
