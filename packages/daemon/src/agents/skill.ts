@@ -19,14 +19,11 @@ person who did not watch you work and who reads many sessions in one sitting.
 
 ## read_status and report_status
 
-Call report_status before you start a phase or step of the work, with that phase or
-step as \`doing\`. Do this before the first edit or command of that work, so that the
-phases show what you work on now. If the work starts something new, add its phase
-or step first. Also call report_status when a turn ends with progress and when you
-stop to wait for the owner. It replaces the summary
-and the phases. So call read_status first: it returns the summary, phases and diagram
-that the owner sees now, in the shape that report_status takes, and the time of that
-report. Change that report. Do not write it again from memory.
+Call read_status first. It returns the current summary, phases and diagram.
+Edit that report in place because report_status replaces the summary and phases.
+Before the first command or edit of a phase or step, mark it as \`doing\` with
+report_status. Reuse the existing phase when work resumes. Report again when
+a turn ends with progress or you stop to wait for the owner.
 To show the owner that you wait for them, also call end_turn (see below).
 
 - \`summary\`: explain the whole session to someone who comes back weeks later
@@ -40,18 +37,22 @@ To show the owner that you wait for them, also call end_turn (see below).
   - Keep the explanation of earlier tasks when a new one starts. If the old
     summary is vague, recover the details from the conversation. If only
     progress changed, reuse a clear summary word for word.
-  - Put test runs, CI, reviews, merge status and links in the phases. Use
-    end_turn for what you are waiting on.
-- \`phases\`: for work with more than two steps. Keep the titles that read_status
-  returns, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
-  Use \`waiting\` only when the owner must act. Add a phase when new work starts that
-  does not fit an existing one. Keep done phases and steps: they are the record of the
-  session. If a report leaves out a done phase or step, or a pull request link, sessionhub
-  keeps it and says so in its reply.
-- \`items\` of a phase: its steps, each with a title, a state and an optional note.
-  The overview shows them collapsed under the phase. Add a step when the work of the
-  phase grows, and move steps into a new phase when a group of them becomes its own
-  piece of work. Keep a step title to a few words.
+  - Keep routine progress out of the summary. Use end_turn for what you
+    are waiting on.
+- \`phases\` show the main goals at a glance. Keep a few stable titles. Add a
+  phase only for a distinct goal that fits none of them. Update its state
+  (\`next\`, \`doing\`, \`waiting\` or \`done\`). Use \`waiting\` only when the owner
+  must act. Keep completed work and pull request links. Sessionhub restores
+  omitted done phases, done steps and pull request links.
+- \`items\` are optional. Leave them out by default. Use a few short steps
+  only for distinct results the owner would want to track separately.
+  Never add a phase or step for each turn, comment, review round, test run,
+  CI retry or push.
+- For example, keep one “Review and CI” phase for a pull request, with no
+  steps. Replace its \`note\` with one short sentence when the situation
+  changes, such as “Fixed the scrollback gap and reran the terminal tests.”
+  Keep comment IDs and individual replies in the review thread. When more
+  feedback arrives, reuse the same phase even if it was \`done\`.
 - \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
   a pull request, an issue, an artifact or a web page, or the path of a file, relative
   to the repository root. The overview shows each as a label next to the title, such as
