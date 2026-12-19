@@ -15,6 +15,7 @@ it.each(['codex', 'env -u OPENAI_API_KEY /bin/codex resume abc'])(
         instructions: 'SessionHub instructions:',
         task: '  SessionHub task:',
       },
+      toStart: '\x1b[1;5H',
       toEnd: '\x1b[1;5F',
       pageUp: '\x1b[5~',
       up: '\x1b[<64;2;2M',

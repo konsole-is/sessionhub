@@ -226,6 +226,11 @@ function codexContent(next: ScreenRow[]) {
   return { rows: next.slice(0, end), spacer };
 }
 
+function codexPage(rows: ScreenRow[]) {
+  const content = codexContent(rows);
+  return content.spacer ? content.rows.slice(0, -1) : content.rows;
+}
+
 const startsWithRows = (rows: ScreenRow[], prefix: ScreenRow[]) =>
   prefix.every((row, i) => row.text === rows[i]?.text && row.background === rows[i]?.background);
 
@@ -237,6 +242,11 @@ function overlapSize(older: ScreenRow[], newer: ScreenRow[]): number {
     }
   }
   return 0;
+}
+
+function repeatedBlockSize(rows: ScreenRow[]) {
+  const size = rows.length - overlapSize(rows, rows);
+  return size * 2 <= rows.length ? size : 0;
 }
 
 function skippedPromptShift(before: ScreenRow[], after: ScreenRow[], passed: number, mark: string) {
@@ -321,8 +331,19 @@ export async function jumpToMessage(
   newer: number,
   signal: AbortSignal,
 ): Promise<JumpResult> {
-  const wanted = wantedOf(text);
+  return searchHistory(screen, history, wantedOf(text), newer, signal);
+}
+
+async function searchHistory(
+  screen: HistoryScreen,
+  history: TerminalHistory,
+  wanted: Wanted,
+  newer: number,
+  signal: AbortSignal,
+  top?: ScreenRow[],
+): Promise<JumpResult> {
   let rows = conversation(await screen.send(history.toEnd), history);
+  const bottom = rows;
   let promptRows = rows;
   let toPass = newer;
   let sawTask = false;
@@ -394,7 +415,7 @@ export async function jumpToMessage(
         }
         if (hasSeparator && !(y === 0 ? blankAbove : separated(rows, y))) continue;
         if (taskEnd(rows, y, history) >= 0)
-          return readLaunchTask(screen, history, wanted, y, rows, signal);
+          return readLaunchTask(screen, history, wanted, y, rows, bottom, signal);
       }
     }
     if (still >= STILL || page >= MAX_PAGES) {
@@ -412,8 +433,7 @@ export async function jumpToMessage(
     if (phase !== 'prompts' && launch) {
       const target =
         phase === 'instructions' ? history.messageMark + launch.instructions : launch.task;
-      const content = codexContent(rows);
-      const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+      const visible = codexPage(rows);
       const split = visible.some(
         (_, y) =>
           y > launchStart && headingEnd(visible, y, history, target, true) === visible.length,
@@ -425,8 +445,23 @@ export async function jumpToMessage(
     if (launch && phase === 'prompts') {
       const before = codexContent(rows).rows;
       const { rows: after, spacer } = codexContent(next);
-      if (before.length !== after.length || !startsWithRows(before, after)) {
-        const visible = spacer ? after.slice(0, -1) : after;
+      const visible = spacer ? after.slice(0, -1) : after;
+      if (before.length === after.length && startsWithRows(before, after)) {
+        // A wheel step can replace one repeated block with an identical one. Check the
+        // actual top once and replay from the bottom before counting that displacement.
+        const period = keys === history.up && history.toStart ? repeatedBlockSize(visible) : 0;
+        if (period && history.toStart && !signal.aborted) {
+          if (!top) {
+            const first = conversation(await screen.send(history.toStart), history);
+            if (signal.aborted) return 'stopped';
+            return searchHistory(screen, history, wanted, newer, signal, codexPage(first));
+          }
+          if (top.length !== visible.length || !startsWithRows(top, visible)) {
+            stationary = false;
+            if (passed !== null) passed += period;
+          }
+        }
+      } else {
         const overlap = overlapSize(visible, before);
         let shift = overlap ? visible.length - overlap : 0;
         if (!shift && passed !== null && before[passed])
@@ -466,8 +501,7 @@ export async function jumpToMessage(
       }
     } else {
       if (phase === 'task' && !stationary) {
-        const content = codexContent(rows);
-        const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+        const visible = codexPage(rows);
         const overlap = overlapSize(visible, next);
         launchStart = Math.max(-1, launchStart - (visible.length - overlap));
         blankAbove = !visible.at(-1 - overlap)?.text.trim();
@@ -483,11 +517,24 @@ export async function jumpToMessage(
   }
 }
 
-function launchShift(older: ScreenRow[], newer: ScreenRow[], history: TerminalHistory) {
+function launchShift(
+  older: ScreenRow[],
+  newer: ScreenRow[],
+  history: TerminalHistory,
+  bottom?: ScreenRow[],
+) {
+  const page = codexPage(older);
+  const next = codexPage(newer);
+  if (page.length > next.length && next.length) {
+    const offset = page.findIndex((_, y) => y > 0 && startsWithRows(page.slice(y), next));
+    if (offset > 0) return offset;
+  }
+  if (page.length === next.length && startsWithRows(page, next)) {
+    if (bottom && startsWithRows(codexPage(bottom).slice(-page.length), page)) return 0;
+    return repeatedBlockSize(page);
+  }
   const shift = movedDown(newer, older, history);
   if (shift || sameTop(older, newer)) return shift;
-  const content = codexContent(older);
-  const page = content.spacer ? content.rows.slice(0, -1) : content.rows;
   return page.length - overlapSize(page, newer);
 }
 
@@ -497,6 +544,7 @@ async function readLaunchTask(
   wanted: Wanted,
   heading: number,
   rows: ScreenRow[],
+  bottom: ScreenRow[],
   signal: AbortSignal,
 ): Promise<JumpResult> {
   // Keep only rows that left the screen. The next draw supplies the overlap and any new text.
@@ -533,7 +581,7 @@ async function readLaunchTask(
     if (still >= STILL) break;
     const up = found && target < 0;
     const next = conversation(await screen.send(up ? history.up : history.down), history);
-    const shift = up ? launchShift(next, rows, history) : launchShift(rows, next, history);
+    const shift = up ? launchShift(next, rows, history) : launchShift(rows, next, history, bottom);
     if (!found) above.push(...rows.slice(0, shift));
     row += up ? shift : -shift;
     still = shift === 0 ? still + 1 : 0;
@@ -572,8 +620,7 @@ async function moveNearTop(
   let still = 0;
   let target = NEAR_TOP;
   if (history.launchTask) {
-    const content = codexContent(rows);
-    const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+    const visible = codexPage(rows);
     const task = launchMessageAt(visible, row, history);
     const message = task ?? messageAt(visible, row, history.messageMark);
     if (!fits(message.text, wanted)) target = Math.min(NEAR_TOP, Math.floor(visible.length / 3));

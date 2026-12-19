@@ -20,6 +20,7 @@ const claude: TerminalHistory = {
 };
 
 const codex: TerminalHistory = {
+  toStart: '\x1b[1;5H',
   ...controls,
   // Codex ignores wheel events outside the terminal when the pane is narrow.
   up: '\x1b[<64;2;2M',

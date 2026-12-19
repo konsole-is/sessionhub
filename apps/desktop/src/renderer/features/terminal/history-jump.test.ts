@@ -954,6 +954,7 @@ describe('message markers', () => {
       top: () => top,
       send: async (key: string) => {
         if (key === 'end') top = bottom;
+        if (key === 'home') top = 0;
         if (key === 'page') top = Math.max(0, top - step);
         if (key === 'pageDown') top = Math.min(bottom, top + step);
         if (key === 'up') top = Math.max(0, top - wheel);
@@ -1391,4 +1392,109 @@ describe('message markers', () => {
     );
     expect(lines.slice(pane.top(), pane.top() + height)).toContain('  Fix it');
   });
+
+  const withHome = { ...codex, toStart: 'home' };
+  it('checks the top when Page Up and the wheel both land on identical output', async () => {
+    const lines = ['› Find me', '', ...Array(8).fill(['Build', 'Test', 'Done']).flat()];
+    const screen = pagedCodex(lines, 6, 6, 3);
+    expect(await jumpToMessage(screen, withHome, 'Find me', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(screen.top()).toBe(0);
+  });
+
+  it.each([2, 4, 7, 8])(
+    'counts %i newer prompts across identical three-row blocks',
+    async (newer) => {
+      const lines = ['Start', '', ...Array(8).fill(['› ok', '', 'Answer']).flat()];
+      const screen = pagedCodex(lines, 6, 6, 3);
+      const result = await jumpToMessage(
+        screen,
+        withHome,
+        'ok',
+        newer,
+        new AbortController().signal,
+      );
+      if (newer === 8) {
+        expect(result).toBe('missing');
+        expect(screen.top()).toBe(lines.length - 6);
+      } else {
+        expect(result).toBe('found');
+        expect(screen.top()).toBe(2 + (7 - newer) * 3);
+      }
+    },
+  );
+
+  it('does not count the same two prompts again at the actual top', async () => {
+    const screen = pagedCodex(Array(2).fill(['› ok', '', 'Answer']).flat(), 6, 6, 3);
+    expect(await jumpToMessage(screen, withHome, 'ok', 2, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it('stops during the boundary check without replaying the search', async () => {
+    const stop = new AbortController();
+    const sent: string[] = [];
+    const screen = {
+      send: async (key: string) => {
+        sent.push(key);
+        if (key === 'home') stop.abort();
+        return Array(2).fill(['Build', 'Test', 'Done']).flat().map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, withHome, 'Find me', 0, stop.signal)).toBe('stopped');
+    expect(sent.at(-1)).toBe('home');
+  });
+
+  it('finds a prompt between repeated output and the top with a progress footer', async () => {
+    const lines = [
+      ...Array(10).fill('Before'),
+      '› Find me',
+      '',
+      ...Array(8).fill(['Build', 'Test', 'Done']).flat(),
+    ];
+    const pane = pagedCodex(lines, 6, 6, 3);
+    const screen = {
+      send: async (key: string) => [
+        ...(await pane.send(key)),
+        ...['', '• Working', '', ' ↓ Bottom · esc'].map(plain),
+      ],
+    };
+    expect(await jumpToMessage(screen, withHome, 'Find me', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(pane.top(), pane.top() + 6)).toContain('› Find me');
+  });
+
+  it.each([2, 6])(
+    'restores a repeated launch task with %i rows left after a redraw',
+    async (height) => {
+      const lines = [
+        '› SessionHub instructions:',
+        '  Example',
+        '',
+        '  SessionHub',
+        '  task:',
+        '  Test jump',
+        ...Array(48).fill('  Build'),
+        '  Last',
+        '',
+        'Answer',
+      ];
+      const pane = pagedCodex(lines, 6, 6);
+      let size = 6;
+      const screen = {
+        send: async (key: string) => {
+          const rows = await pane.send(key);
+          if (key === 'down' && pane.top() === 7) size = height;
+          return rows.slice(0, size);
+        },
+      };
+      const task = 'Test jump' + ' Build'.repeat(48) + ' Last';
+      expect(await jumpToMessage(screen, withHome, task, 0, new AbortController().signal)).toBe(
+        'found',
+      );
+      expect(lines.slice(pane.top(), pane.top() + size)).toContain('  Test jump');
+    },
+  );
 });
