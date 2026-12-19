@@ -565,6 +565,22 @@ describe('daemon over its socket', () => {
     expect(await client.request('hooks.event', hookEvent('Stop', {}, env))).toBeNull();
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'checks the same quoted Claude folder that Fish launches',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/fish' } });
+      const configDir = join(home, "team's folder");
+      const command = `CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "\\'")}' claude>log`;
+      await setConfig({ agents: { team: { command, resume: null } } });
+      expect(await client.request('install.status', { profile: 'team' })).toMatchObject([
+        { agent: 'claude', configDir },
+      ]);
+      expect(await client.request('install.status', { agent: 'both' })).toContainEqual(
+        expect.objectContaining({ configDir }),
+      );
+    },
+  );
+
   it('checks the chosen profile before launch without guessing a dynamic home', async () => {
     const dir = join(home, 'work');
     await setConfig({

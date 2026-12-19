@@ -1981,7 +1981,7 @@ export class SessionService {
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
-  private shellName(): string {
+  shellName(): string {
     return process.platform === 'win32' ? 'bash' : basename(this.ownShell());
   }
 
