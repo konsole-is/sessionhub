@@ -393,4 +393,66 @@ describe('message markers', () => {
       expect(page).toBe(2);
     },
   );
+
+  it('keeps the first row of a wrapped task heading as its scrollback position', () => {
+    const rows = [
+      '› SessionHub',
+      '  instructions:',
+      '  Example text.',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Fix it',
+    ].map(plain);
+    expect(scrollbackLine(rows, codex, 'Fix it', 0)).toBe(1);
+    expect(scrollbackLine(rows, codex, 'task: Fix it', 0)).toBeUndefined();
+  });
+
+  it('follows a wrapped task heading while paging down through launch instructions', async () => {
+    const pages = [
+      ['› SessionHub', '  instructions:', '  Example text.', '  More text'],
+      ['  More text', '', '  SessionHub', '  task:'],
+      ['', '  SessionHub', '  task:', '  Fix it'],
+    ];
+    let page = 2;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'end') page = 2;
+        if (key === 'page') page = Math.max(0, page - 1);
+        if (key === 'pageDown' || key === 'down') page = Math.min(2, page + 1);
+        return pages[page]!.map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+  });
+
+  it('ignores a wrapped heading quoted inside a later prompt', async () => {
+    expect(await search(['› Explain this', '  SessionHub', '  task:', '  Fix it'], 'Fix it')).toBe(
+      'missing',
+    );
+  });
+
+  it('reveals the rest of a task when only its wrapped heading fits below the instructions', async () => {
+    const lines = [
+      '› SessionHub',
+      '  instructions:',
+      '  Example text.',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Fix it',
+    ];
+    let top = 0;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'down') top = 1;
+        return lines.slice(top, top + 6).map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+  });
 });

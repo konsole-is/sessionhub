@@ -9,18 +9,21 @@ import { programName } from './launch-instructions.ts';
 const controls = {
   toEnd: '\x1b[1;5F',
   pageUp: '\x1b[5~',
-  up: '\x1b[<64;20;10M',
-  down: '\x1b[<65;20;10M',
 };
 
 const claude: TerminalHistory = {
   ...controls,
+  up: '\x1b[<64;20;10M',
+  down: '\x1b[<65;20;10M',
   // The input box has a non-breaking space after the sign, so a draft is not a message.
   messageMark: '❯ ',
 };
 
 const codex: TerminalHistory = {
   ...controls,
+  // Codex ignores wheel events outside the terminal when the pane is narrow.
+  up: '\x1b[<64;2;2M',
+  down: '\x1b[<65;2;2M',
   messageMark: '› ',
   launchTask: {
     pageDown: '\x1b[6~',

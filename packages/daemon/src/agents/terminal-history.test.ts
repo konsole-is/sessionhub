@@ -15,8 +15,8 @@ it.each(['codex', 'env -u OPENAI_API_KEY /bin/codex resume abc'])(
       },
       toEnd: '\x1b[1;5F',
       pageUp: '\x1b[5~',
-      up: '\x1b[<64;20;10M',
-      down: '\x1b[<65;20;10M',
+      up: '\x1b[<64;2;2M',
+      down: '\x1b[<65;2;2M',
     });
   },
 );
