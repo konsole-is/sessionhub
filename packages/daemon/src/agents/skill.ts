@@ -115,7 +115,8 @@ request, it refuses all of them and tells you which commit to check out.
 - \`show_artifacts\`: when you ask for review now, including a preview to try or a plan
   to approve, call it once before ending the turn. Include the whole review set,
   starting point first, with a short note on what to check. Each call replaces the
-  previous request. Skip it for incidental links or results that can wait.
+  previous request. For more than ten items, show the first ten and wait for the
+  owner to reply before showing the next group. Skip incidental links and work that can wait.
 
   For example, to compare three Storybook pages when one is already listed, add the
   other two, then show all three together with “Start with the full list and compare
