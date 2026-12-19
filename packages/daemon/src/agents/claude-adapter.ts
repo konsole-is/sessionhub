@@ -244,7 +244,7 @@ export class ClaudeAdapter {
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
-  private readonly pendingTools = new Map<string, string>();
+  private readonly pendingTools = new Map<string, Set<string | null>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
   private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
@@ -386,7 +386,8 @@ export class ClaudeAdapter {
       }
       case 'PostToolUse': {
         const pending = this.pendingTools.get(session.id);
-        const resolved = pending !== undefined && payload.tool_use_id === pending;
+        const resolved =
+          payload.tool_use_id && pending?.delete(payload.tool_use_id) && pending.size === 0;
         if (resolved || (!this.recovering && (session.attentionKind !== 'permission' || !pending)))
           this.setState(session, 'working');
         this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
@@ -400,8 +401,12 @@ export class ClaudeAdapter {
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
-        if (payload.tool_use_id) this.pendingTools.set(session.id, payload.tool_use_id);
-        else this.pendingTools.delete(session.id);
+        if (this.recovering || payload.tool_use_id) {
+          const previous = this.recovering ? this.pendingTools.get(session.id) : undefined;
+          const pending = previous ?? new Set<string | null>();
+          pending.add(payload.tool_use_id ?? null);
+          this.pendingTools.set(session.id, pending);
+        } else this.pendingTools.delete(session.id);
         this.needsYou(
           session,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,

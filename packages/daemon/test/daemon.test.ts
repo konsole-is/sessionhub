@@ -2538,6 +2538,22 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      [['second'], 0],
+      [['second', 'first'], 1],
+    ] as const)(
+      'waits for all replayed permissions when results arrive for %j',
+      async (ids, count) => {
+        const { hook, messages } = await recover('working', 'claude', [
+          { event: 'PermissionRequest', toolId: 'first' },
+          { event: 'PermissionRequest', toolId: 'second' },
+          ...ids.map((toolId) => ({ event: 'PostToolUse' as const, toolId })),
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       [-1, 1],
       [1, 0],
     ] as const)(
