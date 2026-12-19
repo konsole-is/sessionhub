@@ -649,7 +649,9 @@ describe('daemon over its socket', () => {
     });
     const { session, terminal } = await startSession();
     await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
+    expect(daemon.host.buffer(terminal.id)).toContain(
+      'args: ["--profile","work","--no-daemon","--no-alt-screen"]',
+    );
     await client.request(
       'hooks.event',
       hookEvent(
@@ -3259,7 +3261,9 @@ exec ${process.execPath} ${fakeAgent} "$@"
       await setConfig({ agents: { codex: { command: codex, resume: null } } });
       const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
       const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
+      await waitFor(() =>
+        daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon","--no-alt-screen"]'),
+      );
 
       const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
       await client.request('hooks.event', {
