@@ -220,3 +220,36 @@ test('offers Codex setup before opening the first session', async () => {
   await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
   expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
 });
+
+test('command edits wait for Save and only apply after confirmation in Sessionhub', async () => {
+  app = await launchApp(daemon);
+  const { window } = app;
+  const readCommand = async () =>
+    (await daemon.client.request('config.get', {})).agents.script!.command;
+  const original = await readCommand();
+  const changed = original + ' --no-alt-screen <test> & "quotes"';
+  await window.getByRole('button', { name: 'Settings', exact: true }).click();
+  await window
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: 'Agents' })
+    .click();
+  await window.getByRole('button', { name: 'script', exact: true }).click();
+  const field = window.getByRole('textbox', { name: 'Start command' });
+  for (const action of ['Cancel', 'Escape', 'Save']) {
+    await field.fill(changed);
+    await field.press('Tab');
+    const opened = window.context().waitForEvent('page');
+    await window.getByRole('button', { name: 'Save Start command' }).click();
+    const confirm = await opened;
+    await expect(confirm.getByRole('heading', { name: 'Save a changed command?' })).toBeVisible();
+    await expect(confirm.getByText(original, { exact: true })).toBeVisible();
+    await expect(confirm.getByText(changed, { exact: true })).toBeVisible();
+    expect(await readCommand()).toBe(original);
+    const closed = confirm.waitForEvent('close');
+    if (action === 'Escape') await confirm.keyboard.press('Escape');
+    else await confirm.getByRole('button', { name: action, exact: true }).click();
+    await closed;
+    if (action !== 'Save') await expect(field).toHaveValue(original);
+  }
+  await expect.poll(readCommand).toBe(changed);
+});

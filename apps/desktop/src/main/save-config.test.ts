@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
-import { changedCommands, describeChanges, saveConfig } from './save-config.ts';
+import { changedCommands, saveConfig } from './save-config.ts';
 
 const base = (): Config => ({
   ...defaultConfig(),
@@ -62,19 +62,6 @@ describe('changedCommands', () => {
     expect(changedCommands(base(), after)).toEqual([
       { label: 'claude model arguments', before: null, after: '--model {model}' },
     ]);
-  });
-});
-
-describe('describeChanges', () => {
-  it('shows each change with its old and new command, and marks a missing one', () => {
-    expect(
-      describeChanges([
-        { label: 'Editor command', before: 'code', after: 'zed' },
-        { label: 'fake start command', before: null, after: 'fake-agent' },
-      ]),
-    ).toBe(
-      'Editor command\nOld: code\nNew: zed\n\nfake start command\nOld: (none)\nNew: fake-agent',
-    );
   });
 });
 
