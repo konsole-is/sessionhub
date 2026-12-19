@@ -898,7 +898,7 @@ async function treeEntries(
  * as does a text edit that merges into the same path and mode on `ref` without changing it.
  * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
  * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
- * Pass the actual merge commit as `since` so earlier file states cannot count.
+ * Pass the actual merge commit as `since` to check its text too and exclude earlier states.
  */
 export async function filesOnRef(
   root: string,
@@ -1038,16 +1038,31 @@ export async function filesOnRef(
         landed.add(file.path);
     }
     const readEnv = mirror ? withObjects(join(mirror, 'objects'), env) : env;
+    const tracked = afterSquash
+      ? await treeEntries(
+          root,
+          afterSquash,
+          pending.map((file) => file.path),
+          readEnv,
+        )
+      : null;
     const candidates = pending.flatMap((file) => {
-      const hash = onRef.get(file.path);
-      if (landed.has(file.path) || file.status !== 'modified' || !hash) return [];
+      if (landed.has(file.path) || file.status !== 'modified') return [];
+      if (file.oldPath && file.oldPath !== file.path) return [];
+      const mode = modeHere.get(file.path);
+      if (!mode?.startsWith('100')) return [];
       if (
-        !modeHere.get(file.path)?.startsWith('100') ||
-        modeHere.get(file.path) !== modeOnRef.get(file.path)
+        tracked?.modes.get(file.path) === mode &&
+        tracked.hashes.get(file.path) === working.get(file.path)
       )
         return [];
-      if (file.oldPath && file.oldPath !== file.path) return [];
-      return [{ file, hash }];
+      const hashes = new Set<string>();
+      for (const tree of [target, atMerge]) {
+        if (tree?.modes.get(file.path) !== mode) continue;
+        const hash = tree.hashes.get(file.path);
+        if (hash) hashes.add(hash);
+      }
+      return [...hashes].map((hash) => ({ file, hash }));
     });
     if (committed && mirror && readEnv && candidates.length)
       await fetchMissingBlobs(
@@ -1057,6 +1072,7 @@ export async function filesOnRef(
         readEnv,
       );
     for (const { file, hash } of candidates) {
+      if (landed.has(file.path)) continue;
       if (
         await holdsChange(
           root,

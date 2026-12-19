@@ -266,20 +266,25 @@ describe('filesOnRef', () => {
       upstream.git('merge', '--squash', '-q', afterSquash);
       upstream.git('commit', '-qm', 'squash');
       const merge = upstream.git('rev-parse', 'HEAD');
+      commit(upstream.git, upstream.dir, path, original.replace('seven', 'SEVEN'));
+      const tip = upstream.git('rev-parse', 'HEAD');
+      upstream.git('rm', '-q', path);
+      upstream.git('commit', '-qm', 'delete file');
+      const deleted = upstream.git('rev-parse', 'HEAD');
       git('switch', '-q', 'feature');
-      const check = () =>
+      const check = (ref: string) =>
         filesOnRef(
           dir,
-          merge,
+          ref,
           [{ path, status: 'modified' }],
           mirrored ? join(upstream.dir, '.git') : null,
           merge,
           { committed: true, afterSquash },
         );
       commit(git, dir, path, partial);
-      expect(await check()).toEqual(new Set([path]));
+      for (const ref of [merge, tip, deleted]) expect(await check(ref)).toEqual(new Set([path]));
       commit(git, dir, path, partial.replace('four', 'FOUR'));
-      expect(await check()).toEqual(new Set());
+      for (const ref of [merge, tip, deleted]) expect(await check(ref)).toEqual(new Set());
     },
   );
 
@@ -408,6 +413,24 @@ describe('filesOnRef', () => {
       ]).toEqual([]);
     },
   );
+
+  it('recognizes a committed mode change alongside unrelated text edits', async () => {
+    const { dir, git } = repo();
+    git('config', 'core.filemode', 'false');
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-qc', 'feature');
+    git('update-index', '--chmod=+x', 'base.txt');
+    git('commit', '-qm', 'executable');
+    git('switch', '-q', 'main');
+    commit(git, dir, 'base.txt', 'other text\n');
+    git('update-index', '--chmod=+x', 'base.txt');
+    git('commit', '-qm', 'also executable');
+    git('switch', '-q', 'feature');
+    const files = [{ path: 'base.txt', status: 'modified' }];
+    expect(await filesOnRef(dir, 'main', files, null, since, { committed: true })).toEqual(
+      new Set(['base.txt']),
+    );
+  });
 
   it('uses the indexed symlink type and the current target when symlinks are disabled', async () => {
     const { dir, git } = repo();
@@ -940,40 +963,52 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
     return { remote, agent, mirrors, fetch };
   }
 
-  it('fetches only missing base blobs for committed partial matches into the mirror', async () => {
-    const { remote, agent, mirrors, fetch } = setupFetch();
-    const path = 'lines.txt';
-    const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
-    const partial = original.replace('one', 'ONE');
-    commit(remote.git, remote.dir, path, original);
-    const since = remote.git('rev-parse', 'HEAD');
-    agent.git('fetch', '-q', remote.dir, 'main');
-    agent.git('switch', '-qc', 'feature', since);
-    commit(agent.git, agent.dir, path, partial);
-    commit(remote.git, remote.dir, path, partial.replace('seven', 'SEVEN'));
-    const tip = remote.git('rev-parse', 'HEAD');
-    const blob = remote.git('rev-parse', 'HEAD:lines.txt');
-    const unrelated = remote.git('rev-parse', 'HEAD:f0.txt');
-    expect(await fetch()).toBe('fetched');
-    const before = stateOf(agent.dir);
-    const mirror = join(mirrors, 'acme', 'widgets.git');
-    const check = (committed: boolean) =>
-      filesOnRef(agent.dir, tip, [{ path, status: 'modified' }], mirror, since, { committed });
-    await withGlobalConfig('[core]\n\tsshCommand = false\n', async () => {
-      expect(await check(true)).toEqual(new Set());
-    });
-    const ssh = slashed(join(agent.dir, 'user-ssh.sh'));
-    await withGlobalConfig(`[core]\n\tsshCommand = ${ssh}\n`, async () => {
-      expect(await check(false)).toEqual(new Set());
-      expect(() => inMirror(mirrors, 'cat-file', '-e', blob)).toThrow();
-      expect(await check(true)).toEqual(new Set([path]));
-      expect(inMirror(mirrors, 'cat-file', '-t', blob)).toBe('blob');
-      expect(() => inMirror(mirrors, 'cat-file', '-e', unrelated)).toThrow();
-      expect(stateOf(agent.dir)).toBe(before);
-      commit(agent.git, agent.dir, path, partial.replace('four', 'FOUR'));
-      expect(await check(true)).toEqual(new Set());
-    });
-  });
+  it.each([false, true])(
+    'fetches only missing base blobs for partial matches (later removal: %s)',
+    async (removed) => {
+      const { remote, agent, mirrors, fetch } = setupFetch();
+      const path = 'lines.txt';
+      const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+      const partial = original.replace('one', 'ONE');
+      commit(remote.git, remote.dir, path, original);
+      const since = remote.git('rev-parse', 'HEAD');
+      agent.git('fetch', '-q', remote.dir, 'main');
+      agent.git('switch', '-qc', 'feature', since);
+      commit(agent.git, agent.dir, path, partial);
+      commit(remote.git, remote.dir, path, partial.replace('seven', 'SEVEN'));
+      const merge = remote.git('rev-parse', 'HEAD');
+      const blob = remote.git('rev-parse', 'HEAD:lines.txt');
+      if (removed) commit(remote.git, remote.dir, path, original);
+      const tip = remote.git('rev-parse', 'HEAD');
+      const unrelated = remote.git('rev-parse', 'HEAD:f0.txt');
+      expect(await fetch()).toBe('fetched');
+      const before = stateOf(agent.dir);
+      const mirror = join(mirrors, 'acme', 'widgets.git');
+      const check = (committed: boolean) =>
+        filesOnRef(
+          agent.dir,
+          tip,
+          [{ path, status: 'modified' }],
+          mirror,
+          removed ? merge : since,
+          { committed, afterSquash: removed ? since : null },
+        );
+      await withGlobalConfig('[core]\n\tsshCommand = false\n', async () => {
+        expect(await check(true)).toEqual(new Set());
+      });
+      const ssh = slashed(join(agent.dir, 'user-ssh.sh'));
+      await withGlobalConfig(`[core]\n\tsshCommand = ${ssh}\n`, async () => {
+        expect(await check(false)).toEqual(new Set());
+        expect(() => inMirror(mirrors, 'cat-file', '-e', blob)).toThrow();
+        expect(await check(true)).toEqual(new Set([path]));
+        expect(inMirror(mirrors, 'cat-file', '-t', blob)).toBe('blob');
+        expect(() => inMirror(mirrors, 'cat-file', '-e', unrelated)).toThrow();
+        expect(stateOf(agent.dir)).toBe(before);
+        commit(agent.git, agent.dir, path, partial.replace('four', 'FOUR'));
+        expect(await check(true)).toEqual(new Set());
+      });
+    },
+  );
 
   it('fetches commits and trees, but no blobs', async () => {
     const { remote, mirrors, fetch } = setupFetch();
