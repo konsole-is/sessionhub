@@ -353,12 +353,12 @@ export class ClaudeAdapter {
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
-    if (this.recovering ? session.state !== 'needs_you' : session.attentionKind !== 'permission')
-      this.pendingTools.delete(session.id);
-    else if (this.recovering && saved?.pending)
-      this.pendingTools.set(session.id, new Set(saved.pending));
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
+      if (this.recovering ? session.state !== 'needs_you' : session.attentionKind !== 'permission')
+        this.pendingTools.delete(session.id);
+      else if (this.recovering && saved?.pending)
+        this.pendingTools.set(session.id, new Set(saved.pending));
       if (payload.session_id) patch.agentSessionId = payload.session_id;
       if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
       if (event.configDir) patch.configDir = event.configDir;
@@ -402,6 +402,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'PreToolUse': {
+        if (this.stale) break;
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
           this.trackTool(session.id, toolId);
@@ -411,7 +412,7 @@ export class ClaudeAdapter {
       }
       case 'PostToolUse': {
         const pending = this.pendingTools.get(session.id);
-        const resolved = toolId && pending?.delete(toolId) && pending.size === 0;
+        const resolved = !this.stale && toolId && pending?.delete(toolId) && pending.size === 0;
         if (resolved || (!this.recovering && (session.attentionKind !== 'permission' || !pending)))
           this.setState(session, 'working');
         this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
@@ -419,6 +420,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'PermissionRequest': {
+        if (this.stale) break;
         if (question) {
           this.trackTool(session.id, toolId);
           this.needsYou(session, question, event.at, null);
@@ -470,6 +472,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'Interrupt':
+        if (this.stale) break;
         this.turns?.forget(session.id);
         this.turnComments.delete(session.id);
         this.pendingTools.delete(session.id);

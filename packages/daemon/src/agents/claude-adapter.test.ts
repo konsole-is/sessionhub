@@ -330,6 +330,28 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it.each([
+    ['PermissionRequest', { tool_use_id: 'old' }],
+    ['PermissionRequest', {}],
+    ['PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'old' }],
+    ['PostToolUse', { tool_use_id: 'current' }],
+    ['Interrupt', {}],
+  ] as const)('preserves the current permission across a stale %s %j', (event, payload) => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const current = { tool_use_id: 'current' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', current, { ...env, at: 2000 }));
+    adapter.handle(hook(event, payload, { ...env, at: 1000 }), true);
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'old' }, { ...env, at: 3000 }));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+    adapter.handle(hook('PostToolUse', current, { ...env, at: 4000 }));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', attentionKind: null });
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
