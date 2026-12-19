@@ -2270,6 +2270,94 @@ describe('daemon over its socket', () => {
     );
   });
 
+  describe('recovering an interrupted turn', () => {
+    const recover = async (
+      state: 'idle' | 'working' | 'waiting' | 'needs_you',
+      agent: 'claude' | 'codex' | null = 'claude',
+    ) => {
+      const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
+      if (agent)
+        await setConfig({
+          agents: {
+            fake: { command, resume: `${command} --resume {id}` },
+          },
+        });
+      const { session } = await startSession();
+      daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
+      await restartDaemon();
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
+      const terminal = daemon.sessions.agentTerminal(session.id)!;
+      const output = () => daemon.host.buffer(terminal.id);
+      await waitFor(() => output().includes('fake agent ready'));
+      const hook = (event: string, id: string | undefined) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            event,
+            { session_id: id },
+            { sessionEnv: session.id, agent: agent ?? 'claude' },
+          ),
+        );
+      const messages = async () => {
+        await daemon.sessions.sendPrompt(session.id, 'marker', true);
+        await waitFor(() => output().includes('got: marker'));
+        return oneLine(output()).match(/got: \[sessionhub restart\]/g) ?? [];
+      };
+      return { hook, messages, terminal };
+    };
+
+    it.each(['claude', 'codex'] as const)(
+      'sends one continuation after the original %s conversation starts',
+      async (agent) => {
+        const { hook, messages } = await recover('working', agent);
+        await hook('SessionStart', 'original');
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(1);
+      },
+    );
+
+    it.each(['idle', 'waiting', 'needs_you'] as const)(
+      'leaves a %s session alone',
+      async (state) => {
+        const { hook, messages } = await recover(state);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
+    it.each(['different', undefined])('skips an unconfirmed conversation (%s)', async (id) => {
+      const { hook, messages } = await recover('working');
+      await hook('SessionStart', id);
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('skips a fresh launch without a resume command', async () => {
+      const { hook, messages } = await recover('working', null);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('cancels a queued continuation when the owner submits a draft', async () => {
+      const { hook, messages, terminal } = await recover('working');
+      const write = (data: string) =>
+        client.request('terminals.write', { terminalId: terminal.id, data });
+      await write('my draft');
+      await hook('SessionStart', 'original');
+      await hook('UserPromptSubmit', 'original');
+      await write('\r');
+      await hook('Stop', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('cancels the message when another turn runs first', async () => {
+      const { hook, messages } = await recover('working');
+      await hook('UserPromptSubmit', 'original');
+      await hook('Stop', 'original');
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+  });
+
   it('resumes a live session on its own after a restart, and does not end it', async () => {
     const { session } = await startSession();
     await restartDaemon();

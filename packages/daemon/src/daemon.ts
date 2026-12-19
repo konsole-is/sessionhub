@@ -340,12 +340,12 @@ export class Daemon {
     this.startedAt = Date.now();
     // Spooled events are older than this start, so recovery has the last word.
     this.drainSpool();
-    this.sessions.recoverAfterStart();
+    const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
-    this.resuming = this.sessions.resumeAfterStart();
+    this.resuming = this.sessions.resumeAfterStart(interrupted);
     this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
@@ -447,6 +447,10 @@ export class Daemon {
     if (event?.agent === 'codex' && event.event === 'SessionStart')
       await this.sessions.refreshAgents();
     const session = this.handleHook(params);
+    if (session)
+      void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
+        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
+      });
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);

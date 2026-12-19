@@ -7,6 +7,7 @@ import type {
   Config,
   CreatedWorktree,
   CreateSessionParams,
+  HookEventParams,
   RestartStatus,
   Session,
   Terminal,
@@ -223,6 +224,7 @@ export class SessionService {
   private readonly wakes: (() => void)[] = [];
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
+  private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
@@ -982,16 +984,16 @@ export class SessionService {
    * is archived or being archived, and, when its agent must start again, for a session
    * with a model that the configuration of its agent can no longer pass.
    */
-  async reopen(sessionId: string): Promise<Session> {
+  async reopen(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
     // The start launches the agent, and the reopen then finds it running.
     if (starting) await starting;
-    return this.inTurn(sessionId, () => this.reopenNow(sessionId));
+    return this.inTurn(sessionId, () => this.reopenNow(sessionId, interrupted));
   }
 
-  private async reopenNow(sessionId: string): Promise<Session> {
+  private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
     await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
     if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
@@ -1057,6 +1059,16 @@ export class SessionService {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
     }
     this.store.updateSession(sessionId, { needsReopen: false });
+    if (
+      session.needsReopen &&
+      interrupted &&
+      interrupted === agentSessionId &&
+      agentConfig?.resume
+    ) {
+      const terminal = this.agentTerminal(sessionId);
+      if (terminal && terminal.id !== agentTerminal?.id)
+        this.continuations.set(terminal.id, { conversation: interrupted, queued: false });
+    }
     this.store.addActivity(sessionId, 'Reopened');
     this.notifier.changed('sessions');
     terminalsChanged(this.notifier, this.store, sessionId);
@@ -1073,12 +1085,12 @@ export class SessionService {
    * Reopens each session that the last stop of the daemon cut off. It does not reject: a
    * session that cannot reopen keeps needsReopen, and the error goes to stderr.
    */
-  async resumeAfterStart(): Promise<void> {
+  async resumeAfterStart(interrupted = new Map<string, string>()): Promise<void> {
     const waiting = this.store.listSessions().filter((session) => session.needsReopen);
     for (const session of waiting) {
       if (this.stopping) return;
       try {
-        await this.reopen(session.id);
+        await this.reopen(session.id, interrupted.get(session.id));
       } catch (error) {
         process.stderr.write(
           `could not resume session ${session.id}: ${(error as Error).message}\n`,
@@ -1701,10 +1713,54 @@ export class SessionService {
    * Runs once when the daemon starts. Terminals do not survive the daemon, so every
    * hosted session that was live must be reopened.
    */
-  recoverAfterStart(): void {
+  recoverAfterStart(): Map<string, string> {
+    const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
       if (session.outside || session.state === 'ended' || session.state === 'archived') continue;
+      if (session.state === 'working' && session.agentSessionId)
+        interrupted.set(session.id, session.agentSessionId);
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });
+    }
+    return interrupted;
+  }
+
+  /** Queues one message when a live hook confirms that the interrupted conversation resumed. */
+  async continueAfterRestart(session: SessionRecord, event: HookEventParams): Promise<void> {
+    if (!this.continuations.size || session.outside) return;
+    const terminal = this.agentTerminal(session.id);
+    if (!terminal) return;
+    const pending = this.continuations.get(terminal.id);
+    if (!pending) return;
+    if (
+      session.state !== 'idle' ||
+      event.event !== 'SessionStart' ||
+      event.payload.session_id !== pending.conversation
+    ) {
+      this.continuations.delete(terminal.id);
+      return;
+    }
+    if (pending.queued) return;
+    pending.queued = true;
+    const ready = () => {
+      const current = this.store.getSession(session.id);
+      return (
+        !this.stopping &&
+        this.continuations.get(terminal.id) === pending &&
+        current?.state === 'idle' &&
+        current.agentSessionId === pending.conversation &&
+        this.agentTerminal(session.id)?.id === terminal.id
+      );
+    };
+    try {
+      await this.refreshAgents();
+      if (ready())
+        await this.deliverToAgent(
+          session.id,
+          '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
+          { label: { from: 'sessionhub', purpose: 'resume interrupted work' }, ready },
+        );
+    } finally {
+      this.continuations.delete(terminal.id);
     }
   }
 
@@ -2075,6 +2131,7 @@ export class SessionService {
   private onTerminalExit(terminalId: string): void {
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
+    this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);
     this.heldKeys.delete(terminalId);
