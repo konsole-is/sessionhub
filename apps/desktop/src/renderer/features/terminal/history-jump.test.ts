@@ -820,4 +820,37 @@ describe('message markers', () => {
     expect(await jumpToMessage(screen, codex, 'ok', 0, stop.signal)).toBe('stopped');
     expect(sent).toEqual(['end', 'page', 'down']);
   });
+
+  it.each([false, true])(
+    'counts a stationary prompt only once during tall answer redraws (shifted answer %s)',
+    async (shifted) => {
+      let draws = 0;
+      const screen = {
+        send: async (key: string) => {
+          if (key === 'page') draws++;
+          if (draws > 6) throw new Error('redraws kept the search running');
+          const answer = Array.from({ length: 16 }, (_, line) =>
+            shifted ? 'Line ' + (line - draws) : 'Answer ' + draws + ' line ' + line,
+          );
+          return ['Before', '› ok', '', ...answer].map(plain);
+        },
+      };
+      expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe(
+        'missing',
+      );
+    },
+  );
+
+  it('continues past an answer redraw to a real older duplicate', async () => {
+    let pages = 0;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'page') pages++;
+        const rows = ['› ok', '', pages ? 'Updated' : 'Answer', 'More', 'Done'];
+        return (pages < 2 ? rows : ['› ok', '', ...rows.slice(0, 3)]).map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
+    expect(pages).toBe(2);
+  });
 });

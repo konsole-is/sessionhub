@@ -317,18 +317,24 @@ export async function jumpToMessage(
     }
     const keys = insideLaunch && launch ? launch.pageDown : history.pageUp;
     const next = conversation(await screen.send(keys), history);
-    still = sameTop(rows, next) ? still + 1 : 0;
+    let stationary = sameTop(rows, next);
     if (launch && !insideLaunch) {
       const before = codexContent(rows).rows;
       const { rows: after, spacer } = codexContent(next);
       if (before.length !== after.length || !startsWithRows(before, after)) {
-        if (still && !movedDown(rows, next, history)) {
+        // An answer can move while the prompt above it stays put.
+        const shift = stationary || passed !== null ? movedDown(before, after, history) : 0;
+        const promptStayed =
+          passed !== null &&
+          startsWithRows(after, before.slice(0, passed + 1)) &&
+          (!shift || after[passed + shift]?.text !== before[passed]?.text);
+        stationary = promptStayed || (stationary && !shift);
+        if (stationary) {
           promptRows = after;
         } else {
           const fresh = await newPromptRows(screen, history, after, before, spacer, signal);
           promptRows = appendContinuation(fresh, promptRows, history.messageMark);
           passed = null;
-          still = 0;
         }
       }
     } else {
@@ -338,6 +344,7 @@ export async function jumpToMessage(
         if (passed >= next.length) passed = null;
       }
     }
+    still = stationary ? still + 1 : 0;
     rows = next;
   }
 }
