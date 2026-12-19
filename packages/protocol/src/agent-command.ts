@@ -64,6 +64,13 @@ export function codexCommand(command: string) {
   return agentCommand(command, 'codex', 'CODEX_HOME');
 }
 
+/** Codex arguments before a shell separator, comment or `--`, or null for another program. */
+export function codexArguments(command: string): string[] | null {
+  const start = codexCommand(command).argumentsAt;
+  if (start === undefined) return null;
+  return splitWords(command.slice(start, argumentsEnd(command, start)), true);
+}
+
 export function claudeCommand(command: string) {
   return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
 }
