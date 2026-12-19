@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jumpToMessage, looksSame, type ScreenRow } from './history-jump.ts';
+import { jumpToMessage, looksSame, scrollbackLine, type ScreenRow } from './history-jump.ts';
 
 const history = { toEnd: 'end', pageUp: 'page', up: 'up', down: 'down', messageMark: '❯ ' };
 const ROWS = 20;
@@ -324,5 +324,49 @@ describe('message markers', () => {
       '  ' + text,
     ];
     expect(await search([''], text, draft)).toBe('missing');
+  });
+  it('keeps task heading text inside the launch task', async () => {
+    const lines = [
+      '› SessionHub instructions:',
+      '  Example',
+      '',
+      '  SessionHub task:',
+      '  Explain',
+      '  SessionHub task:',
+      '  again',
+    ];
+    expect(await search(lines, 'Explain SessionHub task: again')).toBe('found');
+    expect(await search(lines, 'Explain')).toBe('missing');
+  });
+
+  it('recognizes wrapped launch instructions in scrollback', () => {
+    const rows = [
+      '› SessionHub',
+      '  instructions:',
+      '  Example',
+      '',
+      '  SessionHub task:',
+      '  Fix it',
+    ].map((text) => ({ text, background: 'grey' }));
+    expect(scrollbackLine(rows, codex, 'Fix it', 0)).toBe(1);
+  });
+
+  it('verifies a clipped task against wrapped instructions on an earlier screen', async () => {
+    const first = ['› SessionHub instr', '  uctions:', '  Example'];
+    const last = ['', '  SessionHub task:', '  Fix it'];
+    const screen = {
+      send: async (key: string) =>
+        (key === 'page' ? first : last).map((text) => ({ text, background: 'grey' })),
+    };
+    expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+  });
+
+  it('tracks a repeated Codex prompt moving down from row zero', async () => {
+    const screen = {
+      send: async (key: string) => ['› ok', '', key === 'page' ? '› ok' : 'Done'].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
   });
 });

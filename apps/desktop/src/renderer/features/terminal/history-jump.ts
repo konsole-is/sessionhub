@@ -50,16 +50,35 @@ export function looksSame(other: string, wanted: string): boolean {
  * The text of the message that starts on row y. The agent draws all rows of a message, also the
  * blank ones, on one background. Without colors, the message ends at its first blank row.
  */
-function messageAt(rows: ScreenRow[], y: number, mark: string): string {
+function messageAt(rows: ScreenRow[], y: number, messageMark: string, prefix: string): string {
   const { text, background } = rows[y]!;
-  let message = text.slice(mark.length);
+  let message = text.slice(prefix.length);
   for (let i = y + 1; i < rows.length; i++) {
     const next = rows[i]!;
-    if (next.text.startsWith(mark) || next.background !== background) break;
+    if (next.text.startsWith(messageMark) || next.background !== background) break;
     if (background === null && next.text.trim() === '') break;
     message += next.text;
   }
   return squash(message);
+}
+
+function startsLaunch(rows: ScreenRow[], y: number, history: TerminalHistory): boolean {
+  if (!history.launchTask) return false;
+  const heading = squash(history.launchTask.instructions);
+  const first = rows[y]!;
+  let text = squash(first.text.slice(history.messageMark.length));
+  while (text !== heading && heading.startsWith(text)) {
+    const next = rows[++y];
+    if (
+      !next ||
+      next.background !== first.background ||
+      !next.text.trim() ||
+      next.text.startsWith(history.messageMark)
+    )
+      return false;
+    text += squash(next.text);
+  }
+  return text === heading;
 }
 
 function conversation(rows: ScreenRow[], history: TerminalHistory): ScreenRow[] {
@@ -82,15 +101,12 @@ function matches(
   for (const [y, row] of rows.entries()) {
     let mark = history.messageMark;
     if (row.text.startsWith(mark)) {
-      task =
-        row.text.slice(mark.length).trimEnd() === history.launchTask?.instructions
-          ? history.launchTask.task
-          : undefined;
+      task = startsLaunch(rows, y, history) ? history.launchTask?.task : undefined;
     } else if (task && row.text.trimEnd() === task) {
       mark = task;
       task = undefined;
     } else continue;
-    if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
+    if (fits(messageAt(rows, y, history.messageMark, mark), wanted)) found.push(y);
   }
   return found;
 }
@@ -107,7 +123,7 @@ export function scrollbackLine(
 }
 
 /** How many rows the text moved down from one screen to the next. */
-function movedDown(from: ScreenRow[], to: ScreenRow[]): number {
+function movedDown(from: ScreenRow[], to: ScreenRow[], history: TerminalHistory): number {
   const [before, after] = [from, to].map((rows) => rows.map(({ text }) => text)) as [
     string[],
     string[],
@@ -119,7 +135,7 @@ function movedDown(from: ScreenRow[], to: ScreenRow[]): number {
   for (let by = 0; by < end; by++) {
     let score = 0;
     // The agent can keep a row on top, which does not move.
-    for (let y = 1; y + by < end; y++) {
+    for (let y = history.launchTask ? 0 : 1; y + by < end; y++) {
       if (before[y] !== after[y + by]) score--;
       else if (before[y]!.trim() !== '') score += 2;
     }
@@ -170,9 +186,10 @@ export async function jumpToMessage(
     if (launch && !insideLaunch && toPass === 0) {
       for (let y = rows.length - 1; y >= 0; y--) {
         const line = rows[y]!.text.trimEnd();
-        if (line === launch.task) sawTask ||= fits(messageAt(rows, y, launch.task), wanted);
+        if (line === launch.task)
+          sawTask ||= fits(messageAt(rows, y, history.messageMark, launch.task), wanted);
         if (!line.startsWith(history.messageMark)) continue;
-        if (sawTask && line === history.messageMark + launch.instructions) {
+        if (sawTask && startsLaunch(rows, y, history)) {
           insideLaunch = true;
           still = 0;
           passed = null;
@@ -190,7 +207,7 @@ export async function jumpToMessage(
     const next = conversation(await screen.send(keys), history);
     still = sameTop(rows, next) ? still + 1 : 0;
     if (passed !== null) {
-      passed += movedDown(rows, next);
+      passed += movedDown(rows, next, history);
       if (passed >= next.length) passed = null;
     }
     rows = next;
@@ -210,7 +227,7 @@ async function moveNearTop(
     if (signal.aborted) return 'stopped';
     const next = conversation(await screen.send(history.down), history);
     // Another message with the same text can be on the screen, so follow the rows.
-    const now = row - movedDown(next, rows);
+    const now = row - movedDown(next, rows, history);
     const task = rows[row]!.text.trimEnd() === history.launchTask?.task;
     if (now <= 0 || !matches(next, history, wanted, task).includes(now)) {
       if (!signal.aborted) await screen.send(history.up);
