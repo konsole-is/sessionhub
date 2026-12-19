@@ -954,12 +954,25 @@ export async function filesOnRef(
   }
   if (since && pending.length > 0) {
     const history = await statesSince(mirror ?? root, since, ref, pending, mirror);
+    const atMerge =
+      afterSquash && since !== ref
+        ? await treeEntries(
+            mirror ?? root,
+            since,
+            pending.map((file) => file.path),
+            mirror ? mirrorEnv(mirror) : undefined,
+          )
+        : null;
     for (const file of pending) {
       const want =
         file.status === 'deleted'
           ? DELETED
           : `${modeHere.get(file.path)} ${working.get(file.path)}`;
-      if (history.get(file.path)?.has(want)) landed.add(file.path);
+      const atMergeState = atMerge?.hashes.has(file.path)
+        ? `${atMerge.modes.get(file.path)} ${atMerge.hashes.get(file.path)}`
+        : DELETED;
+      if ((atMerge && atMergeState === want) || history.get(file.path)?.has(want))
+        landed.add(file.path);
     }
     const readEnv = mirror ? withObjects(join(mirror, 'objects'), env) : env;
     for (const file of pending) {

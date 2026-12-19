@@ -1213,6 +1213,34 @@ describe('end_turn done', () => {
     },
   );
 
+  it('uses the confirmed branch and head before the first PR poll', async () => {
+    const { dir, git } = committedWork();
+    const { url } = openPr('open', 1);
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    const { store, tools } = setup({
+      pullRequestStates: async () =>
+        new Map([
+          [
+            url,
+            {
+              state: 'merged',
+              headRefOid,
+              headRefName: 'feat/a',
+              baseRefName: 'main',
+            },
+          ],
+        ]),
+    });
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    git(dir, 'branch', '-m', 'unrelated');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-m', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('accepts a confirmed merged head without a local base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();
@@ -1329,6 +1357,12 @@ describe('end_turn done', () => {
     git(dir, 'branch', '-f', 'main', 'main^');
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
     git(dir, 'branch', '-f', 'main', mergeCommitOid);
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'b.txt'), 'newer\n');
+    git(dir, 'commit', '-qam', 'update b after merge');
+    git(dir, 'checkout', '-q', 'feat/a');
     await tools.call(caller, 'end_turn', report);
     expect(store.getSession('a')!.done).not.toBeNull();
   });

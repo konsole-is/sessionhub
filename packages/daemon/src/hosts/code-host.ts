@@ -7,7 +7,8 @@ import type {
 } from '@sessionhub/protocol';
 
 export type PullRequestState = PullRequestStatus['state'];
-export type PullRequestHead = Pick<PullRequestStatus, 'state' | 'headRefOid' | 'mergeCommitOid'>;
+export type PullRequestHead = Pick<PullRequestStatus, 'state' | 'headRefOid' | 'mergeCommitOid'> &
+  Partial<Pick<PullRequestStatus, 'headRefName' | 'baseRefName'>>;
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {

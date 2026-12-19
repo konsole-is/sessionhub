@@ -7,7 +7,6 @@ import type {
   DiffFile,
   FileLocation,
   FileRole,
-  PullRequestStatus,
   TestLink,
   Workspace,
 } from '@sessionhub/protocol';
@@ -120,13 +119,14 @@ export interface PullRequestBase {
 /**
  * The session's pull request for this folder: the one whose branch is the branch of the
  * folder, in the code host repository of the folder, an open one before a merged one.
- * Null when the session has no such pull request, or pull request polling is off.
+ * A fresh merge in `current` can match before the first poll. Null when none matches.
  */
 export async function folderPullRequest(
   store: Store,
   sessionId: string,
   root: string,
-): Promise<{ url: string; number: number; slug: string; pr: PullRequestStatus } | null> {
+  current?: ReadonlyMap<string, PullRequestHead>,
+): Promise<{ url: string; number: number; slug: string; pr: PullRequestHead } | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
   const repo = matchRemote(await remoteUrl(root));
@@ -137,7 +137,15 @@ export async function folderPullRequest(
     .trackedPullRequests()
     .flatMap((tracked) => {
       const ref = parsePullRequestUrl(tracked.url);
-      const pr = tracked.pr;
+      const fresh = current?.get(tracked.url);
+      const pr =
+        fresh?.state === 'merged'
+          ? {
+              ...fresh,
+              headRefName: fresh.headRefName ?? tracked.pr?.headRefName ?? null,
+              baseRefName: fresh.baseRefName ?? tracked.pr?.baseRefName ?? null,
+            }
+          : tracked.pr;
       return tracked.sessionId === sessionId &&
         pr?.headRefName === branch &&
         ref &&
@@ -427,9 +435,8 @@ export class ChangesService {
     current: ReadonlyMap<string, PullRequestHead>,
     dirty: boolean,
   ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'dirty'> {
-    const found = await folderPullRequest(this.store, sessionId, root);
-    const fresh = found && current.get(found.url);
-    const latest = fresh?.state === 'merged' ? fresh : found?.pr;
+    const found = await folderPullRequest(this.store, sessionId, root, current);
+    const latest = found?.pr;
     const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
     let baseline: string | null = null;
     if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {

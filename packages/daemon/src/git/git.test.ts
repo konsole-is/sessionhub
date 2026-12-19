@@ -195,6 +195,34 @@ describe('resolveBase', () => {
 });
 
 describe('filesOnRef', () => {
+  it('checks the squash tree in a blobless mirror after the base advances', async () => {
+    const { dir, git } = repo();
+    git('switch', '-qc', 'feature');
+    commit(git, dir, 'feature.txt', 'feature\n');
+    const afterSquash = git('rev-parse', 'HEAD');
+    const remote = repo();
+    remote.git('fetch', '-q', dir, 'main', 'feature');
+    remote.git('switch', '-qc', 'base', git('rev-parse', 'main'));
+    commit(remote.git, remote.dir, 'base.txt', 'at merge\n');
+    remote.git('merge', '--squash', '-q', afterSquash);
+    remote.git('commit', '-qm', 'squash');
+    const merge = remote.git('rev-parse', 'HEAD');
+    commit(remote.git, remote.dir, 'base.txt', 'newer\n');
+    const tip = remote.git('rev-parse', 'HEAD');
+    remote.git('config', 'uploadpack.allowFilter', 'true');
+    const mirror = mkdtempSync(join(tmpdir(), 'sessionhub-mirror-'));
+    remote.git('clone', '--bare', '-q', '--filter=blob:none', `file://${remote.dir}`, mirror);
+    const check = () =>
+      filesOnRef(dir, tip, [{ path: 'base.txt', status: 'modified' }], mirror, merge, {
+        committed: true,
+        afterSquash,
+      });
+    commit(git, dir, 'base.txt', 'at merge\n');
+    expect(await check()).toEqual(new Set(['base.txt']));
+    commit(git, dir, 'base.txt', 'base\n');
+    expect(await check()).toEqual(new Set());
+  });
+
   it.each([false, true])(
     'recognizes part of an edit present at squash time (mirror: %s)',
     async (mirrored) => {

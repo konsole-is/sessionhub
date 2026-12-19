@@ -5,7 +5,13 @@ type Result = Record<
   string,
   {
     pullRequest:
-      (StateNode & { headRefOid: string | null; mergeCommit: { oid: string } | null }) | null;
+      | (StateNode & {
+          headRefName: string;
+          baseRefName: string;
+          headRefOid: string | null;
+          mergeCommit: { oid: string } | null;
+        })
+      | null;
   } | null
 >;
 
@@ -21,7 +27,7 @@ export async function pullRequestStates(
   if (refs.length === 0) return states;
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { state isDraft headRefOid mergeCommit { oid } } }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { state isDraft headRefName baseRefName headRefOid mergeCommit { oid } } }`,
   );
   let data: Result;
   try {
@@ -35,6 +41,8 @@ export async function pullRequestStates(
     if (node)
       states.set(itemKey(ref), {
         state: stateOf(node),
+        headRefName: node.headRefName,
+        baseRefName: node.baseRefName,
         headRefOid: node.headRefOid,
         mergeCommitOid: node.mergeCommit?.oid,
       });
