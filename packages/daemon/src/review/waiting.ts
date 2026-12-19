@@ -47,10 +47,11 @@ export interface WaitingOptions {
   botReviewsFrom?: number;
   /** The ids of the entries that auto-fix sent to the session: they wait for the session. */
   sent?: ReadonlySet<string>;
+  /** The time each discussion opened, keyed like questions. */
+  discussions?: ReadonlyMap<string, number>;
   /**
    * The questions that the session handed back with ask_owner, by the id of the review
-   * thread, of the comment or review, or "conflict". The entry waits with the question until
-   * the owner reads it after the question.
+   * thread, of the comment or review, or "conflict". The question stays visible throughout an open discussion.
    */
   questions?: ReadonlyMap<string, { text: string; at: number }>;
 }
@@ -67,7 +68,7 @@ export interface WaitingOptions {
  *   its author is on `waitingBots`.
  * - A merge conflict of an open pull request waits.
  * - An entry that auto-fix sent waits for the session instead, unless the session asked a
- *   question about it. A question makes its entry wait whatever its kind.
+ *   question about it or the owner opened a discussion.
  */
 export function waitingEntries(
   detail: PullRequestDetail | IssueDetail,
@@ -121,7 +122,7 @@ export function waitingEntries(
       });
     }
     const open = detail.state === 'open' || detail.state === 'draft';
-    if (open && detail.mergeable === 'conflicting') {
+    if (open && detail.mergeable === 'conflicting' && !marks.has('conflict')) {
       entries.push({
         kind: 'conflict',
         id: 'conflict',
@@ -141,19 +142,40 @@ export function waitingEntries(
           ? kinds.conflicts
           : kinds.comments),
   );
-  for (const [ref, question] of options.questions ?? []) {
-    const entry = questionEntry(detail, ref, question.at);
-    if (!entry || (marks.get(entry.id) ?? -1) >= question.at) continue;
+  return withDiscussions(detail, marks, options, shown);
+}
+
+/** Open discussions remain visible from the cached host item while the viewer is unknown. */
+export function withDiscussions(
+  detail: PullRequestDetail | IssueDetail,
+  marks: ReadMarks,
+  options: WaitingOptions,
+  shown: WaitingEntry[] = [],
+): WaitingEntry[] {
+  const refs = new Set([
+    ...(options.discussions?.keys() ?? []),
+    ...(options.questions?.keys() ?? []),
+  ]);
+  for (const ref of refs) {
+    const question = options.questions?.get(ref);
+    const opened = options.discussions?.get(ref);
+    const at = question?.at ?? opened!;
+    const entry = discussionEntry(detail, ref, at);
+    if (!entry || (opened === undefined && (marks.get(entry.id) ?? -1) >= at)) continue;
     const same = shown.find((other) => other.kind === entry.kind && other.id === entry.id);
-    const asked = { question: question.text, askedAt: question.at };
-    if (same) Object.assign(same, asked);
-    else shown.push({ ...entry, ...asked });
+    const target = same ?? entry;
+    if (opened !== undefined) target.discussion = true;
+    if (question) {
+      target.question = question.text;
+      target.askedAt = question.at;
+    }
+    if (!same) shown.push(target);
   }
   return shown.sort((a, b) => a.at - b.at);
 }
 
-/** The entry that a question of the session is about, or null when it is gone from the item. */
-function questionEntry(
+/** The entry under discussion, or null when it is gone from the item. */
+export function discussionEntry(
   detail: PullRequestDetail | IssueDetail,
   ref: string,
   at: number,

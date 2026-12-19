@@ -79,6 +79,9 @@ function agentName(agent: string): string {
 
 export const AUTO_FIX_PURPOSE = 'new review feedback to handle';
 
+const PRIVATE_DISCUSSION =
+  'Private discussion only. Use reply_to_comment with the exact negative comment id above. Do not change code, push, post or resolve anything.';
+
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
 
@@ -105,6 +108,9 @@ export class ThreadService {
   private readonly sessions: SessionService;
   private readonly reviews: ReviewService;
   private readonly notifier: Notifier;
+
+  // A new fix can supersede an answer while it posts. Private messages never do.
+  private readonly posting = new Map<number, number>();
 
   constructor(options: ThreadServiceOptions) {
     this.store = options.store;
@@ -156,7 +162,15 @@ export class ThreadService {
     // The next poll copies the resolved mark from the code host, which would close it here again.
     if (thread.host && this.copiesOf(thread).some((copy) => copy.resolved))
       await this.reviews.setResolved(target, false);
-    return this.store.transaction(() => this.addAndSend(target, body));
+    const host = thread.host;
+    const key = host && this.reviews.keyOf(host.prUrl);
+    return this.store.transaction(() => {
+      if (!host || !key) return this.addAndSend(target, body);
+      this.store.openDiscussion(key, host.threadId, Date.now());
+      const reply = this.addAndSend(target, body, PRIVATE_DISCUSSION, 'reopen');
+      this.reviews.touch(key);
+      return reply;
+    });
   }
 
   private replyTarget(threadId: number, viewerArg: unknown): number {
@@ -199,7 +213,7 @@ export class ThreadService {
    * Sends an entry of a pull request or issue from the Git tab to a session that holds the
    * item. A review thread goes to its copy in that session. A comment, a review text or the
    * merge conflicts go to a thread of their own, which the Changes tab does not show. A
-   * question asks the session not to change code. With `fix` the session's reply is posted
+   * private message keeps the discussion open. With `fix` the session's reply is posted
    * on the code host, and its `resolved: true` resolves the entry.
    */
   async ask(params: AskParams): Promise<Thread> {
@@ -219,7 +233,7 @@ export class ThreadService {
           (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
       );
     const instruction = !params.fix
-      ? 'Answer with reply_to_comment. Do not change code unless I ask you to.'
+      ? PRIVATE_DISCUSSION
       : params.entry.kind === 'conflict'
         ? answering
           ? 'This answers your question. Resolve the merge conflicts as it says and push, then answer with reply_to_comment and resolved: true.'
@@ -227,8 +241,18 @@ export class ThreadService {
         : answering
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
+    const send = (target: number) => {
+      this.store.openDiscussion(item.key, ref, Date.now());
+      if (params.fix) {
+        this.store.clearHostQuestion(item.key, ref);
+        this.store.updateThread(target, { fix: true, resolved: false });
+      }
+      const result = this.addAndSend(target, body, instruction, params.fix ? 'fix' : 'private');
+      if (params.fix) this.posting.delete(target);
+      this.reviews.touch(item.key);
+      return result;
+    };
     if (params.entry.kind === 'thread') {
-      this.store.clearHostQuestion(item.key, ref);
       const copy = this.store
         .hostThreadCopies(params.entry.id)
         .find((thread) => thread.host?.prUrl === item.url);
@@ -240,23 +264,17 @@ export class ThreadService {
       const target = this.replyTarget(copy.id, params.sessionId);
       const thread = this.get(target);
       this.checkReply(thread, body);
-      if (this.copiesOf(thread).some((other) => other.resolved))
+      if (params.fix && this.copiesOf(thread).some((other) => other.resolved))
         await this.reviews.setResolved(target, false);
-      return this.store.transaction(() => {
-        this.store.updateThread(target, { fix: params.fix });
-        return this.addAndSend(target, body, instruction);
-      });
+      return this.store.transaction(() => send(target));
     }
     const kind = params.entry.kind;
     const sessionId = this.entrySession(item, params.sessionId);
-    // A new question or fix request answers the session's question about the entry.
-    this.store.clearHostQuestion(item.key, ref);
     return this.store.transaction(() => {
       const threadId = this.entryThread(item, sessionId, { kind, id: params.entry.id });
       if (kind !== 'conflict')
         this.refreshQuote(threadId, this.entryText(item, { kind, id: params.entry.id }));
-      this.store.updateThread(threadId, { fix: params.fix, resolved: false });
-      return this.addAndSend(threadId, body, instruction);
+      return send(threadId);
     });
   }
 
@@ -380,10 +398,10 @@ export class ThreadService {
 
   /**
    * The session hands the entry of its thread `threadId` back to the owner with `question`,
-   * through ask_owner. The entry then waits for the owner with the question, and the thread
-   * is no longer sent to fix.
+   * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
-  askOwner(sessionId: string, threadId: number, question: string): void {
+  askOwner(sessionId: string, commentId: number, question: string): void {
+    const threadId = Math.abs(commentId);
     const thread = this.get(threadId);
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
@@ -398,8 +416,13 @@ export class ThreadService {
     const name = agentName(session.agent);
     this.store.transaction(() => {
       this.store.addMessage({ threadId, author: 'agent', authorName: name, body: question });
-      this.store.setHostQuestion(key, ref, question, Date.now());
-      this.store.updateThread(threadId, { fix: false });
+      const at = Date.now();
+      this.store.openDiscussion(key, ref, at);
+      this.store.setHostQuestion(key, ref, question, at);
+      if (commentId > 0) {
+        this.store.updateThread(threadId, { fix: false });
+        this.posting.delete(threadId);
+      }
     });
     this.changed(sessionId);
     this.reviews.questionAsked(key);
@@ -457,7 +480,12 @@ export class ThreadService {
    * message cannot reach the agent, so the rollback leaves no message that the agent
    * did not get.
    */
-  private addAndSend(threadId: number, body: string, instruction?: string): Thread {
+  private addAndSend(
+    threadId: number,
+    body: string,
+    instruction?: string,
+    mode: 'private' | 'reopen' | 'fix' | 'local' = 'local',
+  ): Thread {
     const thread = this.get(threadId);
     const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
     const reviewer = !thread.host
@@ -470,8 +498,9 @@ export class ThreadService {
       reviewer &&
       !thread.messages.some((message) => message.author === 'you' && message.id > reviewer.id);
     this.checkReply(thread, body);
+    // Signed references keep late private replies private across restarts and concurrent fixes.
     const text = formatComment(
-      thread,
+      mode === 'private' || mode === 'reopen' ? { ...thread, id: -thread.id } : thread,
       body,
       unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
       instruction,
@@ -482,7 +511,8 @@ export class ThreadService {
       authorName: 'You',
       body: body.trim() || 'Look at this review comment.',
     });
-    const resolved = this.copiesOf(thread).filter((copy) => copy.resolved);
+    const resolved =
+      mode === 'private' ? [] : this.copiesOf(thread).filter((copy) => copy.resolved);
     for (const copy of resolved) this.store.updateThread(copy.id, { resolved: false });
     const label = { from: 'owner', purpose: 'a comment on your work to act on' } as const;
     if (!this.sessions.sendToAgent(thread.sessionId, text, { label })) {
@@ -499,17 +529,18 @@ export class ThreadService {
   /**
    * The agent's answer through reply_to_comment, and what the agent is told back. An
    * owner's thread, or a comment, review text or conflict from the Git tab, is resolved with
-   * `resolve`; a comment or review text then counts as read. `resolve` also withdraws the
-   * question that the session asked about the entry. On a thread sent to fix the answer is
+   * `resolve`. A comment or review text then counts as read. On a thread sent to fix the answer is
    * posted on the code host, and `resolve` resolves a review thread there and records the
-   * entry as fixed. When the post fails, the answer stays for the owner to post.
+   * entry as fixed. Only the owner can close the discussion. A negative comment id always
+   * routes the reply to private chat. A failed post leaves the answer for the owner to post.
    */
   async agentReply(
     sessionId: string,
-    threadId: number,
+    commentId: number,
     text: string,
     resolve: boolean,
   ): Promise<string> {
+    const threadId = Math.abs(commentId);
     const thread = this.get(threadId);
     if (thread.sessionId !== sessionId)
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
@@ -519,11 +550,17 @@ export class ThreadService {
     const host = thread.host;
     const entry = host?.entry;
     const key = host ? this.reviews.keyOf(host.prUrl) : null;
+    const ref = entry === 'conflict' ? 'conflict' : host?.threadId;
+    const discussing = key && ref && this.store.hasDiscussion(key, ref);
+    if (commentId < 0 || (discussing && !thread.fix)) {
+      this.changed(sessionId);
+      return 'Reply recorded.';
+    }
     let answer = 'Reply recorded.';
     if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
     if (resolve && key) {
       // markRead and touch settle the session, so the question goes first.
-      this.store.clearHostQuestion(key, entry === 'conflict' ? 'conflict' : host!.threadId);
+      if (!discussing) this.store.clearHostQuestion(key, ref!);
       // An edit after the text that the agent got still waits.
       if (entry === 'comment' || entry === 'review')
         this.reviews.markRead(key, [host!.threadId], lastHostText(thread.messages)?.at);
@@ -534,8 +571,8 @@ export class ThreadService {
         .messages.filter((m) => m.author === 'agent')
         .at(-1)!;
       // A request that the owner sends while the answer posts starts a fix of its own.
-      const newer = () =>
-        this.get(threadId).messages.some((m) => m.author === 'you' && m.id > reply.id);
+      this.posting.set(threadId, reply.id);
+      const newer = () => this.posting.get(threadId) !== reply.id;
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);
         if (resolve && !entry && !newer()) {
@@ -546,14 +583,17 @@ export class ThreadService {
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
-      if (resolve && key && !newer()) {
-        this.reviews.recordFix(
-          key,
-          entry === 'conflict' ? 'conflict' : host.threadId,
-          entry ? null : host.threadId,
-          entry === 'comment' ? lastHostText(thread.messages)?.at : undefined,
-        );
-        this.store.updateThread(threadId, { fix: false });
+      if (!newer()) {
+        this.posting.delete(threadId);
+        if (resolve && key) {
+          this.reviews.recordFix(
+            key,
+            entry === 'conflict' ? 'conflict' : host.threadId,
+            entry ? null : host.threadId,
+            entry === 'comment' ? lastHostText(thread.messages)?.at : undefined,
+          );
+          this.store.updateThread(threadId, { fix: false });
+        }
       }
     }
     this.changed(sessionId);

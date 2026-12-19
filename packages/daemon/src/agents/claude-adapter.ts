@@ -116,7 +116,7 @@ function isAlive(pid: number): boolean {
 
 /** The thread id in a prompt that sessionhub typed for a comment. */
 function commentIdOf(prompt: string): number | null {
-  const id = prompt.match(/^\[sessionhub comment (\d+) /)?.[1];
+  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
   return id === undefined ? null : Number(id);
 }
 
@@ -739,12 +739,14 @@ export function collectTranscriptReplies(
   if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
   let answers = 0;
   for (const thread of waiting) {
-    const comment = reached.get(thread.id);
+    const commentId = reached.has(-thread.id) ? -thread.id : thread.id;
+    if (thread.resolved && commentId > 0) continue;
+    const comment = reached.get(commentId);
     const asked = thread.messages.at(-1)!.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
-    const names = new RegExp(`\\bcomment #?${thread.id}\\b`, 'i');
+    const names = new RegExp(`\\bcomment #?${commentId}\\b`, 'i');
     const answer = entries
       .slice(comment.from)
       .findLast(

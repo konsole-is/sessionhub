@@ -1165,6 +1165,18 @@ describe('collectTranscriptReplies', () => {
     expect(collectTranscriptReplies(store, codex)).toBe(0);
   });
 
+  it('matches a private prompt to the original thread in the transcript', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    store.updateThread(id, { resolved: true });
+    write([
+      user('10:01:00', `[sessionhub comment -${id} · f0.go line 1]\nWhy?`),
+      agent('10:02:00', 'An explanation.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(id)).toMatchObject({ body: 'An explanation.', fromTranscript: true });
+  });
+
   it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;

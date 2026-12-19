@@ -186,7 +186,7 @@ describe('useSpeechController', () => {
     await waitFor(() => expect(recorder).not.toBeNull());
     block();
     expect(s.hook.result.current.view.phase).toBe('listening');
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
     // The owner shows s2 and clicks its button, which stops the run.
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's2'));
     expect(s.speech.speech.stop).toHaveBeenCalled();
@@ -235,7 +235,7 @@ describe('useSpeechController', () => {
       phase: 'error',
       message: 'Speech to text stopped. Try again.',
     });
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
   });
 
   it('starts again after an error', async () => {

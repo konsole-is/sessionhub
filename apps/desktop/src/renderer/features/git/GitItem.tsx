@@ -330,12 +330,14 @@ function Conflicts({
   return (
     <div className={styles.panel}>
       <AutoFixNote thread={thread} />
-      <p>
-        {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
-        {files
-          ? 'These files have conflicts:'
-          : `${item.hostName} does not say which files have conflicts. Merge ${item.pullRequest?.baseRefName} into the branch to see them.`}
-      </p>
+      {item.pullRequest?.mergeable === 'conflicting' && (
+        <p>
+          {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
+          {files
+            ? 'These files have conflicts:'
+            : `${item.hostName} does not say which files have conflicts. Merge ${item.pullRequest?.baseRefName} into the branch to see them.`}
+        </p>
+      )}
       {files && (
         <ul className={styles.files}>
           {files.map((file) => (
@@ -348,6 +350,7 @@ function Conflicts({
         sessionId={sessionId}
         entry={entry}
         thread={thread}
+        discussion={waiting?.discussion ?? false}
         question={waiting?.question ?? null}
         waitingId={waiting?.id ?? null}
       />

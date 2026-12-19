@@ -584,7 +584,7 @@ describe('ThreadService.reply on a GitHub review thread', () => {
       await threads.reply(thread!.id, 'Fix it', 'A');
       expect(host.written).toHaveLength(1);
       expect(host.written[0]![1]).toContain('Fix it');
-      expect(host.written[0]![1].endsWith('Fix it')).toBe(true);
+      expect(host.written[0]![1].endsWith('\r')).toBe(false);
       await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
       expect(host.written).toEqual([host.written[0], ['term-A', '\r']]);
     } finally {
@@ -825,7 +825,7 @@ describe('ThreadService.ask from the Git tab', () => {
       ],
     });
     expect(typed()).toContain('GitHub comment by bob');
-    expect(typed()).toContain('Do not change code unless I ask you to.');
+    expect(typed()).toContain('Do not change code');
     expect(await view('A')).toEqual([]);
     expect(reviews.gitView('A').threads.map((t) => t.id)).toEqual([thread.id]);
     expect(operations()).toEqual([]);
@@ -841,6 +841,19 @@ describe('ThreadService.ask from the Git tab', () => {
     await expect(
       threads.ask({ ...ask, key: 'github:acme/widgets#9', body: 'Why?' }),
     ).rejects.toThrow('no longer listed');
+  });
+
+  it('keeps a follow-up from Changes private during an active fix', async () => {
+    const { threads, reopen, typed, store, operations, copyOf } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const id = copyOf['A']!;
+    store.updateThread(id, { fix: true });
+    await threads.reply(id, 'Can you explain?');
+    const ref = Number(typed().match(/sessionhub comment (-?\d+)/)![1]);
+    await threads.agentReply('A', ref, 'Explanation.', true);
+    expect(operations()).toEqual([]);
+    expect(store.getThread(id)).toMatchObject({ fix: true, resolved: false });
+    expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
   });
 
   it('keeps the session answer to a question private until the owner posts it', async () => {
@@ -859,7 +872,54 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(operations()).toEqual([]);
   });
 
-  it('posts the reply to a review thread sent to fix, resolves it and shows it as Auto-fixed', async () => {
+  it.each(['private', 'fix'])(
+    'keeps the destinations separate when the %s reply arrives first',
+    async (first) => {
+      const { threads, reopen, typed, operations, reviews, store } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const entry = { key: KEY, sessionId: 'A', entry: { kind: 'thread' as const, id: 'T1' } };
+      const thread = await threads.ask({ ...entry, body: 'Rename it.', fix: true });
+      await threads.ask({ ...entry, body: 'What does that mean?', fix: false });
+      await vi.waitFor(() => expect(typed()).toContain('What does that mean?'));
+      const ids = [...typed().matchAll(/sessionhub comment (-?\d+)/g)].map((match) =>
+        Number(match[1]),
+      );
+      expect(ids).toHaveLength(2);
+      const answer = () => threads.agentReply('A', ids[1]!, 'Private explanation.', true);
+      const finish = () => threads.agentReply('A', ids[0]!, 'Fixed.', true);
+      if (first === 'private') {
+        await answer();
+        expect(operations()).toEqual([]);
+        await finish();
+      } else {
+        await finish();
+        await answer();
+      }
+      const replies = store.getThread(thread.id)!.messages.filter((m) => m.author === 'agent');
+      expect(replies.filter((m) => m.postedToHost).map((m) => m.body)).toEqual(['Fixed.']);
+      expect(reviews.gitView('A').items[0]!.waiting).toContainEqual(
+        expect.objectContaining({ threadId: 'T1', discussion: true }),
+      );
+    },
+  );
+
+  it('keeps the decision open through a private follow-up and resolved agent reply', async () => {
+    const { threads, reopen, reviews, operations, typed } = withItem([{ id: 'A' }], []);
+    reopen('A');
+    const entry = { key: KEY, sessionId: 'A', entry: { kind: 'comment' as const, id: 'IC_2' } };
+    const thread = await threads.ask({ ...entry, body: '', fix: true });
+    threads.askOwner('A', thread.id, 'Proceed?');
+    await threads.ask({ ...entry, body: 'Why?', fix: false });
+    await vi.waitFor(() => expect(typed()).toContain('Why?'));
+    const id = Number([...typed().matchAll(/sessionhub comment (-?\d+)/g)].at(-1)![1]);
+    await threads.agentReply('A', id, 'Here is why.', true);
+    expect(operations()).toEqual([]);
+    expect(reviews.gitView('A').items[0]!.waiting).toContainEqual(
+      expect.objectContaining({ id: 'IC_2', question: 'Proceed?', discussion: true }),
+    );
+  });
+
+  it('posts the reply to a review thread sent to fix, resolves it and leaves the discussion open', async () => {
     const { threads, reopen, reviews, typed, operations, store } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
     const thread = await threads.ask({
@@ -874,10 +934,10 @@ describe('ThreadService.ask from the Git tab', () => {
     await threads.agentReply('A', thread.id, 'Renamed it.', true);
     expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
-    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'T1', threadId: 'T1' }]);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });
 
-  it('answers a comment sent to fix with a comment that quotes it, and marks it read and fixed', async () => {
+  it('answers a comment sent to fix with a comment that quotes it, and keeps the discussion open', async () => {
     const { threads, reopen, reviews, mutations, store } = withItem([{ id: 'A' }], []);
     reopen('A');
     const thread = await threads.ask({
@@ -890,12 +950,10 @@ describe('ThreadService.ask from the Git tab', () => {
     await threads.agentReply('A', thread.id, 'Done.', true);
     expect(mutations.at(-1)!.body).toMatch(/^> @bob: .*\n\nDone\.$/);
     expect(store.hostItemMarks().get(KEY)?.has('IC_2')).toBe(true);
-    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([
-      { id: 'IC_2', threadId: null },
-    ]);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });
 
-  it('posts nothing for merge conflicts sent to fix, and records them as fixed', async () => {
+  it('posts nothing for merge conflicts sent to fix, and keeps the discussion open', async () => {
     const { threads, reopen, reviews, typed, operations } = withItem([{ id: 'A' }], []);
     reopen('A');
     const thread = await threads.ask({
@@ -909,7 +967,7 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(typed()).toContain('Resolve the merge conflicts and push');
     await threads.agentReply('A', thread.id, 'Merged main in.', true);
     expect(operations()).toEqual([]);
-    expect(reviews.gitView('A').items[0]!.autoFixed).toMatchObject([{ id: 'conflict' }]);
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });
 
   it('sends a plain fix request without the answer wording when no question waits', async () => {

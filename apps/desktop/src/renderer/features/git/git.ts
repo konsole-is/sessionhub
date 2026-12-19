@@ -129,11 +129,15 @@ export const itemTabLabels: Record<ItemTab, string> = {
   pulls: 'Pull requests',
 };
 
-/** The tabs of an item. Conflicts shows only while the pull request has conflicts. */
+/** The tabs of an item. Conflicts stays available while its discussion is open. */
 export function itemTabs(item: HostItem): ItemTab[] {
   if (item.kind === 'issue') return ['summary', 'conversation', 'pulls'];
   const tabs: ItemTab[] = ['summary', 'conversation'];
-  if (item.pullRequest?.mergeable === 'conflicting') tabs.push('conflicts');
+  if (
+    item.pullRequest?.mergeable === 'conflicting' ||
+    item.waiting.some((entry) => entry.kind === 'conflict' && entry.discussion)
+  )
+    tabs.push('conflicts');
   tabs.push('commits', 'checks');
   return tabs;
 }
@@ -172,7 +176,12 @@ export function actionRows(item: HostItem): ActionRow[] {
       hint: waiting === 0 ? null : 'Open them',
       tone: waiting === 0 ? 'neutral' : 'waiting',
       ...(waiting === 0 ? {} : { count: waiting }),
-      action: waiting === 0 ? null : { kind: 'tab', tab: 'conversation', filter: 'waiting' },
+      action:
+        waiting === 0
+          ? null
+          : waiting === 1 && item.waiting[0]?.kind === 'conflict'
+            ? { kind: 'tab', tab: 'conflicts' }
+            : { kind: 'tab', tab: 'conversation', filter: 'waiting' },
     },
     {
       id: 'autoFixed',

@@ -928,6 +928,7 @@ export class Store {
       'host_fixes',
       'host_sends',
       'host_questions',
+      'host_discussions',
       'host_alerts',
       'ci_results',
     ];
@@ -978,6 +979,34 @@ export class Store {
       sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
     }
     return sends;
+  }
+
+  /** The ref is a review thread, comment or review id, or "conflict". */
+  openDiscussion(key: string, ref: string, at: number): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO host_discussions (key, ref, opened_at) VALUES (?, ?, ?)')
+      .run(key, ref, at);
+  }
+
+  hasDiscussion(key: string, ref: string): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM host_discussions WHERE key = ? AND ref = ?')
+      .get(key, ref);
+  }
+
+  discussions(key: string): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT ref, opened_at FROM host_discussions WHERE key = ?')
+      .all(key) as Row[];
+    return new Map(rows.map((row) => [row.ref as string, row.opened_at as number]));
+  }
+
+  clearConflictMark(key: string): void {
+    this.db.prepare("DELETE FROM host_item_marks WHERE key = ? AND entry_id = 'conflict'").run(key);
+  }
+
+  closeDiscussion(key: string, ref: string): void {
+    this.db.prepare('DELETE FROM host_discussions WHERE key = ? AND ref = ?').run(key, ref);
   }
 
   /**
@@ -1476,7 +1505,7 @@ export class Store {
   threadsAwaitingAgent(sessionId: string): Thread[] {
     return this.threadsOf(sessionId).filter((thread) => {
       const last = thread.messages.at(-1);
-      return !thread.resolved && last !== undefined && last.author === 'you';
+      return last?.author === 'you';
     });
   }
 

@@ -236,7 +236,10 @@ export const toolSchemas = {
       .describe('One or two plain sentences: what the owner must look at, and why.'),
   }),
   reply_to_comment: z.object({
-    comment_id: z.number().int().positive(),
+    comment_id: z
+      .number()
+      .int()
+      .refine((id) => id !== 0),
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
@@ -269,7 +272,10 @@ export const toolSchemas = {
       .max(50),
   }),
   ask_owner: z.object({
-    comment_id: z.number().int().positive(),
+    comment_id: z
+      .number()
+      .int()
+      .refine((id) => id !== 0),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
   }),
   spawn_session: z.object({

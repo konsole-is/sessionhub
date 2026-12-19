@@ -561,6 +561,8 @@ export interface WaitingEntry {
   author: HostUser | null;
   /** When it was written or last changed. */
   at: number;
+  /** Stays open until the owner resolves it, independently of read marks and fixes. */
+  discussion?: boolean;
   /** The question of the session, when the session handed the entry back with `ask_owner`. */
   question?: string;
   /** When the session asked `question`. */

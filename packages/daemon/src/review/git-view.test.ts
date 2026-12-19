@@ -313,6 +313,27 @@ describe('ReviewService items', () => {
     expect(host.writes).toEqual(['resolve T1', 'unresolve T1']);
   });
 
+  it('keeps a discussion visible across read marks and fixes until local resolution', async () => {
+    const { store, reviews, host } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const key = 'github:acme/widgets#5';
+    store.openDiscussion(key, 'T1', Date.now());
+    reviews.recordFix(key, 'C1', 'T1');
+    reviews.markRead(key, ['C1']);
+    const view = () => reviews.gitView('child').items[0]!;
+    expect(view().autoFixed).toEqual([]);
+    expect(view().waiting).toContainEqual(
+      expect.objectContaining({ threadId: 'T1', discussion: true }),
+    );
+    store.updateSession('child', { state: 'working' });
+    expect(reviews.asShown([store.getSession('child')!])[0]!.state).toBe('needs_you');
+    reviews.resolveDiscussion(key, 'T1');
+    expect(view().waiting.map((entry) => entry.threadId)).not.toContain('T1');
+    expect(view().autoFixed).toEqual([]);
+    expect(host.writes).toEqual([]);
+  });
+
   it('shows a fix as Auto-fixed until the owner says it looks right', async () => {
     const { store, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });

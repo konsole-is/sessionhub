@@ -298,6 +298,38 @@ describe('McpTools.call', () => {
     });
   });
 
+  it('keeps a private answer off the host even when the thread has a fix in progress', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/2',
+        threadId: 'T1',
+        outdated: false,
+      },
+    });
+    store.updateThread(threadId, { fix: true });
+    expect(
+      await tools.call(caller, 'reply_to_comment', {
+        comment_id: -threadId,
+        text: 'Just an explanation.',
+        resolved: true,
+      }),
+    ).toBe('Reply recorded.');
+    expect(store.getThread(threadId)).toMatchObject({
+      resolved: false,
+      fix: true,
+      messages: [{ body: 'Just an explanation.', postedToHost: false }],
+    });
+  });
+
   it('refuses a reply to a comment of another session', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
