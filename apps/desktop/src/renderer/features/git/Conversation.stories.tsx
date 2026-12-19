@@ -176,8 +176,15 @@ const item = prItem(221, {
     { threadId: 'tests', id: 't1', at: at(-16) },
   ],
 });
+const topics: Record<string, string> = {
+  changes: 'Detect reverts after a squash merge',
+  queue: 'Recheck the session before moving it to Done',
+  clear: 'Should Clear skip sessions that are still working?',
+  tests: 'Cover empty commits after a merge',
+};
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 function FlatPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof Conversation>) {
+  const [open, setOpen] = useState<string | null>(null);
   const client = useQueryClient();
   const [previous, setPrevious] = useState<HostItem | null>(null);
   const entries = conversation(item);
@@ -192,32 +199,63 @@ function FlatPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof 
   };
   return (
     <div className={styles.preview}>
-      <nav aria-label="Show entries" data-part>
-        {filters.map((id) => (
-          <button key={id} aria-pressed={id === filter} onClick={() => onFilter(id)}>
-            {conversationFilterLabels[id]} · {filterConversation(entries, id).length}
-          </button>
-        ))}
-        {previous && <button onClick={() => update(previous)}>Undo</button>}
-      </nav>
+      <div className={styles.bar} data-part>
+        <label>
+          Show{' '}
+          <select
+            value={filter}
+            onChange={(event) => {
+              onFilter(event.target.value as ConversationFilter);
+              setOpen(null);
+            }}
+          >
+            {filters.map((id) => (
+              <option key={id} value={id}>
+                {conversationFilterLabels[id]} ({filterConversation(entries, id).length})
+              </option>
+            ))}
+          </select>
+        </label>
+        {previous && (
+          <Button variant="ghost" onClick={() => update(previous)}>
+            Undo
+          </Button>
+        )}
+        <span>Newest first</span>
+      </div>
       {shown.length === 0 && <p>No entries in this view.</p>}
-      {shown.map((entry) => (
-        <Row key={entry.id} entry={entry} item={item} update={update} />
+      {entries.map((entry) => (
+        <Row
+          key={entry.id}
+          entry={entry}
+          item={item}
+          update={update}
+          visible={shown.includes(entry)}
+          expanded={open === entry.id}
+          onOpen={() => setOpen(open === entry.id ? null : entry.id)}
+        />
       ))}
     </div>
   );
 }
 
 function Row({
+  visible,
+  expanded,
+  onOpen,
   entry,
   item,
   update,
 }: {
+  visible: boolean;
+  expanded: boolean;
+  onOpen: () => void;
   entry: ConversationEntry;
   item: HostItem;
   update: (next: HostItem) => void;
 }) {
   const [panel, setPanel] = useState('');
+  const [draft, setDraft] = useState({ chat: '', reply: '' });
   const [chat, setChat] = useState<string[]>([]);
   const [replies, setReplies] = useState<string[]>([]);
   const toggle = (name: string) => setPanel(panel === name ? '' : name);
@@ -226,7 +264,8 @@ function Row({
   const last = messages.at(-1);
   const auto = entry.autoFixed;
   const privateChat = panel === 'chat';
-  const note = entry.question ?? (auto ? last?.body : null);
+  const [original] = useState(entry);
+  const note = original?.question ?? (original?.autoFixed ? last?.body : null);
   const decide = (action: 'accept' | 'reopen' | 'read' | 'resolve') => {
     const next = { ...item };
     if (action === 'accept' || action === 'reopen')
@@ -252,162 +291,233 @@ function Row({
       };
     }
     update(next);
+    if (action !== 'resolve') onOpen();
     setPanel('');
   };
   const path = thread?.path ?? '';
-  const split = path.lastIndexOf('/') + 1;
+  const first = messages[0];
+  const waiting = !!entry.waitingId;
+  const action = auto
+    ? 'Review fix'
+    : entry.question
+      ? 'Answer Codex'
+      : waiting
+        ? 'Review thread'
+        : '';
+  const channel = privateChat ? 'chat' : 'reply';
+  const count = messages.length + replies.length;
   return (
-    <article data-part data-entry={entry.id} tabIndex={-1}>
-      {thread && (
-        <header>
-          <button
-            className={styles.path}
-            onClick={() => toggle('changes')}
-            aria-label={'Open in Changes · ' + path}
-          >
-            <code>
-              {path.slice(0, split)}
-              <strong>{path.slice(split)}</strong>
-              {thread.line &&
-                ' · ' + (thread.startLine ? thread.startLine + '–' : '') + thread.line}{' '}
-              ↗
-            </code>
-          </button>
-          <span className={styles.status} data-waiting={!!entry.waitingId}>
-            {entry.question
-              ? 'Codex asks you'
-              : entry.waitingId
-                ? 'Waits for me'
-                : auto
-                  ? 'Auto-fixed'
-                  : ''}
-          </span>
-        </header>
-      )}
-      {panel === 'changes' && <aside>Preview only · Opens {path} in Changes.</aside>}
-      {thread && (
-        <div className={styles.meta}>
-          <Icon name="github" size={14} />
-          {thread.resolved ? 'Resolved' : 'Unresolved'}
-          {thread.outdated && ' · Outdated'}
-        </div>
-      )}
-      {messages.map((m) => (
-        <section key={m.id}>
-          <b>{m.author.login}</b>{' '}
+    <article
+      hidden={!visible}
+      data-entry={entry.id}
+
+      data-tone={auto ? 'fix' : waiting ? 'wait' : 'plain'}
+    >
+      <button
+        className={styles.row}
+        data-part
+        aria-expanded={expanded}
+        onClick={() => {
+          setPanel(entry.question ? 'chat' : '');
+          onOpen();
+        }}
+      >
+        <span className={styles.symbol}>
+          <Icon
+            name={auto ? 'check' : entry.question ? 'terminal' : thread ? 'file' : 'comment'}
+            size={17}
+          />
+        </span>
+        <span className={styles.subject}>
+          <span>{topics[entry.id] ?? first?.body}</span>
           <small>
-            {m.author.bot && 'Bot · '}
-            {when(m.createdAt)}
+            {thread ? path.split('/').at(-1) : first?.author.login} · {when(entry.at)}
+            {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
+            {!thread &&
+              replies.length > 0 &&
+              ' · ' + replies.length + (replies.length === 1 ? ' reply' : ' replies')}
           </small>
-          <p>{m.body}</p>
-        </section>
-      ))}
-      {replies.map((reply, i) => (
-        <section key={i}>
-          <b>You</b> <small>Public reply · Preview</small>
-          <p>{reply}</p>
-        </section>
-      ))}
-      {entry.question && <p className={styles.question}>{entry.question}</p>}
-      <footer>
-        {auto && (
-          <>
-            <Button variant="primary" onClick={() => decide('accept')}>
-              Looks right
-            </Button>
-            <Button variant="ghost" onClick={() => toggle('reopen')}>
-              Reopen…
-            </Button>
-          </>
-        )}
-        {entry.waitingId && !entry.question && (
-          <Button onClick={() => decide('read')}>Mark as read</Button>
-        )}
-        <span className={styles.spacer} />
-        <Button
-          variant={entry.question ? 'primary' : 'ghost'}
-          onClick={() => toggle('chat')}
-          aria-expanded={privateChat}
-        >
-          {entry.question ? 'Answer Codex' : 'Codex'}
-          {(note || chat.length > 0) && ' · ' + (Number(!!note) + chat.length)}
-        </Button>
-        <Button variant="ghost" onClick={() => toggle('github')} aria-expanded={panel === 'github'}>
-          <Icon name="github" size={14} /> GitHub ▾
-        </Button>
-      </footer>
-      {panel === 'reopen' && (
-        <aside>
-          <p>
-            {thread?.resolved
-              ? 'Reopen this thread on GitHub and move it to Waits for me?'
-              : 'Move this open thread from Auto-fixed to Waits for me?'}
-          </p>
-          <Button onClick={() => decide('reopen')}>
-            {thread?.resolved ? 'Reopen and move' : 'Move to Waits for me'}
-          </Button>
-          <Button variant="ghost" onClick={() => setPanel('')}>
-            Cancel
-          </Button>
-        </aside>
-      )}
-      {panel === 'github' && (
-        <aside>
-          <Button onClick={() => toggle('reply')}>Reply publicly…</Button>
+        </span>
+        <span className={styles.action}>
+          {expanded ? 'Close' : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
+        </span>
+        <Icon name={expanded ? 'up' : 'chevron'} size={14} />
+      </button>
+      {expanded && (
+        <div className={styles.detail}>
           {thread && (
-            <Button variant="ghost" onClick={() => decide('resolve')}>
-              {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only
-            </Button>
+            <div className={styles.meta}>
+              <button onClick={() => toggle('changes')}>Open in Changes ↗</button>
+              <code>
+                {path}
+                {thread.line &&
+                  ' · ' + (thread.startLine ? thread.startLine + '–' : '') + thread.line}
+              </code>
+              <span>
+                {thread.resolved ? 'Resolved' : 'Unresolved'} on GitHub
+                {thread.outdated && ' · Outdated'}
+              </span>
+            </div>
           )}
-          <p>
-            Everyone on the pull request can see this.{' '}
-            {auto && 'Changing the GitHub status keeps this fix in Auto-fixed.'}
-          </p>
-        </aside>
-      )}
-      {(privateChat || panel === 'reply') && (
-        <aside>
-          {privateChat && (
-            <>
-              <b>Private chat with Codex</b>
-              {!entry.question && ' · Nothing to answer'}
-              {auto && <p>Auto-fix sent this to Codex · {when(entry.at + 60000)}</p>}
-              {note && <p>Codex · {note}</p>}
-              {chat.map((text, i) => (
-                <p key={i}>You · {text}</p>
-              ))}
-            </>
+          {panel === 'changes' && (
+            <aside>Preview only · Opens the selected thread in Changes.</aside>
           )}
-          <form
-            key={panel}
-            onSubmit={(event) => {
-              event.preventDefault();
-              const text = String(new FormData(event.currentTarget).get('message')).trim();
-              if (!text) return;
-              if (privateChat) {
-                setChat([...chat, text]);
-                if (entry.question) decide('read');
-              } else {
-                setReplies([...replies, text]);
-                setPanel('');
-              }
-              event.currentTarget.reset();
-            }}
-          >
-            <label>
-              {privateChat
-                ? 'Message Codex privately'
-                : 'Public reply visible to everyone on the pull request'}
-              <textarea name="message" required />
-            </label>
-            <Button type="submit">
-              {privateChat ? 'Send privately' : 'Reply on GitHub'} · Preview
-            </Button>
-            <Button variant="ghost" onClick={() => setPanel('')}>
-              Close
-            </Button>
-          </form>
-        </aside>
+          {thread &&
+            messages.map((m) => (
+              <section key={m.id}>
+                <b>{m.author.login}</b>{' '}
+                <small>
+                  {m.author.bot && 'Bot · '}
+                  {when(m.createdAt)}
+                </small>
+                <p>{m.body}</p>
+              </section>
+            ))}
+          {replies.map((reply, i) => (
+            <section key={i}>
+              <b>You</b> <small>Public reply · Preview</small>
+              <p>{reply}</p>
+            </section>
+          ))}
+          {auto && (
+            <p className={styles.prompt}>Codex marked this fixed. Does the change look right?</p>
+          )}
+          {entry.question && !privateChat && (
+            <p className={styles.prompt}>Codex is waiting for your decision.</p>
+          )}
+          {(panel === '' || panel === 'more' || panel === 'changes') && (
+            <footer>
+              {auto && (
+                <>
+                  <Button variant="primary" onClick={() => decide('accept')}>
+                    Accept fix
+                  </Button>
+                  <Button variant="ghost" onClick={() => toggle('reopen')}>
+                    Reopen…
+                  </Button>
+                </>
+              )}
+              {waiting && !entry.question && (
+                <Button variant="primary" onClick={() => decide('read')}>
+                  Mark as read
+                </Button>
+              )}
+              {entry.question && (
+                <Button variant="primary" onClick={() => toggle('chat')}>
+                  Answer Codex privately
+                </Button>
+              )}
+              {!waiting && !auto && (
+                <Button onClick={() => toggle('reply')}>Reply on GitHub</Button>
+              )}
+              <Button
+                variant="ghost"
+                onClick={() => toggle('more')}
+                aria-expanded={panel === 'more'}
+              >
+                More actions <Icon name="down" size={12} />
+              </Button>
+            </footer>
+          )}
+          {panel === 'reopen' && (
+            <aside>
+              <p>
+                {thread?.resolved
+                  ? 'Reopen this thread on GitHub and move it to Waits for me?'
+                  : 'Move this open thread from Auto-fixed to Waits for me?'}
+              </p>
+              <Button onClick={() => decide('reopen')}>
+                {thread?.resolved ? 'Reopen and move' : 'Move to Waits for me'}
+              </Button>
+              <Button variant="ghost" onClick={() => setPanel('')}>
+                Cancel
+              </Button>
+            </aside>
+          )}
+          {panel === 'more' && (
+            <div className={styles.more}>
+              {!entry.question && (
+                <button onClick={() => toggle('chat')}>
+                  Private chat with Codex
+                  {(note || chat.length > 0) && ' (' + (Number(!!note) + chat.length) + ')'}
+                </button>
+              )}
+              {(waiting || auto) && (
+                <button onClick={() => toggle('reply')}>Reply publicly on GitHub</button>
+              )}
+              {thread && (
+                <button onClick={() => toggle('resolve')}>
+                  {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only…
+                </button>
+              )}
+            </div>
+          )}
+          {panel === 'resolve' && thread && (
+            <aside>
+              <p>
+                This changes the public thread on GitHub.
+                {auto && ' The fix will stay in Auto-fixed.'}
+              </p>
+              <Button onClick={() => decide('resolve')}>
+                {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only
+              </Button>
+              <Button variant="ghost" onClick={() => setPanel('')}>
+                Cancel
+              </Button>
+            </aside>
+          )}
+          {(privateChat || panel === 'reply') && (
+            <aside>
+              {privateChat && (
+                <>
+                  <b>Private chat with Codex</b>
+                  {!entry.question && ' · Nothing to answer'}
+                  {original.autoFixed && (
+                    <p>Auto-fix sent this to Codex · {when(entry.at + 60000)}</p>
+                  )}
+                  {note && <p>Codex · {note}</p>}
+                  {chat.map((text, i) => (
+                    <p key={i}>You · {text}</p>
+                  ))}
+                </>
+              )}
+              <form
+                key={panel}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const text = String(new FormData(event.currentTarget).get('message')).trim();
+                  if (!text) return;
+                  if (privateChat) {
+                    setChat([...chat, text]);
+                    if (entry.question) decide('read');
+                  } else {
+                    setReplies([...replies, text]);
+                    setPanel('');
+                  }
+                  setDraft({ ...draft, [channel]: '' });
+                }}
+              >
+                <label>
+                  {privateChat
+                    ? 'Message Codex privately'
+                    : 'Public reply visible to everyone on the pull request'}
+                  <textarea
+                    name="message"
+                    required
+                    value={draft[channel]}
+                    onChange={(e) => setDraft({ ...draft, [channel]: e.target.value })}
+                  />
+                </label>
+                <Button type="submit">
+                  {privateChat ? 'Send privately' : 'Reply on GitHub'} · Preview
+                </Button>
+                <Button variant="ghost" onClick={() => setPanel('')}>
+                  Close
+                </Button>
+              </form>
+            </aside>
+          )}
+        </div>
       )}
     </article>
   );

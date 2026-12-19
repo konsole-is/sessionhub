@@ -1,60 +1,82 @@
 .preview {
+  container-type: inline-size;
   overflow-wrap: anywhere;
 }
-.preview nav,
-.preview header,
-.preview footer,
-.meta {
+.bar,
+.row,
+.meta,
+.preview footer {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px;
 }
-.preview nav {
-  gap: 20px;
-}
-.preview nav button,
-.path {
-  background: none;
+.bar {
   color: var(--text-muted);
-  border: 0;
-  padding: 0;
+  font-size: var(--text-sm);
+  padding: 4px 0 16px;
+}
+.bar span {
+  margin-left: auto;
+}
+.bar select {
+  font: inherit;
+  margin-left: 6px;
+  padding: 5px 8px;
   cursor: pointer;
-  text-align: left;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.preview nav button {
-  padding: 10px 0;
-  border-bottom: 2px solid transparent;
-}
-.preview nav [aria-pressed='true'] {
-  border-color: var(--accent);
+  background: var(--surface);
   color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
 }
 .preview article {
+  --tone: var(--text-muted);
   border-top: 1px solid var(--border);
-  padding: 16px 0;
 }
-.preview header {
-  justify-content: space-between;
+.preview article[data-tone='fix'] {
+  --tone: var(--accent);
 }
-.preview code {
+.preview article[data-tone='wait'] {
+  --tone: var(--attention);
+}
+.row,
+.meta button,
+.more button {
+  background: none;
+  text-align: left;
+  color: inherit;
+  border: none;
+  cursor: pointer;
+}
+.row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 24px minmax(0, 1fr) auto 16px;
+  gap: 12px;
+  padding: 15px 10px;
   color: var(--text-muted);
-  font-size: var(--text-sm);
 }
-.preview strong {
+.row:hover,
+.more button:hover {
+  background: var(--surface-hover);
+}
+.row[aria-expanded='true'] {
+  background: var(--surface);
+  box-shadow: inset 2px 0 var(--tone);
+}
+.symbol {
+  display: grid;
+  place-items: center;
+  color: var(--tone);
+}
+.subject {
+  display: grid;
+  gap: 4px;
+  color: var(--text-soft);
+}
+.preview article:not([data-tone='plain']) .subject > span {
   color: var(--text);
   font-weight: 600;
-}
-.path:hover code,
-.path:hover strong {
-  color: var(--accent);
-}
-.status {
-  color: var(--accent);
-  font-size: var(--text-sm);
-  font-weight: 500;
+  font-size: 14px;
 }
 .preview small,
 .meta,
@@ -62,54 +84,84 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
-.meta {
-  margin-top: 5px;
+.action {
+  color: var(--tone);
+  font-weight: 500;
+  font-size: var(--text-sm);
 }
-.preview small {
-  margin-left: 6px;
+.detail {
+  padding: 8px 14px 18px 46px;
+  max-width: 860px;
+}
+.meta,
+.preview footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.meta {
+  margin: 8px 0 16px;
+}
+.meta button {
+  color: var(--accent);
+  padding: 0;
+}
+.meta code {
+  font-size: var(--text-xs);
 }
 .preview section {
-  margin: 12px 0;
+  margin: 14px 0;
 }
 .preview b {
   font-weight: 600;
 }
 .preview p {
-  margin: 4px 0 0;
+  margin: 4px 0;
   color: var(--text-soft);
   line-height: 1.6;
 }
-.spacer {
-  flex: 1;
+.preview .prompt {
+  color: var(--text);
+  margin: 18px 0 8px;
+  font-weight: 500;
 }
 .preview aside {
   margin-top: 12px;
-  padding: 8px 0;
-}
-.preview aside p {
-  margin: 6px 0 12px;
 }
 .preview textarea {
   display: block;
   width: 100%;
   margin: 8px 0;
+  padding: 10px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  padding: 8px;
   border-radius: var(--radius);
 }
-.status[data-waiting='true'] {
-  color: var(--attention);
+.more {
+  display: grid;
+  justify-items: start;
+  margin-top: 8px;
 }
-.preview .question {
-  color: var(--attention);
+.more button {
+  color: var(--text-soft);
+  padding: 7px 10px;
 }
-.preview footer {
-  margin-top: 10px;
-}
-.preview article:focus-visible {
-  outline: none;
-  box-shadow: -2px 0 var(--accent);
-  margin-left: -10px;
-  padding-left: 10px;
+@container (max-width:580px) {
+  .row {
+    grid-template-columns: 18px minmax(0, 1fr) 16px;
+    gap: 6px 10px;
+    padding: 12px 4px;
+  }
+  .action {
+    grid-column: 2;
+  }
+  .action:empty {
+    display: none;
+  }
+  .row > svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .detail {
+    padding: 6px 6px 16px;
+  }
 }
