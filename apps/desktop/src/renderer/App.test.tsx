@@ -1081,6 +1081,28 @@ describe('App focus zones', () => {
     expect(closed).toEqual(['sh1']);
   });
 
+  it('restores on the shell command and respects a later minimize when the shell arrives', async () => {
+    let open: number[] = [];
+    const { client } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => numberedShells(open)(),
+      'terminals.openShell': () => new Promise(() => {}),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    const minimize = () =>
+      user.click(screen.getByRole('button', { name: 'Minimize session panel' }));
+    await minimize();
+    openShell();
+    expect(screen.getByRole('tab', { name: /Activity/ })).toBeVisible();
+    await minimize();
+    open = [1];
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await user.click(screen.getByRole('button', { name: 'Show session panel' }));
+    expect(await screen.findByRole('tab', { name: /Shells 1/ })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Activity/, selected: true })).toBeVisible();
+  });
+
   it('closes the open shell of the focused row on Ctrl+Shift+W, and focuses the next tab', async () => {
     let open = [1, 2, 3];
     const { request, client } = setup([session({ state: 'idle' })], {
@@ -2792,4 +2814,48 @@ describe('App projects', () => {
     await userEvent.setup().keyboard('{Control>}{Tab}{/Control}');
     expect(await screen.findByRole('heading', { name: 'Plain work' })).toBeInTheDocument();
   });
+});
+
+describe('session panel visibility and file links', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it.each(['Minimize session panel', 'Changes', 'Git'])(
+    'pauses worktree requests after %s',
+    async (name) => {
+      const { client, request } = setup([session()], {
+        'worktrees.list': () => [],
+        'changes.get': () => changesView({ workspaces: [] }),
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      });
+      const user = userEvent.setup();
+      const minimize = name === 'Minimize session panel';
+      await user.click(await screen.findByRole(minimize ? 'button' : 'tab', { name }));
+      expect(callsOf(request, 'worktrees.list')).toHaveLength(1);
+      await act(() => client.invalidateQueries({ queryKey: ['worktrees'] }));
+      expect(callsOf(request, 'worktrees.list')).toHaveLength(1);
+      await user.click(
+        minimize
+          ? screen.getByRole('button', { name: 'Show session panel' })
+          : screen.getByRole('tab', { name: 'Overview' }),
+      );
+      await waitFor(() => expect(callsOf(request, 'worktrees.list')).toHaveLength(2));
+    },
+  );
+
+  it.each(['chart.PNG', 'demo.mp4', 'report.pdf'])(
+    'opens worktree media %s with the desktop viewer',
+    async (name) => {
+      const root = '/work/widgets-api';
+      const path = root + '/' + name;
+      const file: Artifact = { ...pr, kind: 'file', title: name, path, url: null, pr: null };
+      setup([session()], {
+        'files.locate': () => [{ root, path: name }],
+        'overview.get': () => overviewOf({ artifacts: [file] }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      await userEvent.setup().click(await screen.findByRole('link', { name }));
+      await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+      expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+    },
+  );
 });

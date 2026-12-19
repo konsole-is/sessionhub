@@ -60,7 +60,7 @@ export function SideColumn({
   style?: CSSProperties;
   children?: ReactNode;
 }) {
-  const { data: worktrees, error } = useWorktrees(session.id);
+  const { data: worktrees, error } = useWorktrees(session.id, visible);
   const bar = useRef<HTMLElement>(null);
   useFocusZone(minimized ? null : { kind: 'sideTabs' }, bar);
   const body = useRef<HTMLElement>(null);

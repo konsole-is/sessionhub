@@ -148,6 +148,7 @@ export function App() {
     (sessionId: string) =>
       void runShell(sessionId, () => {
         setTab((current) => (current === 'overview' ? current : 'terminal'));
+        setMinimized((all) => (all[sessionId] ? { ...all, [sessionId]: false } : all));
         return request('terminals.openShell', { sessionId });
       }),
     [runShell],

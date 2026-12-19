@@ -340,11 +340,8 @@ export function TerminalView({
     if (!listed) return;
     const before = shellCount.current;
     shellCount.current = shells.length;
-    if (before !== null && shells.length > before) {
-      onRestore?.();
-      choose('shells');
-    }
-  }, [listed, shells.length, choose, onRestore]);
+    if (!minimized && before !== null && shells.length > before) choose('shells');
+  }, [listed, shells.length, choose, minimized]);
 
   const layout = useRef<HTMLDivElement>(null);
   const zones = useZones();

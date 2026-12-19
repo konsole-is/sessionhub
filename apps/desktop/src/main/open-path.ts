@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
+import { usesDesktopViewer } from '../shared/viewer.ts';
 
 // Source files go only to the configured editor. A desktop association can run a script.
 const EDITOR_EXTENSIONS = new Set(
@@ -21,40 +22,6 @@ const EDITOR_NAMES = new Set([
   'rakefile',
   'justfile',
   'procfile',
-]);
-
-const PLAIN_FILES = new Set([
-  // Documents
-  '.pdf',
-  '.rtf',
-  '.odt',
-  '.ods',
-  '.odp',
-  '.docx',
-  '.xlsx',
-  '.pptx',
-  // Images
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.bmp',
-  '.tif',
-  '.tiff',
-  '.ico',
-  '.heic',
-  '.avif',
-  // Audio and video
-  '.mp3',
-  '.wav',
-  '.ogg',
-  '.flac',
-  '.m4a',
-  '.mp4',
-  '.mov',
-  '.webm',
-  '.mkv',
 ]);
 
 export interface OpenTarget {
@@ -123,11 +90,10 @@ function actionFor(
   if (isDirectory) return extname(basename(path)) ? 'reveal' : 'open';
   if (!isFile || (mode & 0o111) !== 0) return 'reveal';
   const name = basename(path).toLowerCase();
-  const extension = extname(name);
   if (
     EDITOR_NAMES.has(name) ||
     (name.includes('.') && EDITOR_EXTENSIONS.has(name.slice(name.lastIndexOf('.') + 1)))
   )
     return 'edit';
-  return PLAIN_FILES.has(extension) ? 'open' : 'reveal';
+  return usesDesktopViewer(path) ? 'open' : 'reveal';
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
+import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -121,9 +122,13 @@ export function Artifacts({
       );
       if (click !== pending.current) return;
       const location = result?.[0];
-      if (location) return onOpenFile(`${location.root}/${location.path}`);
+      if (location) {
+        if (usesDesktopViewer(location.path)) return bridge().openPath(path);
+        return onOpenFile(`${location.root}/${location.path}`);
+      }
       if (
         !result &&
+        !usesDesktopViewer(path) &&
         [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
       )
         return onOpenFile(path);
