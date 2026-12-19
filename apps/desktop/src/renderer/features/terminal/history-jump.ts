@@ -174,9 +174,10 @@ function movedDown(from: ScreenRow[], to: ScreenRow[], history: TerminalHistory)
   return best.by;
 }
 
-function newPromptRows(next: ScreenRow[], previous: ScreenRow[]): ScreenRow[] {
+function codexContent(next: ScreenRow[]) {
   // Codex can put its progress indicator and scroll hint between adjacent pages.
   let end = next.length;
+  let spacer = false;
   if (next.at(-1)?.text.trimStart().startsWith('↓ Bottom')) {
     end--;
     if (
@@ -184,21 +185,26 @@ function newPromptRows(next: ScreenRow[], previous: ScreenRow[]): ScreenRow[] {
       /^[•◦] Working/.test(next[end - 2]?.text.trimStart() ?? '')
     ) {
       end -= 2;
-      if (!next[end - 1]?.text.trim()) end--;
+      spacer = !next[end - 1]?.text.trim();
     }
   }
 
+  return { rows: next.slice(0, end), spacer };
+}
+
+const startsWithRows = (rows: ScreenRow[], prefix: ScreenRow[]) =>
+  prefix.every((row, i) => row.text === rows[i]?.text && row.background === rows[i]?.background);
+
+function newPromptRows(next: ScreenRow[], previous: ScreenRow[], spacer: boolean): ScreenRow[] {
+  const end = spacer ? next.length - 1 : next.length;
   for (let y = 1; y < end; y++) {
     const overlap = next.slice(y, end);
-    if (
-      overlap.some((row) => row.text.trim()) &&
-      overlap.every(
-        (row, i) => row.text === previous[i]?.text && row.background === previous[i]?.background,
-      )
-    ) {
+    if (overlap.some((row) => row.text.trim()) && startsWithRows(previous, overlap)) {
       return next.slice(0, y);
     }
   }
+  // Without colors the blank above Working can end a prompt. Codex indents continuation lines.
+  if (spacer && previous[0]?.background === null && !previous[0].text.startsWith('  ')) return next;
   return next.slice(0, end);
 }
 
@@ -280,9 +286,17 @@ export async function jumpToMessage(
     const next = conversation(await screen.send(keys), history);
     still = sameTop(rows, next) ? still + 1 : 0;
     if (launch && !insideLaunch) {
-      if (!still || movedDown(rows, next, history)) {
-        promptRows = appendContinuation(newPromptRows(next, rows), promptRows, history.messageMark);
-        passed = null;
+      const before = codexContent(rows).rows;
+      const { rows: after, spacer } = codexContent(next);
+      if (before.length !== after.length || !startsWithRows(before, after)) {
+        if (still && !movedDown(rows, next, history)) {
+          promptRows = after;
+        } else {
+          const fresh = newPromptRows(after, before, spacer);
+          promptRows = appendContinuation(fresh, promptRows, history.messageMark);
+          passed = null;
+          still = 0;
+        }
       }
     } else {
       promptRows = next;

@@ -724,4 +724,47 @@ describe('message markers', () => {
     );
     expect(top).toBe(3);
   });
+
+  it('refreshes prompts when the top stays unchanged and no shift can be measured', async () => {
+    const screen = {
+      send: async (key: string) =>
+        ['Header', 'Details', key === 'end' ? 'Answer' : '› ok'].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe('found');
+  });
+
+  it.each([
+    ['ok', 'found'],
+    ['okAnswer', 'missing'],
+  ])('preserves a no-color boundary above the progress footer for %s', async (text, result) => {
+    const screen = {
+      send: async (key: string) =>
+        (key === 'end'
+          ? ['Answer', '', 'More']
+          : ['Earlier', '› ok', '', '• Working', '', ' ↓ Bottom · esc']
+        ).map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(result);
+  });
+
+  it('does not count the same prompt again when only the progress footer changes', async () => {
+    let count = 0;
+    const screen = {
+      send: async () =>
+        ['› ok', '', 'Answer', '', '• Working ' + count++, '', ' ↓ Bottom · esc'].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it('does not count an unchanged prompt twice when the answer redraws', async () => {
+    const screen = {
+      send: async (key: string) =>
+        ['› ok', '', key === 'end' ? 'Answer' : 'Updated answer', ''].map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
 });
