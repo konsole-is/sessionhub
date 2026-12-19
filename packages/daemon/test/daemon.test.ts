@@ -2299,13 +2299,16 @@ describe('daemon over its socket', () => {
           ),
         );
       const messages = async () => {
-        await daemon.sessions.sendPrompt(session.id, 'marker', true);
+        await daemon.sessions.refreshAgents();
+        await daemon.sessions.deliverToAgent(session.id, 'marker', {
+          label: { from: 'sessionhub', purpose: 'test' },
+        });
         await waitFor(() => output().includes('got: marker'));
-        return oneLine(output()).match(/got: \[sessionhub restart\]/g) ?? [];
+        return output().match(/got: \[sessionhub restart\]/g) ?? [];
       };
       const write = (data: string) =>
         client.request('terminals.write', { terminalId: terminal.id, data });
-      return { hook, messages, write, output };
+      return { hook, messages, write, output, session };
     };
 
     it.each(['claude', 'codex'] as const)(
@@ -2357,6 +2360,30 @@ describe('daemon over its socket', () => {
       await hook('Notification', 'original', { notification_type: 'idle_prompt' });
       await write('\x15');
       await waitFor(() => oneLine(output()).includes('got: [sessionhub restart]'));
+    });
+
+    it('keeps the message when the owner presses Enter on an empty line', async () => {
+      const { hook, messages, write } = await recover('working');
+      await write('\r');
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it('withdraws the typed message if a new turn starts before Enter', async () => {
+      const { hook, messages, session } = await recover('working');
+      const write = daemon.host.write.bind(daemon.host);
+      const spy = vi.spyOn(daemon.host, 'write').mockImplementation((id, data) => {
+        write(id, data);
+        if (data.startsWith('[sessionhub restart]'))
+          daemon.store.updateSession(session.id, { state: 'working' });
+      });
+      try {
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+        expect(spy).toHaveBeenCalledWith(expect.any(String), '\x15');
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('cancels the message when another turn runs first', async () => {

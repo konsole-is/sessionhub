@@ -53,8 +53,9 @@ export class DraftTracker {
       else if (draft.pasting) draft.text.push(key);
       else if (SOFT_NEWLINES.has(key)) draft.text.push('\n');
       else if (key === '\r' || key === KITTY_ENTER) {
+        const hadInput = draft.text.length > 0 || draft.unsure;
         this.enter(draft);
-        if (!draft.text.length) submitted = true;
+        if (hadInput && !draft.text.length) submitted = true;
       } else if (CLEARS.has(key)) this.clear(draft);
       else if (key === CLEAR_LINE) {
         if (!draft.unsure) draft.text.length = draft.text.lastIndexOf('\n') + 1;

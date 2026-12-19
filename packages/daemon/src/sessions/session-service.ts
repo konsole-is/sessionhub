@@ -199,6 +199,7 @@ export interface SendOptions {
   label: MessageLabel;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
+  canSubmit?: () => boolean;
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -1427,7 +1428,7 @@ export class SessionService {
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
     const atOnce =
       !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true))
+        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true), options.canSubmit)
         : null;
     const sent = (
       atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
@@ -1446,7 +1447,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready }: SendOptions,
+    { label, ready, canSubmit }: SendOptions,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
@@ -1478,10 +1479,16 @@ export class SessionService {
         continue;
       }
       let held = false;
-      const typed = await this.queueTyping(sessionId, text, true, () => {
-        held = waits();
-        return !held && due();
-      });
+      const typed = await this.queueTyping(
+        sessionId,
+        text,
+        true,
+        () => {
+          held = waits();
+          return !held && due();
+        },
+        canSubmit,
+      );
       if (!held) return typed === true;
     }
   }
@@ -1501,6 +1508,7 @@ export class SessionService {
     text: string,
     submit: boolean,
     ready?: () => boolean,
+    canSubmit?: () => boolean,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
@@ -1528,6 +1536,10 @@ export class SessionService {
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
         await this.nextChange();
+      }
+      if (canSubmit && !canSubmit()) {
+        this.host.write(id, '\x15');
+        return false;
       }
       this.host.write(id, SUBMIT);
       this.drafts.typed(id, SUBMIT);
@@ -1758,7 +1770,11 @@ export class SessionService {
         await this.deliverToAgent(
           session.id,
           '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
-          { label: { from: 'sessionhub', purpose: 'resume interrupted work' }, ready },
+          {
+            label: { from: 'sessionhub', purpose: 'resume interrupted work' },
+            ready,
+            canSubmit: ready,
+          },
         );
     } finally {
       this.continuations.delete(terminal.id);
