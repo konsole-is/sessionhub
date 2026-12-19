@@ -22,8 +22,13 @@ const claude: TerminalHistory = {
 const codex: TerminalHistory = {
   ...controls,
   messageMark: '› ',
-  launchTask: { instructions: CODEX_INSTRUCTIONS_HEADING, task: `  ${CODEX_TASK_HEADING}` },
+  launchTask: {
+    pageDown: '\x1b[6~',
+    instructions: CODEX_INSTRUCTIONS_HEADING,
+    task: `  ${CODEX_TASK_HEADING}`,
+  },
   draftBelowRule: true,
+  scrollback: true,
 };
 
 /** How to move through the history of the agent that `command` starts, or undefined. */

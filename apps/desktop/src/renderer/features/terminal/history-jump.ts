@@ -53,7 +53,8 @@ export function looksSame(other: string, wanted: string): boolean {
 function messageAt(rows: ScreenRow[], y: number, mark: string): string {
   const { text, background } = rows[y]!;
   let message = text.slice(mark.length);
-  for (const next of rows.slice(y + 1)) {
+  for (let i = y + 1; i < rows.length; i++) {
+    const next = rows[i]!;
     if (next.text.startsWith(mark) || next.background !== background) break;
     if (background === null && next.text.trim() === '') break;
     message += next.text;
@@ -62,16 +63,22 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
 }
 
 /** The rows, from the top, where a message that matches starts. */
-function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): number[] {
+function matches(
+  rows: ScreenRow[],
+  history: TerminalHistory,
+  wanted: Wanted,
+  insideLaunch = false,
+): number[] {
   const found: number[] = [];
-  // The instructions can start above the screen. A later prompt can quote the task heading.
-  let task = history.launchTask?.task;
+  let task = insideLaunch ? history.launchTask?.task : undefined;
   for (const [y, row] of rows.entries()) {
     let mark = history.messageMark;
     if (row.text.startsWith(mark)) {
       if (history.draftBelowRule && /^─+$/.test(rows[y - 1]?.text ?? '')) break;
-      if (row.text.slice(mark.length).trimEnd() !== history.launchTask?.instructions)
-        task = undefined;
+      task =
+        row.text.slice(mark.length).trimEnd() === history.launchTask?.instructions
+          ? history.launchTask.task
+          : undefined;
     } else if (task && row.text.trimEnd() === task) {
       mark = task;
       task = undefined;
@@ -79,6 +86,17 @@ function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): n
     if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
   }
   return found;
+}
+
+/** The absolute viewport position for a message still in normal terminal scrollback. */
+export function scrollbackLine(
+  rows: ScreenRow[],
+  history: TerminalHistory,
+  text: string,
+  newer: number,
+): number | undefined {
+  const row = matches(rows, history, wantedOf(text)).at(-1 - newer);
+  return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
 }
 
 /** How many rows the text moved down from one screen to the next. */
@@ -121,6 +139,8 @@ export async function jumpToMessage(
   const wanted = wantedOf(text);
   let rows = await screen.send(history.toEnd);
   let toPass = newer;
+  let sawTask = false;
+  let insideLaunch = false;
   // The row of the message that the search passed last, while it is on the screen.
   let passed: number | null = null;
   let still = 0;
@@ -128,18 +148,36 @@ export async function jumpToMessage(
     if (signal.aborted) return 'stopped';
     const atTop = still >= STILL || page >= MAX_PAGES;
     // The agent can keep a copy of a message on the top row, which is not the message.
-    const firstRow = atTop ? 0 : 1;
-    for (const row of matches(rows, history, wanted).reverse()) {
+    const firstRow = atTop || history.launchTask ? 0 : 1;
+    for (const row of matches(rows, history, wanted, insideLaunch).reverse()) {
+      if (insideLaunch && rows[row]!.text.trimEnd() !== history.launchTask?.task) continue;
       if (row < firstRow || (passed !== null && row >= passed)) continue;
       if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
       toPass--;
       passed = row;
     }
-    if (atTop) {
+    // Only the launch prompt owns the task heading. Page up to verify its start before
+    // scrolling back down through instructions that span more than one screen.
+    const launch = history.launchTask;
+    const heading = launch ? rows.findIndex((row) => row.text.trimEnd() === launch.task) : -1;
+    if (launch && !insideLaunch && toPass === 0) {
+      sawTask ||= heading >= 0 && fits(messageAt(rows, heading, launch.task), wanted);
+      if (
+        sawTask &&
+        rows.some((row) => row.text.trimEnd() === history.messageMark + launch.instructions)
+      ) {
+        insideLaunch = true;
+        still = 0;
+        passed = null;
+      }
+    }
+    if (still >= STILL || page >= MAX_PAGES || (insideLaunch && heading === 0)) {
       await screen.send(history.toEnd);
       return 'missing';
     }
-    const next = await screen.send(history.pageUp);
+    let keys = history.pageUp;
+    if (insideLaunch) keys = heading < 0 && launch ? launch.pageDown : history.down;
+    const next = await screen.send(keys);
     still = sameTop(rows, next) ? still + 1 : 0;
     if (passed !== null) {
       passed += movedDown(rows, next);
@@ -163,7 +201,8 @@ async function moveNearTop(
     const next = await screen.send(history.down);
     // Another message with the same text can be on the screen, so follow the rows.
     const now = row - movedDown(next, rows);
-    if (now <= 0 || !matches(next, history, wanted).includes(now)) {
+    const task = rows[row]!.text.trimEnd() === history.launchTask?.task;
+    if (now <= 0 || !matches(next, history, wanted, task).includes(now)) {
       if (!signal.aborted) await screen.send(history.up);
       break;
     }

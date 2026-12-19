@@ -219,7 +219,11 @@ describe('message markers', () => {
     ...history,
     messageMark: '› ',
     draftBelowRule: true,
-    launchTask: { instructions: 'SessionHub instructions:', task: '  SessionHub task:' },
+    launchTask: {
+      pageDown: 'pageDown',
+      instructions: 'SessionHub instructions:',
+      task: '  SessionHub task:',
+    },
   };
   const search = (lines: string[], text: string, draft = ['› ' + text]) => {
     const rows = [
@@ -241,10 +245,31 @@ describe('message markers', () => {
     expect(await search(['', '› Fix the', '  restore'], 'Fix the restore')).toBe('found');
   });
 
-  it('finds the launch task when the instructions have scrolled off the screen', async () => {
-    expect(await search(['', '  SessionHub task:', '  Fix the restore'], 'Fix the restore')).toBe(
-      'found',
-    );
+  it.each([
+    ['› SessionHub instructions:', 'found'],
+    ['› Review this launch prompt:', 'missing'],
+  ])('checks the enclosing prompt above a clipped heading under %s', async (first, result) => {
+    const lines = [
+      first,
+      '  Example',
+      '  More instructions',
+      '',
+      '  SessionHub task:',
+      '  Fix the restore',
+      '',
+    ];
+    let top = 3;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'page') top = 0;
+        if (key === 'pageDown') top = 1;
+        if (key === 'down') top = Math.min(3, top + 1);
+        return lines.slice(top, top + 4).map((text) => ({ text, background: 'grey' }));
+      },
+    };
+    expect(
+      await jumpToMessage(screen, codex, 'Fix the restore', 0, new AbortController().signal),
+    ).toBe(result);
   });
 
   it('ignores a task heading quoted in a later prompt', async () => {

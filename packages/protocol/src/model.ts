@@ -115,10 +115,12 @@ export interface TerminalHistory {
   down: string;
   /** What the first row of a message of the owner starts with. */
   messageMark: string;
-  /** The headings around instructions that sessionhub adds to the first prompt. */
-  launchTask?: { instructions: string; task: string };
+  /** The headings and key to page through instructions that sessionhub adds to the first prompt. */
+  launchTask?: { pageDown: string; instructions: string; task: string };
   /** Whether the input below a horizontal rule uses the same mark as a sent prompt. */
   draftBelowRule?: boolean;
+  /** Whether the agent also prints prompts to normal terminal scrollback. */
+  scrollback?: boolean;
 }
 
 export interface Terminal {
