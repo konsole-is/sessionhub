@@ -260,9 +260,8 @@ test('selected terminal text stays visible above the highlight', async () => {
   await expectReadableSelection(app.window);
 });
 
-test('a full-screen terminal still receives the wheel and allows Shift selection after trimming', async () => {
+test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
   test.skip(process.platform === 'win32', 'ConPTY translates mouse events into console input.');
-  test.skip(process.platform === 'darwin', 'xterm uses Shift for forced selection on Linux.');
   const script = join(daemon.home, 'mouse.cjs');
   writeFileSync(
     script,
@@ -289,7 +288,10 @@ test('a full-screen terminal still receives the wheel and allows Shift selection
   await ready.hover({ force: true });
   await window.mouse.wheel(0, -120);
   await expect(terminal.getByText('wheel received')).toBeVisible();
-  await ready.dblclick({ force: true, modifiers: ['Shift'] });
+  await ready.dblclick({
+    force: true,
+    modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
+  });
   await expectReadableSelection(window);
 });
 

@@ -254,6 +254,7 @@ export function TerminalPane({
         selectionBackground: token('--text-selection'),
       },
       cursorBlink: true,
+      macOptionClickForcesSelection: true,
       // The cell widths are set through an API that xterm.js marks as proposed.
       allowProposedApi: true,
       linkHandler,
