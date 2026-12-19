@@ -81,11 +81,16 @@ it('gives no Codex inbox before the event tells the session id and the PATH', ()
 });
 
 it.each([
-  ['codex', ['--no-daemon']],
-  ['codex resume x', ['--no-daemon']],
-  ['codex --no-daemon', []],
-  ['codex --remote=unix:///x', []],
+  ['codex', ['--no-daemon', '--no-alt-screen']],
+  ['codex resume x', ['--no-daemon', '--no-alt-screen']],
+  ['codex --no-daemon', ['--no-alt-screen']],
+  ['codex --no-alt-screen', ['--no-daemon']],
+  ['codex "--no-alt-screen"', ['--no-daemon']],
+  ['codex --no-alt-screen&& echo done', ['--no-daemon']],
+  ['codex # --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
+  ['codex --no-alt-screen --no-daemon', []],
+  ['codex --remote=unix:///x', ['--no-alt-screen']],
   ['claude', []],
-])('starts %s apart from the shared Codex server when it can', (command, args) => {
+])('adds missing scrollback and session flags to %s', (command, args) => {
   expect(codexLaunchArgs(command)).toEqual(args);
 });
