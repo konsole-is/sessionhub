@@ -183,7 +183,9 @@ export class ReviewService {
     const open = this.store.trackedPullRequests().flatMap((tracked) => {
       const ref = tracked.sessionId === sessionId ? this.hosts.parseUrl(tracked.url) : null;
       const last = tracked.pr?.state ?? null;
-      return ref && last !== 'merged' ? [{ url: tracked.url, ref, last }] : [];
+      return ref && (last !== 'merged' || tracked.pr?.mergeCommitOid === undefined)
+        ? [{ url: tracked.url, ref, last }]
+        : [];
     });
     let changed = false;
     const reads = [...Map.groupBy(open, ({ ref }) => ref.host)].map(async ([hostId, asked]) => {

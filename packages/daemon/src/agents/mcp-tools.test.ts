@@ -1250,7 +1250,7 @@ describe('end_turn done', () => {
     store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
     const { url, status } = openPr('merged', 1);
     const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
-    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
     const squash = () => {
       git(dir, 'checkout', '-q', 'main');
       git(dir, 'merge', '--squash', '-X', 'theirs', 'feat/a');
@@ -1258,10 +1258,41 @@ describe('end_turn done', () => {
       git(dir, 'checkout', '-q', 'feat/a');
     };
     squash();
+    store.setPullRequest(id, 'PR', {
+      ...status,
+      headRefOid,
+      mergeCommitOid: git(dir, 'rev-parse', 'main'),
+    });
     writeFileSync(join(dir, 'base.txt'), 'second\n');
     git(dir, 'commit', '-qam', 'second change');
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
     squash();
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('ignores a revert target seen only before the PR was squash merged', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'temporary\n');
+    git(dir, 'commit', '-qam', 'temporary');
+    git(dir, 'revert', '--no-edit', 'HEAD');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'feat/a');
+    git(dir, 'revert', '--no-edit', headRefOid);
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'revert', '--no-edit', mergeCommitOid);
+    git(dir, 'checkout', '-q', 'feat/a');
     await tools.call(caller, 'end_turn', report);
     expect(store.getSession('a')!.done).not.toBeNull();
   });

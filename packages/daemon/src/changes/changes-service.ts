@@ -427,7 +427,8 @@ export class ChangesService {
     current: ReadonlyMap<string, PullRequestHead>,
   ): Promise<boolean> {
     const found = await folderPullRequest(this.store, sessionId, root);
-    const latest = found?.pr.state === 'merged' ? found.pr : found && current.get(found.url);
+    const fresh = found && current.get(found.url);
+    const latest = fresh?.state === 'merged' ? fresh : found?.pr;
     const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
     let baseline: string | null = null;
     if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {
@@ -435,7 +436,13 @@ export class ChangesService {
       if (tracked === head) return false;
       if (head && (await mergeBase(root, tracked, head)) === tracked) baseline = tracked;
     }
-    const { files, landed } = await this.comparison(root, found, true, baseline);
+    const { files, landed } = await this.comparison(
+      root,
+      found,
+      true,
+      baseline,
+      latest?.mergeCommitOid,
+    );
     return files.some((file) => !landed.has(file.path));
   }
 
@@ -444,6 +451,7 @@ export class ChangesService {
     found: Awaited<ReturnType<typeof folderPullRequest>>,
     committed = false,
     baseline: string | null = null,
+    mergeCommit: string | null = null,
   ) {
     const prBase = found?.pr.baseRefName;
     const { base, files: all } = await this.workspaceDiff(
@@ -453,17 +461,28 @@ export class ChangesService {
     // A squash merge leaves the old merge base behind. A later revert can match it exactly.
     const afterSquash =
       baseline &&
-      (!base.ref || !base.commit || (await mergeBase(root, baseline, base.commit)) !== baseline)
+      (!mergeCommit ||
+        !/^[0-9a-f]{40,64}$/.test(mergeCommit) ||
+        !base.ref ||
+        !base.commit ||
+        (await mergeBase(root, mergeCommit, base.commit)) !== mergeCommit)
         ? baseline
         : null;
     const files = afterSquash
       ? parseDiff((await diffCommitsText(root, afterSquash, 'HEAD')).text)
       : all;
     const landed = base.tip
-      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit, {
-          committed,
-          afterSquash,
-        }).catch(() => new Set<string>())
+      ? await filesOnRef(
+          root,
+          base.tip,
+          files,
+          base.mirror,
+          afterSquash ? mergeCommit : base.commit,
+          {
+            committed,
+            afterSquash,
+          },
+        ).catch(() => new Set<string>())
       : new Set<string>();
     return { base, files, landed };
   }

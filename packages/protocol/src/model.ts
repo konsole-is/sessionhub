@@ -296,6 +296,8 @@ export interface PullRequestStatus {
   headRefName: string | null;
   /** The last commit of that branch. Missing in data from before 0.3. */
   headRefOid?: string | null | undefined;
+  /** The commit that landed the pull request on its base. Missing from older snapshots. */
+  mergeCommitOid?: string | null | undefined;
 }
 
 /**

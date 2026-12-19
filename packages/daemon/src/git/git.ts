@@ -852,7 +852,7 @@ async function treeEntries(
  * as does a text edit that merges into the same path and mode on `ref` without changing it.
  * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
  * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
- * The edit then starts at that head and must have evidence in the history after `since`.
+ * Pass the actual merge commit as `since` so earlier file states cannot count.
  */
 export async function filesOnRef(
   root: string,
@@ -867,6 +867,17 @@ export async function filesOnRef(
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
+  if (
+    afterSquash &&
+    (!since ||
+      !/^[0-9a-f]{40,64}$/.test(since) ||
+      (await tryGit(
+        mirror ?? root,
+        ['merge-base', since, ref],
+        mirror ? mirrorEnv(mirror) : undefined,
+      )) !== since)
+  )
+    return landed;
   const paths = [
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
