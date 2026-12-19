@@ -14,6 +14,11 @@ describe('DraftTracker', () => {
 
   it.each([
     ['typed text', ['fix', ' it']],
+    ['Up Arrow', ['\x1b[A']],
+    ['application-mode Up Arrow', ['\x1bOA']],
+    ['Down Arrow', ['\x1b[B']],
+    ['Ctrl+P', ['\x10']],
+    ['a history recall followed by cursor movement', ['\x1b[A\x1b[D']],
     ['a paste whose text holds line breaks', ['\x1b[200~one\rtwo\r\x1b[201~']],
     ['text with a soft new line', ['one\x1b\r']],
     ['text with an Enter after a backslash', ['one\\\r']],
@@ -30,14 +35,16 @@ describe('DraftTracker', () => {
     ['Enter', ['fix it\r']],
     ['Enter in the kitty protocol', ['fix it\x1b[13u']],
     ['Ctrl+C', ['fix it', '\x03']],
+    ['clearing a recalled prompt', ['\x1b[A', '\x03']],
+    ['setting aside a recalled prompt', ['\x1bOA', '\x13']],
     ['Ctrl+U', ['fix it', '\x15']],
     ['Ctrl+S, which puts the text aside', ['fix it', '\x13']],
     ['Enter after the cursor moved', ['one\x1b[D\r']],
     ['Enter after an erase that left no backslash', ['one\\\x7f\r']],
     ['erasing every character', ['aé😀', '\x7f\x7f\x7f']],
     [
-      'arrow keys, focus events, mouse reports and answers to queries alone',
-      ['\x1b[A\x1bOB\x1b[I\x1b[O\x1b[<0;10;5M\x1b[M !!\x1b[?1;2c\x1b]11;rgb:0/0/0\x07'],
+      'horizontal arrows, focus events, mouse reports and answers to queries alone',
+      ['\x1b[C\x1bOD\x1b[I\x1b[O\x1b[<0;10;5M\x1b[M !!\x1b[?1;2c\x1b]11;rgb:0/0/0\x07'],
     ],
   ])('holds no draft after %s', (_, input) => {
     expect(holds(...input)).toBe(false);

@@ -35,15 +35,15 @@ interface Draft {
 /**
  * Follows what the owner types into agent terminals, to tell if an input box holds text that
  * is not submitted. It sees keys and not the screen. After a key that it does not follow, the
- * text counts as a draft until an Enter or a key that clears the box. It misses text that the
- * agent puts there itself, such as an earlier prompt that the Up key brings back.
+ * input counts as a draft until Enter or a key that clears the box.
  */
 export class DraftTracker {
   private readonly drafts = new Map<string, Draft>();
 
   /** True when the input box of the terminal holds a draft. */
   has(terminalId: string): boolean {
-    return (this.drafts.get(terminalId)?.text.length ?? 0) > 0;
+    const draft = this.drafts.get(terminalId);
+    return !!draft && (draft.unsure || draft.text.length > 0);
   }
 
   /** Returns true if Enter submitted input. */
