@@ -9,3 +9,6 @@ export const timeouts = windows ? { testTimeout: 90_000, hookTimeout: 90_000 } :
 
 /** The options of a group of tests that each run many git commands. */
 export const manyGitCommands = { timeout: windows ? 90_000 : 30_000 };
+
+/** How long a test waits for something that another program does, such as a shell or a git hook. */
+export const waitTimeout = windows ? 30_000 : 8000;

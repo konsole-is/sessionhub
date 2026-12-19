@@ -22,19 +22,7 @@ import { HostUnavailableError } from '../hosts/code-host.ts';
 import { readMainCheckout } from '../worktrees/main-checkout-watch.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { gitTestEnv, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-import { fakeClaude } from '../../test/review-daemon.ts';
-
-function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const tick = () => {
-      if (check()) resolve();
-      else if (Date.now() - started > timeoutMs) reject(new Error('timed out'));
-      else setTimeout(tick, 20);
-    };
-    tick();
-  });
-}
+import { fakeClaude, waitFor } from '../../test/review-daemon.ts';
 
 describe('review sessions', manyGitCommands, () => {
   let repo: ReturnType<typeof testRepoWithPullRequest>;

@@ -8,6 +8,7 @@ import { testRepo } from './test-repo.ts';
 import { WorktreeService } from './worktree-service.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import { waitFor } from '../../test/review-daemon.ts';
 
 const PR_URL = 'https://github.com/acme/widgets/pull/12';
 
@@ -432,6 +433,6 @@ describe('WorktreeService.openInEditor', () => {
     const { worktree, service, session, config } = setup();
     config.editor = `touch {dir}/opened`;
     await service.openInEditor(session(), worktree);
-    await vi.waitFor(() => expect(existsSync(join(worktree, 'opened'))).toBe(true));
+    await waitFor(() => existsSync(join(worktree, 'opened')));
   });
 });

@@ -8,10 +8,11 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 
 import { windowsLacks } from '../../../test/platform.ts';
+import { waitTimeout } from '../../../test/timeouts.ts';
 
 const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
-async function waitFor<T>(check: () => T | Promise<T>, timeoutMs = 8000): Promise<T> {
+async function waitFor<T>(check: () => T | Promise<T>, timeoutMs = waitTimeout): Promise<T> {
   const started = Date.now();
   for (;;) {
     try {

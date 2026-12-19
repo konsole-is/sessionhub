@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
+import { waitTimeout } from '../../../test/timeouts.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
@@ -78,7 +79,7 @@ export async function reviewDaemon() {
       const session = await client.request('reviews.start', { repo: repo.dir, number: 1 });
       // The shell starts the agent a moment after the session exists, and a message such as a
       // review question reaches only an agent that runs.
-      await waitFor(() => daemon.sessions.agentRunning(session.id), 10_000);
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
       return session;
     },
     close: async () => {
@@ -92,7 +93,7 @@ export async function reviewDaemon() {
 }
 
 /** Resolves once `check` holds, and rejects after `timeoutMs`. */
-export function waitFor(check: () => boolean, timeoutMs = 5000): Promise<void> {
+export function waitFor(check: () => boolean, timeoutMs = waitTimeout): Promise<void> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const tick = () => {
