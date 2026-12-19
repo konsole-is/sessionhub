@@ -46,11 +46,14 @@ describe('SettingsView', () => {
     await openSection(user, 'Agents');
     expect(screen.getByRole('group', { name: 'Claude configuration folders' })).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Extra Codex configuration folders' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Codex' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Claude Code' })).toBeVisible();
   });
 
   it('adds and removes extra Codex folders independently of Claude folders', async () => {
     const { user, saveConfig } = setup();
     await openSection(user, 'Agents');
+    expect(screen.getByRole('link', { name: 'Codex' })).toHaveAttribute('href', '#settings-codex');
     const codex = within(screen.getByRole('group', { name: 'Extra Codex configuration folders' }));
     await user.type(codex.getByRole('textbox', { name: 'New folder' }), '~/.codex-work{Enter}');
     expect(savedConfig(saveConfig).codexConfigDirs).toEqual(['~/.codex-work']);

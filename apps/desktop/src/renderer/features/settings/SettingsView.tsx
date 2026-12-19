@@ -94,6 +94,10 @@ export interface SectionProps {
   errors: Record<string, string>;
 }
 
+function supportsCodexFolders(config: Config | undefined) {
+  return Array.isArray(config?.codexConfigDirs);
+}
+
 /**
  * The Settings page: a sidebar with a search box and the tabs, and the chosen tab beside it.
  * A search shows the matching settings of every tab, and Ctrl F
@@ -235,6 +239,9 @@ export function SettingsView({
             {sections.map((item) => {
               const selected = !searching && item.id === section;
               const count = counts[item.id] ?? 0;
+              const groups = item.groups.filter(
+                (group) => group.id !== 'codex' || supportsCodexFolders(config.data),
+              );
               return (
                 <li key={item.id}>
                   <button
@@ -274,7 +281,7 @@ export function SettingsView({
                   </button>
                   {selected && (
                     <ul className={styles.groupLinks}>
-                      {item.groups.map((group) => (
+                      {groups.map((group) => (
                         <li key={group.id}>
                           <a
                             href={`#settings-${group.id}`}
@@ -487,7 +494,7 @@ function Agents(props: SectionProps) {
           }
         />
       </SettingsGroup>
-      {Array.isArray(config.codexConfigDirs) && (
+      {supportsCodexFolders(config) && (
         <SettingsGroup id="codex">
           <FolderList
             label="Extra Codex configuration folders"
