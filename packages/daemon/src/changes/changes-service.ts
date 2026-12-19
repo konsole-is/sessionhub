@@ -20,6 +20,8 @@ import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts'
 import {
   currentBranch,
   headCommit,
+  mergeBase,
+  git,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -422,19 +424,35 @@ export class ChangesService {
   async hasOutstandingChanges(sessionId: string, root: string): Promise<boolean> {
     const found = await folderPullRequest(this.store, sessionId, root);
     // The done check handles the pull request itself, including a merge since the last poll.
-    if (found?.pr.headRefOid && found.pr.headRefOid === (await headCommit(root))) return false;
-    const { files, landed } = await this.comparison(root, found);
+    const tracked = found?.pr.headRefOid;
+    if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {
+      const head = await headCommit(root);
+      if (tracked === head) return false;
+      if (head && (await mergeBase(root, tracked, head)) === tracked) {
+        const trees = await git(root, ['rev-parse', `${tracked}^{tree}`, `${head}^{tree}`]);
+        const [before, after] = trees.trim().split('\n');
+        if (before === after) return false;
+        // A squash merge leaves the old merge base behind. A later revert can match it exactly.
+        const base = await resolveBase(root, found.pr.baseRefName);
+        if (!base.commit || (await mergeBase(root, tracked, base.commit)) !== tracked) return true;
+      }
+    }
+    const { files, landed } = await this.comparison(root, found, true);
     return files.some((file) => !landed.has(file.path));
   }
 
-  private async comparison(root: string, found: Awaited<ReturnType<typeof folderPullRequest>>) {
+  private async comparison(
+    root: string,
+    found: Awaited<ReturnType<typeof folderPullRequest>>,
+    committed = false,
+  ) {
     const prBase = found?.pr.baseRefName;
     const { base, files } = await this.workspaceDiff(
       root,
       found && prBase ? { branch: prBase, slug: found.slug } : null,
     );
     const landed = base.tip
-      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit).catch(
+      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit, committed).catch(
           () => new Set<string>(),
         )
       : new Set<string>();

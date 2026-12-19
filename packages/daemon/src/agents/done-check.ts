@@ -17,7 +17,8 @@ const UNTITLED = '(untitled)';
 
 /** Open work that keeps a session from saying with end_turn that its work is done. */
 export interface DoneBlocker {
-  /** The text that a left_out item gives as refers_to to account for this work. */
+  requiresMerge?: boolean;
+  /** The key for this work. Only items that need no merge can be left out. */
   key: string;
   /** What is open, in one sentence. */
   why: string;
@@ -28,8 +29,7 @@ export interface DoneBlocker {
  * done; each git folder of its own, and each initialized submodule in it at any depth, with
  * uncommitted files or with a git status that sessionhub could not read. A session's
  * own checkouts also count when committed changes have yet to land, except in reviews;
- * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
- * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
+ * each folder in the list `missing`; and each of its pull requests without a confirmed merge. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
  * session that do not exist. The promise `states` gives the states that the code hosts report
  * now, by URL, and must not reject. A pull request without an entry counts with its stored state.
@@ -101,22 +101,22 @@ export async function findDoneBlockers(
     if (pr.sessionId !== session.id) continue;
     const stored = pr.pr?.state;
     // A poll can store a merge after the code host gave the states.
-    const ended = stored === 'merged' || stored === 'closed';
-    const state = ended ? stored : (current.get(pr.url) ?? stored);
-    if (!state)
+    const state = stored === 'merged' ? stored : (current.get(pr.url) ?? stored);
+    if (state !== 'merged')
       items.push({
         key: pr.url,
-        why: `sessionhub did not read the state of the pull request ${pr.url} yet.`,
+        why: state
+          ? `The pull request ${pr.url} is ${state}.`
+          : `sessionhub did not read the state of the pull request ${pr.url} yet.`,
+        requiresMerge: true,
         open: true,
       });
-    else if (state === 'open' || state === 'draft')
-      items.push({ key: pr.url, why: `The pull request ${pr.url} is ${state}.`, open: true });
   }
   // Numbered with the finished items, so that a key does not pass to another item when one
   // of two items with one title finishes.
   return numbered(items)
     .filter((item) => item.open)
-    .map(({ key, why }) => ({ key, why }));
+    .map(({ key, why, requiresMerge }) => ({ key, why, requiresMerge }));
 }
 
 type Item = DoneBlocker & { open: boolean };
@@ -211,43 +211,23 @@ function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
   });
 }
 
-/**
- * Whether a pull request that the session got after its done report ends the done state:
- * true when the owner did not clear the report and its left_out names no such URL.
- */
-export function pullRequestEndsDone(session: SessionRecord, url: string): boolean {
-  const done = session.done;
-  // A report that the owner cleared stays as the record of the session.
-  if (!done || done.clearedAt !== null || session.state === 'archived') return false;
-  return (
-    unexcused(
-      [{ key: url, why: '' }],
-      done.leftOut.flatMap((item) => item.refersTo ?? []),
-    ).length > 0
-  );
-}
-
-/**
- * Clears the done report of the session, and its done choice with `dropDone`, when
- * `pullRequestEndsDone` says that the pull request at `url` ends it. Returns whether it
- * cleared the report: the caller tells the app.
- */
+/** A newly tracked pull request ends Done unless the owner already cleared or archived it. */
 export function endDoneForPullRequest(
   store: Store,
   sessionId: string,
-  url: string,
   dropDone: (sessionId: string) => void,
 ): boolean {
   const session = store.getSession(sessionId);
-  if (!session || !pullRequestEndsDone(session, url)) return false;
+  if (!session?.done || session.done.clearedAt !== null || session.state === 'archived')
+    return false;
   store.updateSession(sessionId, { done: null });
   dropDone(sessionId);
   return true;
 }
 
-/** The blockers that no `refersTo` names, compared without case and outer spaces. */
+/** Pull requests always block Done. Other keys ignore case and outer spaces. */
 export function unexcused(blockers: DoneBlocker[], refersTo: string[]): DoneBlocker[] {
   const plain = (text: string) => text.trim().toLowerCase();
   const named = new Set(refersTo.map(plain));
-  return blockers.filter((blocker) => !named.has(plain(blocker.key)));
+  return blockers.filter((blocker) => blocker.requiresMerge || !named.has(plain(blocker.key)));
 }

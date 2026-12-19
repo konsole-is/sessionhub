@@ -46,7 +46,7 @@ export interface McpToolsOptions {
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
   /**
-   * The states that the code hosts give now for the open pull requests of the session, by URL.
+   * The states that the code hosts give now for the unmerged pull requests of the session, by URL.
    * The check of "done" uses the stored state of a pull request without an entry.
    */
   pullRequestStates?: (sessionId: string) => Promise<Map<string, PullRequestState>>;
@@ -236,8 +236,7 @@ export class McpTools {
   }
 
   /**
-   * Stores the report of end_turn "done", unless open work that no left_out item refers to
-   * remains. The refusal names each such item with the text that refers_to takes.
+   * Stores the report once all pull requests have merged and the report accounts for other open work.
    */
   private async markDone(
     session: SessionRecord,
@@ -298,7 +297,7 @@ export class McpTools {
   }
 
   /**
-   * The states of the open pull requests of the session now: an agent often ends its turn right
+   * The states of the unmerged pull requests of the session now: an agent often ends its turn right
    * after a merge, before the next poll. Empty when the code hosts do not answer in time.
    * Never rejects.
    */
@@ -362,9 +361,10 @@ export class McpTools {
       throw new RpcError(
         [
           'The work is not done:',
-          ...open.map(
-            (blocker) =>
-              `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
+          ...open.map((blocker) =>
+            blocker.requiresMerge
+              ? `- ${blocker.why} It must merge before the session can be done.`
+              : `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
           ),
         ].join('\n'),
         'invalid',
@@ -735,7 +735,7 @@ export class McpTools {
       created &&
       args.kind === 'pr' &&
       args.url &&
-      endDoneForPullRequest(this.store, session.id, args.url, (id) => this.dropDone(id))
+      endDoneForPullRequest(this.store, session.id, (id) => this.dropDone(id))
     )
       this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);

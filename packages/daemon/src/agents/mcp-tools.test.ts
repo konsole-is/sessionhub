@@ -969,7 +969,7 @@ describe('end_turn done', () => {
     execFileSync('git', ['init', '-q'], { cwd: dir });
     return dir;
   };
-  const openPr = (state: 'open' | 'draft' | 'merged', number: number) => ({
+  const openPr = (state: 'open' | 'draft' | 'merged' | 'closed', number: number) => ({
     url: `https://github.com/acme/widgets/pull/${number}`,
     status: {
       state,
@@ -1226,6 +1226,67 @@ describe('end_turn done', () => {
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
   });
 
+  it('checks a revert against the squash-merged head even with a stale local base', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    store.setPullRequest(id, 'PR', { ...status, headRefOid });
+    git(dir, 'commit', '--allow-empty', '-qm', 'empty');
+    await tools.call(caller, 'end_turn', report);
+    git(dir, 'revert', '--no-edit', headRefOid);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('blocks an executable bit change even when git ignores filesystem modes', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    git(dir, 'config', 'core.filemode', 'false');
+    git(dir, 'checkout', '-qb', 'feat/a');
+    git(dir, 'update-index', '--chmod=+x', 'base.txt');
+    git(dir, 'commit', '-qm', 'executable');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('does not count a historical blob that never had the committed mode', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'config', 'core.filemode', 'false');
+    git(dir, 'update-index', '--chmod=+x', 'base.txt');
+    git(dir, 'commit', '-qm', 'executable');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'commit', '-qam', 'same content');
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    git(dir, 'checkout', '-q', 'feat/a');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('accepts a clean submodule update only after the gitlink lands', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    const inner = testRepo('lib');
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner.dir, 'lib');
+    git(dir, 'commit', '-qm', 'submodule');
+    git(dir, 'checkout', '-qb', 'feat/a');
+    git(join(dir, 'lib'), 'commit', '--allow-empty', '-qm', 'new version');
+    git(dir, 'commit', '-qam', 'update');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('refuses done while a folder of the session is gone', async () => {
     const { store, tools } = setup();
     const gone = join(folder(), 'moved');
@@ -1325,14 +1386,16 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
-  it('ends the done state when the agent adds a pull request that left_out does not name', async () => {
+  it('ends the done state even when left_out names a newly added pull request', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
     const url = 'https://github.com/acme/widgets/pull/9';
     const left = { ...report, left_out: [{ item: 'PR', reason: 'Review', refers_to: url }] };
     await tools.call(caller, 'end_turn', left);
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR', url });
-    expect(store.getSession('a')!.done).not.toBeNull();
+    expect(store.getSession('a')!.done).toBeNull();
+    store.setPullRequest(store.trackedPullRequests()[0]!.id, 'PR', openPr('merged', 9).status);
+    await tools.call(caller, 'end_turn', report);
     const listed = 'https://github.com/acme/widgets/pull/8';
     store.addArtifact('a', { kind: 'pr', title: 'Merged', url: listed });
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'Merged', url: listed });
@@ -1507,13 +1570,29 @@ describe('end_turn done', () => {
     store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 4).url });
     const refused = tools.call(caller, 'end_turn', report);
     const message = (await refused.catch((error: Error) => error.message)) as string;
-    expect(message).toContain(`refers_to "${prs[0]!.url}"`);
-    expect(message).toContain(`refers_to "${prs[1]!.url}"`);
+    expect(message).toContain(prs[0]!.url);
+    expect(message).toContain(prs[1]!.url);
     expect(message).not.toContain(prs[2]!.url);
     expect(message).toContain(
       `did not read the state of the pull request ${openPr('open', 4).url}`,
     );
   });
+
+  it.each(['open', 'draft', 'closed'] as const)(
+    'cannot excuse a PR in state %s with left_out',
+    async (state) => {
+      const { store, tools } = setup();
+      store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+      const { url, status } = openPr(state, 1);
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+      store.setPullRequest(id, 'PR', status);
+      const left_out = [{ item: 'PR', reason: 'Later', refers_to: url }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        'must merge',
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    },
+  );
 
   it('accepts done for a pull request that merged since the last read of the code host', async () => {
     const { url, status } = openPr('open', 1);

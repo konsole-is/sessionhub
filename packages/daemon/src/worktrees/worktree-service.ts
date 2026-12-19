@@ -398,8 +398,8 @@ export class WorktreeService {
           `Found pull request #${pick.number} of ${entry.worktree.branch}`,
         );
         if (
-          (pick.state === 'open' || pick.state === 'draft') &&
-          endDoneForPullRequest(this.store, entry.sessionId, pick.url, this.dropDone)
+          pick.state !== 'merged' &&
+          endDoneForPullRequest(this.store, entry.sessionId, this.dropDone)
         )
           this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, entry.sessionId);

@@ -173,7 +173,7 @@ export class ReviewService {
 
   /**
    * The state that the code host gives now for each pull request of the session `sessionId`
-   * that the last poll did not find merged or closed, by URL. A pull request whose host cannot
+   * that the last poll did not find merged, by URL. A pull request whose host cannot
    * be read gives no entry. A rate limit of the host holds for this read and for the polls. When
    * a state is new, a poll of the session starts in the background.
    */
@@ -183,7 +183,7 @@ export class ReviewService {
     const open = this.store.trackedPullRequests().flatMap((tracked) => {
       const ref = tracked.sessionId === sessionId ? this.hosts.parseUrl(tracked.url) : null;
       const last = tracked.pr?.state ?? null;
-      return ref && last !== 'merged' && last !== 'closed' ? [{ url: tracked.url, ref, last }] : [];
+      return ref && last !== 'merged' ? [{ url: tracked.url, ref, last }] : [];
     });
     let changed = false;
     const reads = [...Map.groupBy(open, ({ ref }) => ref.host)].map(async ([hostId, asked]) => {

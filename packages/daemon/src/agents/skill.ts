@@ -178,13 +178,11 @@ each item that you did not deliver, with the \`reason\`, such as "dropped on the
 call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.
 sessionhub refuses "done" while a phase or step of your last report_status is not done,
 while a folder of the session has uncommitted files or committed changes that have not landed,
-or while a pull request of the session is open or a draft.
-The refusal names each item. Finish it, or list it under
-\`left_out\` with \`refers_to\` set to the text that the refusal gives. The session then
-shows "Done" with your report until a new prompt starts the next turn.
+or until every pull request of the session has merged. For phases, steps and folders,
+finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
+The session shows "Done" with your report until a new prompt starts the next turn.
 
-List an open pull request under \`left_out\` only when the owner told you to leave it open,
-or when another person or session took it over. A pull request that still needs a merge
-is not done. When the owner must merge it or decide, end the turn with "answer" and ask.
+A pull request must merge even if you list it under \`left_out\`. When the owner must
+merge it or decide, end the turn with "answer" and ask.
 While its checks or an outside review run, end the turn with "external".
 `;

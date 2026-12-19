@@ -820,15 +820,41 @@ export interface LandedCandidate {
   status: string;
 }
 
+async function treeEntries(
+  cwd: string,
+  revision: string,
+  paths: string[],
+  env?: NodeJS.ProcessEnv,
+) {
+  const hashes = new Map<string, string>();
+  const modes = new Map<string, string>();
+  for (let index = 0; index < paths.length; index += 500) {
+    const entries = await gitEntries(
+      cwd,
+      ['--literal-pathspecs', 'ls-tree', '-z', revision, '--', ...paths.slice(index, index + 500)],
+      env,
+    );
+    if (entries === null) throw new Error('Cannot read the tree of ' + revision);
+    for (const entry of entries) {
+      const tab = entry.indexOf('\t');
+      const [mode, , hash] = entry.slice(0, tab).split(' ');
+      if (tab > 0 && hash) hashes.set(entry.slice(tab + 1), hash);
+      if (tab > 0 && mode) modes.set(entry.slice(tab + 1), mode);
+    }
+  }
+
+  return { hashes, modes };
+}
+
 /**
- * The changed files whose state in the working tree `ref` already has: the same content,
- * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
+ * The changed files whose state in the working tree `ref` already has: the same mode and content,
+ * or no file for a deletion. With `since`, a file also counts
  * when a first-parent commit of `ref` after `since` had that state, so a later change on
  * `ref` does not hide work that landed. With `since`, a modified text file at the same path
  * and with the same mode also counts when `git merge-file` of the working file into the
  * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
- * unchanged. Empty when git cannot read `ref`.
+ * unchanged. For a clean checkout, `committed` reads modes and object IDs from HEAD, including
+ * gitlinks and executable bits that the filesystem cannot represent. Empty when git cannot read `ref`.
  */
 export async function filesOnRef(
   root: string,
@@ -836,32 +862,26 @@ export async function filesOnRef(
   files: LandedCandidate[],
   mirror: string | null = null,
   since: string | null = null,
+  committed = false,
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
   const paths = [
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
-  const onRef = new Map<string, string>();
-  const modeOnRef = new Map<string, string>();
-  for (let index = 0; index < paths.length; index += 500) {
-    const entries = await gitEntries(
-      mirror ?? root,
-      ['--literal-pathspecs', 'ls-tree', '-z', ref, '--', ...paths.slice(index, index + 500)],
-      mirror ? mirrorEnv(mirror) : undefined,
-    );
-    if (entries === null) return landed;
-    for (const entry of entries) {
-      const tab = entry.indexOf('\t');
-      const [mode, , hash] = entry.slice(0, tab).split(' ');
-      if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
-      if (tab > 0 && mode) modeOnRef.set(entry.slice(tab + 1), mode);
-    }
-  }
-  const working = new Map<string, string>();
+  const target = await treeEntries(
+    mirror ?? root,
+    ref,
+    paths,
+    mirror ? mirrorEnv(mirror) : undefined,
+  ).catch(() => null);
+  if (!target) return landed;
+  const { hashes: onRef, modes: modeOnRef } = target;
+  const { hashes: working, modes: modeHere } = committed
+    ? await treeEntries(root, 'HEAD', paths)
+    : { hashes: new Map<string, string>(), modes: new Map<string, string>() };
   const regular: string[] = [];
-  const modeHere = new Map<string, string>();
-  for (const file of files) {
+  for (const file of committed ? [] : files) {
     if (file.status === 'deleted') continue;
     const full = join(root, file.path);
     let stat;
@@ -874,11 +894,12 @@ export async function filesOnRef(
       regular.push(file.path);
       modeHere.set(file.path, stat.mode & 0o100 ? '100755' : '100644');
     } else if (stat.isSymbolicLink()) {
+      modeHere.set(file.path, '120000');
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
-  const env = regular.length > 0 ? await withoutRepoFilters(root) : undefined;
+  const env = committed || regular.length > 0 ? await withoutRepoFilters(root) : undefined;
   for (let index = 0; index < regular.length; index += 500) {
     const chunk = regular.slice(index, index + 500);
     const hashes = (await git(root, ['hash-object', '--', ...chunk], undefined, env))
@@ -892,20 +913,28 @@ export async function filesOnRef(
     const same =
       file.status === 'deleted'
         ? !onRef.has(file.path)
-        : working.has(file.path) && working.get(file.path) === onRef.get(file.path);
+        : working.has(file.path) &&
+          modeHere.get(file.path) === modeOnRef.get(file.path) &&
+          working.get(file.path) === onRef.get(file.path);
     if (same) landed.add(file.path);
     else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
   }
   if (since && pending.length > 0) {
     const history = await statesSince(mirror ?? root, since, ref, pending, mirror);
     for (const file of pending) {
-      const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
+      const want =
+        file.status === 'deleted'
+          ? DELETED
+          : `${modeHere.get(file.path)} ${working.get(file.path)}`;
       if (history.get(file.path)?.has(want)) landed.add(file.path);
     }
     for (const file of pending) {
       const hash = onRef.get(file.path);
       if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
-      if (!modeHere.has(file.path) || modeHere.get(file.path) !== modeOnRef.get(file.path))
+      if (
+        !modeHere.get(file.path)?.startsWith('100') ||
+        modeHere.get(file.path) !== modeOnRef.get(file.path)
+      )
         continue;
       if (file.oldPath && file.oldPath !== file.path) continue;
       if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
@@ -980,7 +1009,7 @@ function gitBytes(
 const DELETED = 'deleted';
 
 /**
- * For each path, the blob ids that the first-parent commits of `ref` after `since` gave it,
+ * For each path, the modes and object IDs that the first-parent commits of `ref` after `since` gave it,
  * with DELETED for a commit that deleted it. Empty when git cannot read the range.
  */
 async function statesSince(
@@ -1020,7 +1049,7 @@ async function statesSince(
       const path = entries[at + 1]!;
       if (!status || !blob) continue;
       const set = states.get(path) ?? new Set<string>();
-      set.add(status.startsWith('D') ? DELETED : blob);
+      set.add(status.startsWith('D') ? DELETED : `${fields[1]} ${blob}`);
       states.set(path, set);
     }
   }
