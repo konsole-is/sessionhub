@@ -36,6 +36,7 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const destination = projects.find((project) => project.id === projectId);
   const unavailable = !!projectId && !destination;
+  const showProject = projects.length > 0 || !!initialProjectId || unavailable;
   const projectField = useRef<HTMLSelectElement>(null);
   const entries = useLauncher(query).data ?? [];
   const config = useConfig().data;
@@ -107,7 +108,7 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setIndex(Math.max(active - 1, 0));
-    } else if (projects.length > 0 && matchesKey(projectKey, event, platform)) {
+    } else if (showProject && matchesKey(projectKey, event, platform)) {
       event.preventDefault();
       projectField.current?.focus();
     } else if (event.key === 'Tab' && agents.length > 1) {
@@ -121,16 +122,21 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
 
   return (
     <Dialog label="Open a repo" onClose={onClose} top width={620}>
-      {projects.length > 0 && (
+      {showProject && (
         <label className={styles.project} data-selected={destination ? 'true' : undefined}>
           <span>New session in</span>
           <select
             aria-label="Project"
             disabled={checking}
             ref={projectField}
-            value={destination?.id ?? ''}
+            value={projectId}
             onChange={(event) => setProjectId(event.target.value)}
           >
+            {unavailable && (
+              <option value={projectId} disabled>
+                Project unavailable
+              </option>
+            )}
             <option value="">No project</option>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
@@ -162,10 +168,7 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
       />
       {unavailable && (
         <p role="alert" className={styles.none}>
-          Project unavailable.{' '}
-          <button type="button" onClick={() => setProjectId('')}>
-            Start outside a project instead
-          </button>
+          Choose another project or select No project to continue.
         </p>
       )}
       {checking && (

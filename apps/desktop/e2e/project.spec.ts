@@ -155,6 +155,12 @@ test('launches into a project and deletes the project without losing its session
   await expect(picker.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   await window.keyboard.press('Escape');
   await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
+  await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeVisible();
+  await window.keyboard.press('Control+Space');
+  await expect(picker).toBeVisible();
+  await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeHidden();
+  await window.keyboard.press('Escape');
+  await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
   await window.getByRole('menuitem', { name: 'Delete project' }).click();
   const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
   await dialog.getByRole('button', { name: 'Cancel' }).click();

@@ -183,6 +183,10 @@ function ProjectRow({
           ref={menu}
           className={styles.projectMenu}
           popover="auto"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              event.currentTarget.hidePopover();
+          }}
           role="menu"
           aria-label={project.name}
         >
