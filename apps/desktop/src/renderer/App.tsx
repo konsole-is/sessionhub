@@ -135,13 +135,7 @@ export function App() {
       }),
     [],
   );
-  // The request of the agent that the Overview opened last, for each session.
-  const [overviewRequests, setOverviewRequests] = useState<Record<string, number>>({});
-  const overviewRequestOf = useCallback(
-    (sessionId: string) => (requestId: number) =>
-      setOverviewRequests((all) => ({ ...all, [sessionId]: requestId })),
-    [],
-  );
+  const [minimized, setMinimized] = useState<Record<string, boolean>>({});
   // The section that Settings opens at.
   const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
@@ -153,7 +147,7 @@ export function App() {
   const openShell = useCallback(
     (sessionId: string) =>
       void runShell(sessionId, () => {
-        setTab('terminal');
+        setTab((current) => (current === 'overview' ? current : 'terminal'));
         return request('terminals.openShell', { sessionId });
       }),
     [runShell],
@@ -254,7 +248,10 @@ export function App() {
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
     (zone: Zone): boolean => {
-      if ((zone.kind === 'agent' || zone.kind === 'shell') && tab !== 'terminal') {
+      if (
+        (zone.kind === 'agent' || (zone.kind === 'shell' && tab !== 'overview')) &&
+        tab !== 'terminal'
+      ) {
         if (!zones.has(zone)) return false;
         pendingZone.current = zone;
         setTab('terminal');
@@ -278,6 +275,7 @@ export function App() {
         if (tab === 'terminal') return goToZone(agentZone);
         zone = panelZone;
       }
+      if (plain && zone.kind === 'sideTabs') return false;
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
@@ -384,7 +382,7 @@ export function App() {
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') {
         // A shell that does not show must not close, and a held key closes one shell only.
-        if (tab === 'terminal' && !event.repeat) closeShell(zones);
+        if ((tab === 'terminal' || tab === 'overview') && !event.repeat) closeShell(zones);
       } else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
       else if (action === 'prompts' && hosted) {
         const closing = promptsFor === selected.id;
@@ -392,10 +390,10 @@ export function App() {
         setPromptsFor(closing ? null : selected.id);
         if (closing) goToZone(agentZone);
       } else if (action === 'phases' && selected && !selected.outside) {
-        // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'shellBar' || from === 'sideBody') goToZone(agentZone);
-        setTab('terminal');
+        if (from === 'shell' || from === 'shellBar' || from === 'sideBody')
+          goToZone(tab === 'overview' ? panelZone : agentZone);
+        if (tab !== 'overview') setTab('terminal');
         sideActions.current?.showNext();
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
@@ -563,8 +561,12 @@ export function App() {
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
                 sideActions={sideActions}
-                overviewRequest={overviewRequests[selected.id] ?? null}
-                onOverviewRequest={overviewRequestOf(selected.id)}
+                minimized={minimized[selected.id] ?? false}
+                onMinimized={(value) =>
+                  setMinimized((all) =>
+                    !!all[selected.id] === value ? all : { ...all, [selected.id]: value },
+                  )
+                }
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}

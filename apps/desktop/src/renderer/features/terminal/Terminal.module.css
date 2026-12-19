@@ -45,6 +45,8 @@
   min-height: 0;
 }
 
+.side[hidden],
+.column[hidden],
 .strip[hidden] {
   display: none;
 }

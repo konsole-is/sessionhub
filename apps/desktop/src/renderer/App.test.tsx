@@ -114,6 +114,15 @@ describe('App shortcuts', () => {
     expect(await screen.findByText(/Shell: No shell is configured/)).toBeInTheDocument();
   });
 
+  it('keeps Overview open when opening a shell from its header', async () => {
+    setup([session({ state: 'idle' })], { 'overview.get': () => overviewOf() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(screen.getByRole('button', { name: /^Shell/ }));
+    expect(await screen.findByText(/Shell: No shell is configured/)).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+  });
+
   it('opens one shell when the shortcut comes while the Shell button runs', async () => {
     const { request } = setup([session({ state: 'idle' })], {
       'terminals.openShell': () => new Promise(() => {}),
@@ -788,9 +797,29 @@ describe('App focus zones', () => {
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('keeps Activity message links in Overview and opens Terminal when following one', async () => {
+    const history = { toEnd: 'END', pageUp: 'PAGE', up: 'UP', down: 'DOWN', messageMark: '❯ ' };
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => [terminal({ id: 'agent', history })],
+      'overview.get': () =>
+        overviewOf({
+          activity: [
+            { id: 1, sessionId: 's1', at: 1, kind: 'message', tone: 'info', text: 'Retry this' },
+          ],
+        }),
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
+    const message = await screen.findByRole('button', { name: /Retry this/ });
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByRole('button', { name: /Retry this/ })).toBe(message);
+    await user.click(message);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+  });
+
   it('moves from the Overview summary to the tabs of its side panel with Shift Right', async () => {
-    // The tab it opens is remembered, and the other tests expect the Artifacts tab.
-    onTestFinished(() => localStorage.removeItem('sessionhub.overviewSideTab'));
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
@@ -1040,7 +1069,7 @@ describe('App focus zones', () => {
     });
     await screen.findByRole('region', { name: 'Shell' });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
     pressCloseShell();
     expect(closed).toEqual([]);
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
@@ -2073,6 +2102,49 @@ describe('App review alerts', () => {
   });
 });
 
+describe('shared session panel', () => {
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    setup([session({ id: 's1' })], {
+      'overview.get': () => overviewOf(),
+      'worktrees.list': () => [],
+      'changes.get': () => changesView({ workspaces: [] }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+  });
+
+  it('keeps the same Activity list, width and selection between Terminal and Overview', async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    const list = screen.getByRole('region', { name: 'Activity' });
+    list.scrollTop = 90;
+    const divider = screen.getByRole('separator', { name: 'Agent terminal width' });
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByRole('region', { name: 'Activity' })).toBe(list);
+    expect(list.scrollTop).toBe(90);
+    expect(divider).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: /Worktrees/ }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.getByRole('tab', { name: /Worktrees/, selected: true })).toBeVisible();
+  });
+
+  it('restores a minimized panel after visiting Changes and Git', async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    const toggle = screen.getByRole('button', { name: 'Minimize session panel' });
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: 'Show session panel' })).toBe(toggle);
+    for (const name of ['Changes', 'Git']) {
+      await user.click(screen.getByRole('tab', { name }));
+      expect(screen.queryByRole('button', { name: /session panel/ })).toBeNull();
+    }
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.queryByRole('tab', { name: /Activity/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show session panel' }));
+    expect(screen.getByRole('tab', { name: /Activity/, selected: true })).toBeVisible();
+  });
+});
+
 describe('App requests of the agent', () => {
   it.each(['Terminal', 'Overview'])('opens a worktree artifact from %s in Changes', async (tab) => {
     localStorage.setItem('sessionhub.lastSession', 's1');
@@ -2125,8 +2197,7 @@ describe('App requests of the agent', () => {
     setup([session({ id: 's1' })], { 'overview.get': () => overviewOf({ artifactRequest }) });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const side = () =>
-      within(screen.getByRole('tablist', { name: 'Artifacts, activity and worktrees' }));
+    const side = () => within(screen.getByRole('tablist', { name: 'Side column' }));
     await waitFor(() =>
       expect(side().getByRole('tab', { name: /Artifacts/, selected: true })).toBeInTheDocument(),
     );
@@ -2227,17 +2298,18 @@ describe('App side column of the terminal', () => {
     switchSide();
     expect(await screen.findByRole('region', { name: 'Activity' })).toBeInTheDocument();
     switchSide();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull());
+    expect(await screen.findByRole('region', { name: 'Worktrees' })).toBeVisible();
+    switchSide();
     expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
   });
 
-  it('opens the Terminal tab when the shortcut comes from another tab', async () => {
+  it('cycles the panel in Overview without leaving it', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
     await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     switchSide();
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+      expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
         'aria-selected',
         'true',
       ),

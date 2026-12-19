@@ -3,7 +3,9 @@ import type { Overview, Session } from '@sessionhub/protocol';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
-import { Artifacts } from '../overview/Artifacts.tsx';
+import { useWorktrees } from '../../api/queries.ts';
+import { Worktrees } from '../overview/Worktrees.tsx';
+import { Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import type { Side } from './side.ts';
@@ -13,6 +15,7 @@ const labels: Record<Side, string> = {
   phases: 'Phases',
   artifacts: 'Artifacts',
   activity: 'Activity',
+  worktrees: 'Worktrees',
   shells: 'Shells',
 };
 
@@ -30,6 +33,9 @@ export function SideColumn({
   onSide,
   onOpenThreads,
   visible,
+  minimized = false,
+  artifactFocus,
+  onArtifactFocused,
   jump,
   style,
   children,
@@ -46,30 +52,45 @@ export function SideColumn({
   onOpenThreads: (prUrl: string) => void;
   /** False while another tab of the session hides the column. */
   visible: boolean;
+  minimized?: boolean;
+  artifactFocus?: ArtifactFocus | null;
+  onArtifactFocused?: () => void;
   /** Without it, the messages of the owner are plain text. */
   jump?: MessageJump;
   style?: CSSProperties;
   children?: ReactNode;
 }) {
+  const { data: worktrees, error } = useWorktrees(session.id);
   const bar = useRef<HTMLElement>(null);
-  useFocusZone({ kind: 'sideTabs' }, bar);
+  useFocusZone(minimized ? null : { kind: 'sideTabs' }, bar);
   const body = useRef<HTMLElement>(null);
   // A side can have no control, such as phases without steps or links. Then the side itself
   // takes the focus.
   useFocusZone(
-    side === 'shells' ? null : { kind: 'sideBody' },
+    minimized || side === 'shells' ? null : { kind: 'sideBody' },
     body,
     () => focusFirstInOrder(body.current) || body.current?.focus(),
   );
   const artifacts = overview?.artifacts ?? [];
   const asked = overview?.artifactRequest ?? null;
-  const counts: Partial<Record<Side, number>> = { artifacts: artifacts.length, shells: shellCount };
+  const counts: Partial<Record<Side, number>> = {
+    artifacts: artifacts.length,
+    shells: shellCount,
+    ...(worktrees?.length ? { worktrees: worktrees.length } : {}),
+  };
 
   return (
-    <div className={styles.side} style={style}>
+    <div
+      data-session-side
+      data-part-column
+      hidden={minimized}
+      className={styles.side}
+      style={style}
+    >
       <header ref={bar} className={styles.bar}>
         <div
           className={`${styles.shellTabs} ${styles.sideTabs}`}
+          data-part
           role="tablist"
           aria-label="Side column"
         >
@@ -79,6 +100,20 @@ export function SideColumn({
               type="button"
               role="tab"
               aria-selected={side === item}
+              tabIndex={side === item ? 0 : -1}
+              onKeyDown={(event) => {
+                if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+                const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                const next = step && sides[sides.indexOf(item) + step];
+                if (!next) return;
+                event.preventDefault();
+                onSide(next);
+                const sibling =
+                  step === 1
+                    ? event.currentTarget.nextElementSibling
+                    : event.currentTarget.previousElementSibling;
+                if (sibling instanceof HTMLElement) sibling.focus();
+              }}
               onClick={() => onSide(item)}
             >
               {labels[item]}
@@ -95,6 +130,7 @@ export function SideColumn({
       </header>
       {side !== 'shells' && (
         <section
+          data-part
           key={side}
           ref={body}
           className={styles.sideBody}
@@ -112,6 +148,8 @@ export function SideColumn({
             />
           ) : side === 'artifacts' ? (
             <Artifacts
+              focus={artifactFocus ?? null}
+              {...(onArtifactFocused ? { onFocused: onArtifactFocused } : {})}
               session={session}
               onOpenFile={links.onOpenFile}
               artifacts={artifacts}
@@ -119,6 +157,12 @@ export function SideColumn({
               asked={asked}
               visible={visible}
             />
+          ) : side === 'worktrees' ? (
+            error ? (
+              <p>{error.message}</p>
+            ) : (
+              <Worktrees sessionId={session.id} worktrees={worktrees ?? []} />
+            )
           ) : (
             <Activity sessionId={session.id} activity={overview?.activity ?? []} jump={jump} />
           )}

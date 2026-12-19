@@ -14,7 +14,7 @@ Show the panel and its button only in Terminal and Overview. Hide both in Change
 
 ## Contents
 
-Use the same tabs in both views. Offer Phases when reported, Artifacts when present, Activity, Worktrees and Shells when open. Keep the detailed phases in the Overview summary column so they remain readable with the panel minimized. The panel retains its Phases tab and any project switcher even when Overview is open.
+Use the same tabs in both views. Offer Phases when reported, Artifacts when present, Activity, Worktrees and Shells when open. Keep the phases in the Overview summary column when the panel is minimized or showing other content. Avoid repeating the same list when Phases is open. Project sessions retain the summary list because the panel can display the project plan. The panel retains its Phases tab and any project switcher even when Overview is open.
 
 Keep the current Terminal default order of Shells, Phases and Artifacts, with Activity as the fallback. Keep a chosen tab while it remains available. If the last shell closes while Shells is selected, fall back to the first available default. Opening a shell explicitly reveals Shells. An explicit link to an artifact reveals it. Handle each agent request once across both views and preserve the existing focus safeguards.
 

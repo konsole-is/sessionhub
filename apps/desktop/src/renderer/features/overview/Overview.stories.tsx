@@ -48,7 +48,7 @@ function preview(data: OverviewData) {
 const meta = {
   title: 'Overview/Session',
   component: Overview,
-  args: { sessionId: 's1', onShowSession: () => {}, onOpenThreads: () => {} },
+  args: { sessionId: 's1', onShowSession: () => {} },
 } satisfies Meta<typeof Overview>;
 
 export default meta;
