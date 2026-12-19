@@ -71,6 +71,14 @@ const notificationsSchema = z
   })
   .default(() => ({ ...defaultNotifications }));
 
+const previousAutoFixRule = [
+  'sessionhub watches the pull requests and issues of this session, and sends new review feedback',
+  'to this session as messages that start with [sessionhub comment N ...].',
+  'Do not run a review loop of your own: do not request reviews, and do not read the pull request',
+  'again and again for new comments. Answer each entry with reply_to_comment, or with ask_owner',
+  'when it needs the decision of the owner.',
+].join(' ');
+
 /** Review feedback on the pull requests and issues of the sessions, and the review sessions. */
 const reviewsSchema = z
   .object({
@@ -90,7 +98,10 @@ const reviewsSchema = z
     sendWhen: z.enum(['idle', 'now']).default('idle'),
     instructions: z.string().default(DEFAULT_REVIEW_INSTRUCTIONS),
     /** Added to the instructions of each agent session that starts while auto-fix is on. */
-    autoFixRule: z.string().default(DEFAULT_AUTO_FIX_RULE),
+    autoFixRule: z
+      .string()
+      .overwrite((rule) => (rule === previousAutoFixRule ? DEFAULT_AUTO_FIX_RULE : rule))
+      .default(DEFAULT_AUTO_FIX_RULE),
     /** Tell the owning session when all checks on the head commit of its pull request finish. */
     ciResults: z.boolean().default(true),
     /** Added to the instructions of each agent session that starts while CI results are on. */
