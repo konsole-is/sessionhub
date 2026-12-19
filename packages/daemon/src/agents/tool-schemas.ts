@@ -417,9 +417,10 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Group the changed files into changes a person can review, with a summary and notes.',
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
-  add_artifact: 'Show a pull request, issue, document or other result in the overview.',
+  add_artifact:
+    'List a pull request, issue, document, preview or other result in the overview. Register each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
   show_artifacts:
-    'Ask the owner to look at artifacts of this session. sessionhub opens the list of artifacts beside your terminal, marks these and shows your note. Use it only when the owner must look at something in this turn, such as a plan to approve. Add the artifact with add_artifact first. A new call replaces the request before it, and the next message of the owner ends it.',
+    'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. Skip incidental links and work that can wait. A new call replaces the request before it, and the next message of the owner ends it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
@@ -445,8 +446,8 @@ export const serverInstructions = [
   '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
-  '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
-  '- When the owner must look at an artifact in this turn, such as a plan to approve, call show_artifacts before the turn ends. Do not call it for work that can wait.',
+  '- Call add_artifact for each pull request or issue you open and each document you write for the owner. When you invite the owner to try, inspect, compare or review previews now, register each missing preview URL or file with add_artifact.',
+  '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. Skip it for incidental links or work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
