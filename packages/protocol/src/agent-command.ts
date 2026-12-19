@@ -19,8 +19,7 @@ interface Span {
 
 /** True when the unquoted character at the index `i` ends a command of a shell line. */
 function endsCommand(line: string, i: number): boolean {
-  // In a redirection such as 2>&1, & does not end the command.
-  if (line[i] === '&' && (line[i - 1] === '>' || line[i + 1] === '>')) return false;
+  if (line[i] === '&' && line[i + 1] === '>') return false;
   return ';|&\n'.includes(line[i]!);
 }
 
@@ -31,7 +30,11 @@ function splitWords(template: string, shell: boolean, spans?: Span[]): string[] 
   let quote: string | null = null;
   for (let i = 0; i < template.length; i++) {
     const char = template[i]!;
-    const between = !quote && (/\s/.test(char) || (shell && endsCommand(template, i)));
+    if (shell && char === '\\' && template[i + 1] === '\n' && quote !== "'") {
+      i++;
+      continue;
+    }
+    const between = !quote && (/\s/.test(char) || (shell && /[;|&<>]/.test(char)));
     if (word === null && !between) spans?.push({ start: i, end: template.length });
     const next = template[i + 1];
     if (shell && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
@@ -87,7 +90,45 @@ export function addAgentArguments(command: string, words: string): string {
   return `${command.slice(0, end).trimEnd()}${words} ${command.slice(end)}`;
 }
 
-/** Literal arguments and the point where new options can still be inserted. */
+/** A shell word with outer quotes removed and nested expansions left unevaluated. */
+function shellWord(line: string, start: number) {
+  const closers: string[] = [];
+  let word = '';
+  let i = start;
+  for (; i < line.length; i++) {
+    const c = line[i]!;
+    const next = line[i + 1];
+    const close = closers.at(-1);
+    if (!close && /[\s;|&<>]/.test(c)) break;
+    if (c === '\\' && next && close !== "'" && (close !== '"' || '\\"$`\n'.includes(next))) {
+      if (next !== '\n') word += next;
+      i++;
+      continue;
+    }
+    if (c === close) {
+      closers.pop();
+      if (!closers.length && (c === '"' || c === "'")) continue;
+    } else if (close !== "'") {
+      if (c === '$' && (next === '(' || next === '{')) {
+        closers.push(next === '(' ? ')' : '}');
+        word += c + next;
+        i++;
+        continue;
+      }
+      if (c === '`') closers.push(c);
+      else if (close !== '"') {
+        if (c === '"' || c === "'") {
+          closers.push(c);
+          if (!close) continue;
+        } else if (c === '(') closers.push(')');
+      }
+    }
+    word += c;
+  }
+  return { word, end: i };
+}
+
+/** Arguments and the point where new options can still be inserted. */
 function agentArguments(command: string, from: number) {
   const words: string[] = [];
   let target = false;
@@ -106,31 +147,12 @@ function agentArguments(command: string, from: number) {
       continue;
     }
     const start = i;
-    let quote: string | null = null;
-    let depth = 0;
-    let dynamic = false;
-    for (; i < command.length; i++) {
-      const c = command[i]!;
-      if (c === '\\' && quote !== "'") i++;
-      else if (quote) quote = c === quote ? null : quote;
-      else if (c === '"' || c === "'" || c === '`') {
-        quote = c;
-        if (c === '`') dynamic = true;
-      } else if (c === '(') {
-        depth++;
-        dynamic = true;
-      } else if (c === ')' && depth) depth--;
-      else if (
-        !depth &&
-        (/\s|[<>]/.test(c) || endsCommand(command, i) || (c === '&' && command[i + 1] === '>'))
-      )
-        break;
-    }
-    const raw = command.slice(start, i);
-    if (!target && !dynamic && !(/^\d+$/.test(raw) && /[<>]/.test(command[i] ?? ''))) {
-      const word = splitWords(raw, true)[0];
+    const { word, end } = shellWord(command, start);
+    i = end;
+    const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
+    if (!target && !descriptor) {
       if (word === '--') return { words, end: start };
-      if (word !== undefined) words.push(word);
+      words.push(word);
     }
     target = false;
   }

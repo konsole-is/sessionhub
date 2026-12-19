@@ -93,6 +93,13 @@ it.each([
   ['codex --profile $(echo --no-alt-screen | cat)', ['--no-daemon', '--no-alt-screen']],
   ['codex "--" --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
   ['codex --no-alt-screen --no-daemon', []],
+  ['codex>codex.log', ['--no-daemon', '--no-alt-screen']],
+  ['codex "Explain $(printf "text --no-alt-screen text")"', ['--no-daemon', '--no-alt-screen']],
+  ['codex ${PROMPT:-explain --no-alt-screen here}', ['--no-daemon', '--no-alt-screen']],
+  ['codex --remote=$(cat endpoint)', ['--no-alt-screen']],
+  ['codex --re\\\nmote=unix:///x', ['--no-alt-screen']],
+  ['codex "--no-alt-\\\nscreen"', ['--no-daemon']],
+  ['codex prompt\\>& echo --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
   ['codex --remote=unix:///x', ['--no-alt-screen']],
   ['claude', []],
 ])('adds missing scrollback and session flags to %s', (command, args) => {
